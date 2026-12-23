@@ -3,7 +3,7 @@
 { lib }:
 
 {
-  # The controller's IAM role. Its ARN gives the partition and the account.
+  # The controller's IAM role. Its ARN gives the partition.
   roleArn,
   region,
   vpcId,
@@ -15,7 +15,6 @@ let
   # arn:<partition>:iam::<account>:role/<name>
   arn = lib.splitString ":" roleArn;
   partition = builtins.elemAt arn 1;
-  account = builtins.elemAt arn 4;
 
   # Upstream publishes one document per AWS partition
   # (docs/install/iam_policy*.json).
@@ -49,7 +48,9 @@ let
     s:
     s
     // {
-      Condition.ArnEquals."ec2:Vpc" = "arn:${partition}:ec2:${region}:${account}:vpc/${vpcId}";
+      # The account is open, because a VPC shared from another account has
+      # that account in its ARN. A VPC ID exists only once.
+      Condition.ArnLike."ec2:Vpc" = "arn:${partition}:ec2:${region}:*:vpc/${vpcId}";
     };
 in
 {

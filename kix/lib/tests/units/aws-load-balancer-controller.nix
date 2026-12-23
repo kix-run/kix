@@ -192,7 +192,7 @@ in
         (controllerOf (clusterWith {
           roleArn = "arn:${partition}:iam::111122223333:role/x";
         })).out.iamPolicies.load-balancer-controller;
-      vpcStatements = policy: builtins.filter (s: s ? Condition.ArnEquals."ec2:Vpc") policy.Statement;
+      vpcStatements = policy: builtins.filter (s: s ? Condition.ArnLike."ec2:Vpc") policy.Statement;
       problems =
         partition:
         let
@@ -213,9 +213,9 @@ in
         "aws-iso-f"
         "aws-us-gov"
       ];
-      vpc = (builtins.head (vpcStatements (policyFor "aws"))).Condition.ArnEquals."ec2:Vpc";
+      vpc = (builtins.head (vpcStatements (policyFor "aws"))).Condition.ArnLike."ec2:Vpc";
     in
-    (wrong == [ ] && vpc == "arn:aws:ec2:eu-central-1:111122223333:vpc/vpc-0123abcd")
+    (wrong == [ ] && vpc == "arn:aws:ec2:eu-central-1:*:vpc/vpc-0123abcd")
     || throw "${name} IAM policy: wrong for ${builtins.toJSON wrong}, VPC condition ${vpc}";
 
   # Without the gatewayApi dependency the gateway controllers are off and no

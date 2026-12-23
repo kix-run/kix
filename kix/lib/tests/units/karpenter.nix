@@ -71,6 +71,14 @@ let
   poolManifest = args: byName "general" (ofKind "NodePool" (manifests (clusterWith args)));
   classManifest = args: byName "general" (ofKind "EC2NodeClass" (manifests (clusterWith args)));
 
+  gpuOnly.nodePool.template.spec.requirements = [
+    {
+      key = "karpenter.k8s.aws/instance-gpu-count";
+      operator = "Gt";
+      values = [ "0" ];
+    }
+  ];
+
   hashOf = resource: builtins.unsafeDiscardStringContext resource.out.identityHash;
   dependsOn = m: m.metadata.annotations.${kixKeys.dependsOn} or "";
 in
@@ -247,6 +255,36 @@ in
     )
     || throw "karpenter placement: ${builtins.toJSON deployment.spec}";
 
+  # Requirements of the user's own do not open the pool to Spot instances or
+  # to another architecture. A key that they name is left alone.
+  karpenter-node-pool-base-requirements =
+    let
+      valuesOf =
+        requirements: lib.mapAttrs (_: map (r: r.values)) (builtins.groupBy (r: r.key) requirements);
+      requirementsOf = pool: valuesOf (poolManifest { inherit pool; }).spec.template.spec.requirements;
+      gpu = requirementsOf gpuOnly;
+      arm = requirementsOf {
+        nodePool.template.spec.requirements = [
+          {
+            key = "kubernetes.io/arch";
+            operator = "In";
+            values = [ "arm64" ];
+          }
+        ];
+      };
+    in
+    (
+      gpu == {
+        "karpenter.k8s.aws/instance-gpu-count" = [ [ "0" ] ];
+        "kubernetes.io/os" = [ [ "linux" ] ];
+        "kubernetes.io/arch" = [ [ "amd64" ] ];
+        "karpenter.sh/capacity-type" = [ [ "on-demand" ] ];
+      }
+      && arm."kubernetes.io/arch" == [ [ "arm64" ] ]
+      && arm."karpenter.sh/capacity-type" == [ [ "on-demand" ] ]
+    )
+    || throw "karpenter-node-pool base requirements: ${builtins.toJSON { inherit gpu arm; }}";
+
   karpenter-node-pool-warnings =
     let
       capacity = operator: values: {
@@ -265,6 +303,8 @@ in
         spot = hasWarning "spotWithoutQueue" { pool = capacity "In" [ "spot" ]; };
         spotNotExcluded = hasWarning "spotWithoutQueue" { pool = capacity "NotIn" [ "on-demand" ]; };
         spotExcluded = hasWarning "spotWithoutQueue" { pool = capacity "NotIn" [ "spot" ]; };
+        anyCapacity = hasWarning "spotWithoutQueue" { pool = capacity "Exists" [ ]; };
+        noCapacityKey = hasWarning "spotWithoutQueue" { pool = gpuOnly; };
         spotWithQueue = hasWarning "spotWithoutQueue" {
           config.interruptionQueue = "queue";
           pool = capacity "In" [ "spot" ];
@@ -277,6 +317,8 @@ in
       spot = true;
       spotNotExcluded = true;
       spotExcluded = false;
+      anyCapacity = true;
+      noCapacityKey = false;
       spotWithQueue = false;
     }
     || throw "karpenter-node-pool warnings: ${builtins.toJSON got}";

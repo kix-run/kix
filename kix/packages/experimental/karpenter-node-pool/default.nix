@@ -98,17 +98,48 @@ let
         fix = "Set `deps.karpenter = ref.<namespace>.<instance>` to an instance of packages.experimental.karpenter.";
       };
 
-  # Whether the requirement on the capacity type lets Karpenter choose Spot.
+  # What Karpenter may choose when a pool's requirements do not name the key.
+  # Karpenter reads a missing key as "any value", so without these a list of
+  # the user's own would also allow Spot instances and other architectures.
+  baseRequirements =
+    lib.mapAttrsToList
+      (key: value: {
+        inherit key;
+        operator = "In";
+        values = [ value ];
+      })
+      {
+        "kubernetes.io/os" = "linux";
+        "kubernetes.io/arch" = "amd64";
+        "karpenter.sh/capacity-type" = "on-demand";
+      };
+
+  # Return a pool's requirements with a default for each key of
+  # `baseRequirements` that they do not name.
+  withBase =
+    requirements:
+    requirements
+    ++ builtins.filter (
+      base: !(builtins.any (r: (r.key or "") == base.key) requirements)
+    ) baseRequirements;
+
+  # Whether Karpenter may choose Spot: every requirement on the capacity type
+  # allows it.
   allowsSpot =
     requirements:
-    builtins.any (
+    builtins.all (
       r:
       let
         listed = builtins.elem "spot" (r.values or [ ]);
       in
-      (r.key or "") == "karpenter.sh/capacity-type"
-      && ((r.operator or "") == "In" && listed || (r.operator or "") == "NotIn" && !listed)
-    ) requirements;
+      (r.key or "") != "karpenter.sh/capacity-type"
+      || {
+        In = listed;
+        NotIn = !listed;
+        DoesNotExist = false;
+      }
+      .${r.operator or ""} or true
+    ) (withBase requirements);
 in
 {
   meta = {
@@ -209,21 +240,6 @@ in
                     type = lib.types.listOf freeform;
                     default = [
                       {
-                        key = "kubernetes.io/os";
-                        operator = "In";
-                        values = [ "linux" ];
-                      }
-                      {
-                        key = "kubernetes.io/arch";
-                        operator = "In";
-                        values = [ "amd64" ];
-                      }
-                      {
-                        key = "karpenter.sh/capacity-type";
-                        operator = "In";
-                        values = [ "on-demand" ];
-                      }
-                      {
                         key = "karpenter.k8s.aws/instance-category";
                         operator = "In";
                         values = [
@@ -238,7 +254,7 @@ in
                         values = [ "2" ];
                       }
                     ];
-                    description = "Which instances Karpenter may choose. The default is upstream's: Linux on amd64, on-demand, categories c, m, and r, third generation or newer. A list here replaces the whole default.";
+                    description = "Which instances Karpenter may choose. The default allows categories c, m, and r from the third generation on. A list here replaces it. Without an entry for `kubernetes.io/os`, `kubernetes.io/arch`, or `karpenter.sh/capacity-type`, the package adds `linux`, `amd64`, or `on-demand`.";
                   };
                 };
               };
@@ -365,6 +381,7 @@ in
             // nodePool.disruption;
             template = nodePool.template // {
               spec = nodePool.template.spec // {
+                requirements = withBase nodePool.template.spec.requirements;
                 nodeClassRef = {
                   group = "karpenter.k8s.aws";
                   kind = "EC2NodeClass";
