@@ -189,6 +189,7 @@ meta = {
 | `version` | string | None | Upstream software version the package deploys by default (`[vV]?<digits>(.<digits>)*[-<suffix>][+<build>]`). An instance reports it unless the package builds an `out.version`. See [The version an instance reports](#the-version-an-instance-reports). |
 | `description` | string | None | Non-empty one-line summary of the package. Checked by the `governance.hasDescription` scorecard rule (`info` severity). |
 | `roles` | list of strings | `[ ]` | Platform capabilities provided by this package. |
+| `classes` | list of strings | `[ ]` | Kinds of class the package's controller serves: `"IngressClass"`, `"GatewayClass"`, or `"LoadBalancerClass"`. See [`meta.classes`](#metaclasses). |
 | `defaultAliases` | list of strings | `[ ]` | Default dependency-injection names registered when `instances.<name>.aliases` is empty. |
 | `availability` | `{ max; reason?; }` | None | Highest availability level the package supports (`max`: `"none"`, `"pod"`, `"node"`, or `"zone"`), plus a `reason` string shown when Kix caps availability or rejects multiple replicas under `"none"`. `reason` is required when `max` (`"pod"` or `"node"`) caps a multi-replica or autoscaled workload below a requested `"node"` or `"zone"` level (`[K6847]`), and cannot be empty or whitespace. |
 | `compatibleWith` | attrset of `{ minVersion?; maxVersion?; reason?; }` | `{ }` | Version bounds for upstream dependencies keyed by dependency argument name. |
@@ -276,6 +277,29 @@ A package that runs several images reads the image of its main software. When th
 Each role in `meta.roles` also registers that role name as a dependency alias so other packages can request `{ dns ? null }:` or `{ loadBalancer ? null }:`. At most one active instance in a cluster may provide a given role unless disambiguated.
 
 `meta.defaultAliases` provides additional dependency-injection names when the instance does not set `instances.<name>.aliases`. If an instance sets an `aliases` list, even an empty one, `defaultAliases` are replaced while `meta.roles` remain active.
+
+### `meta.classes`
+
+An Ingress, a Gateway, and a `LoadBalancer` Service each name a class, and the controller that serves the class creates and removes the load balancer. A package with such a controller lists the kinds of class in `meta.classes` and publishes the names in `out.classNames`:
+
+```nix
+meta.classes = [ "IngressClass" ];
+
+root = {
+  resource = self.deployment;
+  out.classNames.IngressClass = [ self.ingressClass.out.name ];
+};
+```
+
+Every object that names one of these classes then depends on the resources behind that name, even when it writes the name as plain text. Kix deploys the controller first. With `--prune`, it deletes the controller only after the object is gone, so the controller can still remove the load balancer.
+
+| Kind of class | Field that names it |
+| --- | --- |
+| `"IngressClass"` | `spec.ingressClassName` of an `Ingress` |
+| `"GatewayClass"` | `spec.gatewayClassName` of a `Gateway` |
+| `"LoadBalancerClass"` | `spec.loadBalancerClass` of a `Service` |
+
+If the class object does not depend on the controller, add the dependency with `scope.augmentEdge [ self.deployment ] self.ingressClass.out.name`. Kix does not add a dependency for a class that an annotation names, for a default class, or for a class of a `kix.mkImport` instance.
 
 ### `meta.availability`
 

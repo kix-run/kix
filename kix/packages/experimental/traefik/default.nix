@@ -165,6 +165,7 @@ in
     defaultAliases = [ "gateway" ];
     # One Gateway accepts HTTPRoutes from every namespace, so consumers in
     # any namespace find it by name.
+    classes = [ "GatewayClass" ];
     scope = "cluster";
     # Traefik's docs say it supports the latest three Kubernetes minor
     # versions (docs/content/includes/kubernetes-requirements.md). Nothing is
@@ -288,6 +289,19 @@ in
         selector, status Service, and experimental channel, `--configFile`,
         and every flag of the other Kubernetes providers. Traefik reads flag
         names in any case.
+      '';
+    };
+    terminationGracePeriodSeconds = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 30;
+      description = ''
+        Seconds Kubernetes waits for a Traefik pod to stop before it kills it.
+        After `SIGTERM`, each entrypoint accepts new connections for
+        `transport.lifeCycle.requestAcceptGraceTimeout` (`0s` by default),
+        then lets open requests finish for `transport.lifeCycle.graceTimeOut`
+        (`10s` by default). A cloud load balancer keeps sending connections to
+        a stopping pod for a while, so raise the first with `extraArgs` and
+        keep this value above the sum of both.
       '';
     };
     env = kix.options.env // {
@@ -664,10 +678,7 @@ in
                 metadata.labels = selectorLabels;
                 spec = {
                   serviceAccount = self.serviceAccount;
-                  # Traefik drains open connections for
-                  # entryPoints.<name>.transport.lifeCycle.graceTimeOut,
-                  # 10s by default.
-                  terminationGracePeriodSeconds = 30;
+                  inherit (config) terminationGracePeriodSeconds;
                   securityContext = {
                     runAsNonRoot = true;
                     runAsUser = 65532;
@@ -782,6 +793,7 @@ in
               # only.
               public = serviceType != "ClusterIP";
               version = kix.image.version config.image;
+              classNames.GatewayClass = [ self.gatewayClass.out.name ];
             };
           };
         }

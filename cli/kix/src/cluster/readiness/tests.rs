@@ -439,19 +439,102 @@ fn an_object_being_deleted_is_not_ready() {
 
 #[test]
 fn immediate_kinds() {
-    assert!(is_immediate_kind(gk("ConfigMap")));
-    assert!(is_immediate_kind(gk("Secret")));
-    assert!(!is_immediate_kind(gk("Service")));
-    assert!(is_immediate_kind(gk("Namespace")));
-    assert!(is_immediate_kind(gk("ServiceAccount")));
-    assert!(is_immediate_kind(gk("ClusterRole")));
-    assert!(is_immediate_kind(gk("ClusterRoleBinding")));
-    assert!(is_immediate_kind(gk("Role")));
-    assert!(is_immediate_kind(gk("RoleBinding")));
-    assert!(is_immediate_kind(gk("Ingress")));
-    assert!(!is_immediate_kind(gk("Deployment")));
-    assert!(!is_immediate_kind(gk("StatefulSet")));
-    assert!(!is_immediate_kind(gk("Job")));
+    for declared in [false, true] {
+        for kind in [
+            "ConfigMap",
+            "Secret",
+            "Namespace",
+            "ServiceAccount",
+            "ClusterRole",
+            "ClusterRoleBinding",
+            "Role",
+            "RoleBinding",
+        ] {
+            assert!(is_immediate_kind(gk(kind), declared), "{kind}");
+        }
+        for kind in ["Service", "Deployment", "StatefulSet", "Job"] {
+            assert!(!is_immediate_kind(gk(kind), declared), "{kind}");
+        }
+    }
+    assert!(is_immediate_kind(gk("Ingress"), false));
+    assert!(!is_immediate_kind(gk("Ingress"), true));
+}
+
+const ADDRESS_RULE: &str = r#"{"path":"/status/loadBalancer/ingress","present":true}"#;
+
+#[test]
+fn an_ingress_with_a_rule_is_ready_once_it_has_an_address() {
+    let ingress = gk("Ingress");
+    let pending = make_annotated_obj(ADDRESS_RULE, json!({"status": {"loadBalancer": {}}}));
+    assert!(!check_readiness(&pending, ingress));
+    assert_eq!(
+        readiness_message(&pending, ingress),
+        "Ingress/test: status.loadBalancer.ingress is not set yet"
+    );
+    let served = make_annotated_obj(
+        ADDRESS_RULE,
+        json!({"status": {"loadBalancer": {"ingress": [{"hostname": "lb.example.com"}]}}}),
+    );
+    assert!(check_readiness(&served, ingress));
+}
+
+/// Many ingress controllers never write the status of an Ingress, so without
+/// a rule that Kix wrote and can read, an Ingress is ready as soon as it
+/// exists.
+#[test]
+fn an_ingress_without_a_readable_rule_is_ready_at_once() {
+    let status = json!({"status": {"loadBalancer": {}}});
+    for ingress in [
+        make_obj(status.clone()),
+        make_annotated_obj(r#"{"path":"/status/x","later":1}"#, status.clone()),
+        written_by("operator", make_copied_obj(ADDRESS_RULE, status)),
+    ] {
+        assert!(!has_declared_readiness(&ingress));
+        assert!(check_readiness(&ingress, gk("Ingress")));
+    }
+    assert!(!manifest_declares_readiness(&json!({"metadata": {}})));
+    assert!(manifest_declares_readiness(
+        &json!({"metadata": {"annotations": {keys::READINESS: ADDRESS_RULE}}})
+    ));
+}
+
+#[test]
+fn a_present_rule_refuses_absent_and_empty_values() {
+    let rule = r#"{"path":"/status/x","present":true}"#;
+    let ready = |status: Value| {
+        check_readiness(
+            &make_annotated_obj(rule, json!({"status": status})),
+            gk("Thing"),
+        )
+    };
+    for empty in [
+        json!({}),
+        json!({"x": null}),
+        json!({"x": ""}),
+        json!({"x": []}),
+        json!({"x": {}}),
+    ] {
+        assert!(!ready(empty.clone()), "{empty}");
+    }
+    for value in [
+        json!("a"),
+        json!([1]),
+        json!({"a": 1}),
+        json!(false),
+        json!(0),
+    ] {
+        assert!(ready(json!({"x": value})), "{value}");
+    }
+
+    // A status of an older generation does not count.
+    let stale = with_generation(
+        make_annotated_obj(rule, json!({"status": {"x": "a", "observedGeneration": 1}})),
+        2,
+    );
+    assert!(!check_readiness(&stale, gk("Thing")));
+
+    let not_true = make_annotated_obj(r#"{"path":"/status/x","present":false}"#, json!({}));
+    assert!(declared_readiness(&not_true).is_none());
 }
 
 fn service(spec: Value, status: Value) -> DynamicObject {
@@ -464,13 +547,13 @@ fn service(spec: Value, status: Value) -> DynamicObject {
 #[test]
 fn a_load_balancer_service_is_ready_once_it_has_an_address() {
     let cluster_ip = service(json!({"type": "ClusterIP"}), json!({}));
-    assert!(is_immediate(gk("Service"), &cluster_ip.data));
+    assert!(is_immediate(gk("Service"), &cluster_ip.data, false));
     assert!(check_readiness(&cluster_ip, gk("Service")));
     let untyped = service(json!({}), json!({}));
-    assert!(is_immediate(gk("Service"), &untyped.data));
+    assert!(is_immediate(gk("Service"), &untyped.data, false));
 
     let pending = service(json!({"type": "LoadBalancer"}), json!({"loadBalancer": {}}));
-    assert!(!is_immediate(gk("Service"), &pending.data));
+    assert!(!is_immediate(gk("Service"), &pending.data, false));
     assert!(!check_readiness(&pending, gk("Service")));
     assert!(
         not_ready_reason(&pending, gk("Service")).contains("status.loadBalancer.ingress"),
@@ -1088,10 +1171,10 @@ fn import_marker_without_kind_has_no_target() {
     });
     assert!(import_target_from_manifest(&manifest).unwrap().is_none());
     // The marker itself is ready as soon as it exists.
-    assert!(is_immediate_kind(crate::manifest::kinds::GroupKind::new(
-        keys::GROUP,
-        "PackageInstance"
-    )));
+    assert!(is_immediate_kind(
+        crate::manifest::kinds::GroupKind::new(keys::GROUP, "PackageInstance"),
+        false
+    ));
 }
 
 #[test]
@@ -3361,6 +3444,45 @@ mod workload_waits {
 
         let api = FakeApi::new([lb_service(json!({"ingress": [{"ip": "203.0.113.7"}]}))]);
         let result = wait(&api, "", "Service", "services", "hello").await;
+        assert_eq!(result, ReadinessResult::Ready);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_ingress_with_a_rule_waits_for_its_address() {
+        let ingress = |status: Value| {
+            json!({
+                "apiVersion": "networking.k8s.io/v1",
+                "kind": "Ingress",
+                "metadata": {
+                    "name": "hello",
+                    "namespace": "demo",
+                    "annotations": {keys::READINESS: ADDRESS_RULE},
+                    "managedFields": [{"manager": "kix/demo", "operation": "Apply"}],
+                },
+                "spec": {"ingressClassName": "alb"},
+                "status": {"loadBalancer": status},
+            })
+        };
+        let group = "networking.k8s.io";
+        let api = FakeApi::new([ingress(json!({}))]);
+        let result = wait(&api, group, "Ingress", "ingresses", "hello").await;
+        let ReadinessResult::TimedOut { message, .. } = result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        assert!(
+            message.ends_with(
+                "Ingress/hello: status.loadBalancer.ingress is not set yet. The ingress controller \
+                 has published no address for Ingress demo/hello. Run `kubectl describe ingress -n demo hello` to see why \
+                 in the Ingress's events. If the events give no reason, check that the load balancer \
+                 controller for ingress class \"alb\" is running and read its log."
+            ),
+            "{message}"
+        );
+
+        let api = FakeApi::new([ingress(
+            json!({"ingress": [{"hostname": "lb.example.com"}]}),
+        )]);
+        let result = wait(&api, group, "Ingress", "ingresses", "hello").await;
         assert_eq!(result, ReadinessResult::Ready);
     }
 

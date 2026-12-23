@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Vendor upstream CRDs and operator RBAC into the kix packages that ship them.
+"""Vendor upstream CRDs, operator RBAC, and cloud IAM policies into the kix
+packages that ship them.
 
 Every package that owns CRDs keeps them under `<pkg>/crds/`, one JSON file
 per CRD named `<metadata.name>.json`, next to a `sources.txt` listing the
@@ -12,6 +13,12 @@ A package that grants an operator upstream's own roles keeps them under
 `<pkg>/rbac/`, one JSON file per ClusterRole or Role named
 `<kind>-<name>.json`, from a `sources.txt` whose every URL names the roles
 to take as `Kind/name`.
+
+A package whose software calls a cloud API keeps the IAM policies upstream
+publishes for it under `<pkg>/iam/`, one JSON file per policy. A
+`sources.txt` lists the URLs of plain JSON documents, each written under its
+own file name. When upstream publishes them another way, `iam/update.py`
+exposes `policies() -> dict[str, dict]`, file name to document.
 
     uv run scripts/vendor-crds.py                # refresh every package
     uv run scripts/vendor-crds.py velero arc     # just these
@@ -38,6 +45,7 @@ from vendor_crds import (
     fetch_crds,
     file_name,
     parse_sources,
+    policy_in,
     render,
     roles_in,
 )
@@ -48,25 +56,51 @@ PACKAGES = REPO / "kix" / "packages"
 
 
 def discover(names: list[str]) -> list[pathlib.Path]:
-    """The `crds/` and `rbac/` directories to process, all of them or the
-    named packages'. Only `crds/` may use an `update.py` in place of a
-    `sources.txt`."""
+    """The `crds/`, `rbac/`, and `iam/` directories to process, all of them
+    or the named packages'. `rbac/` may not use an `update.py` in place of
+    a `sources.txt`."""
     dirs = sorted(
         d
-        for d in [*PACKAGES.glob("*/*/crds"), *PACKAGES.glob("*/*/rbac")]
+        for kind in ("crds", "rbac", "iam")
+        for d in PACKAGES.glob(f"*/*/{kind}")
         if (d / "sources.txt").exists()
-        or (d.name == "crds" and (d / "update.py").exists())
+        or (d.name != "rbac" and (d / "update.py").exists())
     )
     if names:
         dirs = [d for d in dirs if d.parent.name in names]
         if missing := sorted(set(names) - {d.parent.name for d in dirs}):
-            sys.exit(f"no crds/ or rbac/ sources in: {', '.join(missing)}")
+            sys.exit(f"no crds/, rbac/, or iam/ sources in: {', '.join(missing)}")
     return dirs
+
+
+def load(script: pathlib.Path):
+    """Import a package's `update.py`."""
+    directory = script.parent
+    spec = importlib.util.spec_from_file_location(
+        f"{directory.name}_{directory.parent.name}", script
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    return module
 
 
 def wanted(directory: pathlib.Path) -> dict[str, str]:
     """`file name -> rendered content` for one directory, from its sources."""
     script = directory / "update.py"
+    if directory.name == "iam":
+        if script.exists():
+            policies = load(script).policies()
+        else:
+            sources = parse_sources(directory / "sources.txt")
+            if named := [url for url, names in sources if names]:
+                raise VendorError(
+                    f"iam/ takes whole files, so remove the names after {named[0]}"
+                )
+            policies = {
+                url.rsplit("/", 1)[-1]: policy_in(fetch(url), source=url)
+                for url, _ in sources
+            }
+        return {name: render(policy) for name, policy in policies.items()}
     if directory.name == "rbac":
         objects = [
             role
@@ -74,12 +108,7 @@ def wanted(directory: pathlib.Path) -> dict[str, str]:
             for role in roles_in(fetch(url), selectors, source=url)
         ]
     elif script.exists():
-        spec = importlib.util.spec_from_file_location(
-            f"crds_{directory.parent.name}", script
-        )
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)  # type: ignore[union-attr]
-        objects = module.crds()
+        objects = load(script).crds()
     else:
         objects = [
             crd
@@ -142,7 +171,7 @@ def main() -> int:
     parser.add_argument(
         "packages",
         nargs="*",
-        help="package names; default is every package with crds/ or rbac/",
+        help="package names; default is every package with crds/, rbac/, or iam/",
     )
     parser.add_argument(
         "--check", action="store_true", help="exit non-zero if any file would change"
@@ -155,7 +184,7 @@ def main() -> int:
     directories = discover(args.packages)
     if not directories:
         sys.exit(
-            "no package under kix/packages has a sources.txt or update.py under crds/ or rbac/"
+            "no package under kix/packages has a sources.txt or update.py under crds/, rbac/, or iam/"
         )
 
     failed: list[str] = []

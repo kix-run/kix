@@ -1,0 +1,52 @@
+{
+  "Statement": [
+    {
+      "Action": [
+        "ec2:DescribeCapacityReservations",
+        "ec2:DescribeImages",
+        "ec2:DescribeInstances",
+        "ec2:DescribeInstanceStatus",
+        "ec2:DescribeInstanceTypeOfferings",
+        "ec2:DescribeInstanceTypes",
+        "ec2:DescribeLaunchTemplates",
+        "ec2:DescribePlacementGroups",
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeSpotPriceHistory",
+        "ec2:DescribeSubnets"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "${AWS::Region}"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "*",
+      "Sid": "AllowRegionalReadActions"
+    },
+    {
+      "Action": "ssm:GetParameter",
+      "Effect": "Allow",
+      "Resource": "arn:${AWS::Partition}:ssm:${AWS::Region}::parameter/aws/service/*",
+      "Sid": "AllowSSMReadActions"
+    },
+    {
+      "Action": "pricing:GetProducts",
+      "Effect": "Allow",
+      "Resource": "*",
+      "Sid": "AllowPricingReadActions"
+    },
+    {
+      "Action": "iam:ListInstanceProfiles",
+      "Effect": "Allow",
+      "Resource": "*",
+      "Sid": "AllowUnscopedInstanceProfileListAction"
+    },
+    {
+      "Action": "iam:GetInstanceProfile",
+      "Effect": "Allow",
+      "Resource": "arn:${AWS::Partition}:iam::${AWS::AccountId}:instance-profile/*",
+      "Sid": "AllowInstanceProfileReadActions"
+    }
+  ],
+  "Version": "2012-10-17"
+}

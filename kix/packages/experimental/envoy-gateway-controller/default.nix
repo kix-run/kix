@@ -282,6 +282,7 @@ in
     defaultAliases = [ "envoyGateway" ];
     conflictsWith = [ "cluster:envoyGateway" ];
     # The one controller serves Gateways for the whole cluster.
+    classes = [ "GatewayClass" ];
     scope = "cluster";
     k8s = {
       # Envoy Gateway 1.10 supports Kubernetes 1.34 to 1.37
@@ -903,6 +904,7 @@ in
             # The class's name, with its context, so a Gateway built from
             # it waits for the controller.
             gatewayClassName = self.gatewayClass.out.name;
+            classNames.GatewayClass = [ self.gatewayClass.out.name ];
             namespace = ns;
             # A Gateway grants these rules to this ServiceAccount in its
             # own namespace, where the controller creates its proxies.

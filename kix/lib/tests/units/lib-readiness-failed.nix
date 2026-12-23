@@ -134,6 +134,10 @@ in
           }
         ];
       };
+      present = {
+        path = "/status/loadBalancer/ingress";
+        present = true;
+      };
       empty = validate (validForm // { failed = [ ]; });
       expectedConditionList = validForm // {
         failed = [
@@ -194,6 +198,7 @@ in
           }
         ]
       && empty == validForm
+      && validate present == present
       && validate null == null
       && validate validForm == validForm
     )
@@ -310,6 +315,18 @@ in
       ];
     }
     || throw "a declaration with only `failed` was accepted";
+
+  # `present` takes only true: a rule that waits for a field to be absent
+  # would hold before the controller has seen the object.
+  lib-readiness-present-takes-only-true =
+    let
+      rule = present: {
+        path = "/status/address";
+        inherit present;
+      };
+    in
+    (refused (rule false) && refused (rule "true") && !(refused (rule true)))
+    || throw "readiness.present accepts values other than true, or refuses true";
 
   # The annotation on a custom resource carries the ready rule and the
   # `failed` list, and stays unchanged without one.

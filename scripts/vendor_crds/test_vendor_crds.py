@@ -181,6 +181,20 @@ class RolesIn(unittest.TestCase):
             v.file_name(role("Role", "Op/1"))
 
 
+class PolicyIn(unittest.TestCase):
+    def test_reads_a_policy(self):
+        policy = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow"}]}
+        self.assertEqual(v.policy_in(json.dumps(policy)), policy)
+
+    def test_not_a_policy(self):
+        with self.assertRaisesRegex(v.VendorError, "no Statement"):
+            v.policy_in('{"message": "Not Found"}', source="https://x/p.json")
+
+    def test_not_json(self):
+        with self.assertRaisesRegex(v.VendorError, "not JSON"):
+            v.policy_in("404: Not Found")
+
+
 class Render(unittest.TestCase):
     def test_sorted_and_newline_terminated(self):
         out = v.render(
@@ -247,6 +261,34 @@ class Reconcile(unittest.TestCase):
             sorted(p.name for p in rbac.glob("*.json")),
             ["clusterrole-x.io_admin.json", "role-op.json"],
         )
+
+    def test_iam_directory(self):
+        iam = pathlib.Path(self.tmp.name) / "iam"
+        iam.mkdir()
+        (iam / "sources.txt").write_text("https://x/v1/policy.json\n")
+        policy = b'{"Statement": [{"Effect": "Allow"}]}'
+        with mock.patch.object(self.driver, "fetch", return_value=policy):
+            _package, _lines, ok = self.driver.process(iam, check=False)
+        self.assertTrue(ok)
+        self.assertEqual([p.name for p in iam.glob("*.json")], ["policy.json"])
+
+    def test_iam_directory_refuses_names(self):
+        iam = pathlib.Path(self.tmp.name) / "iam"
+        iam.mkdir()
+        (iam / "sources.txt").write_text("https://x/v1/policy.json Allow\n")
+        _package, lines, ok = self.driver.process(iam, check=False)
+        self.assertFalse(ok)
+        self.assertIn("whole files", "\n".join(lines))
+
+    def test_iam_update_py(self):
+        iam = pathlib.Path(self.tmp.name) / "iam"
+        iam.mkdir()
+        (iam / "update.py").write_text(
+            "def policies():\n    return {'node.json': {'Statement': []}}\n"
+        )
+        _package, _lines, ok = self.driver.process(iam, check=False)
+        self.assertTrue(ok)
+        self.assertTrue((iam / "node.json").exists())
 
     def test_discover_skips_rbac_without_sources(self):
         packages = pathlib.Path(self.tmp.name) / "packages"

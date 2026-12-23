@@ -13,8 +13,8 @@ use tokio::time::Instant;
 use super::super::cancel::CancelToken;
 use super::super::errors::{FailureClass, classify};
 use super::declared::{
-    check_crd_ready, check_readiness, is_immediate_kind, readiness_message, served_crd_versions,
-    unserved_crd_versions,
+    check_crd_ready, check_readiness, has_declared_readiness, is_immediate_kind, readiness_message,
+    served_crd_versions, unserved_crd_versions,
 };
 use super::{
     CRD_AWAITING_DISCOVERY, POLL_INTERVAL, ReadinessError, ReadinessResult, crd_kind_served,
@@ -291,7 +291,7 @@ pub(crate) async fn wait_for_import_target(
                                 format!("Service exists, endpoints check error: {e}")
                             }
                         }
-                    } else if is_immediate_kind(target.group_kind())
+                    } else if is_immediate_kind(target.group_kind(), has_declared_readiness(&obj))
                         || check_readiness(&obj, target.group_kind())
                     {
                         return Ok(ReadinessResult::Ready);

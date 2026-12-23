@@ -148,6 +148,10 @@ in
     description = "Tailscale Kubernetes operator: exposes Services and Ingresses on a tailnet and runs subnet routers, egress proxies, and API server proxies from tailscale.com resources";
     owner = "platform";
     defaultAliases = [ "tailscale" ];
+    classes = [
+      "IngressClass"
+      "LoadBalancerClass"
+    ];
     conflictsWith = [
       {
         key = "cluster:tailscale";
@@ -687,6 +691,10 @@ in
               by = self.deployment;
             };
             inherit (self) ingressClass;
+            classNames = {
+              LoadBalancerClass = [ (scope.augmentEdge [ self.deployment ] "tailscale") ];
+              IngressClass = [ (scope.augmentEdge [ self.deployment ] self.ingressClass.out.name) ];
+            };
             podSelector = managedLabels;
             podNamespace = ns;
 
