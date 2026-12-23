@@ -41,6 +41,13 @@ let
         };
   # The operator names a backup's Job after the PhysicalBackup and the time.
   jobs = ''namespace="${ns}",job_name=~"${name}-backup-[0-9]+"'';
+  # Whether the binary logs are archived, as default.nix decides it.
+  archiving =
+    s3Bucket != null
+    && (
+      if config.backup.pointInTimeRecovery != null then config.backup.pointInTimeRecovery else replicated
+    );
+  writable = "mysql_global_variables_read_only{${sel}} == 0";
   physicalBackup = "${name}-backup";
   backupStatus = "kubectl describe physicalbackup ${physicalBackup} -n ${ns}";
 in
@@ -128,6 +135,18 @@ kix.alerts {
       severity = "warning";
       summary = "A MariaDB instance has no completed backup.";
       description = "Kubernetes has recorded no completed backup Job of ${server} for 6 hours. The first backup starts right after the first deploy. Check ${backupStatus}. This alert also fires when kube-state-metrics is not scraped.";
+    };
+  }
+  // lib.optionalAttrs archiving {
+    MariaDBBackupBehindPrimaryChange = {
+      # Find when a server that is not the primary now last took writes, and
+      # compare it with the start of the last completed backup. The window ends
+      # where MariaDBBackupMissing takes over.
+      expr = "max by (namespace, job) ((max_over_time(timestamp(${writable})[${backupAge}:1m]) unless on (namespace, job, instance) (${writable})) and on (namespace, job) (${writable})) > on (namespace) group_left () max by (namespace) (kube_job_status_start_time{${jobs}} and on (namespace, job_name) kube_job_status_completion_time{${jobs}})";
+      "for" = "10m";
+      severity = "warning";
+      summary = "A MariaDB instance needs a backup after a change of its primary.";
+      description = "The primary of ${server} changed after its last completed backup started. The operator can restore writes up to that change only, although it archives the later binary logs. Take a backup now: kubectl patch physicalbackup ${physicalBackup} -n ${ns} --type merge -p '{\"spec\":{\"schedule\":{\"onDemand\":\"<new value>\"}}}'. The alert ends when that backup has completed.";
     };
   };
 } args

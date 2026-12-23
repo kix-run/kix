@@ -460,7 +460,10 @@ in
     {
       name = checkName;
       labels = checkLabels;
-      requires = builtins.attrValues self.webhookCheckRole;
+      # The dry run also passes through the policy that reads volume claims. An
+      # API server that has not loaded the claims yet refuses every create, so
+      # the check holds back the first MariaDB until it has.
+      requires = [ self.existingDataPolicyBinding ] ++ builtins.attrValues self.webhookCheckRole;
       spec = {
         # The kubelet restarts the container with a growing delay (10 s
         # doubling to 5 min), so eight attempts span about 15 minutes.
@@ -478,6 +481,7 @@ in
               "checksum/cert-controller" = self.certControllerDeployment.out.contentHash;
               "checksum/validating-webhook" = self.validatingWebhook.out.contentHash;
               "checksum/crd" = self.crds.mariadbs.out.contentHash;
+              "checksum/existing-data-policy" = self.existingDataPolicy.out.contentHash;
             };
           };
           spec = {

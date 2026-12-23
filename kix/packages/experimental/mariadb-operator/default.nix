@@ -25,7 +25,10 @@
 # replication on or off for a MariaDB that exists. The operator accepts the
 # change and loses data by it: servers it adds to a single one start empty,
 # and a set reduced to one keeps the first server, which may be a replica that
-# is behind.
+# is behind. A second policy, `<instance>-existing-data`, refuses to create a
+# MariaDB over the volume claims of an earlier one of the same name, unless its
+# definition names the server to start from (`existingData` of
+# mariadb-cluster).
 #
 # A cluster runs one instance (`conflictsWith`): the definitions and the
 # webhook configuration are cluster-wide, and the leader election leases have
@@ -41,10 +44,11 @@
 #   prometheus (optional)   ServiceMonitors for the three Deployments (TCP
 #                           8080) and alert rules while `metrics.enabled`.
 #
-# Replicas: one controller at availability none and pod, two from node up,
-# with a leader elected. The webhook has two from pod up, because every write
-# of a MariaDB object fails while no replica answers. The cert-controller
-# follows the controller.
+# Replicas: one controller at availability none, two from pod up, with a leader
+# elected, because no replica is promoted while no controller runs. The webhook
+# has two from pod up, because every write of a MariaDB object fails while no
+# replica answers. The cert-controller has one at none and pod, and two from
+# node up.
 #
 # Escape hatches: `extraArgs` (controller flags from cmd/controller/main.go,
 # such as --requeue-sql or --log-level), `webhookCheck.image`, and the
@@ -62,6 +66,8 @@
 #                     entrypoint for (pkg/embed/mariadb-docker upstream).
 #   out.image         the image, which mariadb-cluster also gives to the agent
 #                     and the init container of each server.
+#   out.existingDataAnnotation
+#                     the annotation that lets a MariaDB take over claims.
 #   out.podSelector   the controller pods' labels.
 #   out.release       the mariadb-operator release.
 #   out.version       the mariadb-operator version `image.tag` names.
@@ -140,6 +146,7 @@ let
   # cycle.
   webhookServiceName = "${name}-webhook";
   topologyPolicyName = "${name}-topology";
+  existingDataPolicyName = "${name}-existing-data";
 
   labelsFor = component: scope.selectorLabels // { "app.kubernetes.io/component" = component; };
 
@@ -180,6 +187,9 @@ let
     "12.2"
     "12.3"
   ];
+
+  # Marks a MariaDB whose definition says that it takes over volume claims.
+  existingDataAnnotation = "mariadb-cluster.kix.run/existing-data";
 
   operandSelectors = {
     # pkg/builder/labels/labels.go upstream.
@@ -371,6 +381,7 @@ in
         checked = [
           self.webhookCheck
           self.topologyPolicyBinding
+          self.existingDataPolicyBinding
         ];
         # The webhook admits the update that removes a finalizer, so a prune
         # deletes custom resources before it deletes either workload.
@@ -416,12 +427,13 @@ in
             crRequires = checked;
             holdsData = true;
             readiness = ready // {
-              # Two states that last until someone changes the object or
-              # deletes volume claims. The operator restores a backup only
-              # into a MariaDB without claims, and only up to the last
-              # archived point in time (mariadb_controller_init.go upstream).
+              # States that last until someone changes the object or deletes
+              # volume claims. The operator restores a backup only into a
+              # MariaDB without claims (mariadb_controller_init.go upstream).
               # It fills a new replica only from a physical backup and into a
-              # new claim (mariadb_controller_scale_out.go).
+              # new claim (mariadb_controller_scale_out.go). It replays binary
+              # logs only from a bucket that holds them and up to the last
+              # one (mariadb_controller_pitr.go).
               failed =
                 map
                   (reason: {
@@ -433,6 +445,7 @@ in
                   })
                   [
                     "InitError"
+                    "ReplayBinlogsError"
                     "ScaleOutError"
                   ];
             };
@@ -509,6 +522,10 @@ in
               "spec.name"
               "spec.host"
               "spec.mariaDbRef"
+              # The operator never writes REQUIRE NONE (pkg/sql/sql.go
+              # upstream), so a user loses a requirement only by being created
+              # again.
+              "spec.require"
             ];
             usesAtLeast = noPods;
           };
@@ -605,7 +622,7 @@ in
               {
                 expression = "object.spec.?replication.?enabled.orValue(false) == oldObject.spec.?replication.?enabled.orValue(false)";
                 reason = "Invalid";
-                message = "This MariaDB cannot change between one server and several. Servers added to a single one would start without its data. Keep the number of servers, create a second MariaDB with the number you want, and restore a backup of this one into it.";
+                message = "This MariaDB cannot change between one server and several. Servers added to a single one would start without its data. To keep the number of servers, set replicas on the mariadb-cluster instance (replicas = 1 for one server). To change it, create a second instance and restore a backup of this one into it. The header of kix/packages/experimental/mariadb-cluster/default.nix has the steps.";
               }
             ];
           };
@@ -620,13 +637,61 @@ in
           };
         };
 
+        # The operator starts a MariaDB without a status from server 0, and
+        # treats the other servers as its replicas (defaultPrimary in
+        # internal/controller/mariadb_controller_status.go upstream). Claims
+        # of an earlier MariaDB may hold newer data on another server, and
+        # that data would be deleted. The API server evaluates the
+        # expression once for each claim.
+        existingDataPolicy = scope.mkClusterResource {
+          apiVersion = "admissionregistration.k8s.io/v1";
+          kind = "ValidatingAdmissionPolicy";
+          name = existingDataPolicyName;
+          spec = {
+            failurePolicy = "Fail";
+            paramKind = {
+              apiVersion = "v1";
+              kind = "PersistentVolumeClaim";
+            };
+            matchConstraints.resourceRules = [
+              {
+                apiGroups = [ group ];
+                apiVersions = [ "v1alpha1" ];
+                resources = [ "mariadbs" ];
+                operations = [ "CREATE" ];
+              }
+            ];
+            validations = [
+              {
+                expression = "!params.metadata.name.matches('^storage-' + object.metadata.name + '-[0-9]+$') || '${existingDataAnnotation}' in object.metadata.?annotations.orValue({})";
+                reason = "Invalid";
+                messageExpression = "'The volume claim ' + params.metadata.name + ' in namespace ' + params.metadata.namespace + ' holds the data of an earlier MariaDB with the name ' + object.metadata.name + '. To use that data, set existingData on the mariadb-cluster instance, which names the server to start from. To start without it, use another instance name, or delete the claims storage-' + object.metadata.name + '-<number> and their data.'";
+              }
+            ];
+          };
+        };
+        existingDataPolicyBinding = scope.mkClusterResource {
+          apiVersion = "admissionregistration.k8s.io/v1";
+          kind = "ValidatingAdmissionPolicyBinding";
+          name = existingDataPolicyName;
+          spec = {
+            policyName = self.existingDataPolicy.out.name;
+            # The claims in the namespace of the MariaDB.
+            paramRef = {
+              selector.matchLabels."pvc.k8s.mariadb.com/role" = "storage";
+              parameterNotFoundAction = "Allow";
+            };
+            validationActions = [ "Deny" ];
+          };
+        };
+
         deployment = scope.mkDeployment {
           inherit name;
           requires = builtins.attrValues self.crds ++ builtins.attrValues self.clusterRole;
           spec = {
             replicas = kix.availability.pick availability {
               none = 1;
-              pod = 1;
+              pod = 2;
               node = 2;
               zone = 2;
             };
@@ -705,6 +770,7 @@ in
               self.metricsService
               self.certControllerMetricsService
               self.topologyPolicyBinding
+              self.existingDataPolicyBinding
               self.webhookIngressPolicy
             ]
             ++ builtins.attrValues self.leaderElectionRole
@@ -721,6 +787,7 @@ in
             };
             inherit
               image
+              existingDataAnnotation
               operandSelectors
               release
               serverVersions

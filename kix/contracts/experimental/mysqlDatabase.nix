@@ -65,9 +65,11 @@ let
     };
     version = {
       required = true;
-      shape = "the server's version as dot-separated numbers, such as \"12.3.4\" or \"8.4\"";
+      shape = "the server's full version as dot-separated numbers, such as \"12.3.4\" or \"8.4.7\" (\"8.4\" counts as older than \"8.4.3\")";
       test = isVersion;
     };
+    # Three words and not a boolean, because an application must know the
+    # difference between a server that accepts TLS and one that insists on it.
     tls = {
       required = false;
       shape = "\"required\" when the server refuses a client without TLS, \"offered\" when it accepts both, or \"off\"";

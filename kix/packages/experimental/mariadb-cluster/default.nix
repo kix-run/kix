@@ -47,13 +47,18 @@
 # Replication: with more than one server, the replicas follow the primary with
 # semi-synchronous replication. A commit returns to the client after one
 # replica has the transaction on disk, and the primary shows it to other
-# clients only then (rpl_semi_sync_master_wait_point = AFTER_SYNC). When the
-# primary's pod stops being ready, the operator promotes the ready replica
-# that has applied the most, and moves the Service `<instance>-primary` to it.
-# A client loses its connections and must connect again. When no replica
-# confirms within `replication.acknowledgementTimeout`, the primary carries on
-# without a confirmation, and a primary that is lost in that state loses the
-# transactions no replica has.
+# clients only then (rpl_semi_sync_master_wait_point = AFTER_SYNC). When no
+# replica confirms within `replication.acknowledgementTimeout`, the primary
+# carries on without a confirmation, and a primary that is lost in that state
+# loses the transactions no replica has.
+#
+# Failover: when the primary's pod stops being ready, the operator promotes the
+# ready replica that has applied the most, and moves the Service
+# `<instance>-primary` to it. A client loses its connections and must connect
+# again. A replica counts as ready for about 30 seconds after it loses the
+# primary. When the operator has not acted by then, for example because it was
+# not running, it promotes nothing until the old primary is back. To promote a
+# replica yourself, see "Switching the primary by hand".
 #
 # A server starts read-only (semiSyncBootAsReplica), and the operator makes the
 # primary writable. An old primary that comes back therefore takes no writes
@@ -64,39 +69,13 @@
 # point-in-time recovery. MaxScale is refused: it is under the Business Source
 # License, and the operator fails over without it.
 #
-# Changing the number of servers:
-#   - From several to more: the operator fills each new replica from a new
-#     backup, so `s3Bucket` is needed. A volume claim left by an earlier,
-#     larger number stops it. Delete the claim first.
-#   - From several to fewer (two or more): the operator removes the last pods
-#     and leaves their claims. It refuses when one of them is the primary.
-#   - Between one and several: mariadb-operator refuses it
-#     (`<operator>-topology`), because new servers would start empty and never
-#     get the data that is there. Create a second instance with `restore` and
-#     move the applications to it.
-#
-# Switching the primary by hand: the operator owns the field that names it.
-#   kubectl patch mariadb <instance> -n <namespace> --type merge \
-#     -p '{"spec":{"replication":{"primary":{"podIndex":1}}}}'
-#
-# Passwords: the operator sets a changed root password once the servers are
-# ready. A changed replication password takes effect at the next switch of
-# the primary, so switch it by hand after the change. With a secret whose value
-# Kix cannot see (packages.secret-ref), the operator notices a change only
-# at its next look at the object, up to 11 hours later for the metrics user,
-# unless the Secret has the label `k8s.mariadb.com/watch`.
-#
-# TLS: the operator runs a certificate authority for each MariaDB. The CA is
-# valid for three years and a server certificate for three months. Each renewal
-# restarts the servers one at a time, about every 60 days. Clients find the CA
-# in the Secret `<instance>-ca-bundle`, key `ca.crt`, in this namespace. To
-# use certificates of your own, set `extraSpec.tls` (docs/tls.md upstream).
-#
 # Backups: a PhysicalBackup `<instance>-backup` copies the data files with
-# mariadb-backup, from a replica when one is ready. To take one now:
+# mariadb-backup, from a replica when one is ready. To take one now, use a new
+# value each time in:
 #   kubectl patch physicalbackup <instance>-backup -n <namespace> \
 #     --type merge -p '{"spec":{"schedule":{"onDemand":"1"}}}'
-# with a new value each time.
+# The Job first writes the backup to the node's temporary storage. For a large
+# database set `backup.stagingVolume`.
 #
 # Point-in-time recovery: an agent beside the primary uploads each finished
 # binary log, and looks for them every ten minutes. The log in use is not
@@ -107,22 +86,90 @@
 # deletes archived logs. Delete them with an expiry rule on the bucket that is
 # at least as long as `backup.retention`.
 #
-# Restore: create a new instance with `restore.prefix` set to the
-# `backup.prefix` of the old one, and `restore.targetTime` for a moment in the
-# past. The root password must be the one the old instance had at the time of
-# the backup. Users and grants come back from the backup too. The new instance
-# writes its own backups under its own prefix, which must be empty.
+# Switching the primary by hand: the operator owns the field that names it.
+#   kubectl patch mariadb <instance> -n <namespace> --type merge \
+#     -p '{"spec":{"replication":{"primary":{"podIndex":1}}}}'
+#
+# Four events need action from you.
+#
+# 1. The primary changed (a failover, a switch by hand, or any rolling update,
+#    which switches it too). Take a backup at once. A restore can replay the
+#    logs only up to the first change of primary after the backup it starts
+#    from. Writes after the change are in the bucket, but the operator cannot
+#    restore them until a later backup has completed. The alert
+#    MariaDBBackupBehindPrimaryChange fires until then.
+#
+# 2. You want to restore. Create a new instance with `restore.prefix` set to the
+#    `backup.prefix` of the old one (`<namespace>/<instance>` when it set
+#    none), `restore.binaryLogs` to say whether the old one archived binary
+#    logs, and `restore.targetTime` for a moment in the past. The root
+#    password must be the one the old instance had at the time of the backup.
+#    Users and grants come back from the backup too, with the privileges they
+#    had then. The operator revokes only what it granted itself, so list them
+#    with SHOW GRANTS and remove what should not be there. The new instance
+#    writes its own backups under its own prefix, which must be empty. Deploy
+#    with a longer timeout, such as `kix deploy --timeout 1h`: Kix waits until
+#    the data is there.
+#
+# 3. You want several servers instead of one, or one instead of several.
+#    mariadb-operator refuses that change on an instance that exists
+#    (`<operator>-topology`), because new servers would start empty.
+#      a. Stop the applications, so that nothing writes.
+#      b. Take a backup by hand, and wait until its Job has completed.
+#      c. Create a second instance with the new `replicas`, `restore.prefix` of
+#         the old one, and `restore.binaryLogs = false`.
+#      d. Point `deps.mariadb` of each mariadb-database at it, and start the
+#         applications.
+#
+# 4. You delete an instance and want its name again. Kubernetes deletes the
+#    servers, and the volume claims `storage-<instance>-<n>` and the backups
+#    stay. Before you delete it, note the primary (`kubectl get mariadb`).
+#    mariadb-operator refuses to create the new instance over the claims
+#    (`<operator>-existing-data`) until you decide:
+#      - To use the data, set `existingData` to the earlier number of servers
+#        and that primary. The other servers become its replicas, and what only
+#        they have is lost.
+#      - To start without it, delete the claims.
+#    Set `backup.prefix` to a new path in both cases. The operator refuses to
+#    archive binary logs to a path that holds logs.
+#
+# When archiving stops, the MariaDB is no longer ready (reason
+# ArchiveBinlogsError), and the operator then also stops applying a changed root
+# password and renewing certificates before they expire. No alert reports this
+# yet. To check:
+#   kubectl get mariadb -A
+#
+# More or fewer servers: from several to more, the operator fills each new
+# replica from a new backup, so `s3Bucket` is needed. A volume claim left by an
+# earlier, larger number stops it. Delete that claim first. From several to
+# fewer (two or more), the operator removes the last pods and leaves their
+# claims. It refuses when one of them is the primary.
+#
+# Passwords: the operator sets a changed root password once the servers are
+# ready. After you change the replication password, switch the primary by hand
+# at once. Only a switch sets the new password in the database, and until then
+# no replica can be added or filled again, because it logs in with the new
+# one. With a secret whose value Kix cannot see (packages.secret-ref), the
+# operator notices a change only at its next look at the object, up to 11
+# hours later for the metrics user, unless the Secret has the label
+# `k8s.mariadb.com/watch`.
+#
+# TLS: the operator runs a certificate authority for each MariaDB. The CA is
+# valid for three years and a server certificate for three months. Each renewal
+# restarts the servers one at a time, about every 60 days, and switches the
+# primary. Clients find the CA in the Secret `<instance>-ca-bundle`, key
+# `ca.crt`, in this namespace. To use certificates of your own, set
+# `extraSpec.tls` (docs/tls.md upstream).
 #
 # Upgrades: a new patch or minor version of the image restarts the replicas
 # first, then switches the primary and restarts the old one. mariadb-upgrade
 # runs on the first start with a new version
 # (updateStrategy.mariadbAutoUpgradeEnabled). MariaDB does not start with an
 # older major.minor version on data a newer one has used, so take a backup
-# before the change. The way back is a restore into a new instance.
-#
-# Deleting the instance: Kubernetes deletes the servers, and the volume claims
-# `storage-<instance>-<n>` stay. A new instance of the same name uses them
-# again. Backups stay in the bucket.
+# before the change. The way back is a restore into a new instance. When a
+# server needs more than a few minutes to start, pass a longer timeout, such as
+# `kix deploy --timeout 20m`. When a deploy runs out of time, the operator
+# carries on, and the next deploy waits for it again.
 #
 # Network policy: with an enforcer, the package opens MariaDB (TCP 3306)
 # between the pods of this instance and from the operator, the agent (TCP
@@ -155,10 +202,13 @@
 #   MariaDBBackupMissing (warning)         the last backup is older than
 #                                          `metrics.maxBackupAge`.
 #   MariaDBBackupNeverCompleted (warning)  there is no completed backup.
+#   MariaDBBackupBehindPrimaryChange (warning)
+#                                          the primary changed after the last
+#                                          backup started, with an archive of
+#                                          binary logs.
 # KubePersistentVolumeFillingUp and KubeJobFailed in prometheus-default-rules
 # cover a full volume and a failed backup Job. No metric shows that the upload
-# of binary logs has stopped. The MariaDB's condition says so
-# (reason ArchiveBinlogsError).
+# of binary logs has stopped.
 #
 # Escape hatches: `settings`, server variables. `extraSpec`, merged over the
 # MariaDB spec. `backup.extraStorage` and `restore.extraStorage`, merged over
@@ -335,6 +385,35 @@ in
         fix = "Use only letters, digits, dashes, and underscores in the name, and no line break in the value.";
       }
     ]
+    ++ lib.optionals (config.existingData != null) (
+      let
+        old = config.existingData;
+      in
+      [
+        {
+          assertion = config.restore == null;
+          option = "existingData";
+          message = "existingData and restore are both set. existingData starts from the volume claims of an earlier instance, and restore fills new ones from a backup.";
+          fix = "Remove one of them.";
+        }
+        {
+          assertion = old.servers > 1 == isReplicated config && config.replicas <= old.servers;
+          option = "existingData.servers";
+          message = "existingData says that the earlier instance had ${toString old.servers} servers, and replicas is ${toString config.replicas}. Every server beyond the earlier ones would start without the data, and one server cannot become several.";
+          fix =
+            if old.servers == 1 then
+              "Set replicas to 1. To get several servers, restore a backup into an instance with another name."
+            else
+              "Set replicas to a number from 2 to ${toString old.servers}. You can add servers once the instance is ready.";
+        }
+        {
+          assertion = old.primary < config.replicas;
+          option = "existingData.primary";
+          message = "existingData.primary is ${toString old.primary}, and replicas is ${toString config.replicas}, so there is no server with that number. The servers are numbered from 0.";
+          fix = "Set replicas to at least ${toString (old.primary + 1)}, or correct existingData.primary.";
+        }
+      ]
+    )
     ++
       map
         (entry: {
@@ -350,7 +429,7 @@ in
           }
           {
             option = "restore.binaryLogs";
-            value = if config.restore == null then null else config.restore.binaryLogs;
+            value = config.restore != null && config.restore.binaryLogs;
           }
         ];
 
@@ -444,10 +523,40 @@ in
           backupOn && (if bk.pointInTimeRecovery != null then bk.pointInTimeRecovery else replicated);
         recoverOn = backupOn && replicated && config.replication.recoverReplicas;
 
+        existing = config.existingData;
+        # The operator remembers in the MariaDB's status that its path was
+        # empty when it began to archive. A new MariaDB refuses a path with logs
+        # (pkg/binlog/archiver.go upstream).
+        _existingDataCheck =
+          if existing != null && archiveOn && bk.prefix == null then
+            scope.fail {
+              option = "backup.prefix";
+              message = "existingData is set and backup.prefix is not, so this instance would archive binary logs to ${prefix}/binlogs, where the earlier instance of this name put its own. The operator refuses to archive to a path that holds logs.";
+              fix = "Set backup.prefix to a new path, such as \"${prefix}-2\".";
+            }
+          else
+            null;
+
+        # The operator makes one claim from this for each backup object, and one
+        # for a restore.
+        staging = bk.stagingVolume;
+        stagingStorage = lib.optionalAttrs (staging != null) {
+          stagingStorage.persistentVolumeClaim = {
+            accessModes = [ "ReadWriteOnce" ];
+            resources.requests.storage = toString staging.size;
+          }
+          // (
+            let
+              class = if staging.storageClass != null then staging.storageClass else storageClass;
+            in
+            lib.optionalAttrs (class != null) { storageClassName = class; }
+          );
+        };
+
         rs = config.restore;
         restoreOn = rs != null;
         restoreFrom = if restoreBucket != null then restoreBucket else s3Bucket;
-        replayOn = restoreOn && (if rs.binaryLogs != null then rs.binaryLogs else replicated);
+        replayOn = restoreOn && rs.binaryLogs;
         sameBucket =
           restoreOn
           && backupOn
@@ -621,7 +730,8 @@ in
           podSecurityContext = podSecurity;
           timeout = goDuration bk.timeout;
           backoffLimit = 5;
-        };
+        }
+        // stagingStorage;
         # A schedule has no state to wait for. The alerts report a backup that
         # fails or does not run.
         mkBackup =
@@ -742,13 +852,15 @@ in
                   ];
                   use = "replicas";
                 }
-                # The operator moves this to the server it promotes. A value
-                # from Kix would switch the primary back at every deploy.
-                [
-                  "replication"
-                  "primary"
-                  "podIndex"
-                ]
+                # The operator moves this to the server it promotes.
+                {
+                  path = [
+                    "replication"
+                    "primary"
+                    "podIndex"
+                  ];
+                  use = "existingData.primary when you create the instance";
+                }
                 {
                   path = [
                     "replication"
@@ -863,7 +975,10 @@ in
                 podDisruptionBudget.maxUnavailable = 1;
                 replication = {
                   enabled = true;
-                  primary.autoFailover = true;
+                  primary = {
+                    autoFailover = true;
+                  }
+                  // lib.optionalAttrs (existing != null) { podIndex = existing.primary; };
                   semiSyncEnabled = true;
                   semiSyncWaitPoint = "AfterSync";
                   semiSyncAckTimeout = goDuration config.replication.acknowledgementTimeout;
@@ -927,6 +1042,7 @@ in
                   // {
                     restoreJob = { inherit (bk) resources; };
                   }
+                  // stagingStorage
                   // lib.optionalAttrs (rs.targetTime != null) { targetRecoveryTime = rs.targetTime; };
               }
             )
@@ -1053,7 +1169,7 @@ in
             null;
 
         cluster = builtins.seq _restoreCheck (
-          builtins.seq (builtins.seq _bucketCheck _binaryLogCheck) (
+          builtins.seq (builtins.seq _bucketCheck (builtins.seq _binaryLogCheck _existingDataCheck)) (
             if placementProblems != [ ] then
               scope.fail placementProblems
             else
@@ -1063,7 +1179,19 @@ in
                   endpoint = "terminate";
                   podSelector = dataLabels;
                 };
-                annotations = passwordAnnotations;
+                annotations =
+                  passwordAnnotations
+                  // lib.optionalAttrs (existing != null) {
+                    # The admission policy of mariadb-operator lets a MariaDB
+                    # with this annotation take over volume claims.
+                    ${operator.existingDataAnnotation} =
+                      "server ${toString existing.primary} of ${toString existing.servers}";
+                  };
+                # Kix gives the primary only when it creates the MariaDB. The
+                # operator, or a switch by hand, owns the field after that.
+                ownership.cede = lib.optionals (existing != null && replicated) [
+                  "spec.replication.primary.podIndex"
+                ];
               }
           )
         );

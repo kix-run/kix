@@ -231,7 +231,7 @@ in
     requireTLS = lib.mkOption {
       type = lib.types.bool;
       default = false;
-      description = "Refuse this user a connection without TLS (`spec.require.ssl`). The application must then be configured for TLS.";
+      description = "Refuse this user a connection without TLS (`spec.require.ssl`). The application must then be configured for TLS. A change creates the user again, and new connections fail for a few seconds.";
     };
   };
 
@@ -375,7 +375,12 @@ in
 
       grant = backendScope.mkCR crds.Grant {
         name = userObject;
-        inherit labels annotations;
+        inherit labels;
+        annotations = annotations // {
+          # A change of requireTLS creates the user again, without privileges.
+          # A changed annotation makes the operator grant them again.
+          "mariadb-database.kix.run/require-tls" = lib.boolToString config.requireTLS;
+        };
         # The user must exist before the operator can grant it anything.
         requires = [
           self.database

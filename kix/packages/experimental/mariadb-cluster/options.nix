@@ -148,6 +148,30 @@ in
       };
       description = "Resource requests and limits for each container of a backup or restore Job. Each field keeps its default until set, and null removes a default.";
     };
+    stagingVolume = lib.mkOption {
+      type = lib.types.nullOr (
+        lib.types.submodule {
+          options = {
+            size = lib.mkOption {
+              type = kix.types.quantity;
+              example = "50Gi";
+              description = "Size of the volume. It must hold one uncompressed copy of the data.";
+            };
+            storageClass = lib.mkOption {
+              type = lib.types.nullOr lib.types.nonEmptyStr;
+              default = null;
+              description = "StorageClass of the volume. Null takes the class of the data volumes.";
+            };
+          };
+        }
+      );
+      default = null;
+      example = {
+        size = "50Gi";
+        storageClass = "network";
+      };
+      description = "Volume on which a backup, a copy for a replica, or a restore is prepared (`stagingStorage`). Null uses the temporary storage of the node that runs the Job, which a large backup can fill. With several servers, choose a class whose volumes attach on every node that runs a server: the Job runs beside a server, and the server can differ from one backup to the next. A change replaces the backup objects and leaves the backups in the bucket.";
+    };
     extraStorage = lib.mkOption {
       type = lib.types.attrsOf lib.types.anything;
       default = { };
@@ -176,12 +200,11 @@ in
             );
             default = null;
             example = "2026-12-01T14:30:00Z";
-            description = "The moment to restore to, in RFC 3339 form. Null restores everything the bucket holds.";
+            description = "The moment to restore to, in RFC 3339 form. Null takes the last backup, and with `binaryLogs` every write up to the last archived log or the first change of primary after that backup. The operator cannot replay past a change of primary: it refuses a later `targetTime`, and without one it stops there and reports success.";
           };
           binaryLogs = lib.mkOption {
-            type = lib.types.nullOr lib.types.bool;
-            default = null;
-            description = "Replay the archived binary logs after the backup, up to `targetTime`. Null turns it on when `replicas` is more than 1. Set it to false when the old instance archived none. Without the binary logs, the restore ends at the last backup before `targetTime`.";
+            type = lib.types.bool;
+            description = "Replay the archived binary logs after the backup, up to `targetTime`. Set it to true when the old instance archived them, which an instance with several servers and an `s3Bucket` does by default. Set it to false when it did not, as an instance with one server: the restore then ends at the last backup before `targetTime`. It needs `replicas` of 2 or more.";
           };
           extraStorage = lib.mkOption {
             type = lib.types.attrsOf lib.types.anything;
@@ -193,6 +216,29 @@ in
     );
     default = null;
     description = "Fill a new instance from the backups of another one, in the `restoreBucket` dependency, or in `s3Bucket` without one. Set it at the first deploy: the operator refuses to restore over volumes that exist. You can remove it once the instance is ready.";
+  };
+
+  existingData = lib.mkOption {
+    type = lib.types.nullOr (
+      lib.types.submodule {
+        options = {
+          servers = lib.mkOption {
+            type = lib.types.ints.between 1 9;
+            description = "How many servers the earlier instance had. `replicas` can be the same or fewer, and one server stays one server.";
+          };
+          primary = lib.mkOption {
+            type = lib.types.ints.between 0 8;
+            description = "Number of the server that was the primary, such as 1 for the claim `storage-<instance>-1`. The other servers become its replicas, and data that only they have is lost.";
+          };
+        };
+      }
+    );
+    default = null;
+    example = {
+      servers = 3;
+      primary = 1;
+    };
+    description = "Start from the volume claims that an earlier instance of the same name left behind. Without it, mariadb-operator's admission policy refuses to create the MariaDB over them. It has an effect only when the MariaDB is created. Leave it in place afterwards: with several servers, removing it can move the primary to server 0.";
   };
 
   metrics = kix.options.monitor // {

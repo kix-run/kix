@@ -310,6 +310,52 @@ in
     )
     || throw "topology policy: ${builtins.toJSON { inherit policy binding; }}";
 
+  # The policy on volume claims reads the claims of the data volumes, looks at
+  # creation only, and lets every first deploy pass. The webhook check runs
+  # after it, so it proves that the API server can read the claims.
+  mariadb-operator-existing-data-policy =
+    let
+      cluster = mariadb { };
+      all = manifests cluster;
+      policy = (byName "mariadb-operator-existing-data" (ofKind "ValidatingAdmissionPolicy" all)).spec;
+      bindingObject = byName "mariadb-operator-existing-data" (
+        ofKind "ValidatingAdmissionPolicyBinding" all
+      );
+      binding = bindingObject.spec;
+      rule = builtins.head policy.matchConstraints.resourceRules;
+      raw = cluster.instances.mariadb-system.mariadb-operator.raw;
+      bindingHash = builtins.unsafeDiscardStringContext raw.existingDataPolicyBinding.out.identityHash;
+      check = byName raw.webhookCheck.out.name (ofKind "Job" all);
+    in
+    (
+      rule.operations == [ "CREATE" ]
+      && policy.paramKind.kind == "PersistentVolumeClaim"
+      && binding.paramRef.parameterNotFoundAction == "Allow"
+      && binding.paramRef.selector.matchLabels == { "pvc.k8s.mariadb.com/role" = "storage"; }
+      && binding.validationActions == [ "Deny" ]
+      && lib.hasInfix bindingHash (dependsOn check)
+    )
+    || throw "existing data policy: ${builtins.toJSON { inherit policy binding; }}";
+
+  # Two controllers from availability pod up, so that a failover does not need
+  # the node that was lost.
+  mariadb-operator-replicas =
+    let
+      controllers =
+        level:
+        (byName "mariadb-operator" (
+          ofKind "Deployment" (
+            manifests (mariadb {
+              modules = [
+                (if level == "none" then singleNode else { cluster.availability.default = level; })
+              ];
+            })
+          )
+        )).spec.replicas;
+    in
+    (controllers "none" == 1 && controllers "pod" == 2)
+    || throw "mariadb-operator replicas: none ${toString (controllers "none")}, pod ${toString (controllers "pod")}";
+
   # At availability none: one server, no replication, and no placement. At
   # zone: three servers over three zones, semi-synchronous, with the operator
   # left to choose the primary.
@@ -593,6 +639,7 @@ in
             inherit replicas;
             restore = {
               prefix = "data/old";
+              binaryLogs = replicas > 1;
               targetTime = "2026-12-20T10:00:00Z";
             };
           };
@@ -602,10 +649,23 @@ in
         map (o: lib.nameValuePair o.metadata.name o.spec) (ofKind "PointInTimeRecovery" (restored 3))
       );
       refused = [
-        { config.restore.prefix = "data/old"; }
+        {
+          config.restore = {
+            prefix = "data/old";
+            binaryLogs = false;
+          };
+        }
         {
           bucket = { };
-          config.restore.prefix = "data/mariadb";
+          config.restore = {
+            prefix = "data/mariadb";
+            binaryLogs = false;
+          };
+        }
+        # Only the user knows whether the old instance archived its logs.
+        {
+          bucket = { };
+          config.restore.prefix = "data/old";
         }
         {
           bucket = { };
@@ -626,7 +686,10 @@ in
       && !evalFails (mariadb {
         bucket = { };
         restoreBucket.bucket = "old-backups";
-        config.restore.prefix = "data/mariadb";
+        config.restore = {
+          prefix = "data/mariadb";
+          binaryLogs = false;
+        };
       })
     )
     || throw "mariadb-cluster restore: ${
@@ -636,6 +699,93 @@ in
         inherit archives;
       }
     }";
+
+  # existingData names the server to start from and marks the MariaDB for the
+  # admission policy. Kix gives the primary up to the operator after that.
+  mariadb-cluster-existing-data =
+    let
+      old = servers: primary: { existingData = { inherit servers primary; }; };
+      messages =
+        config:
+        failedMessages {
+          package = clusterPackage;
+          instanceName = "mariadb";
+          inherit config;
+        };
+      objectOf =
+        config:
+        mariadbOf (
+          manifests (mariadb {
+            inherit config;
+          })
+        );
+      three = objectOf (old 3 1 // { replicas = 3; });
+      one = objectOf (old 1 0 // { replicas = 1; });
+      key = "mariadb-cluster.kix.run/existing-data";
+      archived =
+        backup:
+        mariadb {
+          bucket = { };
+          config = old 3 1 // {
+            replicas = 3;
+            inherit backup;
+          };
+        };
+    in
+    (
+      three.spec.replication.primary.podIndex == 1
+      && three.metadata.annotations ? ${key}
+      && three.metadata.annotations.${kixKeys.cedeFields} == "spec.replication.primary.podIndex"
+      && one.metadata.annotations ? ${key}
+      && !(one.spec ? replication)
+      && !((objectOf { }).metadata.annotations ? ${key})
+      && says "one server cannot become several" (messages (old 1 0 // { replicas = 3; }))
+      && says "replicas is 5" (messages (old 3 1 // { replicas = 5; }))
+      && says "no server with that number" (messages (old 3 2 // { replicas = 2; }))
+      && messages (old 3 1 // { replicas = 2; }) == [ ]
+      # The path of the earlier instance holds its logs.
+      && evalFails (archived { })
+      && !evalFails (archived {
+        prefix = "data/mariadb-2";
+      })
+    )
+    || throw "existing data: ${builtins.toJSON { inherit one three; }}";
+
+  # A staging volume reaches the backup, the copy for replicas, and a restore,
+  # with the class of the data volumes unless it names one.
+  mariadb-cluster-staging-volume =
+    let
+      all = manifests (mariadb {
+        bucket = { };
+        config = {
+          replicas = 3;
+          storage.storageClass = "fast";
+          backup.stagingVolume.size = "50Gi";
+          restore = {
+            prefix = "data/old";
+            binaryLogs = true;
+          };
+        };
+      });
+      want.persistentVolumeClaim = {
+        accessModes = [ "ReadWriteOnce" ];
+        resources.requests.storage = "50Gi";
+        storageClassName = "fast";
+      };
+      backups = map (b: b.spec.stagingStorage or null) (ofKind "PhysicalBackup" all);
+      plain = ofKind "PhysicalBackup" (
+        manifests (mariadb {
+          bucket = { };
+        })
+      );
+    in
+    (
+      builtins.length backups == 3
+      && builtins.all (s: s == want) backups
+      && (mariadbOf all).spec.bootstrapFrom.stagingStorage == want
+      && builtins.all (b: !(b.spec ? stagingStorage)) plain
+    )
+    || throw "staging volume: ${builtins.toJSON backups}";
 
   # Under an enforcer, MariaDB is open between the servers and from the
   # operator, the agent from the operator only, and a store outside the cluster
@@ -716,6 +866,10 @@ in
         bucket = { };
       };
       sel = ''namespace="data",job="mariadb-exporter"'';
+      archived = rulesOf {
+        config.replicas = 3;
+        bucket = { };
+      };
       serverRules = removeAttrs backup [
         "MariaDBBackupMissing"
       ];
@@ -733,6 +887,8 @@ in
       && three ? MariaDBNoWritablePrimary
       && three ? MariaDBReplicationBroken
       && backup ? MariaDBBackupMissing
+      && !(backup ? MariaDBBackupBehindPrimaryChange)
+      && archived ? MariaDBBackupBehindPrimaryChange
       && rulesOf { modules = [ ]; } == null
       && rulesOf { config.metrics.enabled = false; } == null
       && evalFails (clusterWith {
@@ -780,6 +936,8 @@ in
       && (only "Database").spec.characterSet == "utf8mb4"
       && (only "User").spec.passwordSecretKeyRef.name == "app-db-apps-password"
       && (only "User").spec.cleanupPolicy == "Delete"
+      # The Grant must change with requireTLS, which creates the user again.
+      && (only "Grant").metadata.annotations."mariadb-database.kix.run/require-tls" == "false"
       # An unescaped underscore in GRANT matches any character.
       && (only "Grant").spec.database == "apps\\_app-db"
       && env.DB_HOST.value == "mariadb-primary.data.svc.cluster.local"

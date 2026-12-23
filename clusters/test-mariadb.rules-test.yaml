@@ -238,6 +238,61 @@ tests:
             exp_annotations:
               summary: "A MariaDB instance has no recent backup."
               description: "The last completed backup of MariaDB data/mariadb is 2d 3h 0m 0s old, over 50h (metrics.maxBackupAge). Check kubectl describe physicalbackup mariadb-backup -n data and the Jobs it names."
+  # Server 0 took writes until minute 60, after the backup that started at
+  # minute 0. Server 1 is the primary now. A backup that starts at minute 120
+  # ends the alert.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_variables_read_only{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-0"}'
+        values: '0x60 1x180'
+      - series: 'mysql_global_variables_read_only{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-1"}'
+        values: '1x60 0x180'
+      - series: 'mysql_global_variables_read_only{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-2"}'
+        values: '1x240'
+      - series: 'kube_job_status_start_time{namespace="data",job_name="mariadb-ha-backup-20261222000000"}'
+        values: '0x240'
+      - series: 'kube_job_status_completion_time{namespace="data",job_name="mariadb-ha-backup-20261222000000"}'
+        values: '60x240'
+      - series: 'kube_job_status_start_time{namespace="data",job_name="mariadb-ha-backup-20261222020000"}'
+        values: '_x120 7200x120'
+      - series: 'kube_job_status_completion_time{namespace="data",job_name="mariadb-ha-backup-20261222020000"}'
+        values: '_x125 7500x115'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: MariaDBBackupBehindPrimaryChange
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: MariaDBBackupBehindPrimaryChange
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mariadb-ha-exporter"
+            exp_annotations:
+              summary: "A MariaDB instance needs a backup after a change of its primary."
+              description: "The primary of MariaDB data/mariadb-ha changed after its last completed backup started. The operator can restore writes up to that change only, although it archives the later binary logs. Take a backup now: kubectl patch physicalbackup mariadb-ha-backup -n data --type merge -p '{\"spec\":{\"schedule\":{\"onDemand\":\"<new value>\"}}}'. The alert ends when that backup has completed."
+      - eval_time: 150m
+        alertname: MariaDBBackupBehindPrimaryChange
+        exp_alerts: []
+  # The primary restarts and is read-only for five minutes. It stays the
+  # primary, so the logs still belong to the last backup.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_variables_read_only{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-0"}'
+        values: '0x60 1x5 0x60'
+      - series: 'mysql_global_variables_read_only{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-1"}'
+        values: '1x127'
+      - series: 'kube_job_status_start_time{namespace="data",job_name="mariadb-ha-backup-20261222000000"}'
+        values: '0x127'
+      - series: 'kube_job_status_completion_time{namespace="data",job_name="mariadb-ha-backup-20261222000000"}'
+        values: '60x127'
+    alert_rule_test:
+      - eval_time: 63m
+        alertname: MariaDBBackupBehindPrimaryChange
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: MariaDBBackupBehindPrimaryChange
+        exp_alerts: []
   # `mariadb` runs and has never completed a backup. `mariadb-ha` has, and its
   # Job does not count for `mariadb`.
   - interval: 1m
