@@ -76,7 +76,7 @@ pub enum VersionsError {
     )]
     Edit(String, String, String),
     #[error(
-        "Input `{input}` pins Kix {newer}, which is newer than Kix {kix} on input `kix`. Input `kix` must pin the newest version in the project, and every command that builds or deploys a cluster (along with `kix upgrade`) stops until it does. Restore flake.nix and flake.lock from a commit where `{input}` pinned Kix {kix} or older."
+        "Input `{input}` pins Kix {newer}, which is newer than Kix {kix} on input `kix`. Input `kix` must pin the newest version in the project, and every command that builds or deploys a cluster (along with `kix upgrade`) stops until it does. Restore flake.nix and flake.lock from a commit where `{input}` pinned Kix {kix} or older. To run Kix {newer} on only some clusters, pin it on `kix` and keep the other clusters on an input that pins Kix {kix}: https://kix.run/docs/how-to/start-and-inspect/hold-clusters-on-different-kix-versions/"
     )]
     NewerThanKix {
         input: String,
