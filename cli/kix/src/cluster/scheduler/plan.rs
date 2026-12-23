@@ -13,6 +13,7 @@ use super::super::graph::ResourceGraph;
 use super::super::inventory::{Live, LiveObjects};
 use super::super::readiness;
 use super::super::stream::{NodeId, NodeMeta, PlanNode, TransitionKind};
+use super::super::topology::scales;
 
 /// A single resource or synthetic node paired with the work
 /// the scheduler will perform on it.
@@ -53,7 +54,9 @@ pub enum LastRuns {
 /// only inside the library; callers read [`DeployPlan::nodes`].
 ///
 /// Each entry in `edges` is `(dependent, predecessor)`, where the dependent
-/// waits for the predecessor. Both endpoints must appear in `nodes`.
+/// waits for the predecessor. Both endpoints must appear in `nodes`. A
+/// dependency on an unchanged object that only has to exist is not an edge
+/// ([`needs_only_existence`]), because it is met before the run starts.
 #[derive(Debug, Clone, Default)]
 pub struct DeployPlan {
     pub(crate) nodes: Vec<PlanNodeEntry>,
@@ -134,8 +137,12 @@ impl DeployPlan {
                 .graph
                 .neighbors_directed(idx, petgraph::Direction::Outgoing)
             {
-                let pred_id = NodeId::Resource(graph.graph[pred_idx].id.clone());
-                edges.push((dependent_id.clone(), pred_id));
+                let pred = &graph.graph[pred_idx].id;
+                let unchanged = matches!(by_id.get(pred), Some(ChangeAction::Skip(_)));
+                if unchanged && needs_only_existence(graph.graph[idx].manifest, pred) {
+                    continue;
+                }
+                edges.push((dependent_id.clone(), NodeId::Resource(pred.clone())));
             }
         }
 
@@ -523,6 +530,20 @@ impl SchedulerState {
         }
         cancelled
     }
+}
+
+/// Return whether `dependent` needs `dependency` to exist but not to be
+/// ready. An autoscaler needs that of the workload it scales. Waiting for the
+/// workload to be ready would block the repair of an autoscaler that asked
+/// for more pods than the cluster can hold: the workload becomes ready only
+/// once the autoscaler's new maximum is applied.
+fn needs_only_existence(dependent: &Value, dependency: &ResourceId) -> bool {
+    scales(
+        dependent,
+        &dependency.kind,
+        &dependency.name,
+        Some(&dependency.namespace),
+    )
 }
 
 /// Return whether the plan reads the live object of `entry` to learn whether
