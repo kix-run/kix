@@ -134,6 +134,34 @@ VolumeSnapshotClass for a driver by the label
 `velero.io/csi-volumesnapshot-class: "true"`, so label the class you want it
 to use.
 
+### Change from volume snapshots to CSI snapshots
+
+Backups made through `volumeSnapshotLocation` need that location until they are
+gone. If you remove it earlier, `kix deploy --prune` deletes the
+`VolumeSnapshotLocation`. Velero can then neither restore the volumes of those
+backups nor delete their snapshots, and your cloud provider keeps charging for
+the snapshots. Change in this order:
+
+1. Add `features = [ "EnableCSI" ]`, keep `volumeSnapshotLocation`, and deploy.
+   New backups use CSI snapshots for every CSI volume.
+2. List the backups that still have snapshots in the old location. They have a
+   number in the `SNAPSHOTS` column:
+
+   <Command
+     commands={[
+       "kubectl get backups.velero.io --namespace velero-system --output custom-columns=NAME:.metadata.name,SNAPSHOTS:.status.volumeSnapshotsCompleted,EXPIRES:.status.expiration",
+     ]}
+   />
+
+3. Wait until they expire, or delete each one with
+   `velero backup delete <backup> --namespace velero-system`. Velero deletes the
+   snapshots with the backup.
+4. When the list shows no more of them, remove `volumeSnapshotLocation` and run
+   `kix deploy --prune`.
+
+If the location is already gone, set `volumeSnapshotLocation` to its old value
+again, deploy, and continue with step 2.
+
 ## Check the generated configuration
 
 Evaluate the cluster:
@@ -205,15 +233,77 @@ A resource built in any other namespace is never processed, and the deploy
 waits for it until it times out.
 
 `kix deploy` waits for each declared Backup and Restore to finish. One that
-ends `Failed` or `PartiallyFailed` never reports `Completed`, so the deploy
-waits until it times out; run `velero backup describe` or
-`velero restore describe` on it.
+ends `Failed` or `PartiallyFailed` fails the deploy, and Velero does not run
+it again. Run `velero backup describe` or `velero restore describe` on it, fix
+the cause, and create it again under a new name.
 
 A Backup runs once. Velero deletes the Backup when its `ttl` expires (30 days
 unless set), and the next `kix deploy` creates it again, which runs a new
 backup under the same name. Use a schedule for recurring backups and a
 declared Backup for a one-off backup you remove from the cluster definition
 afterwards.
+
+### Deploy with Kix after a restore
+
+When Velero restores a namespace that Kix deployed, run `kix status` and then
+`kix deploy` for the cluster. The deploy adopts the restored objects and
+creates the ones that Velero left out.
+
+**A claim that was created from a snapshot.** Velero removes `dataSource` from
+a claim that it restores, and Kubernetes does not let anyone add the field
+again, so `kix deploy` refuses to change the claim. To keep the restored data:
+
+1. Remove `dataSource` from the claim in your cluster definition.
+2. Run `kix deploy`.
+
+To create the claim from the snapshot again instead, delete the workload that
+mounts it and then the claim with `kubectl`, and run `kix deploy`. This loses
+everything written to the volume after the snapshot was taken.
+
+### Keep old network policy state out of a restore
+
+A CNI writes objects of its own from your pods and network policies. A restored
+copy describes the pods and addresses of the time of the backup, so it can
+allow traffic that no policy allows. Backups from `schedules`,
+`velero.out.mkBackup`, and `velero.out.mkSchedule` leave out these kinds:
+
+- `policyendpoints.networking.k8s.aws` and
+  `clusterpolicyendpoints.networking.k8s.aws` (Amazon VPC CNI)
+- `ciliumendpointslices.cilium.io` and `ciliumidentities.cilium.io` (Cilium)
+
+A backup that you made with the `velero` command or with an earlier version of
+Kix can contain them. Exclude them when you restore it:
+
+<Command
+  commands={[
+    "velero restore create --from-backup <backup> --exclude-resources policyendpoints.networking.k8s.aws,clusterpolicyendpoints.networking.k8s.aws,ciliumendpointslices.cilium.io,ciliumidentities.cilium.io --namespace velero-system",
+  ]}
+/>
+
+In a `Restore` object, list the same kinds in `spec.excludedResources`. You can
+list kinds that your cluster does not have.
+
+If you already restored such a backup on EKS, look for copies. Velero labels
+every object that it restores:
+
+<Command
+  commands={[
+    "kubectl get policyendpoints --all-namespaces --selector velero.io/restore-name",
+  ]}
+/>
+
+Delete the copies. The VPC CNI has its own objects for the policies in the
+cluster:
+
+<Command
+  commands={[
+    "kubectl delete policyendpoints --all-namespaces --selector velero.io/restore-name",
+  ]}
+/>
+
+If you restored the whole cluster and it has the kind `clusterpolicyendpoints`,
+run both commands for that kind too, without `--all-namespaces`. Cilium's
+operator removes old copies of its own kinds.
 
 ## What the package sets up
 

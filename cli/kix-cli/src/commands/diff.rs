@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::path::Path;
+use std::sync::Arc;
 
 use miette::{IntoDiagnostic, Result, miette};
 use serde_json::Value;
@@ -28,7 +29,7 @@ use kix::eval::store_graph::StoreGraph;
 use kix::manifest::keys;
 use kix::manifest::lifecycle::{self, Lifecycle};
 use kix::manifest::serialize::load_manifests_from_dir;
-use kix::manifest::types::{ResourceId, to_manifest_value};
+use kix::manifest::types::ResourceId;
 
 use crate::cli::{Detail as DetailArg, DiffArgs, OutputFormat};
 use crate::output::{self, CommandResponse};
@@ -248,15 +249,14 @@ pub(super) fn compare(args: &Comparison, ctx: &mut CommandContext) -> Result<Exi
                 args.cluster,
                 &kix::cluster::stops::LastWrite::of(None, current.as_ref()),
             );
-            let (old, before_set_aside) = place(&mut live, &new_graph);
+            let old = place(&mut live, &new_graph);
             let spinner = output::spinner(
                 "Checking for custom resources `--prune` would leave on the cluster...",
             );
             live.left_behind = ctx.runtime()?.block_on(left_behind_of(
                 session.client(),
-                &before_set_aside,
+                &live.leaving,
                 &live.orphans,
-                &new_graph,
             ));
             clear_spinner(&spinner);
             (old, OldSide::Live(Box::new(live)))
@@ -325,20 +325,18 @@ fn snapshot_side(saved: &Snapshot, new_graph: &StoreGraph) -> (StoreGraph, OldSi
         connection: None,
     };
     let mut live = live_side(read, new_graph);
-    let (old, _) = place(&mut live, new_graph);
+    let old = place(&mut live, new_graph);
     (old, OldSide::Live(Box::new(live)))
 }
 
 /// Place each object of `live` in the package where the current record's
 /// revisions, or its package index, put it, and the new build `new_graph`
 /// otherwise. Set aside the orphans an earlier deploy left
-/// ([`LiveSide::set_aside_left_earlier`]). Return the old side's graph, and
-/// the compared objects as they were before the orphans were set aside.
-fn place(live: &mut LiveSide, new_graph: &StoreGraph) -> (StoreGraph, Vec<Value>) {
+/// ([`LiveSide::set_aside_left_earlier`]). Return the old side's graph.
+fn place(live: &mut LiveSide, new_graph: &StoreGraph) -> StoreGraph {
     let deployed = live.deployed.take();
-    let before = live.manifests.clone();
     live.set_aside_left_earlier(new_graph, deployed.as_ref());
-    (live.old_graph(new_graph, deployed.as_ref()), before)
+    live.old_graph(new_graph, deployed.as_ref())
 }
 
 fn set_spinner(spinner: &Option<indicatif::ProgressBar>, msg: &str) {
@@ -348,8 +346,8 @@ fn set_spinner(spinner: &Option<indicatif::ProgressBar>, msg: &str) {
 }
 
 fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detail) -> DiffResult {
-    let new_manifests: Vec<Value> = new.resources.values().map(|n| n.manifest.clone()).collect();
-    let old_manifests: Vec<Value> = old.resources.values().map(|n| n.manifest.clone()).collect();
+    let new_manifests: Vec<&Value> = new.resources.values().map(|n| &n.manifest).collect();
+    let old_manifests: Vec<&Value> = old.resources.values().map(|n| &n.manifest).collect();
     // A live object carries no instance notes unless an older Kix wrote it,
     // so its instance and lifecycle come from the current record's
     // revisions.
@@ -383,7 +381,7 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
     match side {
         OldSide::Live(live) => packages.keep_declared(&live.keep),
         OldSide::Build | OldSide::Manifests => packages.keep_declared(
-            &kix::manifest::lifecycle::KeptWhenRemoved::of_manifests(&old_manifests),
+            &kix::manifest::lifecycle::KeptWhenRemoved::of_manifests(old_manifests.iter().copied()),
         ),
     }
     let cluster = &new.cluster_name;
@@ -401,7 +399,7 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
                 &migration_pairs,
                 NotCheckedReason::BuildsOnly,
             );
-            doc.deployed = DeployedBuild::of_manifests(&old_manifests);
+            doc.deployed = DeployedBuild::of_manifests(old_manifests.iter().copied());
             doc
         }
         OldSide::Manifests => {
@@ -416,7 +414,7 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
                 NotCheckedReason::ReadOnly,
             );
             doc.drift = Checked::not_checked(NotCheckedReason::DeployedBuildUnavailable);
-            doc.deployed = DeployedBuild::of_manifests(&old_manifests);
+            doc.deployed = DeployedBuild::of_manifests(old_manifests.iter().copied());
             doc
         }
         OldSide::Live(live) => {
@@ -430,7 +428,6 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
                     deployed: deployed_by_rid,
                     live: manifests_by_rid(old),
                     new: new_by_rid.clone(),
-                    managed: &live.managed,
                     drifted: &drifted,
                     manager: &live.manager,
                 };
@@ -583,9 +580,6 @@ struct LiveSide {
     /// The package instance and lifecycle the current record's revisions
     /// give each object, which a migration pair reads for a live object.
     instances: Instances,
-    /// Full live objects including `managedFields`, used to attribute drift to
-    /// field managers.
-    managed: HashMap<ResourceId, Value>,
     /// The field manager the Kix cluster's fields are read under.
     manager: FieldManager,
     /// Each compared object [`drift::check_object`] finds drifted, with its
@@ -606,6 +600,10 @@ struct LiveSide {
     /// The Kubernetes cluster the objects were read from, or `None` when
     /// they were read from a snapshot.
     connection: Option<Connection>,
+    /// Each kind the build no longer declares, with the orphan that declares
+    /// it ([`kix::plan::kinds_leaving`]), judged like `data` by every live
+    /// object.
+    leaving: Vec<(ResourceId, String)>,
     /// For each orphan that declares a kind the build no longer declares,
     /// the objects of that kind a `kix deploy --prune` would leave on the
     /// cluster.
@@ -644,6 +642,11 @@ impl LiveSide {
         self.orphans.sort();
         self.markers = kix::plan::import_markers(&[&self.manifests], &self.orphans);
         self.data = kix::cluster::migrate::judge_deletes(&self.orphans, &self.manifests);
+        self.leaving = kix::plan::kinds_leaving(
+            &self.manifests,
+            &self.orphans,
+            new.resources.values().map(|r| &r.manifest),
+        );
         let Some(deployed) = deployed else {
             // No build makes an import marker, so a marker on the cluster is
             // an orphan that belongs to no package. The orphan list names it.
@@ -678,12 +681,12 @@ impl LiveSide {
     /// from the cluster, so they never include an import. Record the
     /// markers whose old content is not known in `unrecorded`.
     fn old_graph(&mut self, new: &StoreGraph, deployed: Option<&RecordPackageIndex>) -> StoreGraph {
-        let mut manifests = self.manifests.clone();
         let built = new.manifests_by_hash();
         let imports = owned_view::imports_as_deployed(&self.imports, &built, &self.manifests);
-        manifests.extend(imports.manifests);
+        let manifests: Vec<&Value> = self.manifests.iter().chain(&imports.manifests).collect();
+        let graph = StoreGraph::synthesize_placed(&manifests, new, &Vec::from_iter(deployed));
         self.unrecorded = imports.unrecorded;
-        StoreGraph::synthesize_placed(&manifests, new, &Vec::from_iter(deployed))
+        graph
     }
 }
 
@@ -694,17 +697,14 @@ impl LiveSide {
 /// the cluster ([`super::plan::left_behind`]). The listing only reads.
 async fn left_behind_of(
     client: &kube::Client,
-    old_manifests: &[Value],
+    leaving: &[(ResourceId, String)],
     orphans: &[ResourceId],
-    new_graph: &StoreGraph,
 ) -> HashMap<ResourceId, kix::plan::document::LeftBehind> {
-    let new_manifests: Vec<&Value> = new_graph.resources.values().map(|r| &r.manifest).collect();
-    let leaving = kix::plan::kinds_leaving(old_manifests, orphans, new_manifests.into_iter());
     if leaving.is_empty() {
         return HashMap::new();
     }
     let deleting: HashSet<ResourceId> = orphans.iter().cloned().collect();
-    super::plan::left_behind(client, &leaving, &deleting).await
+    super::plan::left_behind(client, leaving, &deleting).await
 }
 
 async fn read_live(session: &Session, new_graph: &StoreGraph) -> Result<LiveRead> {
@@ -756,7 +756,7 @@ async fn read_live(session: &Session, new_graph: &StoreGraph) -> Result<LiveRead
         objects: sweep
             .managed
             .into_iter()
-            .map(|o| Observed::read(o, &manager))
+            .map(|o| Observed::read(Arc::unwrap_or_clone(o), &manager))
             .collect(),
         tenancy: sweep.tenancy,
         namespaceless,
@@ -793,7 +793,7 @@ fn live_side(read: LiveRead, new_graph: &StoreGraph) -> LiveSide {
     let in_build = new_graph.made();
     let tenancy = &tenancy;
     let (elsewhere, mut compared): (Vec<_>, Vec<_>) = objects.into_iter().partition(|o| {
-        !in_build.contains(&ResourceId::from_value(&to_manifest_value(&o.obj)))
+        !in_build.contains(&kix::cluster::drift::resource_id(&o.obj))
             && !tenancy.still_deployed_by_others(&o.obj).is_empty()
     });
     if !elsewhere.is_empty() {
@@ -840,13 +840,6 @@ fn live_side(read: LiveRead, new_graph: &StoreGraph) -> LiveSide {
     let (drifted, drift_unchecked) =
         check_drift(&compared, &applied, &manager, preferred.as_deref());
     let built = new_graph.manifests_by_hash();
-    let managed: HashMap<ResourceId, Value> = compared
-        .iter()
-        .filter_map(|o| {
-            let rid = ResourceId::from_value(&to_manifest_value(&o.obj));
-            serde_json::to_value(&o.obj).ok().map(|v| (rid, v))
-        })
-        .collect();
     let deployed_as_new: HashSet<ResourceId> = preferred
         .as_deref()
         .map(|record| {
@@ -880,7 +873,6 @@ fn live_side(read: LiveRead, new_graph: &StoreGraph) -> LiveSide {
         imports,
         unrecorded: Vec::new(),
         instances,
-        managed,
         manager,
         drifted,
         drift_unchecked,
@@ -888,6 +880,7 @@ fn live_side(read: LiveRead, new_graph: &StoreGraph) -> LiveSide {
         orphans: Vec::new(),
         markers: HashSet::new(),
         connection,
+        leaving: Vec::new(),
         left_behind: HashMap::new(),
         data: HashMap::new(),
         keep,
@@ -1176,7 +1169,7 @@ mod tests {
             imports: Vec::new(),
             unrecorded: Vec::new(),
             instances: Instances::default(),
-            managed: HashMap::new(),
+            leaving: Vec::new(),
             manager: FieldManager::unmigrated("a"),
             drifted,
             drift_unchecked,
@@ -1257,7 +1250,7 @@ mod tests {
             imports: Vec::new(),
             unrecorded: Vec::new(),
             instances: Instances::default(),
-            managed: HashMap::new(),
+            leaving: Vec::new(),
             manager: FieldManager::unmigrated("a"),
             drifted: Vec::new(),
             drift_unchecked: 0,
@@ -1364,7 +1357,7 @@ mod tests {
             imports: Vec::new(),
             unrecorded: Vec::new(),
             instances: Instances::default(),
-            managed: HashMap::new(),
+            leaving: Vec::new(),
             manager: FieldManager::unmigrated("a"),
             drifted: Vec::new(),
             drift_unchecked: 0,
@@ -1970,7 +1963,7 @@ mod tests {
             imports: Vec::new(),
             unrecorded: Vec::new(),
             instances: Instances::default(),
-            managed: HashMap::new(),
+            leaving: Vec::new(),
             manager: FieldManager::unmigrated("a"),
             drifted: Vec::new(),
             drift_unchecked: 0,

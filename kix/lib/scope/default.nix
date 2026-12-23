@@ -133,6 +133,7 @@ rec {
           capabilities
           roleStatus
           ;
+        roleProvider = clusterCtx.findRoleProvider or (_: null);
       };
 
       # Return the arguments of this instance's scope in namespace `nsName`.

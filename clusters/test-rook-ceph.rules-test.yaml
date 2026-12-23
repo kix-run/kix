@@ -1,0 +1,658 @@
+# promtool unit tests for the ceph-cluster and rook-ceph-operator alert rules
+# that test-rook-ceph.nix renders. The rules-cluster-rook-ceph check runs them
+# from the rendered rules, so each rule_files entry is <namespace>/<file> in
+# the cluster's manifests. Every test starts from the series of a healthy
+# cluster with three monitors and three OSDs, and changes the ones its
+# comment names.
+rule_files:
+  - ceph/ceph-alerts-prometheusrule.yaml
+  - rook-ceph/rook-ceph-operator-alerts-prometheusrule.yaml
+evaluation_interval: 1m
+tests:
+  # A healthy cluster and operator fire nothing.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '0x200'
+      - series: 'up{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080"}'
+        values: '1x200'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.a"}'
+        values: '1x200'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.b"}'
+        values: '1x200'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.c"}'
+        values: '1x200'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x200'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1x200'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.2"}'
+        values: '1x200'
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: CephDaemonCrashed
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: CephDataDegraded
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: CephDataUnavailable
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: CephHealthError
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: CephHealthWarning
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: CephMetricsMissing
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: CephMonitorQuorumAtRisk
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: CephOsdDown
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: CephOsdFull
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: CephOsdMissing
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: CephOsdNearFull
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: CephOsdNotInStorage
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: CephSlowOperations
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: RookCephOperatorDown
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: RookCephOperatorReconcileErrors
+        exp_alerts: []
+  # No manager is scraped at all.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080"}'
+        values: '1x20'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.a"}'
+        values: '1x20'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.b"}'
+        values: '1x20'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.c"}'
+        values: '1x20'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x20'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1x20'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.2"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: CephMetricsMissing
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: CephMetricsMissing
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "ceph"
+              job: "ceph/ceph-mgr"
+            exp_annotations:
+              summary: "A Ceph cluster reports no metrics."
+              description: "The active manager of Ceph cluster ceph/ceph has reported no metrics for 15 minutes, so no other Ceph alert can fire. Volumes cannot be created or resized without a manager. Check the pods with the label app=rook-ceph-mgr in ceph."
+  # Ceph reports HEALTH_ERR. The warning alert stays quiet.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '0 2x40'
+      - series: 'up{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080"}'
+        values: '1x40'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.a"}'
+        values: '1x40'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.b"}'
+        values: '1x40'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.c"}'
+        values: '1x40'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x40'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1x40'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.2"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CephHealthError
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: CephHealthError
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "ceph"
+            exp_annotations:
+              summary: "A Ceph cluster reports HEALTH_ERR."
+              description: "Ceph cluster ceph/ceph has reported HEALTH_ERR for 5 minutes. Data can be unavailable or at risk. Run `ceph health detail` in the Rook operator's pod, or read `kubectl get cephcluster ceph -n ceph -o yaml`."
+      - eval_time: 38m
+        alertname: CephHealthWarning
+        exp_alerts: []
+  # Ceph reports HEALTH_WARN for longer than 30 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '0 1x40'
+      - series: 'up{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080"}'
+        values: '1x40'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.a"}'
+        values: '1x40'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.b"}'
+        values: '1x40'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.c"}'
+        values: '1x40'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x40'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1x40'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.2"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: CephHealthWarning
+        exp_alerts: []
+      - eval_time: 33m
+        alertname: CephHealthWarning
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "ceph"
+            exp_annotations:
+              summary: "A Ceph cluster reports HEALTH_WARN."
+              description: "Ceph cluster ceph/ceph has reported HEALTH_WARN for 30 minutes. Run `ceph health detail` in the Rook operator's pod, or read `kubectl get cephcluster ceph -n ceph -o yaml`."
+      - eval_time: 33m
+        alertname: CephHealthError
+        exp_alerts: []
+  # The health check PG_AVAILABILITY is raised. Another check that has cleared stays at 0.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '0x12'
+      - series: 'up{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080"}'
+        values: '1x12'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.a"}'
+        values: '1x12'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.b"}'
+        values: '1x12'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.c"}'
+        values: '1x12'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x12'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1x12'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.2"}'
+        values: '1x12'
+      - series: 'ceph_health_detail{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",name="PG_AVAILABILITY",severity="HEALTH_WARN"}'
+        values: '0 1x11'
+      - series: 'ceph_health_detail{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",name="OTHER_CHECK",severity="HEALTH_WARN"}'
+        values: '0x12'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CephDataUnavailable
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: CephDataUnavailable
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "ceph"
+              name: "PG_AVAILABILITY"
+            exp_annotations:
+              summary: "Some data in a Ceph cluster cannot be read or written."
+              description: "Placement groups of Ceph cluster ceph/ceph have been inactive for 5 minutes, so reads and writes to their data wait. This happens when the OSDs that hold the copies are down. Check the pods with the label app=rook-ceph-osd in ceph."
+  # The health check PG_DEGRADED is raised. Another check that has cleared stays at 0.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '0x68'
+      - series: 'up{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080"}'
+        values: '1x68'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.a"}'
+        values: '1x68'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.b"}'
+        values: '1x68'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.c"}'
+        values: '1x68'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x68'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1x68'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.2"}'
+        values: '1x68'
+      - series: 'ceph_health_detail{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",name="PG_DEGRADED",severity="HEALTH_WARN"}'
+        values: '0 1x67'
+      - series: 'ceph_health_detail{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",name="OTHER_CHECK",severity="HEALTH_WARN"}'
+        values: '0x68'
+    alert_rule_test:
+      - eval_time: 59m
+        alertname: CephDataDegraded
+        exp_alerts: []
+      - eval_time: 63m
+        alertname: CephDataDegraded
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "ceph"
+              name: "PG_DEGRADED"
+            exp_annotations:
+              summary: "Some data in a Ceph cluster has too few copies."
+              description: "Data in Ceph cluster ceph/ceph has had fewer copies than its pool asks for during the last hour, so losing another disk can lose data. Check for OSDs that are down, and that enough nodes or zones have free space for the missing copies."
+  # The health check OSD_FULL is raised. Another check that has cleared stays at 0.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '0x8'
+      - series: 'up{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080"}'
+        values: '1x8'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.a"}'
+        values: '1x8'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.b"}'
+        values: '1x8'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.c"}'
+        values: '1x8'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x8'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1x8'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.2"}'
+        values: '1x8'
+      - series: 'ceph_health_detail{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",name="OSD_FULL",severity="HEALTH_ERR"}'
+        values: '0 1x7'
+      - series: 'ceph_health_detail{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",name="OTHER_CHECK",severity="HEALTH_WARN"}'
+        values: '0x8'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: CephOsdFull
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: CephOsdFull
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "ceph"
+              name: "OSD_FULL"
+            exp_annotations:
+              summary: "A full disk blocks writes to a Ceph cluster."
+              description: "An OSD of Ceph cluster ceph/ceph is full, and Ceph refuses writes to the pools on it. Add disks to `storage`, or delete data that is no longer needed."
+  # The health check OSD_NEARFULL is raised. Another check that has cleared stays at 0.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '0x23'
+      - series: 'up{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080"}'
+        values: '1x23'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.a"}'
+        values: '1x23'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.b"}'
+        values: '1x23'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.c"}'
+        values: '1x23'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x23'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1x23'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.2"}'
+        values: '1x23'
+      - series: 'ceph_health_detail{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",name="OSD_NEARFULL",severity="HEALTH_WARN"}'
+        values: '0 1x22'
+      - series: 'ceph_health_detail{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",name="OTHER_CHECK",severity="HEALTH_WARN"}'
+        values: '0x23'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: CephOsdNearFull
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: CephOsdNearFull
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "ceph"
+              name: "OSD_NEARFULL"
+            exp_annotations:
+              summary: "A disk of a Ceph cluster is nearly full."
+              description: "An OSD of Ceph cluster ceph/ceph is over 85% full. At 95% Ceph refuses writes. Add disks to `storage`, or delete data that is no longer needed."
+  # The health check SLOW_OPS is raised. Another check that has cleared stays at 0.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '0x23'
+      - series: 'up{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080"}'
+        values: '1x23'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.a"}'
+        values: '1x23'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.b"}'
+        values: '1x23'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.c"}'
+        values: '1x23'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x23'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1x23'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.2"}'
+        values: '1x23'
+      - series: 'ceph_health_detail{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",name="SLOW_OPS",severity="HEALTH_WARN"}'
+        values: '0 1x22'
+      - series: 'ceph_health_detail{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",name="OTHER_CHECK",severity="HEALTH_WARN"}'
+        values: '0x23'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: CephSlowOperations
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: CephSlowOperations
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "ceph"
+              name: "SLOW_OPS"
+            exp_annotations:
+              summary: "Requests to a Ceph cluster are slow."
+              description: "Requests to Ceph cluster ceph/ceph have waited more than 30 seconds during the last 15 minutes. Look for a failing or overloaded disk and for network problems between the nodes. Run `ceph health detail` in the Rook operator's pod, or read `kubectl get cephcluster ceph -n ceph -o yaml`."
+  # The health check RECENT_CRASH is raised. Another check that has cleared stays at 0.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '0x8'
+      - series: 'up{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080"}'
+        values: '1x8'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.a"}'
+        values: '1x8'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.b"}'
+        values: '1x8'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.c"}'
+        values: '1x8'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x8'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1x8'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.2"}'
+        values: '1x8'
+      - series: 'ceph_health_detail{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",name="RECENT_CRASH",severity="HEALTH_WARN"}'
+        values: '0 1x7'
+      - series: 'ceph_health_detail{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",name="OTHER_CHECK",severity="HEALTH_WARN"}'
+        values: '0x8'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: CephDaemonCrashed
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: CephDaemonCrashed
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "ceph"
+              name: "RECENT_CRASH"
+            exp_annotations:
+              summary: "A Ceph daemon crashed."
+              description: "A daemon of Ceph cluster ceph/ceph crashed in the last two weeks. Read the report with `ceph crash ls` and `ceph crash info <id>` in the Rook operator's pod. `ceph crash archive-all` clears this alert."
+  # A health check that has cleared fires nothing.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '0x20'
+      - series: 'up{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080"}'
+        values: '1x20'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.a"}'
+        values: '1x20'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.b"}'
+        values: '1x20'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.c"}'
+        values: '1x20'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x20'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1x20'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.2"}'
+        values: '1x20'
+      - series: 'ceph_health_detail{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",name="OSD_FULL",severity="HEALTH_ERR"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CephOsdFull
+        exp_alerts: []
+  # Rook skipped one of the three disks.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '0x35'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x35'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1x35'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: CephOsdMissing
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: CephOsdMissing
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "ceph"
+            exp_annotations:
+              summary: "Ceph does not use every disk it was given."
+              description: "Ceph cluster ceph/ceph has 2 OSDs, but `storage` lists 3 disks. Rook skips a disk that is missing or holds a file system or a partition table. The logs of the Jobs with the label app=rook-ceph-osd-prepare in ceph name the skipped disk and the reason. After you clear the disk, restart the Rook operator."
+  # Rook skipped every disk.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '1x35'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: CephOsdMissing
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: CephOsdMissing
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "ceph"
+            exp_annotations:
+              summary: "Ceph does not use every disk it was given."
+              description: "Ceph cluster ceph/ceph has 0 OSDs, but `storage` lists 3 disks. Rook skips a disk that is missing or holds a file system or a partition table. The logs of the Jobs with the label app=rook-ceph-osd-prepare in ceph name the skipped disk and the reason. After you clear the disk, restart the Rook operator."
+  # A disk left `storage`, and its OSD is still in Ceph. It counts while it is
+  # down, too.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '1x35'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x35'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1x35'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.2"}'
+        values: '1x35'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.3"}'
+        values: '0x35'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: CephOsdNotInStorage
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: CephOsdNotInStorage
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "ceph"
+            exp_annotations:
+              summary: "Ceph still has a disk that was removed from `storage`."
+              description: "Ceph cluster ceph/ceph has 4 OSDs, but `storage` lists 3 disks. An OSD stays in Ceph until someone purges it, and an upgrade can leave it on the old version. Compare `ceph osd tree` in the Rook operator's pod with `storage`. Add the disk to `storage` again, or finish its removal as the section \"Remove one disk\" of the Kix guide \"Run Ceph storage with Rook\" describes."
+  # One of three OSDs goes down.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '0x25'
+      - series: 'up{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080"}'
+        values: '1x25'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.a"}'
+        values: '1x25'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.b"}'
+        values: '1x25'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.c"}'
+        values: '1x25'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x25'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1 0x25'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.2"}'
+        values: '1x25'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: CephOsdDown
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: CephOsdDown
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "ceph"
+              ceph_daemon: "osd.1"
+            exp_annotations:
+              summary: "A Ceph storage daemon is down."
+              description: "osd.1 of Ceph cluster ceph/ceph has been down for 15 minutes. Check its pod in ceph, its node, and its disk."
+  # One of three monitors leaves the quorum. Two are the smallest majority.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '0x25'
+      - series: 'up{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080"}'
+        values: '1x25'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.a"}'
+        values: '1x25'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.b"}'
+        values: '1 0x25'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.c"}'
+        values: '1x25'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x25'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1x25'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.2"}'
+        values: '1x25'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: CephMonitorQuorumAtRisk
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: CephMonitorQuorumAtRisk
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "ceph"
+            exp_annotations:
+              summary: "A Ceph cluster is one monitor away from stopping."
+              description: "2 of the 3 monitors of Ceph cluster ceph/ceph are in quorum, and 2 are needed. If one more fails, all storage of the cluster stops. Check the pods with the label app=rook-ceph-mon in ceph."
+  # The operator stops answering.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '0x25'
+      - series: 'up{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080"}'
+        values: '1 0x25'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.a"}'
+        values: '1x25'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.b"}'
+        values: '1x25'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.c"}'
+        values: '1x25'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x25'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1x25'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.2"}'
+        values: '1x25'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: RookCephOperatorDown
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: RookCephOperatorDown
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "rook-ceph"
+              service: "rook-ceph-operator-metrics"
+            exp_annotations:
+              summary: "The Rook operator is down."
+              description: "The Rook operator rook-ceph/rook-ceph-operator has not answered a scrape for 15 minutes. Ceph clusters keep serving, but changes to them are not applied, failed monitors are not replaced, and a node drain can stay blocked. Check the Deployment rook-ceph-operator in rook-ceph."
+  # The operator is not scraped at all.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '0x25'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.a"}'
+        values: '1x25'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.b"}'
+        values: '1x25'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.c"}'
+        values: '1x25'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x25'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1x25'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.2"}'
+        values: '1x25'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: RookCephOperatorDown
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "rook-ceph"
+              service: "rook-ceph-operator-metrics"
+            exp_annotations:
+              summary: "The Rook operator is down."
+              description: "The Rook operator rook-ceph/rook-ceph-operator has not answered a scrape for 15 minutes. Ceph clusters keep serving, but changes to them are not applied, failed monitors are not replaced, and a node drain can stay blocked. Check the Deployment rook-ceph-operator in rook-ceph."
+  # Half of the pool controller's reconciles fail.
+  - interval: 1m
+    input_series:
+      - series: 'ceph_health_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283"}'
+        values: '0x90'
+      - series: 'up{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080"}'
+        values: '1x90'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.a"}'
+        values: '1x90'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.b"}'
+        values: '1x90'
+      - series: 'ceph_mon_quorum_status{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="mon.c"}'
+        values: '1x90'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.0"}'
+        values: '1x90'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.1"}'
+        values: '1x90'
+      - series: 'ceph_osd_up{namespace="ceph",job="ceph/ceph-mgr",instance="10.0.0.5:9283",ceph_daemon="osd.2"}'
+        values: '1x90'
+      - series: 'controller_runtime_reconcile_errors_total{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080",controller="ceph-block-pool-controller"}'
+        values: '0+1x90'
+      - series: 'controller_runtime_reconcile_total{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080",controller="ceph-block-pool-controller",result="error"}'
+        values: '0+1x90'
+      - series: 'controller_runtime_reconcile_total{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080",controller="ceph-block-pool-controller",result="success"}'
+        values: '0+1x90'
+      - series: 'controller_runtime_reconcile_errors_total{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080",controller="ceph-cluster-controller"}'
+        values: '0x90'
+      - series: 'controller_runtime_reconcile_total{namespace="rook-ceph",service="rook-ceph-operator-metrics",job="rook-ceph-operator-metrics",instance="10.0.0.9:8080",controller="ceph-cluster-controller",result="success"}'
+        values: '0+1x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: RookCephOperatorReconcileErrors
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "rook-ceph"
+              service: "rook-ceph-operator-metrics"
+              controller: "ceph-block-pool-controller"
+            exp_annotations:
+              summary: "The Rook operator fails to apply Ceph resources."
+              description: "The ceph-block-pool-controller controller of the Rook operator rook-ceph/rook-ceph-operator has failed 50% of its reconciles over the last 30 minutes, so a CephCluster, pool, file system, or object store may not match its spec. Check the operator's log and `kubectl get cephcluster,cephblockpool,cephfilesystem,cephobjectstore -A` for the resource and its message."

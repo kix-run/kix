@@ -21,6 +21,27 @@ let
         fix = "Specify port explicitly.";
       };
 
+  # Return `out.externalRouter` of an `ingressNginx` dependency, or null. An
+  # ingress controller sets it when the proxy for its Ingresses is a load
+  # balancer outside the cluster, such as an AWS Application Load Balancer.
+  # Requests then come from addresses outside the cluster, and the load
+  # balancer, not a certificate Secret, decides whether the host serves HTTPS.
+  # The controller must write the address of the load balancer to the status of
+  # each Ingress, because a deploy waits for it. Its fields:
+  #   scheme       "http" or "https".
+  #   annotations  optional: what every Ingress needs for this load balancer.
+  #   httpsFix     optional: how to give the load balancer a certificate.
+  externalRouterOf =
+    ingressNginx: if ingressNginx == null then null else ingressNginx.out.externalRouter or null;
+
+  # The readiness rule of an Ingress behind an `externalRouter`: its load
+  # balancer has an address. Without the rule a deploy counts an Ingress as
+  # ready as soon as it exists, because an in-cluster proxy may never write one.
+  addressReadiness.${kixKeys.readiness} = builtins.toJSON {
+    path = "/status/loadBalancer/ingress";
+    present = true;
+  };
+
   # Select the Gateway listener that an HTTPRoute for `host` in `scope` attaches
   # to, returning `{ scheme; port; }` or null when the gateway does not publish
   # `out.listeners`.
@@ -250,7 +271,12 @@ let
 
       scheme =
         if via == "ingress" then
-          if clusterIssuer != null then "https" else "http"
+          if externalRouterOf ingressNginx != null then
+            (externalRouterOf ingressNginx).scheme
+          else if clusterIssuer != null then
+            "https"
+          else
+            "http"
         else if listener != null then
           listener.scheme
         else
@@ -626,7 +652,9 @@ rec {
       hasExposure = info.via != null;
       useGateway = info.via == "gateway";
       useIngress = info.via == "ingress";
-      hasTls = useIngress && clusterIssuer != null;
+      externalRouter = if useIngress then externalRouterOf ingressNginx else null;
+      outsideRouter = externalRouter != null;
+      hasTls = useIngress && clusterIssuer != null && !outsideRouter;
       tlsSecretName = "${name}-tls";
 
       ingressClassName =
@@ -637,7 +665,10 @@ rec {
         });
 
       configAnnotations = settings.annotations or { };
-      routeAnnotations = defaultAnnotations // configAnnotations;
+      routerAnnotations = lib.optionalAttrs outsideRouter (
+        addressReadiness // externalRouter.annotations or { }
+      );
+      routeAnnotations = routerAnnotations // defaultAnnotations // configAnnotations;
       extraHosts = settings.extraHosts or [ ];
       hosts = [ effectiveHost ] ++ extraHosts;
       instanceTimeouts = settings.timeouts or null;
@@ -758,7 +789,7 @@ rec {
         hasExposure && scope.networkPolicyEnforcer != null && scope.networkPolicyEnforced.ingress;
 
       controllerEdgeWarnings =
-        if wantsControllerEdge && useIngress && controllerSelector == null then
+        if wantsControllerEdge && useIngress && controllerSelector == null && !outsideRouter then
           [
             {
               rule = "library.routePolicyMissing";
@@ -833,6 +864,20 @@ rec {
               + "creates that policy), or `out.http01SolverSelector = null;` otherwise.";
           };
 
+      # The load balancer takes no certificate from cert-manager.
+      issuerUnusedWarnings =
+        lib.optional (outsideRouter && clusterIssuer != null && info.scheme == "http")
+          (
+            {
+              rule = "library.clusterIssuerUnused";
+              message =
+                "Ingress ${scope.namespaceName}/${name} serves plain HTTP, although the instance has a "
+                + "`clusterIssuer` dependency. Its load balancer runs outside the cluster and does not use "
+                + "certificates from cert-manager.";
+            }
+            // lib.optionalAttrs (externalRouter ? httpsFix) { fix = externalRouter.httpsFix; }
+          );
+
       # Attach the route's warnings to the route resource as `_warnings`,
       # which the instance collects into its warnings.
       withRouteWarnings =
@@ -847,6 +892,7 @@ rec {
               ++ controllerEdgeWarnings
               ++ selectorlessWarnings
               ++ acmeUnknownWarnings
+              ++ issuerUnusedWarnings
             );
         };
 
@@ -879,12 +925,22 @@ rec {
         scope.networkPolicyEnforcer.netpol.mkPolicy {
           mkResource = scope.mkResource;
           selector = selectorOf b;
+          # A load balancer outside the cluster connects from its own
+          # addresses, which Kix does not know, as for a LoadBalancer Service.
           ingress = [
-            (scope.networkPolicyEnforcer.netpol.mkCallerIngressRule {
-              callerSelector = controllerSelector;
-              callerNamespace = controllerNamespace;
-              ports = podPortsFor b;
-            })
+            (
+              if outsideRouter then
+                scope.networkPolicyEnforcer.netpol.mkExternalIngressRule {
+                  entities = [ "world" ];
+                  ports = podPortsFor b;
+                }
+              else
+                scope.networkPolicyEnforcer.netpol.mkCallerIngressRule {
+                  callerSelector = controllerSelector;
+                  callerNamespace = controllerNamespace;
+                  ports = podPortsFor b;
+                }
+            )
           ];
           extraArgs = {
             # Use the Kubernetes Service name rather than the Nix part key,
@@ -940,7 +996,7 @@ rec {
       };
 
       controllerEdgeParts =
-        if !(wantsControllerEdge && controllerSelector != null) then
+        if !(wantsControllerEdge && (controllerSelector != null || outsideRouter)) then
           { }
         else
           builtins.listToAttrs (

@@ -705,6 +705,16 @@ in
     && lbType false == "LoadBalancer";
 
   # Every refusal fails evaluation, beside a control that evaluates.
+  # Traefik keeps a stopping pod for 30 seconds, or as long as the user says.
+  gateway-traefik-grace-period =
+    let
+      seconds =
+        config:
+        (byName "gw" (ofKind "Deployment" (manifests (traefikWith config))))
+        .spec.template.spec.terminationGracePeriodSeconds;
+    in
+    seconds { } == 30 && seconds { terminationGracePeriodSeconds = 60; } == 60;
+
   gateway-traefik-refusals =
     let
       fails = config: evalFails (traefikWith config);

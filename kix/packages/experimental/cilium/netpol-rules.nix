@@ -300,6 +300,7 @@ let
               port = toString tp;
               protocol = p.protocol or "TCP";
             }
+            // lib.optionalAttrs (p ? endPort) { inherit (p) endPort; }
         ) ports
       );
 
@@ -319,6 +320,7 @@ let
               port = toString tp;
               protocol = p.protocol or "TCP";
             }
+            // lib.optionalAttrs (p ? endPort) { inherit (p) endPort; }
         ) ports
       );
 

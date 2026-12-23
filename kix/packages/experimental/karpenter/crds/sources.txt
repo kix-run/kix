@@ -1,0 +1,10 @@
+# The definitions in the source tree of the Karpenter provider for AWS at
+# `release` in default.nix (also the tag in iam/update.py). The controller
+# watches the first three. It reads NodeOverlay and CapacityBuffer only with
+# their feature gates on, and those definitions are applied too, as
+# upstream's karpenter-crd chart does.
+https://raw.githubusercontent.com/aws/karpenter-provider-aws/v1.15.5/pkg/apis/crds/karpenter.sh_nodepools.yaml
+https://raw.githubusercontent.com/aws/karpenter-provider-aws/v1.15.5/pkg/apis/crds/karpenter.sh_nodeclaims.yaml
+https://raw.githubusercontent.com/aws/karpenter-provider-aws/v1.15.5/pkg/apis/crds/karpenter.k8s.aws_ec2nodeclasses.yaml
+https://raw.githubusercontent.com/aws/karpenter-provider-aws/v1.15.5/pkg/apis/crds/karpenter.sh_nodeoverlays.yaml
+https://raw.githubusercontent.com/aws/karpenter-provider-aws/v1.15.5/pkg/apis/crds/autoscaling.x-k8s.io_capacitybuffers.yaml

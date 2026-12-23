@@ -1,0 +1,121 @@
+# promtool unit tests for the aws-load-balancer-controller alert rules
+# test-aws-load-balancer-controller.nix renders. The
+# rules-cluster-aws-load-balancer-controller check runs them from the rendered
+# rules, so the rule_files entry is <namespace>/<file> in the cluster's
+# manifests.
+rule_files:
+  - kube-system/aws-load-balancer-controller-alerts-prometheusrule.yaml
+evaluation_interval: 1m
+tests:
+  # No replica answers a scrape.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="kube-system",service="aws-load-balancer-controller-metrics",pod="aws-load-balancer-controller-0",instance="10.0.0.1:8080"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AWSLoadBalancerControllerDown
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: AWSLoadBalancerControllerDown
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "kube-system"
+              service: "aws-load-balancer-controller-metrics"
+            exp_annotations:
+              summary: "The AWS Load Balancer Controller is down."
+              description: "Prometheus could not scrape any replica of the AWS Load Balancer Controller kube-system/aws-load-balancer-controller for 10 minutes. Load balancers keep sending traffic to the pods they know, but pods that start now get none, and the API server refuses changes to Ingresses of its class. Check the pods of Deployment kube-system/aws-load-balancer-controller: the controller exits at start when it cannot use its IAM role."
+  # The controller is not scraped at all.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="other",service="unrelated"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: AWSLoadBalancerControllerDown
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "kube-system"
+              service: "aws-load-balancer-controller-metrics"
+            exp_annotations:
+              summary: "The AWS Load Balancer Controller is down."
+              description: "Prometheus could not scrape any replica of the AWS Load Balancer Controller kube-system/aws-load-balancer-controller for 10 minutes. Load balancers keep sending traffic to the pods they know, but pods that start now get none, and the API server refuses changes to Ingresses of its class. Check the pods of Deployment kube-system/aws-load-balancer-controller: the controller exits at start when it cannot use its IAM role."
+  # Ingress shop/web keeps failing, and Ingress shop/api is fine.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="kube-system",service="aws-load-balancer-controller-metrics",pod="aws-load-balancer-controller-0",instance="10.0.0.1:8080"}'
+        values: '1x30'
+      - series: 'awslbc_controller_reconcile_condition{namespace="kube-system",service="aws-load-balancer-controller-metrics",pod="aws-load-balancer-controller-0",controller="ingress",exported_namespace="shop",name="web"}'
+        values: '0x30'
+      - series: 'awslbc_controller_reconcile_condition{namespace="kube-system",service="aws-load-balancer-controller-metrics",pod="aws-load-balancer-controller-0",controller="ingress",exported_namespace="shop",name="api"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AWSLoadBalancerNotReconciled
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: AWSLoadBalancerNotReconciled
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "kube-system"
+              service: "aws-load-balancer-controller-metrics"
+              controller: "ingress"
+              exported_namespace: "shop"
+              name: "web"
+            exp_annotations:
+              summary: "An AWS load balancer does not match its Kubernetes object."
+              description: "The AWS Load Balancer Controller kube-system/aws-load-balancer-controller has failed for 15 minutes to apply shop/web (controller ingress), so its load balancer may be missing or out of date. Run `kubectl describe` on the object to see the error in its events. Common causes are no tagged subnet, a certificate that ACM does not have, or a missing IAM permission."
+      - eval_time: 20m
+        alertname: AWSLoadBalancerControllerDown
+        exp_alerts: []
+  # The Ingresses of group shared keep failing. A group has no namespace.
+  - interval: 1m
+    input_series:
+      - series: 'awslbc_controller_reconcile_condition{namespace="kube-system",service="aws-load-balancer-controller-metrics",pod="aws-load-balancer-controller-0",controller="ingress",exported_namespace="",name="shared"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AWSLoadBalancerNotReconciled
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "kube-system"
+              service: "aws-load-balancer-controller-metrics"
+              controller: "ingress"
+              name: "shared"
+            exp_annotations:
+              summary: "An AWS load balancer does not match its Kubernetes object."
+              description: "The AWS Load Balancer Controller kube-system/aws-load-balancer-controller has failed for 15 minutes to apply every Ingress of group shared (controller ingress), so its load balancer may be missing or out of date. Run `kubectl describe` on the object to see the error in its events. Common causes are no tagged subnet, a certificate that ACM does not have, or a missing IAM permission."
+  # Ingress shop/web fails once and then succeeds.
+  - interval: 1m
+    input_series:
+      - series: 'awslbc_controller_reconcile_condition{namespace="kube-system",service="aws-load-balancer-controller-metrics",pod="aws-load-balancer-controller-0",controller="ingress",exported_namespace="shop",name="web"}'
+        values: '0x5 1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AWSLoadBalancerNotReconciled
+        exp_alerts: []
+  # Half of the reconciles of one controller fail.
+  - interval: 1m
+    input_series:
+      - series: 'controller_runtime_reconcile_errors_total{namespace="kube-system",service="aws-load-balancer-controller-metrics",pod="aws-load-balancer-controller-0",controller="service"}'
+        values: '0+1x90'
+      - series: 'controller_runtime_reconcile_total{namespace="kube-system",service="aws-load-balancer-controller-metrics",pod="aws-load-balancer-controller-0",controller="service",result="error"}'
+        values: '0+1x90'
+      - series: 'controller_runtime_reconcile_total{namespace="kube-system",service="aws-load-balancer-controller-metrics",pod="aws-load-balancer-controller-0",controller="service",result="success"}'
+        values: '0+1x90'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: AWSLoadBalancerControllerReconcileErrors
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "kube-system"
+              service: "aws-load-balancer-controller-metrics"
+              controller: "service"
+            exp_annotations:
+              summary: "The AWS Load Balancer Controller is failing to reconcile resources."
+              description: "The service controller of the AWS Load Balancer Controller kube-system/aws-load-balancer-controller has failed 50% of its reconciles over the last 30 minutes, so load balancers may be missing or out of date. Check the logs of Deployment kube-system/aws-load-balancer-controller."

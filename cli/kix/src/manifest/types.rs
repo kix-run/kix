@@ -22,3 +22,15 @@ pub fn to_manifest_value(obj: &DynamicObject) -> serde_json::Value {
         unreachable!("DynamicObject failed to serialise: {e}")
     })
 }
+
+/// Serialise a fetched object as [`to_manifest_value`] does, without its
+/// `metadata.managedFields`. They take about half the memory of a live
+/// object, so a caller that keeps many objects and does not read them uses
+/// this.
+pub fn without_managed_fields(obj: &DynamicObject) -> serde_json::Value {
+    let mut manifest = to_manifest_value(obj);
+    if let Some(metadata) = manifest["metadata"].as_object_mut() {
+        metadata.remove("managedFields");
+    }
+    manifest
+}
