@@ -44,6 +44,7 @@ mod render;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Borrow;
 use std::collections::HashSet;
 
 use miette::{Result, miette};
@@ -418,12 +419,12 @@ fn soft_order(built: Vec<Value>, garbage: &[Value], tenancy: &Tenancy) -> Delete
 /// none. For a Kix cluster whose records an older Kix wrote, which have no
 /// revisions, they come from the notes on the live objects.
 fn live_order(
-    live: &[kube::api::DynamicObject],
+    live: &[impl Borrow<kube::api::DynamicObject>],
     entries: &[GarbageEntry],
     tenancy: &Tenancy,
 ) -> DeleteOrder {
     let ids: HashSet<&ResourceId> = entries.iter().map(|g| &g.id).collect();
-    let manifests: Vec<Value> = live.iter().map(ordering_stub).collect();
+    let manifests: Vec<Value> = live.iter().map(|obj| ordering_stub(obj.borrow())).collect();
     let edges = match tenancy.own_source() {
         Source::Revisions => Edges::of_own_revisions(tenancy, &manifests),
         Source::Records => Edges::of_older_kix_notes(&manifests),
@@ -968,7 +969,10 @@ async fn run_hard_async(
                 .as_ref()
                 .map(|a| tenancy.kept_imports(a).to_vec())
                 .unwrap_or_default(),
-            live: live.iter().map(kix::cluster::drift::resource_id).collect(),
+            live: live
+                .iter()
+                .map(|obj| kix::cluster::drift::resource_id(obj))
+                .collect(),
             in_build: in_build.clone(),
         },
         Some(Kept::Builds(sources)) => KeptUpdate::Builds {

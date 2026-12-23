@@ -522,7 +522,7 @@ fn a_record_with_nothing_to_follow_lists_no_objects() {
         "shop".into(),
         record.clone(),
         record.package_index.clone(),
-        &Live::of(&[]),
+        &Live::of(&[] as &[DynamicObject]),
         &crate::cluster::edges::Edges::default(),
         &Apis::default(),
         &AppliedHashes::from_annotations(),

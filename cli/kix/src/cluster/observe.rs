@@ -15,6 +15,7 @@
 //! For a record without names, Kix names a missing object from the local Nix
 //! store when the build is there.
 
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use kube::api::DynamicObject;
@@ -511,13 +512,13 @@ struct Live<'a> {
 }
 
 impl<'a> Live<'a> {
-    fn of(objects: &'a [DynamicObject]) -> Live<'a> {
+    fn of(objects: &'a [impl Borrow<DynamicObject>]) -> Live<'a> {
+        let objects = || objects.iter().map(Borrow::borrow);
         Live {
-            by_hash: objects
-                .iter()
+            by_hash: objects()
                 .filter_map(|o| Some((annotation(o, keys::IDENTITY_HASH)?, o)))
                 .collect(),
-            by_rid: objects.iter().map(|o| (drift::resource_id(o), o)).collect(),
+            by_rid: objects().map(|o| (drift::resource_id(o), o)).collect(),
         }
     }
 }
@@ -963,13 +964,14 @@ fn stopped<'a>(
 /// note when an older Kix wrote it.
 fn leaving(
     view: &ClusterView,
-    live: &[DynamicObject],
+    live: &[impl Borrow<DynamicObject>],
     instances: &super::migrate::Instances,
     owners: impl Fn(&DynamicObject) -> Vec<String>,
 ) -> Vec<Leaving> {
     let rids: HashSet<&ResourceId> = view.objects.iter().map(|o| &o.rid).collect();
     let mut out: Vec<Leaving> = live
         .iter()
+        .map(Borrow::borrow)
         .filter(|obj| !rids.contains(&drift::resource_id(obj)))
         .filter_map(|obj| Some((obj, Deleting::of(obj)?)))
         .filter(|(obj, _)| owners(obj).contains(&view.cluster))

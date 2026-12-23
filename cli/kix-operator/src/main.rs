@@ -124,7 +124,12 @@ async fn open_records(client: &kube::Client) -> anyhow::Result<Records> {
     Ok(records)
 }
 
-#[tokio::main]
+// Two worker threads are enough: the operator runs one deploy at a time for
+// each Kix cluster and mostly waits for the API server. The second one renews
+// the deploy lock while the first computes a plan. By default there is one for
+// each core, and the memory allocator keeps freed memory separately for each
+// thread, so a repair that moves between threads leaves memory behind on each.
+#[tokio::main(worker_threads = 2)]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::registry()
         .with(fmt::layer())

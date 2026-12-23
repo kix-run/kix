@@ -294,7 +294,7 @@ fn a_kept_build_with_revisions_is_read_from_them() {
         current_of(None, &own),
         &own,
         std::slice::from_ref(&earlier),
-        &[],
+        &[] as &[DynamicObject],
         &[],
         &Default::default(),
     )
@@ -417,7 +417,7 @@ fn a_listing_that_missed_a_kind_refuses_a_record_without_names() {
             current_of(None, &own),
             &own,
             &[],
-            &[],
+            &[] as &[DynamicObject],
             &forbidden,
             &BuildHashes::default(),
         )
@@ -448,7 +448,7 @@ fn a_listing_that_missed_a_kind_refuses_a_record_without_names() {
         current_of(None, &own),
         &own,
         &[],
-        &[],
+        &[] as &[DynamicObject],
         &forbidden,
         &BuildHashes::default(),
     )
