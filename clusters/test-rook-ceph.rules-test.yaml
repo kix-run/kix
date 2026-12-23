@@ -488,7 +488,7 @@ tests:
               namespace: "ceph"
             exp_annotations:
               summary: "Ceph still has a disk that was removed from `storage`."
-              description: "Ceph cluster ceph/ceph has 4 OSDs, but `storage` lists 3 disks. An OSD stays in Ceph until someone purges it, and an upgrade can leave it on the old version. Compare `ceph osd tree` in the Rook operator's pod with `storage`. Add the disk to `storage` again, or finish its removal: https://kix.run/docs/how-to/package-task-guides/run-ceph-storage-with-rook/#remove-one-disk"
+              description: "Ceph cluster ceph/ceph has 4 OSDs, but `storage` lists 3 disks. An OSD stays in Ceph until someone purges it, and an upgrade can leave it on the old version. Compare `ceph osd tree` in the Rook operator's pod with `storage`. Add the disk to `storage` again, or finish its removal as the section \"Remove one disk\" of the Kix guide \"Run Ceph storage with Rook\" describes."
   # One of three OSDs goes down.
   - interval: 1m
     input_series:

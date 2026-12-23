@@ -104,7 +104,7 @@ kix.alerts {
       "for" = "30m";
       severity = "warning";
       summary = "Ceph still has a disk that was removed from `storage`.";
-      description = "${cluster} has {{ $value }} OSDs, but `storage` lists ${toString disks} disks. An OSD stays in Ceph until someone purges it, and an upgrade can leave it on the old version. Compare `ceph osd tree` in the Rook operator's pod with `storage`. Add the disk to `storage` again, or finish its removal: https://kix.run/docs/how-to/package-task-guides/run-ceph-storage-with-rook/#remove-one-disk";
+      description = "${cluster} has {{ $value }} OSDs, but `storage` lists ${toString disks} disks. An OSD stays in Ceph until someone purges it, and an upgrade can leave it on the old version. Compare `ceph osd tree` in the Rook operator's pod with `storage`. Add the disk to `storage` again, or finish its removal as the section \"Remove one disk\" of the Kix guide \"Run Ceph storage with Rook\" describes.";
     };
     CephSlowOperations = {
       expr = check "SLOW_OPS";
