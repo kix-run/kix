@@ -545,6 +545,7 @@ Standard `NetworkPolicy` has no built-in selectors for cluster nodes, the Kubern
 | `cluster` entity | All pods, cluster nodes, and the API server | Exact once `nodeCidrs` and the API server option for that direction are set; fails the build when unset | Requires `nodeCidrs` and the API server option for that direction; inherits any widening from those rules |
 | `all-pods` intent | `namespaceSelector: {}` and `podSelector: {}` | Exact: matches pods in all namespaces (Cilium maps `all-pods` to its `cluster` entity, which also includes nodes and the API server) | Exact: matches pods in all namespaces |
 | Every egress policy | `policyTypes` includes `Egress` | Exact | Wider (`pod-start-egress-open`): in VPC CNI standard mode, new pods can send outbound traffic for about one second before egress rules take effect |
+| Every policy, for traffic between a pod and the node it runs on | None | Not measured | Wider (`own-node-open`): a pod can connect to every port of its own node, and through a `NodePort` on that node to any pod there |
 
 When a generated `NetworkPolicy` allows broader traffic than intended, Kix lists the reason codes in its `kix.run/network-policy-widened` annotation. During `kix check`, the `security.noWidenedNetworkPolicy` scorecard rule reports reasons fixable in `cluster.network` (such as an unset `cluster.network.serviceCidr` on EKS or `cluster.network.nodeCidrs` on GKE) as warnings, and reports platform limits as `info` findings (`kix check -v`). Raising `security.noWidenedNetworkPolicy` to `"error"` in `scorecard.levels` fails the build only on reasons fixable in `cluster.network`.
 
@@ -560,6 +561,7 @@ Kix does not verify `cluster.network.apiServer.cidrs` against the live cluster d
 | EKS with the VPC CNI | External ingress rules (`LoadBalancer` Services and `from = "world"`) also accept traffic from pods and cluster nodes (`world-ingress-pods`, `world-ingress-nodes`). |
 | EKS with the VPC CNI | CIDR rules for cluster nodes and for incoming API server calls also match pods whose IPs fall in those subnets (`node-range-pods`, `apiserver-sources-pods`). |
 | EKS with the VPC CNI | New pods can send outbound traffic for about one second before egress rules take effect (`pod-start-egress-open`). Turning on `strict` mode in the Amazon VPC CNI add-on closes this window, at the cost of blocking all traffic for pods without a `NetworkPolicy` (including pods in `kube-system`). |
+| EKS with the VPC CNI | Traffic between a pod and the node it runs on is always allowed (`own-node-open`). A pod can connect to every port of its own node, and through a `NodePort` on that node to pods there that no rule allows it to reach. `strict` mode leaves the node's ports open too. |
 | EKS with the VPC CNI | Local-node (`host`) rules allow every node in `cluster.network.nodeCidrs` (`host-all-nodes`). |
 
 ### DNS peers
