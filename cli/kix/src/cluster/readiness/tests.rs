@@ -156,6 +156,51 @@ fn declared_readiness_gates_check_readiness() {
     assert!(!check_readiness(&fresh, gk("VMCluster")));
 }
 
+// The rule the experimental/mayastor package declares on a DiskPool. The
+// operator writes PoolReady=False when it loses the pool's node and does not
+// write it back once the pool is Online again, so the rule reads pool_status.
+const DISKPOOL_RULE: &str =
+    r#"{"path":"/status/pool_status","equals":"Online","observedGeneration":false}"#;
+
+#[test]
+fn diskpool_readiness_follows_pool_status_not_the_stale_condition() {
+    let stale_condition = json!([{
+        "type": "PoolReady",
+        "status": "False",
+        "reason": "NodeIsOffline",
+        "observedGeneration": 1,
+    }]);
+    let online = with_generation(
+        make_annotated_obj(
+            DISKPOOL_RULE,
+            json!({"status": {
+                "cr_state": "Created",
+                "pool_status": "Online",
+                "conditions": stale_condition,
+            }}),
+        ),
+        2,
+    );
+    assert!(check_readiness(&online, gk("DiskPool")));
+
+    for status in ["Offline", "Degraded", "Faulted", "Unknown"] {
+        let pool = make_annotated_obj(
+            DISKPOOL_RULE,
+            json!({"status": {"cr_state": "Created", "pool_status": status}}),
+        );
+        assert!(
+            !check_readiness(&pool, gk("DiskPool")),
+            "{status} pool is ready"
+        );
+    }
+
+    let creating = make_annotated_obj(DISKPOOL_RULE, json!({"status": {"cr_state": "Creating"}}));
+    assert!(!check_readiness(&creating, gk("DiskPool")));
+
+    let fresh = make_annotated_obj(DISKPOOL_RULE, json!({}));
+    assert!(!check_readiness(&fresh, gk("DiskPool")));
+}
+
 const CONDITION_RULE: &str = r#"{"condition":{"type":"Bootstrapped","status":"True"}}"#;
 
 #[test]

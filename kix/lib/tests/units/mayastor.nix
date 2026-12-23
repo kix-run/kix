@@ -280,6 +280,26 @@ in
     builtins.all (v: v) (builtins.attrValues cases)
     || throw "etcd class checks (true is the expected result for each): ${builtins.toJSON cases}";
 
+  # A DiskPool is ready while its pool_status is Online, whatever its
+  # PoolReady condition says, and the deploy does not wait for an
+  # observedGeneration the DiskPool status never carries.
+  mayastor-diskpool-readiness =
+    let
+      c = clusterWith {
+        extra.cluster.nodes.node1.labels."openebs.io/engine" = "mayastor";
+        config.diskPools.pool-1 = pool "node1" "/dev/sdb";
+      };
+      rule =
+        builtins.fromJSON
+          (byName "pool-1" (ofKind "DiskPool" (ms c))).metadata.annotations.${kixKeys.readiness};
+    in
+    rule == {
+      path = "/status/pool_status";
+      equals = "Online";
+      observedGeneration = false;
+    }
+    || throw "DiskPool readiness: ${builtins.toJSON rule}";
+
   # Pools are checked against cluster.nodes while the cluster lists its
   # nodes and does not autoscale them.
   mayastor-pool-node-checks =
