@@ -69,7 +69,9 @@
 #   one or back. Use a new instance name.
 # - Kix cannot see the tags on subnets and security groups. A selector that
 #   matches nothing leaves the EC2NodeClass not ready, and the deploy waits
-#   and then reports the condition.
+#   and then reports the condition. For an IAM role or an alias version that
+#   does not exist, the condition is Unknown, and only the controller's log
+#   has the reason.
 #
 # root = the NodePool.
 

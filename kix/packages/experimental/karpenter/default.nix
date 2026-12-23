@@ -451,13 +451,25 @@ in
             holdsData = false;
             controller = self.deployment;
             readiness = ready // {
-              failed = map (reason: {
-                condition = {
-                  type = "ValidationSucceeded";
-                  status = "False";
-                  inherit reason;
-                };
-              }) finalValidationReasons;
+              failed =
+                map (reason: {
+                  condition = {
+                    type = "ValidationSucceeded";
+                    status = "False";
+                    inherit reason;
+                  };
+                }) finalValidationReasons
+                ++ [
+                  # An alias that this Kubernetes version does not support
+                  # (pkg/controllers/nodeclass/ami.go).
+                  {
+                    condition = {
+                      type = "AMIsReady";
+                      status = "False";
+                      reason = "UnsupportedAlias";
+                    };
+                  }
+                ];
             };
             usesAtLeast = _: { };
           };

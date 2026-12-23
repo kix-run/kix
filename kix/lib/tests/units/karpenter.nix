@@ -207,6 +207,21 @@ in
     )
     || throw "karpenter deletion order: NodePool depends on ${poolDeps}, EC2NodeClass on ${classDeps}";
 
+  # A setting that Karpenter rejects for good fails a deploy at once. A state
+  # that it retries does not, such as an image it has not found yet.
+  karpenter-final-rejections =
+    let
+      readiness = builtins.fromJSON (classManifest { }).metadata.annotations.${kixKeys.readiness};
+      reasonsOf =
+        type: map (f: f.condition.reason) (builtins.filter (f: f.condition.type == type) readiness.failed);
+    in
+    (
+      builtins.elem "UnsupportedKubeletConfiguration" (reasonsOf "ValidationSucceeded")
+      && reasonsOf "AMIsReady" == [ "UnsupportedAlias" ]
+      && reasonsOf "SubnetsReady" == [ ]
+    )
+    || throw "karpenter final rejections: ${builtins.toJSON readiness}";
+
   # Two controllers at node level, never on a node that Karpenter manages.
   karpenter-placement =
     let

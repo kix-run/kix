@@ -116,9 +116,15 @@ another way, set `nodeClass.subnetSelectorTerms` and
 
 The deploy waits until the node pool and its node class report `Ready`. It
 stops with an error when Karpenter rejects a setting for good, such as an
-invalid kubelet configuration. A subnet, security group, or image that does not
-exist keeps the node class not ready, and the deploy reports that condition when
-its timeout ends.
+invalid kubelet configuration. When no subnet or security group has the tag, the
+node class stays not ready, and the deploy reports that condition when its
+timeout ends.
+
+For two mistakes, the node class reports `Unknown` and gives no reason: an IAM
+role that does not exist, and an image version in `alias` that does not exist.
+The controller's log has the reason:
+
+<Command commands={["kubectl logs --namespace kube-system deployment/karpenter --all-pods | grep ERROR"]} />
 
 To run a workload only on one pool, take the `karpenter-node-pool` instance as a
 dependency and set the pod's `nodeSelector` to `out.nodeSelector`.
