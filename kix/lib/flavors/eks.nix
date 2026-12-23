@@ -2,14 +2,15 @@
 #
 # EKS provides a managed control plane, `aws-vpc-cni` (exclusive), CoreDNS,
 # and cloud load balancing (shadowable). The EKS-run service controller builds
-# a classic load balancer for a `LoadBalancer` Service. The AWS Load Balancer
-# Controller is not an EKS add-on (only EKS Auto Mode includes it), so a
-# cluster that wants it installs it with Helm.
+# a classic load balancer for a `LoadBalancer` Service. The package
+# `aws-load-balancer-controller` shadows this role and creates Network and
+# Application Load Balancers.
 #
 # EKS creates a `gp2` StorageClass (`kubernetes.io/aws-ebs`,
 # `WaitForFirstConsumer`) but marks no class as the default, and it has no
 # `gp3` class. With the EBS CSI driver add-on installed, a claim on `gp2`
-# binds. `storageClasses` is `absent`, so clusters create their own class, or
+# binds. Kix has no package for that driver, because AWS runs and updates the
+# add-on for each EKS version. `storageClasses` is `absent`, so clusters create their own class, or
 # import `gp2` and name it in the claim.
 #
 # The platform also has an `efs.csi.aws.com` CSIDriver object without an EFS
@@ -109,6 +110,8 @@ in
       storageClasses.binding = lib.mkDefault "absent";
       # EKS does not install metrics-server by default.
       metricsApi.binding = lib.mkDefault "absent";
+      # Nor does it install the snapshot API or its controller.
+      snapshotController.binding = lib.mkDefault "absent";
       loadBalancer = {
         binding = lib.mkDefault "shadowable";
         provider = lib.mkDefault "aws-cloud-provider";
@@ -143,7 +146,9 @@ in
       # cluster: against pod and node addresses, and for an egress peer,
       # against the Service address and Service port before translation. In
       # its default `standard` mode, a new pod runs for about a second
-      # before its policy applies.
+      # before its policy applies. In `standard` and `strict` mode, a pod
+      # reaches every port of its own node. A NodePort there reaches pods on
+      # that node whatever their policies say (tested in `standard` mode).
       platform-network-policy = lib.mkIf vpcCni (platformNetworkPolicy {
         provider = "Amazon VPC CNI";
         ipBlockSelectsPods = true;
@@ -158,6 +163,7 @@ in
         # shared too.
         podRangeHoldsOnlyPods = false;
         podStartsBeforePolicy = true;
+        policySkipsOwnNode = true;
       });
     };
 

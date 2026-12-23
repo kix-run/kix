@@ -1,0 +1,8 @@
+# The definitions in the AWS Load Balancer Controller's source tree at
+# `release` in default.nix (also the tag in rbac/sources.txt and
+# iam/sources.txt). GlobalAccelerator and ALBTargetControlConfig are left
+# out: the controller reads them only with feature gates that this package
+# keeps off.
+https://raw.githubusercontent.com/kubernetes-sigs/aws-load-balancer-controller/v3.8.0/config/crd/bases/elbv2.k8s.aws_targetgroupbindings.yaml
+https://raw.githubusercontent.com/kubernetes-sigs/aws-load-balancer-controller/v3.8.0/config/crd/bases/elbv2.k8s.aws_ingressclassparams.yaml
+https://raw.githubusercontent.com/kubernetes-sigs/aws-load-balancer-controller/v3.8.0/config/crd/gateway/gateway-crds.yaml

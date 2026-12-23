@@ -43,6 +43,44 @@
       ],
       "type": "object"
     },
+    "Adoption": {
+      "description": "An object of the build that is on the cluster and that no Kix cluster\ndeploys: no deployment record of any Kix cluster on the Kubernetes\ncluster names it, and this Kix cluster's field manager has not applied\nit. The deploy applies the build to it and takes it over. Fields the\nbuild does not set keep their values and their field managers. A field\nthe build sets to another value than the one a manager holds is a\nconflict, which `conflicts` lists.",
+      "properties": {
+        "group": {
+          "description": "The API group. Left out for the core group.",
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "managers": {
+          "description": "The field managers that hold fields of the live object, such as\n`kubectl-create`, sorted. They name the tool that made or changed\nit.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "namespace": {
+          "description": "`_cluster` for a cluster-scoped object.",
+          "type": "string"
+        },
+        "uid": {
+          "description": "The live object's `metadata.uid`. An object deleted and made again\nunder the same name has another.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "namespace",
+        "name",
+        "uid",
+        "managers"
+      ],
+      "type": "object"
+    },
     "BeingDeleted": {
       "description": "An object of the build that is being deleted on the cluster. The deploy\nwaits until it is gone, then creates it again.",
       "properties": {
@@ -204,7 +242,7 @@
           "properties": {
             "items": {
               "items": {
-                "$ref": "#/$defs/Migration"
+                "$ref": "#/$defs/Adoption"
               },
               "type": "array"
             },
@@ -246,7 +284,7 @@
           "properties": {
             "items": {
               "items": {
-                "$ref": "#/$defs/Conflict"
+                "$ref": "#/$defs/Migration"
               },
               "type": "array"
             },
@@ -288,7 +326,7 @@
           "properties": {
             "items": {
               "items": {
-                "$ref": "#/$defs/AdmissionRefusal"
+                "$ref": "#/$defs/Conflict"
               },
               "type": "array"
             },
@@ -330,7 +368,7 @@
           "properties": {
             "items": {
               "items": {
-                "$ref": "#/$defs/DriftChange"
+                "$ref": "#/$defs/AdmissionRefusal"
               },
               "type": "array"
             },
@@ -372,7 +410,7 @@
           "properties": {
             "items": {
               "items": {
-                "$ref": "#/$defs/PruneEntry"
+                "$ref": "#/$defs/DriftChange"
               },
               "type": "array"
             },
@@ -407,6 +445,48 @@
       ]
     },
     "Checked6": {
+      "description": "The result of one check, or why it did not run.",
+      "oneOf": [
+        {
+          "description": "The check ran; `items` is what it found, possibly nothing.",
+          "properties": {
+            "items": {
+              "items": {
+                "$ref": "#/$defs/PruneEntry"
+              },
+              "type": "array"
+            },
+            "status": {
+              "const": "checked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "items"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The check did not run.",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/NotCheckedReason"
+            },
+            "status": {
+              "const": "not_checked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Checked7": {
       "description": "The result of one check, or why it did not run.",
       "oneOf": [
         {
@@ -1261,6 +1341,11 @@
           "const": "not_previewable",
           "description": "No preview can tell.",
           "type": "string"
+        },
+        {
+          "const": "older_kix",
+          "description": "The Kix that made the plan does not make this check. A plan saved\nby this Kix does.",
+          "type": "string"
         }
       ]
     },
@@ -1507,8 +1592,16 @@
       "description": "What a deploy of a build would change, or how two things differ.\n\nLater versions of Kix may add fields. Skip the ones you do not know.",
       "properties": {
         "admission": {
-          "$ref": "#/$defs/Checked3",
+          "$ref": "#/$defs/Checked4",
           "description": "Writes the apiserver, an admission webhook, or the deploy itself would\nrefuse, other than ownership conflicts."
+        },
+        "adopts": {
+          "$ref": "#/$defs/Checked",
+          "default": {
+            "reason": "older_kix",
+            "status": "not_checked"
+          },
+          "description": "Objects of the build that are on the cluster although no Kix cluster\ndeploys them, such as a Namespace made by hand. The deploy applies\nthe build to each and takes it over. `kix deploy --plan` refuses to\nadopt an object this list does not show with the same `uid`. Not\nchecked when the plan did not read the cluster, or when an older\nKix, which does not list adoptions, made it."
         },
         "being_deleted": {
           "description": "Objects of the build that are being deleted on the cluster, from the\ndry run of `kix plan`. The deploy waits until each is gone, then\ncreates it again from the build, so the new object keeps nothing\nthat the old one held. Left out when there are none.",
@@ -1526,7 +1619,7 @@
           "type": "string"
         },
         "conflicts": {
-          "$ref": "#/$defs/Checked2",
+          "$ref": "#/$defs/Checked3",
           "description": "Fields another field manager owns that the apply would set."
         },
         "deployed": {
@@ -1541,7 +1634,7 @@
           "description": "The build the plan compares against: the cluster's current\nActivation record for `kix plan` (also with `--read-only`), the cached\nrecord under `--offline`, the `--from` build,\nor the Activation record in a `--from` snapshot. `null` when there is\nnone: a first deploy, or a snapshot without a record."
         },
         "drift": {
-          "$ref": "#/$defs/Checked4",
+          "$ref": "#/$defs/Checked5",
           "description": "Fields where the live cluster differs from the deployed build. From\n`kix plan`, the fields this change touches. From `kix diff` against\nthe cluster, every field of a drifted object that the new build sets."
         },
         "drift_unchecked": {
@@ -1617,7 +1710,7 @@
           "type": "integer"
         },
         "migrations": {
-          "$ref": "#/$defs/Checked",
+          "$ref": "#/$defs/Checked2",
           "description": "Stateful resources the change removes and adds in the same slot, and\nobjects the deploy replaces under their own name with the data they\nhold. A deploy stops on them unless run with `--accept-migrations`."
         },
         "not_checked": {
@@ -1663,7 +1756,7 @@
           "$ref": "#/$defs/Packages"
         },
         "prune": {
-          "$ref": "#/$defs/Checked5",
+          "$ref": "#/$defs/Checked6",
           "description": "Resources that leave the build, and what the deploy does with each."
         },
         "raises_kix": {
@@ -1678,7 +1771,7 @@
           "description": "Set when a deploy of this plan by the Kix that made it raises the\nminor version of Kix recorded on the cluster. After that deploy, Kix\nolder than that minor can no longer deploy, roll back, or\ngarbage-collect the cluster. Left out when the deploy raises\nnothing, when the cluster names no Kix, and from `kix diff`."
         },
         "readiness": {
-          "$ref": "#/$defs/Checked6",
+          "$ref": "#/$defs/Checked7",
           "description": "Whether Pods start, pull their images, and pass their probes. No\npreview can tell, so this is always `not_checked`."
         },
         "replaces": {

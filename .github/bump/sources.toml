@@ -102,6 +102,10 @@ tags = '^gha-runner-scale-set-(\d+\.\d+\.\d+)$'
 packages = ["experimental.arc-runner-set"]
 repo = "https://github.com/actions/runner"
 
+[aws-load-balancer-controller]
+packages = ["experimental.aws-load-balancer-controller"]
+repo = "https://github.com/kubernetes-sigs/aws-load-balancer-controller"
+
 [betterdb]
 packages = ["experimental.betterdb"]
 repo = "https://github.com/BetterDB-inc/monitor"
@@ -113,6 +117,26 @@ repo = "https://github.com/caddyserver/caddy"
 [cdi]
 packages = ["experimental.cdi"]
 repo = "https://github.com/kubevirt/containerized-data-importer"
+
+# ceph-cluster has one version for each release series that Rook supports, and
+# the user picks the series. Add a table when Rook supports a new one.
+[ceph-squid]
+packages = ["experimental.ceph-cluster"]
+repo = "https://github.com/ceph/ceph"
+track = "minor"
+pinned = { file = "kix/packages/experimental/ceph-cluster/releases.nix", match = 'tag = "v(19\.2\.\d+)"' }
+
+[ceph-tentacle]
+packages = ["experimental.ceph-cluster"]
+repo = "https://github.com/ceph/ceph"
+track = "minor"
+pinned = { file = "kix/packages/experimental/ceph-cluster/releases.nix", match = 'tag = "v(20\.2\.\d+)"' }
+
+[ceph-umbrella]
+packages = ["experimental.ceph-cluster"]
+repo = "https://github.com/ceph/ceph"
+track = "minor"
+pinned = { file = "kix/packages/experimental/ceph-cluster/releases.nix", match = 'tag = "v(21\.2\.\d+)"' }
 
 [cert-manager]
 packages = ["experimental.cert-manager"]
@@ -209,6 +233,10 @@ packages = ["experimental.ingress-nginx"]
 repo = "https://github.com/kubernetes/ingress-nginx"
 tags = '^controller-v(\d+\.\d+\.\d+)$'
 
+[karpenter]
+packages = ["experimental.karpenter"]
+repo = "https://github.com/aws/karpenter-provider-aws"
+
 [keda]
 packages = ["experimental.keda"]
 repo = "https://github.com/kedacore/keda"
@@ -227,6 +255,21 @@ through = "minor"
 [loki]
 packages = ["experimental.loki", "experimental.loki-microservices"]
 repo = "https://github.com/grafana/loki"
+
+[mariadb-cluster-mariadb]
+packages = ["experimental.mariadb-cluster"]
+repo = "https://github.com/MariaDB/server"
+tags = '^mariadb-(\d+\.\d+\.\d+)$'
+# 12.3 is a long-term support series, and MariaDB cannot go back to an older
+# series once a server has run a newer one.
+track = "minor"
+pinned = { file = "kix/packages/experimental/mariadb-cluster/options.nix", match = 'tag = "(\d+\.\d+\.\d+)"' }
+
+[mariadb-operator]
+packages = ["experimental.mariadb-operator"]
+# The agent in each server's pod runs the operator's image.
+also = ["experimental.mariadb-cluster"]
+repo = "https://github.com/mariadb-operator/mariadb-operator"
 
 [mayastor]
 packages = ["experimental.mayastor"]
@@ -317,6 +360,14 @@ repo = "https://github.com/stakater/Reloader"
 packages = ["experimental.rocketchat"]
 repo = "https://github.com/RocketChat/Rocket.Chat"
 
+[rook-ceph]
+packages = ["experimental.rook-ceph-operator"]
+# ceph-cluster names the Rook release whose fields and roles it writes.
+also = ["experimental.ceph-cluster"]
+repo = "https://github.com/rook/rook"
+# Rook supports an upgrade from one minor version to the next only.
+through = "minor"
+
 [smartctl-exporter]
 packages = ["experimental.smartctl-exporter"]
 repo = "https://github.com/prometheus-community/smartctl_exporter"
@@ -341,6 +392,14 @@ pinned = { file = "kix/packages/experimental/stackgres-database/default.nix", ma
 [stackgres-operator]
 packages = ["experimental.stackgres-operator"]
 repo = "https://gitlab.com/ongresinc/stackgres.git"
+
+# A Strimzi release adds and drops Kafka versions, so a bump also updates
+# kafka-versions.nix, the versions that kafka-cluster's header and
+# clusters/test-kafka.nix name, and the image in clusters/kafka-probe.nix.
+[strimzi-kafka-operator]
+packages = ["experimental.strimzi-kafka-operator"]
+repo = "https://github.com/strimzi/strimzi-kafka-operator"
+also = ["experimental.kafka-cluster"]
 
 [tailscale]
 packages = ["experimental.tailscale"]

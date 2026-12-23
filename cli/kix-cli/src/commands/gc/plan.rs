@@ -1,5 +1,6 @@
 //! Classify soft, hard, and Activation record garbage for `kix gc`.
 
+use std::borrow::Borrow;
 use std::collections::HashSet;
 
 use miette::{Result, miette};
@@ -173,14 +174,14 @@ pub(super) struct Judged {
 /// revision alone names it ([`Tenancy::gc_may_delete`]). Activation records
 /// are skipped here and handled by the retention policy.
 pub(super) fn judge_hard(
-    live: &[kube::api::DynamicObject],
+    live: &[impl Borrow<kube::api::DynamicObject>],
     expected_ids: &HashSet<String>,
     tenancy: &Tenancy,
 ) -> Judged {
     let mut garbage: Vec<GarbageEntry> = Vec::new();
     let mut shared: Vec<inventory::SharedOrphan> = Vec::new();
     let mut held: Vec<inventory::HeldObject> = Vec::new();
-    for obj in live {
+    for obj in live.iter().map(Borrow::borrow) {
         if kix::manifest::lifecycle::lifecycle_of_live(obj)
             == kix::manifest::lifecycle::Lifecycle::Record
         {
@@ -224,7 +225,7 @@ pub(super) fn judge_hard(
             && !lifecycle::never_pruned(kix::cluster::drift::resource_id(obj).group_kind())
         {
             shared.push(inventory::SharedOrphan {
-                rid: ResourceId::from_value(&to_manifest_value(obj)),
+                rid: kix::cluster::drift::resource_id(obj),
                 clusters: others,
             });
             continue;
@@ -274,7 +275,7 @@ pub(super) fn judged_objects(
     sweep: inventory::ManagedSweep,
     include_unattributed: bool,
     include_copies: bool,
-) -> Vec<kube::api::DynamicObject> {
+) -> Vec<std::sync::Arc<kube::api::DynamicObject>> {
     let unattributed = if include_unattributed {
         sweep.unattributed
     } else {

@@ -208,8 +208,6 @@ pub struct Sides<'a> {
     /// The compared old side: the Kix-owned view of the live object.
     pub live: HashMap<ResourceId, &'a Value>,
     pub new: HashMap<ResourceId, &'a Value>,
-    /// The live objects with their `managedFields`.
-    pub managed: &'a HashMap<ResourceId, Value>,
     /// The live objects [`drift::check_object`] finds drifted. Only their
     /// changes can carry a drift label.
     pub drifted: &'a BTreeSet<ResourceId>,
@@ -239,7 +237,7 @@ pub fn label_live(diff: &mut super::PackageDiff, sides: &Sides) {
                 deployed,
                 live,
                 new,
-                managed: sides.managed.get(rid),
+                managed: None,
                 applies,
                 secret: types::is_secret(live) || types::is_secret(new),
                 folded: &[],
@@ -690,7 +688,6 @@ mod tests {
                 deployed: &[(rid.clone(), &deployed[1])].into(),
                 live: [(rid.clone(), &live[1])].into(),
                 new: [(rid.clone(), &deployed[1])].into(),
-                managed: &HashMap::new(),
                 drifted: &drifted,
                 manager: &FieldManager::of("a"),
             };

@@ -439,18 +439,130 @@ in
     (builds cluster && !(builtins.any (w: lib.hasInfix "already references" w.message) warnings))
     || throw "velero schedule warnings: ${builtins.toJSON warnings}";
 
-  # The BackupStorageLocation requires the server through its CRD's
-  # controller, so the package lists no second `requires` entry for it.
+  # Both locations require the server through their CRD's controller, so the
+  # package lists no second `requires` entry for it.
   velero-no-duplicate-requires-with-identity =
     let
       cluster = mkVelero {
         identity = kixlib.cloudIdentity.aws { roleArn = "arn:aws:iam::111122223333:role/velero"; };
-        config.backupStorageLocation.config.region = "eu-central-1";
+        config = {
+          backupStorageLocation.config.region = "eu-central-1";
+          volumeSnapshotLocation = {
+            provider = "aws";
+            config.region = "eu-central-1";
+          };
+        };
       };
       warnings = cluster.instances.velero.velero._diagnostics.warnings;
     in
     (builds cluster && !(builtins.any (w: lib.hasInfix "more than once" w.message) warnings))
     || throw "velero requires warnings: ${builtins.toJSON warnings}";
+
+  # Every backup the package builds leaves out the objects a CNI derives from
+  # network policies, unless its spec includes them by name. A spec with one
+  # of Velero's older filters gets `excludedResources`, and any other spec
+  # the scoped filters, because Velero refuses a mix.
+  velero-backups-leave-out-network-policy-state =
+    let
+      namespaced = [ "policyendpoints.networking.k8s.aws" ];
+      clusterScoped = [
+        "ciliumendpointslices.cilium.io"
+        "ciliumidentities.cilium.io"
+        "clusterpolicyendpoints.networking.k8s.aws"
+      ];
+      consumer = {
+        meta.version = "test";
+        build =
+          {
+            self,
+            scope,
+            velero,
+            ...
+          }:
+          let
+            backup =
+              name: spec:
+              velero.out.mkBackup scope {
+                inherit name spec;
+                requires = [ self.root ];
+              };
+          in
+          {
+            root = self.app;
+            app = scope.mkResource {
+              apiVersion = "v1";
+              kind = "ConfigMap";
+              name = "app";
+              data.a = "b";
+            };
+            plain = backup "plain" { };
+            older = backup "older" { excludedResources = [ "events" ]; };
+            cluster = backup "cluster" { includeClusterResources = true; };
+            scoped = backup "scoped" {
+              includedNamespaceScopedResources = [ "configmaps" ];
+              excludedClusterScopedResources = [ "*" ];
+            };
+            named = backup "named" { includedNamespaceScopedResources = namespaced; };
+            schedule = velero.out.mkSchedule scope {
+              name = "own";
+              spec.schedule = "@daily";
+              requires = [ self.root ];
+            };
+          };
+      };
+      objects = manifests (
+        mkCluster (
+          veleroModules { config.schedules.nightly.schedule = "@daily"; }
+          ++ [
+            (
+              { ref, ... }:
+              {
+                instances.app.app = {
+                  package = consumer;
+                  deps.velero = ref.velero.velero;
+                };
+              }
+            )
+          ]
+        )
+      );
+      filtersOf = lib.filterAttrs (n: _: lib.hasSuffix "Resources" n);
+      backup = name: filtersOf (byName name (ofKind "Backup" objects)).spec;
+      schedule = name: filtersOf (byName name (ofKind "Schedule" objects)).spec.template;
+      default = {
+        excludedNamespaceScopedResources = namespaced;
+        excludedClusterScopedResources = clusterScoped;
+      };
+      got = {
+        plain = backup "plain";
+        older = backup "older";
+        cluster = backup "cluster";
+        scoped = backup "scoped";
+        named = backup "named";
+        own = schedule "own";
+        nightly = schedule "nightly";
+      };
+    in
+    got == {
+      plain = default;
+      own = default;
+      nightly = default;
+      older.excludedResources = [ "events" ] ++ namespaced ++ clusterScoped;
+      cluster = {
+        includeClusterResources = true;
+        excludedResources = namespaced ++ clusterScoped;
+      };
+      scoped = {
+        includedNamespaceScopedResources = [ "configmaps" ];
+        excludedNamespaceScopedResources = namespaced;
+        excludedClusterScopedResources = [ "*" ];
+      };
+      named = {
+        includedNamespaceScopedResources = namespaced;
+        excludedClusterScopedResources = clusterScoped;
+      };
+    }
+    || throw "velero backup filters: ${builtins.toJSON got}";
 
   # Under network policy, a store outside the cluster gets the
   # velero-external-store policy over every pod of the instance; an

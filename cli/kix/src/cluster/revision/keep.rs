@@ -271,7 +271,7 @@ pub fn kept_to_rebuild(
         .chain(&sweep.unattributed)
         .filter(|obj| crate::manifest::lifecycle::lifecycle_of_live(obj).prunable())
         .filter(|obj| tenancy.unlisted_own(obj))
-        .map(crate::cluster::drift::resource_id)
+        .map(|obj| crate::cluster::drift::resource_id(obj))
         .filter(|rid| !in_build.contains(rid))
         .map(|rid| super::RevisionObject::of_id(super::REBUILT, &rid))
         .collect();

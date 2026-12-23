@@ -779,7 +779,7 @@ mod hard_scope_tests {
                 tenancy.clone(),
             )
         };
-        let object_names = |objs: &[DynamicObject]| -> Vec<String> {
+        let object_names = |objs: &[std::sync::Arc<DynamicObject>]| -> Vec<String> {
             objs.iter()
                 .filter_map(|o| o.metadata.name.clone())
                 .collect()

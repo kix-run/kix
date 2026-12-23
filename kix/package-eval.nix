@@ -77,8 +77,9 @@ let
   # Auto-instantiation refuses a key that two shelf packages answer, so the
   # shelf keeps one implementation per contested required key: the
   # single-node clickhouse for `clickhouse`, the loki package for `loki`,
-  # and StackGres for `postgres` and `database`. The packages left out
-  # are still evaluated as their own instances.
+  # StackGres for `postgres` and `database`, and garage-bucket for
+  # `s3Bucket`. The packages left out are still evaluated as their own
+  # instances.
   #
   # Kix refuses to add a package that runs once per cluster, such as an
   # operator, beside its only consumer, so those entries name a namespace of
@@ -104,12 +105,24 @@ let
       )
       (
         removeAttrs packages [
+          "ceph-object-bucket"
           "clickhouse-cluster"
           "cnpg-cluster"
           "cnpg-database"
           "loki-microservices"
         ]
       );
+
+  # The passwords every mariadb-cluster instance takes, in its namespace.
+  mariadbPasswords = {
+    package = packages.secret;
+    aliases = [ "systemPasswords" ];
+    config.stringData = lib.genAttrs [
+      "root-password"
+      "replication-password"
+      "metrics-password"
+    ] (_: "eval-only");
+  };
 
   # The `password` secret of every database instance in its namespace, from
   # a SOPS file encrypted to the test-only key in clusters/dev-secrets.
@@ -120,6 +133,19 @@ let
     config = {
       source = ./package-eval-password.sops.yaml;
       keys = [ "password" ];
+    };
+  };
+
+  # A cluster module that gives the instance `name` in namespace `name` an
+  # AWS IAM role through IRSA, as the eks flavour does.
+  controllerIdentity = name: {
+    instances.${name} = {
+      cloud-identity = import ./lib/flavors/cloud-identity.nix { inherit kix; } {
+        mechanism = (import ./lib/vocab/cloud-identity-mechanisms.nix { inherit lib; }).irsa { };
+      };
+      ${name}.deps.controllerIdentity = kix.cloudIdentity.aws {
+        roleArn = "arn:aws:iam::111122223333:role/package-eval";
+      };
     };
   };
 
@@ -224,6 +250,34 @@ let
     };
   };
 
+  # The options every kafka-cluster instance must set. Evaluation reads the
+  # certificate only as text.
+  kafkaClusterConfig = {
+    version = "4.4.0";
+    metadataVersion = "4.4-IV2";
+    clusterCa.certificate = "-----BEGIN CERTIFICATE-----\nZXZhbC1vbmx5\n-----END CERTIFICATE-----\n";
+  };
+
+  # The CA key of a kafka-cluster instance, in its namespace, from the same
+  # file as `dbPassword`.
+  kafkaCaKey = {
+    package = packages.secret;
+    aliases = [ "clusterCaKey" ];
+    config = {
+      source = ./package-eval-password.sops.yaml;
+      keys = [ "ca.key" ];
+    };
+  };
+
+  # A Kafka cluster for the packages that run on one.
+  kafkaInstances = {
+    kafka = {
+      package = packages.kafka-cluster;
+      config = kafkaClusterConfig;
+    };
+    kafka-ca-key = kafkaCaKey;
+  };
+
   # A `valkeyPassword` secret for packages that connect to valkey.
   valkeyPassword = {
     package = packages.secret;
@@ -253,8 +307,12 @@ let
         datadog-agent
         kubevirt
         tailscale
+        rook-ceph-operator
         velero
         ;
+      ceph-cluster = instance: shared.ceph-cluster (instance // { encrypted = true; });
+      ceph-filesystem = shared.ceph-daemons;
+      ceph-object-store = shared.ceph-daemons;
       # The node options `settings.zfs-localpv` sets.
       zfs-localpv =
         instance:
@@ -269,6 +327,43 @@ let
       clickhouse-logs = shared.vectorAgent;
     };
 
+  # A Rook operator in its own namespace, with the approvals of its pods.
+  rookOperator =
+    let
+      instance = {
+        namespace = "rook-ceph";
+        name = "rook-ceph-operator";
+      };
+    in
+    {
+      imports = [ ((import ../clusters/approvals.nix).rook-ceph-operator instance) ];
+      namespaces.rook-ceph = { };
+      instances.rook-ceph.rook-ceph-operator.package = packages.rook-ceph-operator;
+    };
+
+  # Disks on three nodes.
+  cephDisks = lib.genAttrs [ "node-a" "node-b" "node-c" ] (node: {
+    devices = [ "/dev/disk/by-id/virtio-${node}" ];
+  });
+
+  # A module with a ceph-cluster instance in `namespace` and its operator.
+  cephCluster = namespace: {
+    imports = [
+      rookOperator
+      ((import ../clusters/approvals.nix).ceph-cluster {
+        inherit namespace;
+        name = "storage";
+      })
+    ];
+    instances.${namespace}.storage = {
+      package = packages.ceph-cluster;
+      config = {
+        release = "20.2";
+        storage.nodes = cephDisks;
+      };
+    };
+  };
+
   # What a package needs beyond its defaults. `config` is the instance
   # config, `instances` are added to the package's namespace, and `module`
   # is a cluster module that takes the namespace name.
@@ -282,6 +377,20 @@ let
         package = packages.secret-ref;
         aliases = [ "githubConfigSecret" ];
         config.keys = [ "github_token" ];
+      };
+    };
+    # The Gateway API and a Prometheus provider, so the GatewayClasses and
+    # the ServiceMonitor are built.
+    aws-load-balancer-controller = {
+      config = {
+        clusterName = "package-eval";
+        region = "eu-central-1";
+        vpcId = "vpc-0123456789abcdef0";
+      };
+      module = controllerIdentity;
+      instances = {
+        gateway-api.package = packages.gateway-api;
+        prometheus-operator.package = packages.prometheus-operator;
       };
     };
     # The valkey it monitors, its two secrets, and the database its
@@ -322,6 +431,57 @@ let
         };
       };
     };
+    ceph-block-pool = {
+      config.volumeSnapshotClasses.ceph-block = { };
+      module = namespace: {
+        imports = [ (cephCluster namespace) ];
+        instances.${namespace}.snapshot-controller.package = packages.snapshot-controller;
+      };
+    };
+    # Both kinds of storage, encrypted, so every host access is declared.
+    ceph-cluster = {
+      config = {
+        release = "20.2";
+        storage = {
+          nodes = cephDisks;
+          volumeSets.data = {
+            count = 3;
+            size = "10Gi";
+            storageClass = "standard";
+          };
+          encrypted = true;
+        };
+      };
+      module = _: rookOperator;
+    };
+    ceph-filesystem = {
+      config.volumeSnapshotClasses.shared = { };
+      module = namespace: {
+        imports = [ (cephCluster namespace) ];
+        instances.${namespace}.snapshot-controller.package = packages.snapshot-controller;
+      };
+    };
+    ceph-object-bucket = {
+      instances.access-key = {
+        package = packages.secret;
+        aliases = [ "accessKey" ];
+        config.stringData = {
+          accessKeyId = "id";
+          secretAccessKey = "key";
+        };
+      };
+      module = namespace: {
+        imports = [
+          (cephCluster namespace)
+          ((import ../clusters/approvals.nix).ceph-daemons {
+            inherit namespace;
+            name = "objects";
+          })
+        ];
+        instances.${namespace}.objects.package = packages.ceph-object-store;
+      };
+    };
+    ceph-object-store.module = cephCluster;
     cilium.module = _: {
       cluster.roles.cni = {
         binding = "absent";
@@ -516,6 +676,65 @@ let
       database-password = dbPassword;
       prometheus-operator.package = packages.prometheus-operator;
     };
+    # A Prometheus provider, so the ServiceMonitor is built.
+    karpenter = {
+      config = {
+        clusterName = "package-eval";
+        region = "eu-central-1";
+        nodeRoles = [ "package-eval-node" ];
+      };
+      module = name: {
+        imports = [ (controllerIdentity name) ];
+        cluster.capabilities.nodeAutoscaling = true;
+      };
+      instances.prometheus-operator.package = packages.prometheus-operator;
+    };
+    karpenter-node-pool = {
+      config = {
+        nodeClass.amiSelectorTerms = [ { alias = "al2023@v20261209"; } ];
+        nodePool.limits.cpu = "10";
+      };
+      module = _: {
+        imports = [ (controllerIdentity "karpenter") ];
+        cluster.capabilities.nodeAutoscaling = true;
+        instances.karpenter.karpenter = {
+          package = packages.karpenter;
+          config = {
+            clusterName = "package-eval";
+            region = "eu-central-1";
+            nodeRoles = [ "package-eval-node" ];
+          };
+        };
+      };
+    };
+    kafka-cluster = {
+      config = kafkaClusterConfig // {
+        metrics.maxConsumerLag = 10000;
+      };
+      # A Prometheus provider, so the PodMonitors and the alerts are built.
+      instances = {
+        kafka-ca-key = kafkaCaKey;
+        prometheus-operator.package = packages.prometheus-operator;
+      };
+    };
+    # The two packages on a Kafka cluster need its required options, so the
+    # cluster is declared.
+    kafka-topic = {
+      config.partitions = 3;
+      instances = kafkaInstances;
+    };
+    kafka-user = {
+      config = {
+        topics.orders.access = [
+          "read"
+          "write"
+        ];
+        consumerGroups.orders = { };
+      };
+      instances = kafkaInstances // {
+        kafka-user-password = dbPassword;
+      };
+    };
     # Nothing routes to the instance here, so the URL comes from
     # env.KC_HOSTNAME. A Prometheus provider, so the metrics port and the
     # ServiceMonitor are built.
@@ -629,6 +848,39 @@ let
         };
       };
     };
+    # Backups on, and a Prometheus provider, so the backups, the binary log
+    # archive ("zone" only), the exporter, and its ServiceMonitor are built.
+    mariadb-cluster.instances = {
+      mariadb-passwords = mariadbPasswords;
+      s3Bucket.package = kix.mkImport {
+        out = {
+          url = "https://s3.example.org";
+          bucket = "backups";
+          region = "eu-west-1";
+          credentials.out = {
+            name = "backups-key";
+            keyRef = key: {
+              secretKeyRef = {
+                name = "backups-key";
+                inherit key;
+              };
+            };
+            keys = [
+              "accessKeyId"
+              "secretAccessKey"
+            ];
+          };
+        };
+      };
+      prometheus-operator.package = packages.prometheus-operator;
+    };
+    mariadb-database.instances = {
+      mariadb-passwords = mariadbPasswords;
+      database-password = dbPassword;
+    };
+    # A Prometheus provider, so the metrics Services and the ServiceMonitors
+    # are built.
+    mariadb-operator.instances.prometheus-operator.package = packages.prometheus-operator;
     # The login every client must use, and a Prometheus provider, so the
     # metrics Service, the ServiceMonitor, and the alerts are built. The
     # package refuses a mode that disagrees with the availability level, so
@@ -752,6 +1004,9 @@ let
     # A Prometheus provider, so the metrics Service and the ServiceMonitor
     # are built.
     snapshot-controller.instances.prometheus-operator.package = packages.prometheus-operator;
+    # A Prometheus provider, so the metrics Service and the ServiceMonitor
+    # are built.
+    strimzi-kafka-operator.instances.prometheus-operator.package = packages.prometheus-operator;
     # The kind flavour declares one node and containerd's discard of
     # unpacked layers, which the package refuses.
     spegel.module = _: {

@@ -343,7 +343,9 @@ async fn apply_node(
         return Ok(done);
     }
     let import_target = entry.meta.import_target.as_ref();
-    if import_target.is_none() && readiness::is_immediate(rid.group_kind(), &manifest) {
+    if import_target.is_none()
+        && readiness::is_immediate(rid.group_kind(), &manifest, entry.declares_readiness)
+    {
         return Ok(done);
     }
     Ok(wait_applied(ctx, entry, &node, &rid, changes, done).await)
@@ -562,7 +564,9 @@ async fn check_unchanged(
     if ctx.dry_run {
         return unchanged;
     }
-    if entry.meta.import_target.is_none() && readiness::is_immediate_kind(rid.group_kind()) {
+    if entry.meta.import_target.is_none()
+        && readiness::is_immediate_kind(rid.group_kind(), entry.declares_readiness)
+    {
         return unchanged;
     }
     match wait_live(ctx, entry, rid, inputs_changed).await {

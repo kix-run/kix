@@ -184,9 +184,9 @@ in
             description = "HorizontalPodAutoscaler `spec.minReplicas`. Defaults from the cluster's availability level.";
           };
           maxReplicas = lib.mkOption {
-            type = lib.types.int;
-            default = 10;
-            description = "HorizontalPodAutoscaler `spec.maxReplicas`.";
+            type = lib.types.nullOr lib.types.int;
+            default = null;
+            description = "HorizontalPodAutoscaler `spec.maxReplicas`. When `null` (the default), it is the number of replicas the declared zones can hold at availability `zone` (one per zone, unless `replicasPerDomain` allows more), and 10 otherwise.";
           };
           targetCPUUtilization = lib.mkOption {
             type = lib.types.int;
@@ -237,6 +237,20 @@ in
           1
         else
           replicasForLevel;
+
+      zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+      zoneLimit = lib.findFirst (
+        c: c.topologyKey == clusterConfig.cluster.topology.zoneKey && c.whenUnsatisfiable == "DoNotSchedule"
+      ) null (self.deployment.rawManifest.spec.template.spec.topologySpreadConstraints or [ ]);
+      # The zones hold no more pods than this. A higher `minReplicas` stays
+      # the maximum too, so the build refuses it with the reason.
+      maxReplicas =
+        if config.hpa.maxReplicas != null then
+          config.hpa.maxReplicas
+        else if zoneLimit != null && builtins.isList zones then
+          lib.max config.hpa.minReplicas (builtins.length zones * zoneLimit.maxSkew)
+        else
+          10;
 
       dataVolume =
         if storage != null then
@@ -470,7 +484,7 @@ in
                 name = self.deployment.out.name;
               };
               minReplicas = config.hpa.minReplicas;
-              maxReplicas = config.hpa.maxReplicas;
+              inherit maxReplicas;
               metrics = [
                 {
                   type = "Resource";

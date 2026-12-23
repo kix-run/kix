@@ -465,7 +465,7 @@ fn baseline_keeps_active_and_adds_only_what_is_missing() {
         manifest("ConfigMap", "leftover", "app", "h9", ""),
     ];
 
-    let merged = baseline_manifests(&active, &[failed]);
+    let merged = baseline_manifests(active, failed);
     assert_eq!(merged.len(), 2);
     assert_eq!(keys::get(&merged[0], keys::IDENTITY_HASH), Some("h1"));
     assert_eq!(
