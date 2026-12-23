@@ -12,6 +12,12 @@
 #   kubectl -n data exec pg-restored-1 -c postgres -- \
 #     psql -At -d app -c 'select count(*) from restore_check'   # 100
 #
+# CloudNativePG 1.31 restores in an init container of the instance pod, not
+# in a Job. So the package's `<name>-backup-egress` policy, which selects
+# the instance pods, also covers a restore from a store outside the
+# cluster. This was tested on kind, with the store in a container beside the
+# cluster and its address in `backup.extraSpec.configuration.endpointURL`.
+#
 # To restore again, delete the restored Cluster and give
 # `pg-restored`'s `backup.serverName` a new folder, because CloudNativePG
 # archives only into an empty one. For a point in time, write rows on each
