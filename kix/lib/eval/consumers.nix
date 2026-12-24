@@ -401,9 +401,10 @@ in
         interfaceFiles = builtins.attrValues files;
 
         # Warn about each consumer with namespaces whose Pod Security level the
-        # platform leaves open, and about each whose quota on limits a
-        # container can step round: a limit of 0 means no limit, and Kubernetes
-        # counts it as 0.
+        # platform leaves open, and about each whose quota on limits a pod can
+        # get round. Kubernetes counts a container's limit of 0, which means no
+        # limit, as 0, and `min` refuses it. A pod with `spec.resources` needs
+        # no limit on its containers, and `default` or `max` gives them one.
         warnings = lib.concatLists (
           lib.mapAttrsToList (
             consumer: c:
@@ -411,7 +412,7 @@ in
               keys = builtins.attrNames c.namespaces;
               quoted = ps: builtins.concatStringsSep ", " (map (p: "'${p}'") ps);
               open = builtins.filter (p: (settingsIn c.namespaces p).podSecurity == null) keys;
-              withoutMin =
+              avoidable =
                 resource:
                 builtins.filter (
                   p:
@@ -420,27 +421,36 @@ in
                   in
                   settings.quota ? "limits.${resource}"
                   && !(builtins.any (
-                    l: (l.type or null) == "Container" && (l.min or { }) ? ${resource}
+                    l:
+                    (l.type or null) == "Container"
+                    && (l.min or { }) ? ${resource}
+                    && ((l.default or { }) // (l.max or { })) ? ${resource}
                   ) settings.limitRange)
                 ) keys;
             in
             lib.optional (open != [ ]) {
               rule = "library.consumerPodSecurityUnset";
-              message = "consumers.${consumer}.namespaces sets no `podSecurity` for ${quoted open}, so consumer '${consumer}' chooses the Pod Security level there and may run privileged pods.";
+              message = "consumers.${consumer}.namespaces sets no `podSecurity` for ${quoted open}, so consumer '${consumer}' chooses the Pod Security level there, and Kix lets it run privileged pods.";
               fix = "Set `podSecurity` to \"baseline\" or \"restricted\" on each of them. If the consumer may run privileged pods, set it to \"privileged\".";
             }
             ++
               lib.concatMap
                 (
                   resource:
-                  lib.optional (withoutMin resource != [ ]) {
-                    rule = "library.consumerQuotaWithoutMin";
-                    message = "consumers.${consumer}.namespaces sets a quota for `limits.${resource}` but no minimum in `limitRange` for ${quoted (withoutMin resource)}. Kubernetes counts a container with `limits.${resource}` of 0 as 0, and runs it without a limit.";
+                  lib.optional (avoidable resource != [ ]) {
+                    rule = "library.consumerQuotaAvoidable";
+                    message = "consumers.${consumer}.namespaces sets a quota for `limits.${resource}` for ${quoted (avoidable resource)}, but no `min` and `default` in `limitRange`. Without both, a pod can run with no ${
+                      if resource == "memory" then "memory" else "CPU"
+                    } limit, and the quota does not count it.";
                     fix =
                       let
-                        min = "min.${resource} = \"${if resource == "memory" then "1Mi" else "1m"}\";";
+                        both =
+                          if resource == "memory" then
+                            "min.memory = \"1Mi\"; default.memory = \"128Mi\";"
+                          else
+                            "min.cpu = \"1m\"; default.cpu = \"100m\";";
                       in
-                      "Add `{ type = \"Container\"; ${min} }` to `limitRange`. If it has a `type = \"Container\"` entry already, add `${min}` to that one.";
+                      "Add `{ type = \"Container\"; ${both} }` to `limitRange`, or add both to the `type = \"Container\"` entry it has. The default is the limit of each container that sets none. A `limitRange` replaces the whole list of a pattern that matches the name, and the consumer's own.";
                   }
                 )
                 [

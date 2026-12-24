@@ -1267,18 +1267,16 @@ in
                         The ResourceQuota `hard` limits of each namespace this
                         entry grants, with Kubernetes' key names. Each
                         namespace gets its own quota of these limits, so a
-                        pattern with `max` allows up to `max` times as much
-                        in total. Kix refuses a consumer's build with a
+                        pattern allows this much for every namespace that
+                        matches it. Kix refuses a consumer's build with a
                         higher limit or without one of them.
 
                         `limits.memory` and `limits.cpu` bound what the pods
-                        may use. `requests.*` bounds only what they reserve.
-                        With `limits.memory` set, Kubernetes counts every
-                        container's limit, whether the container sets it or a
-                        `limitRange` default does, and refuses a pod that has
-                        a container without one. It counts a limit of 0 as 0
-                        and runs that container without a limit, so also set
-                        a small `min` in `limitRange`.
+                        may use, and `requests.*` what they reserve. A pod
+                        can get round a quota on limits, with a limit of 0 or
+                        with resources set on the pod and not on its
+                        containers. To prevent that, set a small `min` and a
+                        `default` for the same resource in `limitRange`.
                       '';
                     };
                     limitRange = lib.mkOption {
@@ -1290,8 +1288,9 @@ in
                         CPU and memory requests or limits. When non-empty, the
                         consumer cluster creates `LimitRange/<namespace>-limits`.
                         Kix refuses a consumer's build without the `min`,
-                        `max`, and `maxLimitRequestRatio` set here. The
-                        consumer may change the defaults.
+                        `max`, and `maxLimitRequestRatio` set here, or without
+                        a default for a resource that has one here. This list
+                        replaces the consumer's own.
                         Any `type = "Container"` defaults satisfy unset
                         container requests and limits during build-time
                         `ResourceQuota` checks.

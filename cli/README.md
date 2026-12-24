@@ -1125,12 +1125,16 @@ A grant that is missing is a warning, so a platform and its consumers can move
 to a new version of Kix in any order. A grant without a level or quota limits
 neither: the platform set none, or an older library built it. The platform's
 build warns about a missing level (`library.consumerPodSecurityUnset`) and about
-a quota on limits without a `min` (`library.consumerQuotaWithoutMin`). Not checked:
+a quota on limits that a pod can get round (`library.consumerQuotaAvoidable`).
+Not checked:
 
 - the first deploy of a cluster whose build loads no interface file, because no
   record says that it is a consumer;
-- the defaults of a LimitRange, because a container may replace them;
-- the version of the Pod Security standards;
+- the amount of a LimitRange default, because a container may replace it;
+- the version of the Pod Security standards, so a Namespace a package makes with
+  an old `enforce-version` skips the rules that later versions added;
+- what changes in a namespace after the deploy: a Role in the build may let its
+  own pods edit the quota or the Namespace;
 - what a deploy deletes, because a consumer may always remove its own objects;
 - the operator's redeploy, resume and repair of a record it already started;
 - a grant that changes between the plan and the end of the same command.

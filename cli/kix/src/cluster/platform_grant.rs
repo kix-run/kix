@@ -38,7 +38,8 @@ use super::errors::api_error;
 use crate::eval::store_graph::StoreGraph;
 use crate::manifest::diff::equivalence::compare_quantities;
 use crate::manifest::keys::{ACTIVATIONS_CRD, CONSUMER_LABEL};
-use crate::manifest::lifecycle::made_by;
+use crate::manifest::kinds::GroupKind;
+use crate::manifest::lifecycle::{is_kix_internal_kind, made_by};
 use crate::manifest::types::{CLUSTER_SCOPED, ResourceId};
 
 /// How many objects a refusal names for one reason before it counts the rest.
@@ -76,16 +77,16 @@ struct NamespaceGrant {
     /// The most each namespace's quota may allow, by ResourceQuota key.
     #[serde(default)]
     quota: BTreeMap<String, Value>,
-    /// The `spec.limits` entries of each namespace's LimitRange. Only the
-    /// [`RANGE_BOUNDS`] hold a build to anything.
+    /// The `spec.limits` entries of each namespace's LimitRange. The
+    /// [`RANGE_BOUNDS`] hold a build to their amounts, and a default only to
+    /// having one.
     #[serde(default)]
     limit_range: Vec<Value>,
 }
 
 /// The fields of a LimitRange entry that bound a pod, each with whether it is
-/// a minimum. The others are defaults, which a pod may replace. A minimum
-/// matters to a quota too: a limit of `0` means no limit, and the quota
-/// counts it as 0.
+/// a minimum. A quota on limits needs the minimum too: a limit of `0` means no
+/// limit, and the quota counts it as 0.
 const RANGE_BOUNDS: &[(&str, bool)] = &[
     ("min", true),
     ("max", false),
@@ -117,6 +118,24 @@ fn range_problems(granted: &Value, built: &[Value]) -> Vec<String> {
                     plain(kind),
                 ));
             }
+        }
+    }
+    // Any default closes the gap, so its amount is the consumer's to choose.
+    // Kubernetes does not require a limit of each container in a pod with
+    // `spec.resources`, so without a default, or a maximum, which gives one,
+    // such a pod runs without a limit and the quota counts nothing.
+    for resource in read::<Value>(granted, "/default").keys() {
+        let holds = built.iter().any(|entry| {
+            entry["type"] == *kind
+                && ["default", "max"]
+                    .iter()
+                    .any(|field| entry[field].get(resource).is_some())
+        });
+        if !holds {
+            wrong.push(format!(
+                "the LimitRange sets no `default` for {resource} on type {}",
+                plain(kind)
+            ));
         }
     }
     wrong
@@ -157,9 +176,14 @@ struct BuiltNamespace {
 
 impl BuiltNamespace {
     /// Return what a build of `manifests` sets on each namespace it makes or
-    /// puts objects in.
+    /// puts objects in. Kix's own records run no pods, so they do not count.
     fn all(manifests: &[&Value]) -> BTreeMap<String, BuiltNamespace> {
         let mut all: BTreeMap<String, BuiltNamespace> = BTreeMap::new();
+        let manifests: Vec<&Value> = manifests
+            .iter()
+            .copied()
+            .filter(|m| !is_kix_internal_kind(GroupKind::of_manifest(m)))
+            .collect();
         for object in made_by(manifests.iter().copied()) {
             if is_namespace(&object) {
                 all.entry(object.name).or_default();
@@ -249,8 +273,8 @@ impl Grant {
         })
     }
 
-    /// Return one line for each namespace of `build` that does not hold its
-    /// pods to what the platform sets.
+    /// Return one line for each granted namespace of `build` that does not hold
+    /// its pods to what the platform sets.
     fn loose(&self, build: &ConsumerBuild) -> Vec<String> {
         let ConsumerBuild {
             cluster,
@@ -261,27 +285,34 @@ impl Grant {
         build
             .namespaces
             .iter()
+            .filter(|(name, _)| self.refuses_namespace(name, build).is_none())
             .filter_map(|(name, built)| {
                 let granted = self.settings_of(name)?;
                 let level = granted.pod_security.unwrap_or(PodSecurity::Privileged);
                 let Some(labels) = &built.labels else {
-                    return (level > PodSecurity::Privileged || !granted.quota.is_empty() || !granted.limit_range.is_empty()).then(
-                        || {
-                            format!(
-                                "namespace {name}: the build does not make the Namespace. Add `namespaces.{name} = {{ }};` to '{cluster}', and Kix makes it with the settings of '{platform}'"
-                            )
-                        },
-                    );
+                    let sets_any = level > PodSecurity::Privileged
+                        || !granted.quota.is_empty()
+                        || !granted.limit_range.is_empty();
+                    let make = if build.rollback {
+                        String::new()
+                    } else {
+                        format!(". Add `namespaces.{name} = {{ }};` to '{cluster}', so that Kix makes it with these settings")
+                    };
+                    return sets_any
+                        .then(|| format!("namespace {name}: the build does not make the Namespace{make}"));
                 };
                 let mut wrong = Vec::new();
                 if labels.get(CONSUMER_LABEL) != Some(consumer) {
-                    wrong.push(format!("the label `{CONSUMER_LABEL}` is not '{consumer}'"));
+                    wrong.push(format!(
+                        "the label `{CONSUMER_LABEL}` is not '{consumer}'. If a package makes this Namespace, set `namespaces.{name}` in '{cluster}' instead"
+                    ));
                 }
                 if built.level() < level {
-                    wrong.push(match labels.get(POD_SECURITY_ENFORCE) {
-                        Some(set) => format!("the Pod Security level is {set}, not {level}"),
-                        None => format!("the Pod Security level {level} is missing"),
-                    });
+                    let set = match labels.get(POD_SECURITY_ENFORCE) {
+                        Some(set) => format!("the Pod Security level is {set}"),
+                        None => "no Pod Security level is set".to_string(),
+                    };
+                    wrong.push(format!("{set}, and '{platform}' requires {level}"));
                 }
                 for (key, most) in &granted.quota {
                     let amounts: Vec<&Value> =
@@ -289,14 +320,11 @@ impl Grant {
                     if amounts.iter().any(|amount| at_most(amount, most)) {
                         continue;
                     }
-                    wrong.push(match amounts.first() {
-                        Some(amount) => format!(
-                            "the quota allows {key} {}, more than {}",
-                            plain(amount),
-                            plain(most)
-                        ),
-                        None => format!("the quota for {key} ({}) is missing", plain(most)),
-                    });
+                    let set = match amounts.first() {
+                        Some(amount) => format!("the quota allows {} of {key}", plain(amount)),
+                        None => format!("the quota sets no limit for {key}"),
+                    };
+                    wrong.push(format!("{set}, and '{platform}' allows {}", plain(most)));
                 }
                 for entry in &granted.limit_range {
                     wrong.extend(range_problems(entry, &built.limit_range));
@@ -602,7 +630,7 @@ pub enum GrantError {
          Nothing was applied to the cluster.\n\n  \
          Kubernetes API error:\n    {}\n\n  \
          Next:\n    \
-         Check the credentials, and that the API server is reachable.",
+         Try again. If it fails again, check the credentials, and that the API server is reachable.",
         api_error(&.source.source)
     )]
     Read {
@@ -664,19 +692,17 @@ fn outside(build: &ConsumerBuild, problems: &[String], loose: &[String]) -> Stri
     if !loose.is_empty() {
         let take = if *rollback {
             format!(
-                "roll back to a deployment that has them, or deploy '{cluster}' with the current interface file of '{platform}'"
+                "Roll back to a deployment that has them. Or replace {interface} with that file, and deploy '{cluster}'."
             )
         } else {
-            format!(
-                "replace {interface} with the current one of '{platform}', and deploy '{cluster}' again"
-            )
+            format!("Replace {interface} with that file, and deploy '{cluster}' again.")
         };
         text += &format!(
             "\n\n  \
              Namespaces that do not have the settings '{platform}' requires:\n{}\n\n  \
              Next (choose one):\n    \
-             - To take the settings of '{platform}', {take}.\n    \
-             - To have other settings, ask the team that runs '{platform}' to change them for consumer '{consumer}'. Once '{platform}' is deployed with the change, run this command again.",
+             - To take the settings that '{platform}' requires, ask the team that runs it for the interface file of its live deploy. {take}\n    \
+             - To have other settings, ask that team to change them for consumer '{consumer}'. Once '{platform}' is deployed with the change, run this command again.",
             bullets(loose)
         );
     }
@@ -691,10 +717,10 @@ fn leaving(cluster: &str, platform: &str, pinned: &PinnedInterface) -> String {
         "[K8306] cluster '{cluster}' is consumer '{consumer}' of platform '{platform}', and this build does not load the interface file for that consumer\n  \
          Nothing was applied to the cluster.\n\n  \
          Why:\n    \
-         The live deploy of '{platform}' still has consumer '{consumer}'. Without the interface file, nothing would keep '{cluster}' to what '{platform}' grants it.\n\n  \
+         The live deploy of '{platform}' still has consumer '{consumer}'. Without that interface file, Kix cannot check this build against what '{platform}' grants '{consumer}'.\n\n  \
          Next (choose one):\n    \
          - To stay a consumer, deploy a build of '{cluster}' that loads {interface} of '{platform}' with `kix.interface`.\n    \
-         - To leave '{platform}', ask the team that runs it to remove consumer '{consumer}' and deploy '{platform}'. Then run this command again."
+         - If '{cluster}' is no longer consumer '{consumer}', ask the team that runs '{platform}' to remove '{consumer}' and deploy '{platform}'. Then run this command again."
     )
 }
 
@@ -1127,13 +1153,13 @@ mod tests {
         let text = refusal(grant(), &build_of(&[namespace("privileged")])).await;
         assert!(
             text.contains(
-                "- namespace acme-app: the Pod Security level is privileged, not baseline\n"
+                "- namespace acme-app: the Pod Security level is privileged, and 'prod' requires baseline\n"
             ),
             "{text}"
         );
         assert!(!text.contains("Not granted"), "{text}");
         assert!(
-            text.contains("replace the interface file (`kix-interface/prod.json`) with the current one of 'prod'"),
+            text.contains("Replace the interface file (`kix-interface/prod.json`) with that file, and deploy 'acme-prod' again."),
             "{text}"
         );
 
@@ -1144,11 +1170,13 @@ mod tests {
             .remove(POD_SECURITY_ENFORCE);
         let text = refusal(grant(), &build_of(&[unset]).rolled_back()).await;
         assert!(
-            text.contains("- namespace acme-app: the Pod Security level baseline is missing\n"),
+            text.contains(
+                "- namespace acme-app: no Pod Security level is set, and 'prod' requires baseline\n"
+            ),
             "{text}"
         );
         assert!(
-            text.contains("roll back to a deployment that has them"),
+            text.contains("Roll back to a deployment that has them."),
             "{text}"
         );
     }
@@ -1179,7 +1207,7 @@ mod tests {
         let text = refusal(grant(), &with("1001m", "1025Mi")).await;
         assert!(
             text.contains(
-                "- namespace acme-app: the quota allows limits.memory 1025Mi, more than 1Gi; the quota allows requests.cpu 1001m, more than 1\n"
+                "- namespace acme-app: the quota allows 1025Mi of limits.memory, and 'prod' allows 1Gi; the quota allows 1001m of requests.cpu, and 'prod' allows 1\n"
             ),
             "{text}"
         );
@@ -1213,14 +1241,17 @@ mod tests {
             ]);
             let text = refusal(grant(), &build).await;
             assert!(
-                text.contains("- namespace acme-app: the quota for pods (10) is missing\n"),
+                text.contains(
+                    "- namespace acme-app: the quota sets no limit for pods, and 'prod' allows 10\n"
+                ),
                 "{text}"
             );
         }
     }
 
-    /// The minimum and maximum of the platform's LimitRange hold, and its
-    /// defaults are the consumer's to change.
+    /// The minimum and maximum of the platform's LimitRange hold. A default
+    /// may have another amount, or be the one a maximum gives, but Kubernetes
+    /// must have one to give.
     #[tokio::test]
     async fn a_limit_range_without_the_granted_bounds_is_refused() {
         let grant = || {
@@ -1242,19 +1273,30 @@ mod tests {
                 }),
             ])
         };
-        let inside = with(json!({
-            "type": "Container",
-            "min": { "memory": "1024Ki" },
-            "max": { "memory": "512Mi" },
-            "default": { "memory": "256Mi" },
-        }));
-        assert_eq!(
-            checked(platform(granting(grant())), &inside).await.unwrap(),
-            None
-        );
+        for inside in [
+            json!({
+                "type": "Container",
+                "min": { "memory": "1024Ki" },
+                "max": { "memory": "512Mi" },
+                "default": { "memory": "256Mi" },
+            }),
+            json!({ "type": "Container", "min": { "memory": "1Mi" }, "max": { "memory": "1Gi" } }),
+        ] {
+            assert_eq!(
+                checked(platform(granting(grant())), &with(inside))
+                    .await
+                    .unwrap(),
+                None
+            );
+        }
         let min = "the LimitRange sets no `min` of 1Mi or more for memory on type Container";
         let max = "the LimitRange sets no `max` of 1Gi or less for memory on type Container";
+        let default = "the LimitRange sets no `default` for memory on type Container";
         for (entry, wrong) in [
+            (
+                json!({ "type": "Container", "min": { "memory": "1Mi" } }),
+                format!("{max}; {default}"),
+            ),
             (
                 json!({ "type": "Container", "min": { "memory": "0" }, "max": { "memory": "2Gi" } }),
                 format!("{min}; {max}"),
@@ -1265,7 +1307,7 @@ mod tests {
             ),
             (
                 json!({ "type": "Pod", "min": { "memory": "1Mi" }, "max": { "memory": "1Gi" } }),
-                format!("{min}; {max}"),
+                format!("{min}; {max}; {default}"),
             ),
         ] {
             let text = refusal(grant(), &with(entry)).await;
@@ -1285,7 +1327,7 @@ mod tests {
         let text = refusal(acme_apps(), &build_of(&[labelled])).await;
         assert!(
             text.contains(&format!(
-                "- namespace acme-app: the label `{CONSUMER_LABEL}` is not 'acme'\n"
+                "- namespace acme-app: the label `{CONSUMER_LABEL}` is not 'acme'. If a package makes this Namespace, set `namespaces.acme-app` in 'acme-prod' instead\n"
             )),
             "{text}"
         );
@@ -1305,6 +1347,16 @@ mod tests {
             text.contains("Add `namespaces.acme-app = { };` to 'acme-prod'"),
             "{text}"
         );
+        // A rollback applies a build that is already made.
+        let text = refusal(bounded(json!({})), &build.clone().rolled_back()).await;
+        assert!(!text.contains("Add `namespaces"), "{text}");
+        // Kix's own records run no pods.
+        let own = build_of(&[json!({
+            "apiVersion": keys::API_VERSION,
+            "kind": "PackageInstance",
+            "metadata": { "name": "web", "namespace": "acme-app" },
+        })]);
+        assert!(own.namespaces.is_empty());
         // A platform that sets nothing on the namespace asks for nothing.
         assert_eq!(
             checked(platform(granting(acme_apps())), &build)

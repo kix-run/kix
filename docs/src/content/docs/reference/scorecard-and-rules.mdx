@@ -538,7 +538,7 @@ Package warnings use `library.packageWarning` unless the package declares a name
 | `library.packageDeprecated` | Instance uses a deprecated package |
 | `library.noDnsInstance` | Cluster declares no DNS instance, so Kix does not wait for DNS to be ready before deploying workloads |
 | `library.consumerPodSecurityUnset` | Platform sets no Pod Security level for some namespaces of a consumer in `consumers`, so the consumer chooses it |
-| `library.consumerQuotaWithoutMin` | Platform sets a quota for a consumer's `limits.cpu` or `limits.memory` and no `min` in `limitRange`, so a container with a limit of 0 runs without one |
+| `library.consumerQuotaAvoidable` | Platform sets a quota for a consumer's `limits.cpu` or `limits.memory` without a `min` and `default` in `limitRange`, so a pod can run without a limit and the quota does not count it |
 | `library.optionalDependencyInOtherNamespace` | Optional dependency skipped because matching instances exist only in other namespaces |
 | `library.redundantRequires` | Resource lists a dependency in `requires` that its manifest already references |
 | `library.duplicateRequires` | Resource lists the same dependency more than once in `requires` |

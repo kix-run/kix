@@ -308,13 +308,13 @@ in
     )
     || throw "unexpected warnings: ${builtins.toJSON open}";
 
-  # A quota on limits needs a minimum, which an exact name takes from its
-  # pattern.
-  lib-consumers-warns-of-a-quota-without-a-minimum =
+  # A quota on limits needs a minimum and a default, which an exact name takes
+  # from its pattern. A maximum gives a default too.
+  lib-consumers-warns-of-a-quota-a-pod-can-avoid =
     let
       warningsOf =
         namespaces:
-        builtins.filter (w: w.rule == "library.consumerQuotaWithoutMin")
+        builtins.filter (w: w.rule == "library.consumerQuotaAvoidable")
           (platformWith [
             { consumers.acme = { inherit namespaces; }; }
           ]).diagnostics.warnings;
@@ -326,6 +326,14 @@ in
         }
       ];
       quota."limits.memory" = "1Gi";
+      warnsWith =
+        entry:
+        warningsOf {
+          reports = {
+            inherit quota;
+            limitRange = [ ({ type = "Container"; } // entry) ];
+          };
+        } != [ ];
       open = warningsOf {
         "acme-*" = {
           inherit quota;
@@ -336,7 +344,7 @@ in
     in
     (
       builtins.length open == 1
-      && lib.hasInfix "for 'acme-*'. " (builtins.head open).message
+      && lib.hasInfix "for 'acme-*', but" (builtins.head open).message
       &&
         warningsOf {
           "acme-*" = {
@@ -345,6 +353,11 @@ in
           };
           acme-app = { };
         } == [ ]
+      && warnsWith { min.memory = "1Mi"; }
+      && !(warnsWith {
+        min.memory = "1Mi";
+        max.memory = "1Gi";
+      })
     )
     || throw "unexpected warnings: ${builtins.toJSON open}";
 
