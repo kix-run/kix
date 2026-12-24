@@ -282,9 +282,11 @@ let
   # Each part gets a rule to the world only for what it calls there:
   # - core: OIDC sign-in and proxy-cache pulls, on 443.
   # - jobservice: replication and webhooks, on 443.
-  # - registry: 443 only when registry.settings is set. Its settings accept
-  #   many things that call outside, such as notifications, and a list of
-  #   them would soon be wrong.
+  # - registry: 443 only when registry.settings sets `notifications` or
+  #   `proxy`, the two settings that make it call outside. Its storage
+  #   accepts no driver but the one the package sets, so no other driver
+  #   can call outside. Anything else goes through a platform intent (see
+  #   the package header).
   # - portal and exporter: nothing. They talk only to other Harbor parts.
   # Every part that reads a bucket outside the cluster also gets the
   # bucket's port. A bucket inside the cluster gets the policy Kix derives
@@ -295,7 +297,10 @@ let
     "core"
     "jobservice"
   ]
-  ++ lib.optional (config.registry.settings != { }) "registry";
+  ++ lib.optional (builtins.any (k: (config.registry.settings.${k} or null) != null) [
+    "notifications"
+    "proxy"
+  ]) "registry";
   storePort =
     if !onBucket then
       null

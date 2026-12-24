@@ -52,7 +52,9 @@
 #   - The admin signed in through the web page's form.
 #   - A user who is not an admin got 403 creating a project.
 #   - Each audit event, such as a project or user created, reached the
-#     syslog server.
+#     syslog server. With the server stopped, a running core wrote audit
+#     events to its own output, and a restarted core exited until the
+#     server was back.
 #   - After the restore, the images pushed before it were listed and still
 #     pulled through the pull-only address, with the same robot account.
 
