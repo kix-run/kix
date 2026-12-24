@@ -1,8 +1,8 @@
 # clusters/test-harbor-public.nix: Harbor published to the internet the way
 # its header recommends, on kind under Cilium default-deny: image layers in
 # a bucket outside the cluster with redirects on, two registry pods, and a
-# second host on an Envoy Gateway that serves pulls only, with request
-# bodies refused there. It also runs the settings of the header's
+# second host that serves pulls only, on its own Envoy Gateway, with
+# request bodies refused there. It also runs the settings of the header's
 # "Exposed to the internet", with the audit log sent to a syslog server
 # outside the cluster, and a database that backs up to the outside store
 # and is rebuilt from it.
@@ -25,10 +25,11 @@
 #   kubectl -n harbor delete cluster harbor-pg
 #   kix deploy harbor-public                       # stage = "restored"
 #
-# The Gateway's proxy Service is a NodePort on the kind node. Clients on
-# kind's Docker network reach both hosts there, by name:
-# harbor.harbor.test is the full Harbor, pull.harbor.test the pull-only
-# address. kind's network is 172.18.0.0/16 unless Docker gave it another
+# Each Gateway's proxy Service is a NodePort on the kind node. The full
+# Harbor, harbor.harbor.test, is on edge/envoy-gateway, which stands for a
+# Gateway that is not public. The pull-only address, pull.harbor.test, is
+# on edge/public. Clients on kind's Docker network reach each host there,
+# by name. kind's network is 172.18.0.0/16 unless Docker gave it another
 # one; set `outsideUrl` to match.
 #
 # What the kind run checked on the pull-only address, each client signed
@@ -45,6 +46,9 @@
 #     the pull host on the pull host, the full host on the full host. Any
 #     other Host header got 404 from the Gateway; X-Forwarded-Host and
 #     X-Forwarded-Proto changed nothing.
+#   - The full host name sent to the public Gateway got 404, for /, /v2/,
+#     and /api/v2.0/systeminfo; the pull host sent to the private Gateway
+#     got 404 too.
 #   - A GET with a body, with a chunked body, and with a body over h2c got
 #     413; a GET with Content-Length 0 and a HEAD went through.
 #
@@ -69,6 +73,15 @@ let
   # "first" runs the database with backups to the outside store;
   # "restored" rebuilds it from them (see the top).
   stage = "first";
+  listeners = [
+    {
+      name = "http";
+      port = 80;
+      protocol = "HTTP";
+      hostname = "*.harbor.test";
+      allowedRoutes.namespaces.from = "All";
+    }
+  ];
 in
 
 kix.buildCluster {
@@ -122,17 +135,19 @@ kix.buildCluster {
             config.settings.extensionApis.enableLua = true;
           };
         };
-        instances.edge.envoy-gateway = {
-          package = packages.experimental.envoy-gateway;
-          config.listeners = [
-            {
-              name = "http";
-              port = 80;
-              protocol = "HTTP";
-              hostname = "*.harbor.test";
-              allowedRoutes.namespaces.from = "All";
-            }
-          ];
+        # Two Gateways: `envoy-gateway` stands for the private one that
+        # carries the full Harbor, `public` for the one on the internet that
+        # carries only the pull-only host.
+        instances.edge = {
+          envoy-gateway = {
+            package = packages.experimental.envoy-gateway;
+            config.listeners = listeners;
+          };
+          public = {
+            package = packages.experimental.envoy-gateway;
+            aliases = [ ];
+            config.listeners = listeners;
+          };
         };
 
         instances.harbor = {
@@ -140,6 +155,7 @@ kix.buildCluster {
             package = packages.harbor;
             deps.s3Bucket = ref.harbor.harbor-outside;
             deps.gateway = ref.edge.envoy-gateway;
+            deps.pullonlyGateway = ref.edge.public;
             config = {
               ingress.host = "harbor.harbor.test";
               pullonly.ingress.host = "pull.harbor.test";
@@ -170,6 +186,7 @@ kix.buildCluster {
                     self,
                     scope,
                     gateway,
+                    harbor,
                     ...
                   }:
                   {
@@ -181,7 +198,7 @@ kix.buildCluster {
                           {
                             group = "gateway.networking.k8s.io";
                             kind = "HTTPRoute";
-                            name = "harbor-pullonly";
+                            name = harbor.out.pullonlyRoute;
                           }
                         ];
                         lua = [
@@ -209,7 +226,8 @@ kix.buildCluster {
                 )
               ];
             };
-            deps.gateway = ref.edge.envoy-gateway;
+            deps.gateway = ref.edge.public;
+            deps.harbor = ref.harbor.harbor;
           };
 
           # Test values only; they protect nothing. The key was generated
