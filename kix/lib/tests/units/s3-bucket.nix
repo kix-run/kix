@@ -112,4 +112,37 @@ in
       found = messagesOf (contract.assertions (depOf (importOut // { pathStyle = "yes"; })));
     in
     builtins.length found == 1 && lib.hasInfix "pathStyle is not" (builtins.head found);
+
+  # `helpers.worldPort`: the URL's port for a host outside the cluster;
+  # null inside it where Kix derives the policy or egress is not enforced;
+  # a refusal for a host inside it with no edge under enforced egress.
+  s3-bucket-world-port =
+    let
+      enforced = scope // {
+        networkPolicyEnforced.egress = true;
+      };
+      open = scope // {
+        networkPolicyEnforced = null;
+      };
+      portOf =
+        s: url:
+        contract.helpers.worldPort {
+          scope = s;
+          clusterDomain = "cluster.local";
+          dep.out = importOut // {
+            inherit url;
+          };
+        };
+      # A string with context stands for a URL that carries an edge.
+      withEdge =
+        "http://garage.storage.svc.cluster.local:3900" + builtins.substring 0 0 "${./s3-bucket.nix}";
+    in
+    (
+      portOf enforced "https://s3.example.net" == 443
+      && portOf enforced "http://10.1.2.3:7070" == 7070
+      && portOf open "http://s3.store.svc.cluster.local:9000" == null
+      && portOf enforced withEdge == null
+      && !(builtins.tryEval (portOf enforced "http://s3.store.svc.cluster.local:9000")).success
+    )
+    || throw "s3Bucket worldPort";
 }
