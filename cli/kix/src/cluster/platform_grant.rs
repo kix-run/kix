@@ -324,7 +324,7 @@ impl Grant {
                     }
                     let set = match amounts.first() {
                         Some(amount) => format!("the quota allows {} of {key}", plain(amount)),
-                        None => format!("the quota sets no limit for {key}"),
+                        None => format!("the quota does not set `{key}`"),
                     };
                     wrong.push(format!("{set}, and '{platform}' allows {}", plain(most)));
                 }
@@ -607,7 +607,8 @@ pub enum GrantError {
          Next:\n    \
          Ask the team that runs '{platform}' whether consumer '{consumer}' was renamed, was removed, or is not deployed yet.\n    \
          - Renamed: replace {interface} with the file that '{platform}' writes for the new name, and deploy '{cluster}' again.\n    \
-         - Otherwise: run this command again once the live deploy of '{platform}' has consumer '{consumer}'."
+         - Removed: remove `kix.interface` for '{platform}' from '{cluster}', and deploy it again.\n    \
+         - Not deployed yet: run this command again once the live deploy of '{platform}' has consumer '{consumer}'."
     )]
     NotAConsumer {
         cluster: String,
@@ -696,10 +697,12 @@ fn outside(build: &ConsumerBuild, problems: &[String], loose: &[String]) -> Stri
     }
     if !loose.is_empty() {
         let take = if *rollback {
-            format!("change '{cluster}' and deploy it, instead of rolling back.")
+            format!(
+                "replace {interface} with that of the live deploy of '{platform}', and deploy '{cluster}' instead of rolling back."
+            )
         } else {
             format!(
-                "ask the team that runs it for the interface file of its live deploy. Replace {interface} with that file, and deploy '{cluster}' again."
+                "ask the team that runs it for the interface file of its live deploy. The settings come from that file. Replace {interface} with it, and deploy '{cluster}' again."
             )
         };
         text += &format!(
@@ -1093,7 +1096,9 @@ mod tests {
         let err = checked(platform(globex), &build([])).await.unwrap_err();
         assert!(matches!(err, GrantError::NotAConsumer { .. }), "{err}");
         assert!(!err.is_unread());
-        assert!(err.to_string().contains("has no consumer 'acme'"), "{err}");
+        let text = err.to_string();
+        assert!(text.contains("has no consumer 'acme'"), "{text}");
+        assert!(text.contains("- Removed: remove `kix.interface`"), "{text}");
     }
 
     /// Nothing on the cluster says what the grant is: the deploy goes on with
@@ -1164,7 +1169,7 @@ mod tests {
         );
         assert!(!text.contains("Not granted"), "{text}");
         assert!(
-            text.contains("Replace the interface file (`kix-interface/prod.json`) with that file, and deploy 'acme-prod' again."),
+            text.contains("Replace the interface file (`kix-interface/prod.json`) with it, and deploy 'acme-prod' again."),
             "{text}"
         );
 
@@ -1181,7 +1186,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("change 'acme-prod' and deploy it, instead of rolling back"),
+            text.contains("and deploy 'acme-prod' instead of rolling back"),
             "{text}"
         );
     }
@@ -1247,7 +1252,7 @@ mod tests {
             let text = refusal(grant(), &build).await;
             assert!(
                 text.contains(
-                    "- namespace acme-app: the quota sets no limit for pods, and 'prod' allows 10\n"
+                    "- namespace acme-app: the quota does not set `pods`, and 'prod' allows 10\n"
                 ),
                 "{text}"
             );
