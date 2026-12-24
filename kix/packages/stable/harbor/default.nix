@@ -81,10 +81,14 @@
 #   tokenPrivateKey  openssl genrsa -traditional 4096
 #   the others       openssl rand -hex 16
 #
-# Harbor core needs the token key in PKCS #1 form ("BEGIN RSA PRIVATE
-# KEY"). OpenSSL 3 writes PKCS #8 ("BEGIN PRIVATE KEY") without
-# `-traditional`, and core then answers every /service/token request with
-# HTTP 500.
+# Harbor core needs the token key in PKCS #1 form: the file starts with
+# `-----BEGIN RSA PRIVATE KEY-----`. OpenSSL 3 writes PKCS #8
+# (`-----BEGIN PRIVATE KEY-----`) without `-traditional`, and core then
+# answers every /service/token request with HTTP 500. The flag is OpenSSL 3
+# only: OpenSSL 1.1 and LibreSSL refuse it, and `openssl genrsa 4096` there
+# already writes PKCS #1. To convert an existing PKCS #8 key, which keeps
+# the same key:
+#   openssl rsa -in key.pem -traditional -out key-rsa.pem
 #
 # The public URL (EXT_ENDPOINT) comes from the route kix.expose renders:
 # `ingress.host`, else `<instance>.<cluster.domain>`, with https when the
