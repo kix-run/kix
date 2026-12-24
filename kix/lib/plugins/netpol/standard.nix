@@ -25,6 +25,7 @@
 let
   inherit (import ../../core/error.nix { inherit lib; }) fail;
   inherit (import ./interface.nix { inherit lib; }) checkEntities defaultDnsPeers;
+  inherit (import ./public-ranges.nix { inherit lib; }) publicRanges;
   kixKeys = (import ../../core/annotations.nix).keys;
 
   linkLocal4 = "169.254.0.0/16";
@@ -392,6 +393,17 @@ let
               lib.optional selectsPods "world-ingress-pods" ++ lib.optional selectsNodes "world-ingress-nodes";
         };
 
+      # Every public address. The cluster's declared ranges are left out on
+      # every platform, also where `world` keeps the node and pod subnets for
+      # the private endpoints in them, because this rule never means those.
+      internet = map (r: { ipBlock = r; }) (
+        publicRanges (
+          lib.optional (podCidr != null) podCidr
+          ++ nodeCidrs
+          ++ lib.optional (serviceCidr != null) serviceCidr
+        )
+      );
+
       apiServerSide =
         direction:
         if direction == "egress" then
@@ -583,6 +595,11 @@ let
                   apiServerEgressRule
                 else if target == "world" then
                   mkExternalEgressRule { entities = rule.entities or [ "world" ]; }
+                else if target == "internet" then
+                  mkRule {
+                    direction = "egress";
+                    peers = internet;
+                  }
                 else if target == "dns" then
                   dnsEgressRule
                 # Pods in every namespace. Cilium's `cluster` entity, which
@@ -611,7 +628,7 @@ let
                 else
                   fail {
                     message = "unknown egress intent target '${toString target}'.";
-                    fix = "Set `to` to \"apiserver\", \"world\", \"dns\", \"pods\", \"all-pods\", or \"node-local\".";
+                    fix = "Set `to` to \"apiserver\", \"world\", \"internet\", \"dns\", \"pods\", \"all-pods\", or \"node-local\".";
                   };
             in
             if target == "dns" || !(rule ? ports) then base else withPorts base rule.ports;

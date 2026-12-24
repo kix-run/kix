@@ -219,6 +219,12 @@ track = "major"
 packages = ["experimental.gateway-api"]
 repo = "https://github.com/kubernetes-sigs/gateway-api"
 
+[glitchtip]
+packages = ["experimental.glitchtip"]
+# The header names the versions to pass through from an older GlitchTip, so a
+# new major version also changes that list.
+repo = "https://gitlab.com/glitchtip/glitchtip-backend"
+
 [immich]
 packages = ["experimental.immich", "experimental.immich-machine-learning"]
 repo = "https://github.com/immich-app/immich"
