@@ -392,6 +392,9 @@ in
 
     ingress = kix.options.ingress;
 
+    # A second host that serves image pulls only; see "Pull-only address".
+    pullonly.ingress = kix.options.ingress;
+
     metrics = kix.options.monitor;
 
     database.sslmode = lib.mkOption {
@@ -653,6 +656,31 @@ in
       ];
       timeouts.request = "0s";
       defaultAnnotations."nginx.ingress.kubernetes.io/proxy-body-size" = "0";
+    })
+
+    # The pull-only address: reads of the registry API and the token
+    # service, and nothing else. A Gateway refuses every other method and
+    # path on this host; an Ingress cannot match a method.
+    (kix.expose {
+      route = "pullonly";
+      deriveHost = false;
+      paths = [
+        {
+          path = "/v2/";
+          service = "coreService";
+          methods = [
+            "GET"
+            "HEAD"
+          ];
+        }
+        {
+          path = "/service/token";
+          pathType = "Exact";
+          service = "coreService";
+          methods = [ "GET" ];
+        }
+      ];
+      timeouts.request = "0s";
     })
 
     # One ServiceMonitor per metrics Service. The core entry also carries
