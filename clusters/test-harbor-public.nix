@@ -2,14 +2,28 @@
 # its header recommends, on kind under Cilium default-deny: image layers in
 # a bucket outside the cluster with redirects on, two registry pods, and a
 # second host on an Envoy Gateway that serves pulls only, with request
-# bodies refused there.
+# bodies refused there. It also runs the settings of the header's
+# "Exposed to the internet", with the audit log sent to a syslog server
+# outside the cluster, and a database that backs up to the outside store
+# and is rebuilt from it.
 #
 #   scripts/kind-for-test.sh harbor-public
 #   docker run -d --name harbor-public-store --network kind --ip 172.18.0.250 \
 #     -e ROOT_ACCESS_KEY_ID=harbor-outside -e ROOT_SECRET_ACCESS_KEY=harbor-outside-secret \
-#     --entrypoint sh <versitygw image> -c 'mkdir -p /tmp/data/harbor /tmp/meta \
+#     --entrypoint sh <versitygw image> -c 'mkdir -p /tmp/data/harbor /tmp/data/harbor-db /tmp/meta \
 #       && exec versitygw --port :7070 posix --sidecar /tmp/meta /tmp/data'
-#   kix deploy harbor-public
+#   docker run -d --name harbor-public-syslog --network kind --ip 172.18.0.251 busybox \
+#     sh -c 'touch /tmp/log; nc -lk -p 5140 -e sh -c "cat >> /tmp/log"'
+#   kix deploy harbor-public                       # stage = "first"
+#
+# The database archives to the outside store. To rebuild it from there:
+#
+#   kubectl -n harbor scale deploy harbor-core harbor-jobservice harbor-exporter --replicas=0
+#   kubectl -n harbor exec harbor-pg-1 -c postgres -- psql -At \
+#     -c 'select pg_walfile_name(pg_switch_wal())' -c 'select pg_sleep(15)' \
+#     -c 'select last_archived_wal from pg_stat_archiver'   # the same file
+#   kubectl -n harbor delete cluster harbor-pg
+#   kix deploy harbor-public                       # stage = "restored"
 #
 # The Gateway's proxy Service is a NodePort on the kind node. Clients on
 # kind's Docker network reach both hosts there, by name:
@@ -33,6 +47,14 @@
 #     X-Forwarded-Proto changed nothing.
 #   - A GET with a body, with a chunked body, and with a body over h2c got
 #     413; a GET with Content-Length 0 and a HEAD went through.
+#
+# And on the full address, with both stages:
+#   - The admin signed in through the web page's form.
+#   - A user who is not an admin got 403 creating a project.
+#   - Each audit event, such as a project or user created, reached the
+#     syslog server.
+#   - After the restore, the images pushed before it were listed and still
+#     pulled through the pull-only address, with the same robot account.
 
 { kix, packages }:
 
@@ -40,6 +62,11 @@ let
   approvals = import ./approvals.nix;
 
   outsideUrl = "http://172.18.0.250:7070";
+  # The syslog server for Harbor's audit log, also on kind's network.
+  syslogAddress = "172.18.0.251:5140";
+  # "first" runs the database with backups to the outside store;
+  # "restored" rebuilds it from them (see the top).
+  stage = "first";
 in
 
 kix.buildCluster {
@@ -52,6 +79,23 @@ kix.buildCluster {
       { ref, ... }:
       {
         networkPolicy.enable = true;
+        # Core checks the audit log's syslog server when it starts, and
+        # exits when it cannot reach it.
+        networkPolicy.platformIntents.harbor-core-to-syslog = {
+          namespace = "harbor";
+          podSelector."app.kubernetes.io/component" = "core";
+          egress = [
+            {
+              to = "world";
+              ports = [
+                {
+                  port = 5140;
+                  protocol = "TCP";
+                }
+              ];
+            }
+          ];
+        };
 
         # kind runs with the default CNI disabled, so the managed cilium
         # instance fills the cni role.
@@ -60,7 +104,13 @@ kix.buildCluster {
           provider = null;
         };
         instances.kube-system.cilium.package = packages.experimental.cilium;
-        instances.cnpg-system.cnpg-operator.package = packages.cnpg-operator;
+        # The database's backups need cert-manager for the barman-cloud
+        # plugin's certificates.
+        instances.cert-manager.cert-manager.package = packages.experimental.cert-manager;
+        instances.cnpg-system = {
+          cnpg-operator.package = packages.cnpg-operator;
+          cnpg-barman-cloud.package = packages.experimental.cnpg-barman-cloud;
+        };
 
         instances.envoy-gateway-system = {
           gateway-api.package = packages.experimental.gateway-api;
@@ -93,6 +143,14 @@ kix.buildCluster {
               pullonly.ingress.host = "pull.harbor.test";
               registry.replicas = 2;
               registry.settings.storage.redirect.disable = false;
+              # The settings the header's "Exposed to the internet" shows.
+              core.settings = {
+                project_creation_restriction = "adminonly";
+                token_expiration = 5;
+                session_timeout = 30;
+                robot_token_duration = 7;
+                audit_log_forward_endpoint = syslogAddress;
+              };
             };
           };
           # A public pull-only address refuses request bodies; see the harbor
@@ -213,6 +271,8 @@ kix.buildCluster {
           };
           harbor-outside-key = {
             package = packages.secret;
+            # The database's backups use the same store and key.
+            aliases = [ "storageCredentials" ];
             config.stringData = {
               accessKeyId = "harbor-outside";
               secretAccessKey = "harbor-outside-secret";
@@ -235,7 +295,14 @@ kix.buildCluster {
               instances = 1;
               storage.size = "1Gi";
               resources.requests.cpu = "250m";
-            };
+              backup = {
+                destinationPath = "s3://harbor-db/pg";
+                serverName = if stage == "restored" then "harbor-pg-restored" else "harbor-pg";
+                schedule = "@weekly";
+                extraSpec.configuration.endpointURL = outsideUrl;
+              };
+            }
+            // (if stage == "restored" then { restore.serverName = "harbor-pg"; } else { });
           };
           harbor-db = {
             package = packages.experimental.cnpg-database;
