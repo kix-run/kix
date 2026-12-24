@@ -273,8 +273,8 @@ impl Grant {
         })
     }
 
-    /// Return one line for each granted namespace of `build` that does not hold
-    /// its pods to what the platform sets.
+    /// Return one line for each setting of the platform that a granted
+    /// namespace of `build` does not have.
     fn loose(&self, build: &ConsumerBuild) -> Vec<String> {
         let ConsumerBuild {
             cluster,
@@ -286,8 +286,8 @@ impl Grant {
             .namespaces
             .iter()
             .filter(|(name, _)| self.refuses_namespace(name, build).is_none())
-            .filter_map(|(name, built)| {
-                let granted = self.settings_of(name)?;
+            .filter_map(|(name, built)| Some((name, built, self.settings_of(name)?)))
+            .flat_map(|(name, built, granted)| {
                 let level = granted.pod_security.unwrap_or(PodSecurity::Privileged);
                 let Some(labels) = &built.labels else {
                     let sets_any = level > PodSecurity::Privileged
@@ -299,12 +299,14 @@ impl Grant {
                         format!(". Add `namespaces.{name} = {{ }};` to '{cluster}', so that Kix makes it with these settings")
                     };
                     return sets_any
-                        .then(|| format!("namespace {name}: the build does not make the Namespace{make}"));
+                        .then(|| format!("namespace {name}: the build does not make the Namespace{make}"))
+                        .into_iter()
+                        .collect();
                 };
                 let mut wrong = Vec::new();
                 if labels.get(CONSUMER_LABEL) != Some(consumer) {
                     wrong.push(format!(
-                        "the label `{CONSUMER_LABEL}` is not '{consumer}'. If a package makes this Namespace, set `namespaces.{name}` in '{cluster}' instead"
+                        "the label `{CONSUMER_LABEL}` is not '{consumer}'. If a package makes this Namespace, a new interface file does not help: stop the package making it, and add `namespaces.{name} = {{ }};` to '{cluster}'"
                     ));
                 }
                 if built.level() < level {
@@ -329,7 +331,10 @@ impl Grant {
                 for entry in &granted.limit_range {
                     wrong.extend(range_problems(entry, &built.limit_range));
                 }
-                (!wrong.is_empty()).then(|| format!("namespace {name}: {}", wrong.join("; ")))
+                wrong
+                    .iter()
+                    .map(|why| format!("namespace {name}: {why}"))
+                    .collect::<Vec<_>>()
             })
             .collect()
     }
@@ -584,7 +589,7 @@ pub enum GrantError {
         build: Box<ConsumerBuild>,
         /// One line for each reason an object is not granted.
         problems: Vec<String>,
-        /// One line for each namespace without the platform's settings.
+        /// One line for each setting of the platform a namespace lacks.
         loose: Vec<String>,
     },
     /// The cluster is a consumer of the platform now, and the build is not
@@ -1207,7 +1212,7 @@ mod tests {
         let text = refusal(grant(), &with("1001m", "1025Mi")).await;
         assert!(
             text.contains(
-                "- namespace acme-app: the quota allows 1025Mi of limits.memory, and 'prod' allows 1Gi; the quota allows 1001m of requests.cpu, and 'prod' allows 1\n"
+                "- namespace acme-app: the quota allows 1025Mi of limits.memory, and 'prod' allows 1Gi\n    - namespace acme-app: the quota allows 1001m of requests.cpu, and 'prod' allows 1\n"
             ),
             "{text}"
         );
@@ -1295,26 +1300,26 @@ mod tests {
         for (entry, wrong) in [
             (
                 json!({ "type": "Container", "min": { "memory": "1Mi" } }),
-                format!("{max}; {default}"),
+                vec![max, default],
             ),
             (
                 json!({ "type": "Container", "min": { "memory": "0" }, "max": { "memory": "2Gi" } }),
-                format!("{min}; {max}"),
+                vec![min, max],
             ),
             (
                 json!({ "type": "Container", "max": { "memory": "1Gi" } }),
-                min.to_string(),
+                vec![min],
             ),
             (
                 json!({ "type": "Pod", "min": { "memory": "1Mi" }, "max": { "memory": "1Gi" } }),
-                format!("{min}; {max}; {default}"),
+                vec![min, max, default],
             ),
         ] {
             let text = refusal(grant(), &with(entry)).await;
-            assert!(
-                text.contains(&format!("- namespace acme-app: {wrong}\n")),
-                "{text}"
-            );
+            for why in [min, max, default] {
+                let line = format!("- namespace acme-app: {why}\n");
+                assert_eq!(text.contains(&line), wrong.contains(&why), "{why}: {text}");
+            }
         }
     }
 
@@ -1327,7 +1332,7 @@ mod tests {
         let text = refusal(acme_apps(), &build_of(&[labelled])).await;
         assert!(
             text.contains(&format!(
-                "- namespace acme-app: the label `{CONSUMER_LABEL}` is not 'acme'. If a package makes this Namespace, set `namespaces.acme-app` in 'acme-prod' instead\n"
+                "- namespace acme-app: the label `{CONSUMER_LABEL}` is not 'acme'. If a package makes this Namespace,"
             )),
             "{text}"
         );

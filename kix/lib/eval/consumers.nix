@@ -450,7 +450,7 @@ in
                           else
                             "min.cpu = \"1m\"; default.cpu = \"100m\";";
                       in
-                      "Add `{ type = \"Container\"; ${both} }` to `limitRange`, or add both to the `type = \"Container\"` entry it has. The default is the limit of each container that sets none. A `limitRange` replaces the whole list of a pattern that matches the name, and the consumer's own.";
+                      "In `limitRange`, set `${both}` on the `type = \"Container\"` entry. Add that entry if there is none: Kubernetes allows only one. The default is the limit of each container that sets none, and may not be below `defaultRequest` or above `max`. A `limitRange` on an exact name replaces that of its pattern.";
                   }
                 )
                 [

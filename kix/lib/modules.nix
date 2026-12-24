@@ -1250,9 +1250,10 @@ in
                       description = ''
                         The Pod Security level of the namespaces this entry
                         grants. Kix refuses a consumer's build with a looser
-                        level. With null, the consumer chooses the level and
-                        may run privileged pods, and Kix warns in this
-                        cluster's build. If consumers share nodes, set both
+                        level. With null here and on a pattern that matches
+                        the name, the consumer chooses the level and may run
+                        privileged pods, and Kix warns in this cluster's
+                        build. If consumers share nodes, set both
                         a level and a `quota`.
                       '';
                     };
@@ -1289,7 +1290,8 @@ in
                         consumer cluster creates `LimitRange/<namespace>-limits`.
                         Kix refuses a consumer's build without the `min`,
                         `max`, and `maxLimitRequestRatio` set here, or without
-                        a default for a resource that has one here. This list
+                        a `default` or `max` for a resource that has a
+                        `default` here. This list
                         replaces the consumer's own.
                         Any `type = "Container"` defaults satisfy unset
                         container requests and limits during build-time
