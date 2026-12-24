@@ -329,6 +329,121 @@ in
     )
     || throw "envoy-gateway several gateways: ${builtins.toJSON (map (m: m.metadata.name) cnps)}";
 
+  # With `watchNamespaces`, the controller watches its own namespace and
+  # the listed ones. The ClusterRole keeps only the cluster-scoped kinds,
+  # each watched namespace gets a Role with the read rules, and no role
+  # grants pods. A Gateway in a namespace not watched, or a listed
+  # namespace the cluster lacks, is refused.
+  envoy-gateway-watch-namespaces =
+    let
+      watching =
+        extra:
+        mkCluster [
+          withGatewayApi
+          {
+            namespaces.shop = { };
+            instances.${ns}.eg = {
+              package = envoyGatewayController;
+              config.watchNamespaces = [
+                "edge"
+                "shop"
+              ];
+            };
+            instances.edge.public.package = envoyGateway;
+          }
+          extra
+        ];
+      ms = manifests (watching { });
+      cfg = configOf ms;
+      clusterRole = byName "eg-${ns}" (ofKind "ClusterRole" ms);
+      resourcesOf = rules: lib.concatMap (rule: rule.resources) rules;
+      watchRoles = builtins.filter (m: m.metadata.name == "eg-watch") (ofKind "Role" ms);
+      watchRoleIn = n: lib.findFirst (m: m.metadata.namespace == n) null watchRoles;
+      bindingIn =
+        n:
+        lib.findFirst (m: m.metadata.namespace == n && m.metadata.name == "eg-watch") null (
+          ofKind "RoleBinding" ms
+        );
+      allRules = lib.concatMap (m: m.rules) (ofKind "Role" ms ++ ofKind "ClusterRole" ms);
+      plainCfg = configOf plain;
+      plainRole = byName "eg-${ns}" (ofKind "ClusterRole" plain);
+    in
+    (
+      cfg.provider.kubernetes.watch == {
+        type = "Namespaces";
+        namespaces = [
+          ns
+          "edge"
+          "shop"
+        ];
+      }
+      &&
+        lib.sort lib.lessThan (resourcesOf clusterRole.rules) == [
+          "gatewayclasses"
+          "gatewayclasses/status"
+          "namespaces"
+          "nodes"
+          "serviceimports"
+          "tokenreviews"
+        ]
+      && builtins.length watchRoles == 3
+      &&
+        lib.all
+          (
+            n:
+            let
+              rules = (watchRoleIn n).rules;
+            in
+            builtins.elem "secrets" (resourcesOf rules)
+            && builtins.elem "httproutes" (resourcesOf rules)
+            && builtins.elem "deployments" (resourcesOf rules)
+            &&
+              (builtins.head (bindingIn n).subjects) == {
+                kind = "ServiceAccount";
+                name = "envoy-gateway";
+                namespace = ns;
+              }
+          )
+          [
+            ns
+            "edge"
+            "shop"
+          ]
+      && !(builtins.elem "pods" (resourcesOf allRules))
+      &&
+        (watching { }).instances.${ns}.eg.out.watchNamespaces == [
+          ns
+          "edge"
+          "shop"
+        ]
+      # Without the option, the controller watches everything, as before.
+      && !(plainCfg.provider.kubernetes ? watch)
+      && builtins.elem "secrets" (resourcesOf plainRole.rules)
+      && evalFails (watching {
+        instances.inside.other.package = envoyGateway;
+        instances.inside.other.aliases = [ ];
+      })
+      && evalFails (mkCluster [
+        withGatewayApi
+        {
+          instances.${ns}.eg = {
+            package = envoyGatewayController;
+            config.watchNamespaces = [ "missing" ];
+          };
+        }
+      ])
+      && evalFails (clusterWith {
+        controllerConfig.settings.provider.kubernetes.watch.type = "Namespaces";
+      })
+    )
+    || throw "envoy-gateway watch namespaces: ${
+      builtins.toJSON {
+        inherit cfg;
+        clusterRules = clusterRole.rules;
+        watchRoles = map (m: m.metadata.namespace) watchRoles;
+      }
+    }";
+
   # A Gateway with no controller is refused, as is one whose controller is
   # a kix.mkImport, which names no GatewayClass. The controls are the
   # default cluster and a Gateway in another namespace than the controller.

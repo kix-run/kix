@@ -47,6 +47,15 @@
 # EnvoyProxy this package renders is the GatewayClass's: it pins the Envoy
 # image for a Gateway that names none.
 #
+# What the controller reads: by default, routes, policies, Services,
+# EndpointSlices, ConfigMaps, and Secrets in every namespace, through its
+# ClusterRole. With `watchNamespaces`, it lists them only in those
+# namespaces and its own (provider.kubernetes.watch, type Namespaces), the
+# ClusterRole keeps the cluster-scoped kinds, and each watched namespace
+# gets a Role `<instance>-watch` with the rest, as upstream's chart does
+# for a watch list. Upstream's other watch type, NamespaceSelector, still
+# needs the ClusterRole, so the package does not offer it.
+#
 # The proxies check the controller's certificate, and the controller
 # checks each proxy's ServiceAccount token with a TokenReview
 # (site/content/en/v1.10/tasks/operations/gateway-namespace-mode.md
@@ -82,6 +91,8 @@
 #   out.infraManagerRules the rules a Gateway grants that ServiceAccount in
 #                         its own namespace, so the controller can create
 #                         the Gateway's proxies there.
+#   out.watchNamespaces   the namespaces the controller watches, its own
+#                         first, or null for every namespace.
 #   out.proxyImage        the Envoy image, for a Gateway's EnvoyProxy.
 #   out.proxyLabels       the labels of every proxy pod the controller
 #                         creates.
@@ -380,6 +391,31 @@ in
       '';
     };
 
+    watchNamespaces = lib.mkOption {
+      type = lib.types.nullOr (lib.types.listOf lib.types.str);
+      default = null;
+      example = [
+        "gateway-public"
+        "shop"
+      ];
+      description = ''
+        The namespaces the controller watches, or `null` for every
+        namespace. The controller's own namespace is always watched.
+
+        With a list, the controller reads Gateway API and Envoy Gateway
+        objects, Services, EndpointSlices, ConfigMaps, and Secrets only in
+        those namespaces, and its roles shrink to match: the ClusterRole
+        keeps the cluster-scoped kinds, and each listed namespace gets a
+        Role with the read rules. List every namespace that holds a
+        Gateway of this controller, a route or policy that attaches to one,
+        or a Service or Secret one of them names. Objects anywhere else are
+        not seen: a route there does not attach, and its status is never
+        written. An `envoy-gateway` instance in a namespace not listed
+        fails the build. Every listed namespace must exist in the cluster.
+        Changing the list restarts the controller.
+      '';
+    };
+
     metrics = kix.options.monitor // {
       nackWindow = lib.mkOption {
         type = kix.types.promDuration;
@@ -408,6 +444,60 @@ in
         # PodDisruptionBudget.
         infraManagerRules = rbacRules "role-eg-gateway-helm-infra-manager.json";
 
+        # `watchNamespaces`, with the controller's own namespace first:
+        # the GatewayClass's EnvoyProxy and the rate limit objects live
+        # there, and the controller reads them like any watched object.
+        watched =
+          if config.watchNamespaces == null then null else lib.unique ([ ns ] ++ config.watchNamespaces);
+
+        controllerSubjects = [
+          {
+            kind = "ServiceAccount";
+            name = self.serviceAccount.out.name;
+            namespace = ns;
+          }
+        ];
+        tokenReviewRule = {
+          apiGroups = [ "authentication.k8s.io" ];
+          resources = [ "tokenreviews" ];
+          verbs = [ "create" ];
+        };
+        # The controller's cache lists the proxy objects wherever it
+        # watches. It writes them only where an envoy-gateway instance
+        # grants `out.infraManagerRules`.
+        infraReadRules = map (
+          rule:
+          rule
+          // {
+            verbs = [
+              "get"
+              "list"
+              "watch"
+            ];
+          }
+        ) infraManagerRules;
+        controllerRules = rbacRules "clusterrole-eg-gateway-helm-envoy-gateway-role.json";
+        # The kinds of the release's controller role that have no
+        # namespace. With a watch list, these stay in the ClusterRole and
+        # the rest move to a Role in each watched namespace, as the
+        # release's chart does (charts/gateway-helm/templates/
+        # envoy-gateway-rbac.yaml).
+        clusterScoped = [
+          "nodes"
+          "namespaces"
+          "gatewayclasses"
+          "gatewayclasses/status"
+          "serviceimports"
+        ];
+        # Only the topology injector, which this package turns off, uses
+        # these. The watch Roles leave them out, as the chart's Roles do
+        # while the injector is off.
+        injectorOnly = [
+          "pods"
+          "pods/binding"
+        ];
+        allOf = names: rule: lib.all (r: builtins.elem r names) rule.resources;
+
         controllerReplicas = kix.availability.pick availability {
           none = 1;
           pod = 1;
@@ -427,6 +517,14 @@ in
               proxyTopologyInjector.disable = true;
               rateLimitDeployment.container.image = kix.image.ref config.operandImages.rateLimit;
               shutdownManager.image = kix.image.ref config.image;
+            }
+            // lib.optionalAttrs (watched != null) {
+              # The controller lists namespaced objects only here
+              # (internal/provider/kubernetes/kubernetes.go).
+              watch = {
+                type = "Namespaces";
+                namespaces = watched;
+              };
             };
           };
           logging.level.default = "info";
@@ -530,41 +628,37 @@ in
         };
 
         clusterRole = mkClusterRoleSet scope {
-          subjects = [
-            {
-              kind = "ServiceAccount";
-              name = self.serviceAccount.out.name;
-              namespace = ns;
-            }
-          ];
+          subjects = controllerSubjects;
           labels = controllerLabels;
           # The release's controller role, and what GatewayNamespace mode
           # adds to it (charts/gateway-helm/templates/_rbac.tpl): the
           # controller checks each proxy's ServiceAccount token with a
           # TokenReview, and its cache lists the proxy objects in every
-          # namespace. It writes them only where an envoy-gateway instance
-          # grants `out.infraManagerRules`.
+          # namespace it watches. With a watch list, only the
+          # cluster-scoped kinds stay here.
           roles."${name}-${ns}" =
-            rbacRules "clusterrole-eg-gateway-helm-envoy-gateway-role.json"
-            ++ [
-              {
-                apiGroups = [ "authentication.k8s.io" ];
-                resources = [ "tokenreviews" ];
-                verbs = [ "create" ];
-              }
-            ]
-            ++ map (
-              rule:
-              rule
-              // {
-                verbs = [
-                  "get"
-                  "list"
-                  "watch"
-                ];
-              }
-            ) infraManagerRules;
+            if watched == null then
+              controllerRules ++ [ tokenReviewRule ] ++ infraReadRules
+            else
+              builtins.filter (allOf clusterScoped) controllerRules ++ [ tokenReviewRule ];
         };
+
+        # With a watch list, the read rules in each watched namespace.
+        watchRole = lib.optionalAttrs (watched != null) (
+          lib.foldl' (
+            acc: watchedNs:
+            acc
+            // lib.mapAttrs' (key: lib.nameValuePair "${watchedNs}-${key}") (
+              mkRoleSet (scope.forNamespace watchedNs) {
+                subjects = controllerSubjects;
+                labels = controllerLabels;
+                roles."${name}-watch" =
+                  builtins.filter (rule: !(allOf clusterScoped rule) && !(allOf injectorOnly rule)) controllerRules
+                  ++ infraReadRules;
+              }
+            )
+          ) { } watched
+        );
 
         # The infra manager role lets the controller create the proxy
         # Deployments, Services, and their companions in this namespace.
@@ -676,6 +770,7 @@ in
               builtins.attrValues self.crds
               ++ builtins.attrValues gatewayCrds
               ++ builtins.attrValues self.clusterRole
+              ++ builtins.attrValues self.watchRole
               ++ builtins.attrValues self.role;
             spec = {
               replicas = controllerReplicas;
@@ -911,6 +1006,8 @@ in
               namespace = ns;
             };
             inherit infraManagerRules;
+            # The namespaces the controller watches, or null for all.
+            watchNamespaces = watched;
             # What a Gateway's own EnvoyProxy and network policy need:
             # the pinned Envoy image and the labels of every proxy pod.
             proxyImage = kix.image.ref config.operandImages.envoy;
