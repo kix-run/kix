@@ -126,10 +126,37 @@
 # cloud metadata still refused) or "allow_all". The network policy above
 # still applies.
 #
-# Project creation: Harbor lets every user create projects. To keep that to
-# admins, set core.settings.project_creation_restriction = "adminonly".
-# Any value in core.settings makes every Harbor setting read-only in the
-# web page, so set the others in core.settings too.
+# Exposed to the internet: when Harbor's full address is public, consider
+# these settings in core.settings. Any value in core.settings makes every
+# Harbor setting read-only in the web page, so set the others there too.
+#
+#     core.settings = {
+#       # Only admins create projects; by default every user can.
+#       project_creation_restriction = "adminonly";
+#       # Registry tokens last 5 minutes (default 30), web sessions 30
+#       # minutes (default 60), and the web page offers new robot accounts
+#       # an expiry of 7 days (default 30).
+#       token_expiration = 5;
+#       session_timeout = 30;
+#       robot_token_duration = 7;
+#       # Send the audit log to a syslog server over TCP, as well as to
+#       # the database.
+#       audit_log_forward_endpoint = "logs.example.com:514";
+#     };
+#
+# Core sends the audit log in plain syslog over TCP, without TLS. Core
+# checks the endpoint when it starts and exits when it cannot reach it, so
+# under enforced egress open core to it before you set it, for example:
+#
+#     networkPolicy.platformIntents.harbor-core-to-syslog = {
+#       namespace = "harbor";
+#       podSelector."app.kubernetes.io/component" = "core";
+#       egress = [ { to = "world"; ports = [ { port = 514; protocol = "TCP"; } ]; } ];
+#     };
+#
+# If the endpoint goes away later, core writes the audit log to its own
+# output instead. To let only part of Harbor face the internet, see
+# "Pull-only address" below.
 #
 # Single sign-on: with `oidc` wired (an oidc-client instance, or a
 # kix.mkImport), core runs in `oidc_auth` mode against that client's issuer,
