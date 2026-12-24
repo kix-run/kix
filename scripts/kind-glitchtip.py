@@ -446,8 +446,8 @@ def check_deletions(big, small):
         )
         stored = stored or issues(site, org).get(title, 0)
         check(
-            f"{f'all but {may_lose} accepted events are' if may_lose else 'every accepted event is'}"
-            f" stored after a pod of {what} is deleted",
+            f"{f'at most {may_lose} accepted events are lost' if may_lose else 'every accepted event is stored'}"
+            f" after a pod of {what} is deleted",
             stored >= accepted - may_lose and accepted > 0,
             f"answers {answers}, stored {stored}, longest gap {stream.gap:.1f} s",
         )
