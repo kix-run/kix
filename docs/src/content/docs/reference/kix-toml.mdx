@@ -107,6 +107,7 @@ The `[versions]` table maps flake input names from `flake.nix` to lists of clust
 ```nix
 # flake.nix (version numbers are examples)
 {
+  inputs.nixpkgs.url    = "github:NixOS/nixpkgs/nixpkgs-unstable";
   inputs.kix.url        = "github:kix-run/kix/v0.14.2";
   inputs.kix-stable.url = "github:kix-run/kix/v0.12.3";   # held back
 

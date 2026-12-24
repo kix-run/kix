@@ -10,6 +10,7 @@
   manifests,
   ofKind,
   byName,
+  dataVersionsOf,
   evalFails,
   netpolOn,
   ...
@@ -176,6 +177,24 @@ let
     builtins.listToAttrs (map (e: lib.nameValuePair e.name (e.value or null)) env);
 in
 {
+  # Only core migrates the database, so only core names the version. A patch
+  # release can migrate too, so the version is the whole one.
+  harbor-data-version =
+    let
+      got = dataVersionsOf (
+        manifests (harborCluster {
+          config.core.image = {
+            tag = "v2.15.5";
+            digest = null;
+          };
+        })
+      );
+    in
+    got == {
+      "Deployment/harbor-core" = "2.15.5";
+    }
+    || throw "harbor data versions: ${builtins.toJSON got}";
+
   # Webhook and Slack notifications reach public addresses only, and
   # jobservice.env can widen that.
   harbor-webhook-egress-public-only =
