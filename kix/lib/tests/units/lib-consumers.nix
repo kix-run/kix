@@ -824,6 +824,27 @@ in
           { instances.acme-app.app.package = deploymentPackage { securityContext.privileged = true; }; }
         ]
       )
+      # An approval cannot loosen the level that the platform sets.
+      && evalFails (
+        levelled "baseline" [
+          {
+            instances.acme-app.echo = {
+              package = deploymentPackage { securityContext.privileged = true; };
+              approve.privileged = true;
+            };
+          }
+        ]
+      )
+      && builtins.deepSeq (manifests (
+        levelled "privileged" [
+          {
+            instances.acme-app.echo = {
+              package = deploymentPackage { securityContext.privileged = true; };
+              approve.privileged = true;
+            };
+          }
+        ]
+      )) true
     )
     || throw "the check did not follow the interface's level";
 
