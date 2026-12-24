@@ -16,9 +16,10 @@
 # builds the admission policies that stop a consumer's own pods from loosening
 # its namespaces. `interface` loads an interface file as a cluster module.
 # `consumer` stamps the consumer's namespaces, rejects resources outside the
-# grant, and records the interface in the Activation resource. The platform's Activation resource holds each consumer's grant, and
-# the CLI compares a consumer's build with it at deploy time, because the
-# consumer's copy of the file can be old.
+# grant, and records the interface in the Activation resource. The platform's
+# Activation resource holds each consumer's grant, and the CLI compares a
+# consumer's build with it at deploy time, because the consumer's copy of the
+# file can be old.
 
 {
   lib,
