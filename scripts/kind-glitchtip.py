@@ -22,9 +22,7 @@ would, and checks that:
   - /metrics is not on the route in any spelling, and Prometheus reads it
   - with --deletions, every event that GlitchTip accepted is stored, also
     while a pod of GlitchTip, Garage, the Gateway, the mail server, and
-    PostgreSQL's primary is deleted, and mail still goes out. The instance with
-    Valkey may lose the events of two seconds, because GlitchTip then holds
-    them in memory only.
+    PostgreSQL's primary is deleted, and mail still goes out
 
 Usage: scripts/kind-glitchtip.py [--deletions] [--kubeconfig FILE]
 """
@@ -396,7 +394,7 @@ def check_metrics(site):
     check("Prometheus scrapes both pods", values == ["1", "1"], values)
 
 
-def check_deletions(big, small):
+def check_deletions(site, org, dsn):
     def first(namespace, app):
         return kubectl(
             "get",
@@ -419,21 +417,13 @@ def check_deletions(big, small):
         "jsonpath={.status.currentPrimary}",
     )
     targets = [
-        ("GlitchTip", "errors", first("errors", "glitchtip"), big),
-        ("Garage", "storage", "garage-0", big),
-        ("the mail server", "errors", first("errors", "mail"), big),
-        ("the Gateway", "edge", first("edge", "envoy"), big),
-        ("PostgreSQL's primary", "data", primary, big),
-        ("Valkey", "errors-small", "valkey-0", small),
-        (
-            "GlitchTip with Valkey",
-            "errors-small",
-            first("errors-small", "glitchtip-small"),
-            small,
-        ),
+        ("GlitchTip", "errors", first("errors", "glitchtip")),
+        ("Garage", "storage", "garage-0"),
+        ("the mail server", "errors", first("errors", "mail")),
+        ("the Gateway", "edge", first("edge", "envoy")),
+        ("PostgreSQL's primary", "data", primary),
     ]
-    for what, namespace, pod, (site, org, dsn) in targets:
-        may_lose = 20 if site is small[0] else 0
+    for what, namespace, pod in targets:
         message = f"while a pod of {what} is deleted"
         stream = Stream(dsn, message)
         time.sleep(5)
@@ -446,13 +436,10 @@ def check_deletions(big, small):
         )
         stored = stored or issues(site, org).get(title, 0)
         check(
-            f"{f'at most {may_lose} accepted events are lost' if may_lose else 'every accepted event is stored'}"
-            f" after a pod of {what} is deleted",
-            stored >= accepted - may_lose and accepted > 0,
+            f"every accepted event is stored after a pod of {what} is deleted",
+            stored >= accepted > 0,
             f"answers {answers}, stored {stored}, longest gap {stream.gap:.1f} s",
         )
-        if site is small[0]:
-            continue
         if what == "the mail server":
             # GlitchTip does not repeat a mail that failed, and the test server
             # forgets its mail when it restarts, so look for the next alert.
@@ -539,7 +526,7 @@ def main():
     check_uptime(site, org, site.must("GET", f"/api/0/projects/{org}/{project}/")["id"])
     check_metrics(site)
 
-    # The small instance has a Valkey, no mail server, and no users.
+    # The small instance has no mail server and no users.
     small = Site("errors-small.localtest.me", port)
     small_user = f"{uuid.uuid4().hex[:8]}@example.org"
     kubectl(
@@ -568,10 +555,11 @@ def main():
         found = wait_for(
             lambda: (f := issues(small, small_org)) == wanted and f, 40
         ) or issues(small, small_org)
-        check("the small instance groups events with Valkey", found == wanted, found)
+        check("the small instance groups events", found == wanted, found)
         check_uploads(small, small_org, "claim")
-        if args.deletions:
-            check_deletions((site, org, dsn), (small, small_org, small_dsn))
+
+    if args.deletions:
+        check_deletions(site, org, dsn)
     sys.exit(1 if failed else 0)
 
 

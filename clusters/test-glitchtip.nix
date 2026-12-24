@@ -1,13 +1,13 @@
 # clusters/test-glitchtip.nix: GlitchTip on PostgreSQL, under Cilium
-# default-deny: once as two pods, and once small and with a Valkey.
+# default-deny: once as two pods with every optional dependency, and once
+# small with none.
 #
 # cnpg-operator runs a cnpg-cluster in `data`. In `errors`, `glitchtip` runs
 # two pods on two nodes, with a Garage bucket for uploaded files, an
 # administrator, and a mail server that keeps what it receives
-# (./mail-test-server.nix). Its queue is in PostgreSQL. Envoy Gateway gives it
-# the route, and Prometheus scrapes it. In `errors-small`, `glitchtip-small`
-# keeps its files on a claim and its queue in a Valkey. It has no users and no
-# mail server, and its uptime monitors are off.
+# (./mail-test-server.nix). Envoy Gateway gives it the route, and Prometheus scrapes it. In `errors-small`, `glitchtip-small`
+# keeps its files on a claim. It has no users and no mail server, and its
+# uptime monitors are off.
 #
 # test-glitchtip.rules-test.yaml beside this file tests the alert rule.
 #
@@ -161,12 +161,6 @@ kix.buildCluster {
             };
           };
           glitchtip-small-key = secretKey;
-          valkey.package = packages.valkey;
-          valkey-password = {
-            package = packages.secret;
-            aliases = [ "valkeyPassword" ];
-            config.stringData.password = "glitchtip-dev-valkey-password";
-          };
           glitchtip-small-files = {
             package = packages.persistent-volume-claim;
             aliases = [ "storage" ];

@@ -5,10 +5,9 @@
 # policies, metrics behind an Ingress and behind a Gateway, and two instances
 # in two namespaces.
 #
-# The database, the bucket, and Valkey are kix.mkImport stand-ins beside their
-# secrets. Without a route, GLITCHTIP_URL comes from env. tryEval drops a
-# throw's message, so each refusal is checked with evalFails beside a passing
-# control.
+# The database and the bucket are kix.mkImport stand-ins beside their secrets.
+# Without a route, GLITCHTIP_URL comes from env. tryEval drops a throw's
+# message, so each refusal is checked with evalFails beside a passing control.
 
 {
   lib,
@@ -47,11 +46,6 @@ let
     bucket = "uploads";
     region = "eu-central-1";
   };
-  externalValkey = {
-    host = "valkey.example.org";
-    port = "6380";
-    tls = true;
-  };
   relay = {
     host = "smtp.example.org";
     port = "465";
@@ -59,8 +53,8 @@ let
     from = "noreply@example.org";
   };
 
-  # One GlitchTip and its dependencies in namespace `ns`. `bucket`, `redis`,
-  # and `smtp` are the outs of stand-ins, null for none. `claim` adds a volume
+  # One GlitchTip and its dependencies in namespace `ns`. `bucket` and
+  # `smtp` are the outs of stand-ins, null for none. `claim` adds a volume
   # claim, which is the default without a bucket.
   trackerIn =
     {
@@ -73,7 +67,6 @@ let
       database ? { },
       bucket ? null,
       claim ? bucket == null,
-      redis ? null,
       smtp ? null,
       admin ? false,
     }:
@@ -127,18 +120,6 @@ let
             scope = "namespace";
             out = bucket // {
               credentials = ref.${ns}.uploads-key;
-            };
-          };
-        };
-      }
-      // lib.optionalAttrs (redis != null) {
-        valkey-login = login;
-        valkey = {
-          aliases = [ "redis" ];
-          package = eval.mkImport {
-            scope = "namespace";
-            out = redis // {
-              credentials = ref.${ns}.valkey-login;
             };
           };
         };
@@ -260,7 +241,6 @@ in
         clusterWith {
           inherit env;
           bucket = externalBucket;
-          redis = externalValkey;
           smtp = relay;
         };
       secretRef.valueFrom.secretKeyRef = {
@@ -281,8 +261,8 @@ in
             "DATABASE_PASSWORD_FILE"
             "SECRET_KEY"
             "SECRET_KEY_FILE"
-            "VALKEY_URL"
             "REDIS_URL"
+            "VALKEY_HOST"
             "INITIAL_USER_PASSWORD"
             "POD_IP"
             "PORT"
@@ -449,29 +429,73 @@ in
     )
     || throw "glitchtip administrator: ${builtins.toJSON init}";
 
-  # VALKEY_URL expands the password defined before it, and TLS changes the
-  # scheme. A Sentinel is refused.
-  glitchtip-valkey =
+  # The queue is in PostgreSQL. A Valkey's URL is accepted from a secret.
+  glitchtip-valkey-url =
     let
-      cluster = clusterWith { redis = externalValkey; };
-      env = envOf (containerOf cluster);
-      names = map (e: e.name) (containerOf cluster).env;
-      indexOf = n: lib.lists.findFirstIndex (x: x == n) null names;
+      fromSecret.valueFrom.secretKeyRef = {
+        name = kixlib.untrackedRef "valkey-url";
+        key = "url";
+      };
     in
     (
-      env.VALKEY_URL == "rediss://:$(VALKEY_PASSWORD)@valkey.example.org:6380/0"
-      && indexOf "VALKEY_PASSWORD" < indexOf "VALKEY_URL"
-      && env.VALKEY_PASSWORD.secretKeyRef.name == "valkey-login"
+      (serverEnv { }).VALKEY_URL == ""
+      && (serverEnv { env.VALKEY_URL = fromSecret; }).VALKEY_URL.secretKeyRef.name == "valkey-url"
       && evalFails (clusterWith {
-        redis = externalValkey // {
-          sentinel = {
-            masterName = "main";
-            port = "26379";
-          };
-        };
+        env.VALKEY_URL = "redis://:test@valkey.example.org:6379/0";
       })
     )
-    || throw "glitchtip valkey: ${builtins.toJSON env.VALKEY_URL}";
+    || throw "glitchtip valkey: ${builtins.toJSON (serverEnv { }).VALKEY_URL}";
+
+  # Django compares origins without a path.
+  glitchtip-csrf-origin =
+    let
+      env = serverEnv { env.GLITCHTIP_URL = "https://example.org:8443/glitchtip/"; };
+    in
+    env.CSRF_TRUSTED_ORIGINS == "https://example.org:8443"
+    || throw "glitchtip origin: ${env.CSRF_TRUSTED_ORIGINS}";
+
+  # The package runs one major version.
+  glitchtip-major-version =
+    let
+      tagged =
+        tag:
+        clusterWith {
+          config.image = {
+            inherit tag;
+            digest = null;
+          };
+        };
+    in
+    (evalFails (tagged "6.2.6") && evalFails (tagged "8.0.0") && !evalFails (tagged "7.0.2"))
+    || throw "glitchtip accepted another major version, or the control failed";
+
+  # Without an administrator, the first visitor can create an account.
+  glitchtip-first-visitor-warning =
+    let
+      attrs = glitchtipPackage {
+        scope = {
+          instanceName = "glitchtip";
+          namespaceName = "errors";
+        };
+        inherit lib;
+        kix = kixlib;
+        availability = "none";
+      };
+      rules =
+        registration: deps:
+        map (w: w.rule) (
+          attrs.warnings {
+            config = { inherit registration; };
+            inherit deps;
+          }
+        );
+    in
+    (
+      rules false { } == [ "firstVisitor" ]
+      && rules false { adminCredentials = { }; } == [ ]
+      && rules true { } == [ ]
+    )
+    || throw "glitchtip warnings: ${builtins.toJSON (rules false { })}";
 
   # The mail server's settings by TLS mode, and the sender.
   glitchtip-mail =
@@ -496,8 +520,7 @@ in
     )
     || throw "glitchtip mail: ${builtins.toJSON { inherit implicit starttls; }}";
 
-  # The Deployment carries the major.minor of the image tag, and its pod does
-  # not.
+  # The Deployment carries the version of the image tag, and its pod does not.
   glitchtip-data-version =
     let
       got = dataVersionsOf (
@@ -510,7 +533,7 @@ in
       );
     in
     got == {
-      "Deployment/glitchtip" = "7.1";
+      "Deployment/glitchtip" = "7.1.2";
     }
     || throw "glitchtip data versions: ${builtins.toJSON got}";
 
@@ -530,7 +553,6 @@ in
         bucket = externalBucket // {
           url = "https://s3.example.net:9000";
         };
-        redis = externalValkey;
       };
       off = policies { config.uptimeMonitoring = false; };
       text = builtins.toJSON;
@@ -541,7 +563,6 @@ in
       && lib.hasInfix "443" (text off.glitchtip-internet-egress)
       && lib.all (port: lib.hasInfix port (text on.glitchtip-outside-egress)) [
         "5432"
-        "6380"
         "9000"
       ]
       && (serverEnv { config.uptimeMonitoring = false; }).GLITCHTIP_ENABLE_UPTIME == "false"
@@ -577,18 +598,21 @@ in
       redirects =
         r:
         builtins.filter (
-          rule:
-          lib.any (
-            m:
-            (m.path or { }) == {
-              type = "Exact";
-              value = "/metrics";
-            }
-          ) (rule.matches or [ ])
+          rule: lib.any (m: lib.hasSuffix "/metrics" (m.path.value or "")) (rule.matches or [ ])
         ) r.spec.rules;
+      paths = r: lib.concatMap (rule: map (m: m.path) rule.matches) (redirects r);
+      exact = map (value: {
+        type = "Exact";
+        inherit value;
+      });
     in
     (
-      builtins.length (redirects (route on)) == 1
+      paths (route on) == exact [ "/metrics" ]
+      &&
+        paths (route (on // { env.BASE_PATH = "/tracker/"; })) == exact [
+          "/metrics"
+          "/tracker/metrics"
+        ]
       && redirects (route routed) == [ ]
       && evalFails (clusterWith (on // { modules = [ behindIngress ]; }))
       && !evalFails (clusterWith (routed // { modules = [ behindIngress ]; }))

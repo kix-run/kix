@@ -27,10 +27,6 @@
 #   smtp (optional)              a mail server (kix.contracts.smtp) for alerts,
 #                                invitations, and password resets. Without it,
 #                                GlitchTip hides everything that needs mail.
-#   redis (optional)             a Valkey or Redis (kix.contracts.redis) for
-#                                the cache, the sessions, and the task queue.
-#                                Without it, all three are in PostgreSQL,
-#                                which loses fewer events; see "Valkey".
 #   prometheus (optional)        a ServiceMonitor and an alert, while
 #                                `metrics.enabled` is true.
 #
@@ -74,36 +70,43 @@
 # Accounts: sign-up is closed unless `registration` is true. GlitchTip still
 # lets the first visitor create an account while it has no users, so wire
 # `adminCredentials` before the first deploy. The migrations of an empty
-# database then create that administrator. The secret does nothing on a database
-# that GlitchTip has already set up. Change the password in GlitchTip
-# afterwards. Only an administrator can create organizations. Single sign-on
-# providers are set in the administration pages, under `/admin/`.
+# database then create that administrator. The secret does nothing on a
+# database that GlitchTip has already set up. Change the password in GlitchTip
+# afterwards. While there is no organization, every user can create the first
+# one. After that, only an administrator can. Single sign-on providers are set
+# in the administration pages, under `/admin/`. While sign-up is closed, they
+# log in people who have an account, and
+# `env.ENABLE_SOCIAL_APPS_USER_REGISTRATION = "true"` lets them create one.
 #
 # Uptime monitoring: people can ask GlitchTip to check any address, so the
 # network policy lets the pods reach every TCP port of public addresses, and no
-# address in the cluster, a private network, or a cloud's metadata server. With
-# `uptimeMonitoring = false`, GlitchTip hides the feature and the policy allows
-# only port 443 of public addresses, for webhooks and sign-in. To check private
-# addresses, set `env.GLITCHTIP_UPTIME_ALLOW_PRIVATE_IPS = "true"` and add a
-# network policy that allows them. A sign-in provider or a webhook at a private
-# address needs such a policy too.
+# address in a private network or of a cloud's metadata server. Nodes and pods
+# usually have private addresses. Under an enforcer other than Cilium, a node
+# with a public address counts as public unless the cluster declares its range.
+# With `uptimeMonitoring = false`, GlitchTip hides the feature and the policy
+# allows only port 443 of public addresses, for webhooks and sign-in. To check
+# private addresses, set `env.GLITCHTIP_UPTIME_ALLOW_PRIVATE_IPS = "true"` and
+# add a network policy that allows them. A webhook at a private address needs
+# `env.GLITCHTIP_ALLOW_PRIVATE_IPS = "true"` and a policy, and a sign-in
+# provider there needs a policy.
 #
 # Retention: every day at 05:00 UTC, GlitchTip deletes events, transactions,
 # logs, uptime checks, and uploaded files older than 90 days
 # (`env.GLITCHTIP_RETENTION_DAYS`). It keeps events in PostgreSQL partitions of
-# one day each, and drops whole partitions. An issue goes a week after its last
-# event has gone, and a release after 365 days
-# (`env.GLITCHTIP_RELEASE_RETENTION_DAYS`). Files go by the day of their upload,
-# also when their release still runs, so upload the source maps again or raise
-# `env.GLITCHTIP_FILE_RETENTION_DAYS` for a release that stays longer. The size
-# of the database therefore follows the number of events in 90 days.
+# one day each and uptime checks in partitions of one week, and drops whole
+# partitions, so checks can stay up to a week longer. An issue goes a week
+# after its last event has gone, and a release after 365 days
+# (`env.GLITCHTIP_RELEASE_RETENTION_DAYS`). Files go by the day of their
+# upload, also when their release still runs, so upload the source maps again
+# or raise `env.GLITCHTIP_FILE_RETENTION_DAYS` for a release that stays longer.
+# The size of the database therefore follows the number of events in 90 days.
 #
 # PostgreSQL locks: a page that reads all partitions takes a lock on each one
 # and on its indexes. PostgreSQL's default `max_locks_per_transaction` of 64
 # was enough in a test with 90 days of partitions. With 365 days, pages failed
 # with "out of shared memory", and deleting an organization reported success
-# and deleted nothing. A value of 512 removed both errors. Set it when you raise
-# the retention, which is what upstream recommends for every install. On
+# and deleted nothing. A value of 512 removed both errors. Set it when you
+# raise the retention, which is what upstream recommends for every install. On
 # cnpg-cluster it is
 # `extraSpec.postgresql.parameters.max_locks_per_transaction = "512"`, and
 # PostgreSQL restarts to apply it. Kix cannot see the server's value.
@@ -114,20 +117,25 @@
 #
 # Copies: with a bucket, availability above `none` gives two pods, and updates
 # replace them one after the other. All pods take events and tasks, and a lock
-# in the database or in Valkey keeps the schedule to one of them. With a claim
-# there is one pod, and an update stops it before it starts the new one. SDKs
-# drop the events they cannot deliver, so events of that minute are lost.
+# in the database keeps the schedule to one of them. With a claim there is one
+# pod, and an update stops it before it starts the new one. SDKs drop the
+# events they cannot deliver, so events of that minute are lost.
 #
-# Valkey: leave it out unless PostgreSQL cannot keep up with the events. With a
-# Valkey, GlitchTip takes events off the queue and holds them in memory for up
-# to two seconds, so each pod that stops loses its events of that time, also in
-# an update. A task that fails while PostgreSQL is away is not tried again, so
-# its event is lost too. With the queue in PostgreSQL, tests lost no accepted
-# event in either case, and two pods took in about 700 small events a second. A
-# Valkey in the same namespace binds by itself. To keep it for other workloads
-# only, set `aliases = [ ]` on it. Sentinel is refused.
-# Passwords go into a URL as they are, so they must be made of letters, digits,
-# `.`, `_`, `~`, and `-`.
+# Queue: the task queue, the cache, and the sessions are in PostgreSQL. In
+# tests, two pods took in about 700 small events a second this way, and no
+# accepted event was lost when a pod stopped or PostgreSQL failed over.
+# GlitchTip can use a Valkey instead, and the package does not offer it: with a
+# Valkey, GlitchTip holds events in memory for up to two seconds, and each pod
+# that stops loses them, also in an update. An install that needs more events a
+# second can set `env.VALKEY_URL` from a secret and add a network policy for
+# it. Give each GlitchTip a Valkey of its own, because two on one take each
+# other's events.
+#
+# Files: give each GlitchTip a bucket of its own, or a folder of its own in it
+# (`env.AWS_LOCATION`). Two that share a folder delete each other's files. To
+# move from a claim to a bucket, copy the folder `file_blobs` on the claim to
+# `uploads/file_blobs` in the bucket before you change the dependency. Kix does
+# not notice when the files were left behind.
 #
 # Mail: GlitchTip sends each alert once. While the mail server does not answer,
 # GlitchTip marks the alert as sent, logs nothing, and does not try again. The
@@ -146,21 +154,24 @@
 # Upgrades: the `migrate` init container migrates the database before a pod
 # starts to serve, and a lock in the database lets one container migrate at a
 # time. Pods of the old version keep serving during that time. In a test, 6.2.6
-# served and took in events on the schema of 7.0.3 without an error. GlitchTip
-# has no way to undo a migration, so a deploy with an older major.minor version
-# stops with `[K3398]`. To go back, restore a backup of the database from
-# before the upgrade, then deploy the older version with `--accept-migrations`.
+# served and took in events on the schema of 7.0.3 without an error. A large
+# database can take longer to migrate than `kix deploy` waits, so give the
+# deploy more time with `--timeout 35m`. GlitchTip has no way to undo a
+# migration, and patch releases have migrations too, so a deploy with an older
+# version stops with `[K3398]`. To go back, restore a backup of the database
+# from before the upgrade, then deploy the older version with
+# `--accept-migrations`.
 #
-# This package runs GlitchTip 7 only. To bring in an older database, stop the
-# old GlitchTip, make a backup, and run `./bin/run-migrate.sh` of each of these
-# images in turn against it: 4.0.12, 4.2.10, 5.2.1, 6.2.6, and then this
-# package. Leaving out 5.2.1 fails. Two steps drop events without an error
-# unless you raise their limits: 4.0.12 keeps 1000 events for each issue and
-# 50000 in all (`EVENT_PER_ISSUE_MIGRATION_LIMIT` and
-# `ISSUE_EVENT_MIGRATION_LIMIT`), and 6.2.6 keeps the newest 1000 in all
-# (`GLITCHTIP_MIGRATION_EVENT_LIMIT`). With higher limits, a test database of
-# 3.3.2 kept all 5500 events. After 4.0.12, an error that 3.3.2 already knew
-# opens one new issue.
+# This package runs GlitchTip 7 only and refuses another major version. To
+# bring in an older database, stop the old GlitchTip, make a backup, and run
+# `./bin/run-migrate.sh` of each of these images in turn against it: 4.0.12,
+# 4.2.10, 5.2.1, 6.2.6, and then this package. Leaving out 5.2.1 fails. Two
+# steps drop events without an error unless you raise their limits: 4.0.12
+# keeps 1000 events for each issue and 50000 in all
+# (`EVENT_PER_ISSUE_MIGRATION_LIMIT` and `ISSUE_EVENT_MIGRATION_LIMIT`), and
+# 6.2.6 keeps the newest 1000 in all (`GLITCHTIP_MIGRATION_EVENT_LIMIT`). With
+# higher limits, a test database of 3.3.2 kept all 5500 events. After 4.0.12,
+# an error that 3.3.2 already knew opens one new issue.
 #
 # `out`: the Service's `name`, `fqdn`, and `port` (8000), and `version`, the
 # GlitchTip version `image.tag` names.
@@ -190,7 +201,6 @@ let
   migrateSeconds = 1800;
 
   s3 = kix.contracts.s3Bucket;
-  inherit (kix.contracts.redis.helpers) usesSentinel;
 
   # GlitchTip also reads the value of X from the file that X_FILE names.
   withFiles = lib.concatMap (n: [
@@ -199,10 +209,10 @@ let
   ]);
 
   # Return whether GlitchTip or a mail provider's library reads `variable` as
-  # a credential. The database URLs hold a password.
+  # a credential. The URLs of servers hold a password.
   isCredential =
     variable:
-    builtins.match ".*(SECRET|PASSWORD|TOKEN|DATABASE_URL|(SECRET|PRIVATE|API|ACCESS|ACCOUNT|SIGNING|SERVER)_KEY)" variable
+    builtins.match ".*(SECRET|PASSWORD|TOKEN|(DATABASE|EMAIL|VALKEY|REDIS)_URL|(SECRET|PRIVATE|API|ACCESS|ACCOUNT|SIGNING|SERVER|WEBHOOK)_KEY)" variable
     != null;
 in
 {
@@ -211,25 +221,21 @@ in
     version = release;
     description = "GlitchTip, an error tracker that speaks Sentry's protocol, with its data in PostgreSQL";
     owner = "app-team";
+    warnings.firstVisitor.description = "No `adminCredentials` secret creates the first administrator, so the first visitor can create an account";
   };
+
+  warnings =
+    { config, deps, ... }:
+    lib.optional (!config.registration && (deps.adminCredentials or null) == null) {
+      rule = "firstVisitor";
+      option = "registration";
+      message = "registration is false, but GlitchTip still lets the first visitor create an account while it has no users, and no adminCredentials secret creates one.";
+      fix = "Add a secret with the keys email and password and connect it with deps.adminCredentials. If GlitchTip already has users, accept this warning in scorecard.exceptions.";
+    };
 
   deps = {
     # GlitchTip's first migration runs CREATE EXTENSION pg_trgm.
     database = kix.contracts.postgresDatabase.helpers.requestExtensions [ "pg_trgm" ];
-    # The valkey Service also routes to read-only replicas while Sentinel is
-    # on, so GlitchTip asks its valkey for a standalone pod.
-    redis = {
-      config.sentinel.enabled = false;
-      # An import does not take the configuration above.
-      assertions =
-        dep:
-        kix.contracts.redis.assertions dep
-        ++ lib.optional (usesSentinel dep) {
-          assertion = false;
-          message = "The redis dependency runs Sentinel, so its Service also reaches read-only replicas, and GlitchTip's writes to them would fail.";
-          fix = "Set deps.redis to a Valkey without Sentinel (sentinel.enabled = false), or set aliases = [ ] on that Valkey to keep the queue in PostgreSQL.";
-        };
-    };
     s3Bucket.assertions =
       dep:
       s3.assertions dep
@@ -305,7 +311,6 @@ in
         s3Bucket ? null,
         storage ? null,
         adminCredentials ? null,
-        redis ? null,
         smtp ? null,
         ...
       }:
@@ -331,9 +336,22 @@ in
           else
             null;
 
-        literalCredentials = builtins.filter (n: isCredential n && builtins.isString config.env.${n}) (
-          builtins.attrNames config.env
-        );
+        literalCredentials = builtins.filter (
+          n: isCredential n && builtins.isString config.env.${n} && config.env.${n} != ""
+        ) (builtins.attrNames config.env);
+
+        # The migrations of this package's release would run on the data of
+        # another major version without the steps in the header.
+        imageVersion = kix.image.version config.image;
+        _versionCheck =
+          if imageVersion != null && lib.versions.major imageVersion != lib.versions.major release then
+            scope.fail {
+              option = "image.tag";
+              message = "image.tag names GlitchTip ${imageVersion}, and this package runs GlitchTip ${lib.versions.major release} only.";
+              fix = "Set image.tag to a ${lib.versions.major release}.x version, or remove image to run ${release}.";
+            }
+          else
+            null;
         _credentialCheck =
           if literalCredentials != [ ] then
             scope.fail {
@@ -351,7 +369,7 @@ in
             scope.fail {
               option = "metrics.enabled";
               message = "metrics.enabled is true, and this instance has a route through an Ingress. GlitchTip serves /metrics on the port of its web pages without a login, so anyone who can open GlitchTip could read how many organizations, projects, and events it has.";
-              fix = "Set metrics.enabled = false, or route this instance through a Gateway (deps.gateway), where Kix keeps /metrics off the route.";
+              fix = "Set metrics.enabled = false. To keep the metrics, route this instance through a Gateway, where Kix keeps /metrics off the route: set deps.gateway to the Gateway, set aliases = [ ] on the ingress-nginx instance, and name that instance in deps.ingressNginx of each instance that still uses it.";
             }
           else
             null;
@@ -378,23 +396,14 @@ in
         };
         relayLogin = if relay == null then null else relay.credentials;
 
-        valkeyLogin = if redis == null then null else redis.out.credentials or null;
-        # An empty URL makes GlitchTip use PostgreSQL. Without the variable it
-        # looks for a server named "redis".
-        valkeyUrl =
-          if redis == null then
-            ""
-          else
-            "${if redis.out.tls or false then "rediss" else "redis"}://${
-              lib.optionalString (valkeyLogin != null) ":$(VALKEY_PASSWORD)@"
-            }${redis.out.host}:${redis.out.port}/0";
-
         siteUrl =
           if builtins.isString (config.env.GLITCHTIP_URL or null) then
             config.env.GLITCHTIP_URL
           else
             self.exposure.url;
         site = kix.endpoints.parseUrl siteUrl;
+        # Django compares the browser's Origin header, which has no path.
+        siteOrigin = builtins.head (builtins.match "([^/]+//[^/]+).*" siteUrl);
         extraHosts = config.ingress.extraHosts;
 
         env = kix.mkEnvVars (
@@ -418,8 +427,12 @@ in
               # TLS ends before the pod, so Django sees http and would refuse
               # the https origin of its own pages.
               CSRF_TRUSTED_ORIGINS = lib.concatStringsSep "," (
-                [ siteUrl ] ++ map (h: "${if site == null then "https" else site.scheme}://${h}") extraHosts
+                [ siteOrigin ] ++ map (h: "${if site == null then "https" else site.scheme}://${h}") extraHosts
               );
+              # Keeps the queue, the cache, and the sessions in PostgreSQL.
+              # Without the variable, GlitchTip looks for a server named
+              # "redis".
+              VALKEY_URL = "";
               # Encrypts, and does not check the server's certificate.
               DATABASE_SSLMODE = if (pg.tls or null) == true then "require" else null;
               # Caches of source maps and symbols, kept from the bucket on the
@@ -454,23 +467,13 @@ in
                 fix = "Remove it from env. To use another key, change deps.secretKey.";
               }
               {
-                vars.VALKEY_URL = valkeyUrl;
-                names = withFiles (
-                  lib.concatMap
-                    (n: [
-                      "VALKEY_${n}"
-                      "REDIS_${n}"
-                    ])
-                    [
-                      "URL"
-                      "HOST"
-                      "PORT"
-                      "DATABASE"
-                      "PASSWORD"
-                    ]
-                );
-                from = "the redis dependency";
-                fix = "Remove it from env. To use another Valkey, change deps.redis.";
+                names = [
+                  "REDIS_URL"
+                  "REDIS_HOST"
+                  "VALKEY_HOST"
+                ];
+                reason = "The package keeps the queue in PostgreSQL through VALKEY_URL.";
+                fix = "Remove it from env. To use a Valkey all the same, set env.VALKEY_URL from a secret.";
               }
               {
                 names = [
@@ -575,11 +578,7 @@ in
 
         container = {
           image = kix.image.ref config.image;
-          # VALKEY_URL refers to VALKEY_PASSWORD, and the kubelet expands only
-          # variables that come earlier.
-          env =
-            lib.optionals (valkeyLogin != null) (valkeyLogin.out.mkEnv { VALKEY_PASSWORD = "password"; })
-            ++ env;
+          inherit env;
           inherit (config) resources;
           securityContext = {
             allowPrivilegeEscalation = false;
@@ -601,50 +600,34 @@ in
           timeoutSeconds = 5;
         };
 
-        # The servers GlitchTip connects to. One outside the cluster can have a
-        # private address, which the `internet` rule leaves out. For one inside
-        # the cluster, Kix writes the policy from the address in the pod's
-        # variables.
-        servers = [
-          {
-            arg = "database";
-            address = pg.host;
-            port = lib.toInt (builtins.unsafeDiscardStringContext (toString pg.port));
-          }
-        ]
-        ++ lib.optional (redis != null) {
-          arg = "redis";
-          address = redis.out.host;
-          port = lib.toInt (builtins.unsafeDiscardStringContext redis.out.port);
-        };
+        # A server outside the cluster can have a private address, which the
+        # `internet` rule leaves out. For one inside the cluster, Kix writes the
+        # policy from the address in the pod's variables.
+        databaseHost = builtins.unsafeDiscardStringContext pg.host;
+        databasePort =
+          if !kix.endpoints.isClusterHost clusterConfig.clusterDomain databaseHost then
+            lib.toInt (builtins.unsafeDiscardStringContext (toString pg.port))
+          else if builtins.hasContext pg.host || !kix.endpoints.egressEnforced scope then
+            null
+          else
+            scope.fail {
+              dependency = "database";
+              message = "deps.database has the address ${pg.host}, a host inside the cluster that no Kix instance provides. This cluster blocks outgoing traffic that no network policy allows, and Kix cannot write a policy for a host it does not run.";
+              fix = "Set deps.database to an instance that Kix runs, or give the kix.mkImport an address outside the cluster.";
+            };
+        bucketPort =
+          if onBucket then
+            s3.helpers.worldPort {
+              inherit scope;
+              inherit (clusterConfig) clusterDomain;
+              dep = s3Bucket;
+            }
+          else
+            null;
         outsidePorts = lib.unique (
-          lib.concatMap (
-            s:
-            let
-              host = builtins.unsafeDiscardStringContext s.address;
-            in
-            if !kix.endpoints.isClusterHost clusterConfig.clusterDomain host then
-              [ s.port ]
-            else if builtins.hasContext s.address || !kix.endpoints.egressEnforced scope then
-              [ ]
-            else
-              scope.fail {
-                dependency = s.arg;
-                message = "deps.${s.arg} has the address ${s.address}, a host inside the cluster that no Kix instance provides. This cluster blocks outgoing traffic that no network policy allows, and Kix cannot write a policy for a host it does not run.";
-                fix = "Set deps.${s.arg} to an instance that Kix runs, or give the kix.mkImport an address outside the cluster.";
-              }
-          ) servers
-          ++ builtins.filter (port: port != null) [
-            (
-              if onBucket then
-                s3.helpers.worldPort {
-                  inherit scope;
-                  inherit (clusterConfig) clusterDomain;
-                  dep = s3Bucket;
-                }
-              else
-                null
-            )
+          builtins.filter (port: port != null) [
+            databasePort
+            bucketPort
           ]
         );
         tcp = port: {
@@ -668,12 +651,14 @@ in
         [
           _filesCheck
           _credentialCheck
+          _versionCheck
         ]
         {
           deployment =
             {
               inherit name;
-              dataVersion = kix.image.minorVersion config.image;
+              # Patch releases change the schema too.
+              dataVersion = imageVersion;
             }
             // lib.optionalAttrs (!onBucket) {
               availability = {
@@ -704,7 +689,6 @@ in
                 template.metadata.annotations = lib.filterAttrs (_: v: v != null) {
                   "checksum/database" = pg.credentials.out.contentHash or null;
                   "checksum/secret-key" = signingKey.out.contentHash or null;
-                  "checksum/redis" = if valkeyLogin == null then null else valkeyLogin.out.contentHash or null;
                   "checksum/smtp" = if relayLogin == null then null else relayLogin.out.contentHash or null;
                   "checksum/s3" = if onBucket then bucket.credentials.out.contentHash or null else null;
                 };
@@ -834,6 +818,12 @@ in
         clusterIssuer ? null,
         ...
       }@args:
+      let
+        # GlitchTip answers below its base path and also without it.
+        basePath = lib.removeSuffix "/" (
+          toString (config.env.BASE_PATH or (config.env.FORCE_SCRIPT_NAME or ""))
+        );
+      in
       kix.expose {
         service = "service";
         # GlitchTip limits the size of an event and of an upload itself.
@@ -841,14 +831,20 @@ in
         # Redirects /metrics to the start page. _metricsCheck refuses metrics on
         # an Ingress route.
         extraRules = lib.optional (config.metrics.enabled && gateway != null) {
-          matches = [
-            {
-              path = {
-                type = "Exact";
-                value = "/metrics";
-              };
-            }
-          ];
+          matches =
+            map
+              (value: {
+                path = {
+                  type = "Exact";
+                  inherit value;
+                };
+              })
+              (
+                lib.unique [
+                  "/metrics"
+                  "${basePath}/metrics"
+                ]
+              );
           filters = [
             {
               type = "RequestRedirect";

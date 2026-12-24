@@ -29,7 +29,7 @@ Every contract in `kix.contracts.*` defines the default dependency alias, the re
 | Contract | Default alias | Typical providers | Typical consumers |
 | --- | --- | --- | --- |
 | [`kix.contracts.postgresDatabase`](#postgresql-database-kixcontractspostgresdatabase) | `"database"` | `cnpg-database`, `db-operator-database`, `stackgres-database`, `kix.mkImport` | `betterdb`, `glitchtip`, `harbor`, `immich`, `keycloak`, `metabase`, `n8n`, `plausible`, `vaultwarden` |
-| [`kix.contracts.redis`](#redis-kixcontractsredis) | `"redis"` | `valkey`, `kix.mkImport` | `betterdb`, `glitchtip`, `harbor`, `immich`, `n8n` |
+| [`kix.contracts.redis`](#redis-kixcontractsredis) | `"redis"` | `valkey`, `kix.mkImport` | `betterdb`, `harbor`, `immich`, `n8n` |
 | [`kix.contracts.smtp`](#mail-kixcontractssmtp) | `"smtp"` | `kix.mkImport` | `glitchtip`, `grafana`, `immich`, `keycloak`, `plausible`, `rocketchat`, `vaultwarden` |
 | [`kix.contracts.oidc`](#single-sign-on-kixcontractsoidc-and-kixcontractsexperimentaloidcprovider) | `"oidc"` | `oidc-client`, `kix.mkImport` | `grafana`, `harbor`, `immich` |
 | [`kix.contracts.experimental.oidcProvider`](#multi-realm-providers-kixcontractsexperimentaloidcprovider-and-packagesexperimentaloidc-client) | `"oidcProvider"` | `keycloak`, `kix.mkImport` | `oidc-client` |
