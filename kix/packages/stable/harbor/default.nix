@@ -110,7 +110,7 @@
 # webhook) and closed parts open with a platform intent on the cluster,
 # for example:
 #
-#     networkPolicy.platformIntents.harbor-registry-outside = {
+#     networkPolicy.platformIntents.harbor-registry-to-world = {
 #       namespace = "harbor";
 #       podSelector."app.kubernetes.io/component" = "registry";
 #       egress = [ { to = "world"; ports = [ { port = 443; protocol = "TCP"; } ]; } ];
