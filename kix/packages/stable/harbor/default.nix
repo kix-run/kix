@@ -78,8 +78,13 @@
 # encrypted file during evaluation. Generate the values with:
 #   secretKey        openssl rand -hex 8    (exactly 16 characters)
 #   csrfKey          openssl rand -hex 16   (exactly 32 characters)
-#   tokenPrivateKey  openssl genrsa 4096
+#   tokenPrivateKey  openssl genrsa -traditional 4096
 #   the others       openssl rand -hex 16
+#
+# Harbor core needs the token key in PKCS #1 form ("BEGIN RSA PRIVATE
+# KEY"). OpenSSL 3 writes PKCS #8 ("BEGIN PRIVATE KEY") without
+# `-traditional`, and core then answers every /service/token request with
+# HTTP 500.
 #
 # The public URL (EXT_ENDPOINT) comes from the route kix.expose renders:
 # `ingress.host`, else `<instance>.<cluster.domain>`, with https when the

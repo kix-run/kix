@@ -33,7 +33,7 @@ rec {
     "csrfKey" # CSRF_KEY, 32 characters
     "registryHttpSecret" # REGISTRY_HTTP_SECRET, signs the registry's upload state
     "registryPassword" # core and jobservice log in to the registry with it
-    "tokenPrivateKey" # RSA private key (PEM) that signs registry bearer tokens
+    "tokenPrivateKey" # RSA private key (PKCS #1 PEM) that signs registry bearer tokens
   ];
 
   sel = s: ''namespace="${ns}",service="${s}"'';
