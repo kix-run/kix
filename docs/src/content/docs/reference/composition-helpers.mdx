@@ -828,7 +828,7 @@ args = [
 
 ### `kix.untrackedRef`
 
-Kix validates that every cross-resource reference in a manifest (`serviceAccountName`, volume `claimName`, `secretName`, `configMap.name`, ingress backend, etc.) points to a Kix-managed resource via `.out`. When a field intentionally references a resource created outside Kix or dynamically at runtime by a controller, wrap the reference in `kix.untrackedRef`:
+Kix validates that every cross-resource reference in a manifest (`serviceAccountName`, volume `claimName`, `secretName`, `configMap.name`, ingress backend, etc.) points to a Kix-managed resource via `.out`. When a field intentionally references a resource created outside Kix or dynamically at runtime by a controller, wrap the reference in `kix.untrackedRef`. Packages, cluster definitions, and cluster modules can use it:
 
 ```nix
 # Referencing a Secret created dynamically at runtime by this workload itself

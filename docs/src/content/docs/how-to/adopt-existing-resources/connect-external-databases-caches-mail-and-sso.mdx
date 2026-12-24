@@ -13,7 +13,7 @@ import importedMongodbDatabase from '/src/snippets/clusters/test-doc-how-tos/imp
 import keycloakOidcClient from '/src/snippets/clusters/test-doc-how-tos/keycloakOidcClient.json';
 import externalOidcImport from '/src/snippets/clusters/test-doc-how-tos/externalOidcImport.json';
 
-Catalog applications such as `grafana`, `harbor`, `immich`, `keycloak`, `metabase`, `n8n`, `plausible`, `rocketchat`, and `vaultwarden` connect to databases, Redis caches, mail servers, and OpenID Connect (OIDC) providers through shared dependency contracts (`kix.contracts.*`). When one of those backing services runs outside Kix (such as Amazon RDS, ElastiCache, Mailgun, or an external OIDC provider), declare a `kix.mkImport` instance that publishes the contract's `out` fields.
+Catalog applications such as `glitchtip`, `grafana`, `harbor`, `immich`, `keycloak`, `metabase`, `n8n`, `plausible`, `rocketchat`, and `vaultwarden` connect to databases, Redis caches, mail servers, and OpenID Connect (OIDC) providers through shared dependency contracts (`kix.contracts.*`). When one of those backing services runs outside Kix (such as Amazon RDS, ElastiCache, Mailgun, or an external OIDC provider), declare a `kix.mkImport` instance that publishes the contract's `out` fields.
 
 Because Kubernetes pods can only read `Secret` objects in their own namespace, place any import that carries a login (`out.credentials`) in the consuming application's namespace beside its secret and set `scope = "namespace"`. Include `{ ref, ... }:` in the cluster module header so `ref.<namespace>.<instance>` is in scope.
 
@@ -43,7 +43,7 @@ Omit `credentials` and `scope = "namespace"` when the Redis server takes no pass
 
 ## Connect an SMTP mail server (`smtp`)
 
-Applications that send email (`grafana`, `immich`, `keycloak`, `plausible`, `rocketchat`, and `vaultwarden`) take an optional `smtp` dependency checked against [`kix.contracts.smtp`](/docs/reference/dependency-contracts/#mail-kixcontractssmtp).
+Applications that send email (`glitchtip`, `grafana`, `immich`, `keycloak`, `plausible`, `rocketchat`, and `vaultwarden`) take an optional `smtp` dependency checked against [`kix.contracts.smtp`](/docs/reference/dependency-contracts/#mail-kixcontractssmtp).
 
 ### Unauthenticated cluster-wide relay
 

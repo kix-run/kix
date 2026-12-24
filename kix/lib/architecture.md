@@ -391,6 +391,7 @@ together.
 | `plugins/netpol/scrape.nix` | Policies for scrape paths. |
 | `plugins/netpol/interface.nix` | The enforcer contract (`out.netpol`). |
 | `plugins/netpol/standard.nix`, `widening.nix` | The standard NetworkPolicy enforcer, and where it allows more than Cilium. |
+| `plugins/netpol/public-ranges.nix` | The address ranges behind `to = "internet"`, for both enforcers. |
 | `plugins/availability/module.nix` | Derived topology spread, the Deployment rollout strategy, and PodDisruptionBudgets. |
 | `plugins/custom-resource-metrics/module.nix` | The kube-state-metrics configuration behind `kix_custom_resource_ready`, and the ClusterRole to read the kinds it lists. |
 

@@ -46,6 +46,7 @@ in
     builtins.isFunction publicKix.mkEnv
     && publicKix.version == kixlib.version
     && publicKix ? image
+    && publicKix.untrackedRef "outside" == kixlib.untrackedRef "outside"
     && !(kixlib ? mkEnv)
     && !(kixlib ? mkImport)
     && !(publicKix ? mergeEnv);
@@ -60,6 +61,7 @@ in
     ) == [
       "interface"
       "mkImport"
+      "untrackedRef"
       "version"
       "versionAtLeast"
       "versionAtMost"
