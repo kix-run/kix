@@ -82,10 +82,12 @@ impl K8sEventObserver {
     /// waiting for the apiserver's answer. A failure to publish is logged,
     /// since the record's status already carries the note.
     pub async fn warn_now(&self, reason: &str, note: &str) {
+        let mut note = note.to_string();
+        shorten_note(&mut note);
         let ev = KEvent {
             type_: EventType::Warning,
             reason: reason.to_string(),
-            note: Some(note.to_string()),
+            note: Some(note),
             action: reason.to_string(),
             secondary: None,
         };
@@ -104,6 +106,21 @@ impl K8sEventObserver {
                 tracing::debug!(error = %e, "failed to publish K8s Event");
             }
         });
+    }
+}
+
+/// Cut `note` to what an Event may hold. The API server caps a note at 1 KiB,
+/// and rejects an Event whose note is longer. Keep the head: the resource, the
+/// reason, and the first lines.
+fn shorten_note(note: &mut String) {
+    const NOTE_CAP: usize = 900;
+    if note.len() > NOTE_CAP {
+        let mut cut = NOTE_CAP;
+        while !note.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        note.truncate(cut);
+        note.push_str("\n... (truncated, see kubectl logs)");
     }
 }
 
@@ -303,18 +320,7 @@ fn node_event(node: &NodeId, verdict: &Verdict, detail: Option<&NodeDetail>) -> 
                 note.push('\n');
                 note.push_str(&output.join("\n"));
             }
-            // Event notes are capped at 1 KiB by the API server; a note over
-            // the cap is rejected and the event is dropped. Keep the head: the
-            // resource, the reason, and the first output lines.
-            const NOTE_CAP: usize = 900;
-            if note.len() > NOTE_CAP {
-                let mut cut = NOTE_CAP;
-                while !note.is_char_boundary(cut) {
-                    cut -= 1;
-                }
-                note.truncate(cut);
-                note.push_str("\n... (truncated, see kubectl logs)");
-            }
+            shorten_note(&mut note);
             Some(KEvent {
                 type_: EventType::Warning,
                 reason: "NodeFailed".into(),

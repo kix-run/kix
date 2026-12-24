@@ -328,6 +328,12 @@ fn interface_note(
              has no active deploy on this Kubernetes cluster."
         )));
     };
+    if !live.has_build_spec {
+        return Ok(Some(format!(
+            "note: cannot verify whether '{cluster}' matches platform '{platform}': an older version \
+             of Kix wrote '{platform}'s deploy record, without its consumers."
+        )));
+    }
     Ok(match live.published_interfaces.get(&pinned.consumer) {
         None => Some(format!(
             "warning: platform '{platform}' no longer publishes an interface for consumer '{consumer}', \
@@ -336,10 +342,13 @@ fn interface_note(
             consumer = pinned.consumer
         )),
         Some(sha256) if *sha256 != pinned.sha256 => Some(format!(
-            "warning: '{cluster}' was built with an older interface file than platform '{platform}' \
-             is running now.\n  Next: copy '{platform}'s current interface file to `{}`, commit it, \
-             and run `kix deploy {cluster}`.",
-            pinned.path
+            "warning: '{cluster}' was built with a different interface file than platform '{platform}' \
+             is running now.\n  Next: {}, and run `kix deploy {cluster}`.",
+            match &pinned.path {
+                Some(path) =>
+                    format!("copy '{platform}'s current interface file to `{path}`, commit it"),
+                None => format!("update the interface file of '{platform}' that '{cluster}' loads"),
+            }
         )),
         Some(_) => None,
     })

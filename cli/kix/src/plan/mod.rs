@@ -74,6 +74,9 @@ pub enum PlanEvent<'a> {
     /// Connecting to the Kubernetes cluster of this connection before
     /// reading state.
     Connecting(&'a crate::cluster::binding::Connection),
+    /// The build is a consumer's, and nothing on the cluster says what its
+    /// platform grants it now.
+    GrantUnchecked(&'a crate::cluster::platform_grant::Unchecked),
     /// Another run holds the cluster's deploy lock, and the planner watches
     /// it before it reads the cluster.
     LockHeld(&'a crate::cluster::head::LockState),
@@ -181,6 +184,10 @@ pub enum PlanError {
     /// does not run.
     #[error("{0}")]
     KubernetesVersion(Box<crate::cluster::kubernetes_version::VersionError>),
+    /// The build is a consumer's, and deploys what its platform does not
+    /// grant it now.
+    #[error("{0}")]
+    Grant(Box<crate::cluster::platform_grant::GrantError>),
     #[error("{0}")]
     Discovery(Box<FetchError>),
     #[error("{0}")]

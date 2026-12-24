@@ -73,6 +73,7 @@ use crate::cluster::ops::ResourceIo;
 use crate::cluster::ops::{
     Cluster, DryRun, Force, KubeResources, RecordConfig, kept_orphans_revision,
 };
+use crate::cluster::platform_grant::{self, ConsumerBuild};
 use crate::cluster::preview::{DryRunAnswer, DryRunOutcome, PruneAnswer};
 use crate::cluster::revision::RevisionSet;
 use crate::cluster::scheduler::{
@@ -298,8 +299,9 @@ async fn supersede(client: &Client, names: &[String]) -> usize {
 
 /// What the checks a command makes when it connects read from the new
 /// build: the binding check ([`binding::check`]), the name check
-/// ([`binding::check_name`]), and the Kubernetes version check
-/// ([`kubernetes_version::check`]).
+/// ([`binding::check_name`]), the Kubernetes version check
+/// ([`kubernetes_version::check`]), and the check of a consumer's build
+/// against its platform's grant ([`platform_grant::check`]).
 #[derive(Debug, Clone)]
 pub struct TargetChecks {
     cluster: String,
@@ -307,6 +309,7 @@ pub struct TargetChecks {
     kubernetes_uid: Option<String>,
     kubernetes_version: Option<String>,
     kubernetes_version_from: Option<String>,
+    consumer: Option<ConsumerBuild>,
 }
 
 impl TargetChecks {
@@ -318,17 +321,21 @@ impl TargetChecks {
             kubernetes_uid: graph.kubernetes_uid.clone(),
             kubernetes_version: graph.kubernetes_version.clone(),
             kubernetes_version_from: graph.kubernetes_version_from.clone(),
+            consumer: ConsumerBuild::of(graph),
         }
     }
 
     /// Refuse to deploy the build to the Kubernetes cluster behind `client`
     /// when it belongs to another one, when it would deploy a cluster that
-    /// Kix 0.6 named `cluster` under a new name, or when it was checked
-    /// against a Kubernetes version that cluster does not run.
+    /// Kix 0.6 named `cluster` under a new name, when it was checked
+    /// against a Kubernetes version that cluster does not run, or when it is
+    /// outside what its platform grants it. Pass `report` the event for a
+    /// grant that could not be checked.
     pub async fn run(
         &self,
         client: &Client,
         connection: &binding::Connection,
+        report: &dyn Fn(PlanEvent<'_>),
     ) -> Result<(), PlanError> {
         binding::check(
             client,
@@ -350,8 +357,30 @@ impl TargetChecks {
             self.kubernetes_version_from.as_deref(),
         )
         .await
-        .map_err(|e| PlanError::KubernetesVersion(Box::new(e)))
+        .map_err(|e| PlanError::KubernetesVersion(Box::new(e)))?;
+        check_grant(client, self.consumer.as_ref(), report).await
     }
+}
+
+/// Refuse the consumer's build `consumer` when it is outside what its
+/// platform grants it ([`platform_grant::check`]), and pass `report` the
+/// event for a grant that could not be checked. A build that is no
+/// consumer's passes with nothing read.
+async fn check_grant(
+    client: &Client,
+    consumer: Option<&ConsumerBuild>,
+    report: &dyn Fn(PlanEvent<'_>),
+) -> Result<(), PlanError> {
+    let Some(consumer) = consumer else {
+        return Ok(());
+    };
+    let unchecked = platform_grant::check(client, consumer)
+        .await
+        .map_err(|e| PlanError::Grant(Box::new(e)))?;
+    if let Some(unchecked) = &unchecked {
+        report(PlanEvent::GrantUnchecked(unchecked));
+    }
+    Ok(())
 }
 
 impl CheckedPlan {
@@ -1210,7 +1239,7 @@ impl<'a> Planner<'a> {
                 let client = session.client().clone();
                 let connection = session.connection().clone();
                 TargetChecks::of(new_graph)
-                    .run(&client, &connection)
+                    .run(&client, &connection, self.report)
                     .await?;
                 if let Some(settle) = &self.settle {
                     self.take_back(&client, new_graph, settle).await?;
@@ -1424,7 +1453,9 @@ impl<'a> Planner<'a> {
     /// which talks to the Kubernetes cluster of `connection`.
     /// The baseline is [`Baseline::of_record`]. The rollback command makes
     /// its own target checks before this, because a rollback must not be
-    /// refused for a Kubernetes upgrade during an incident.
+    /// refused for a Kubernetes upgrade during an incident. A consumer's
+    /// rollback is still held to its platform's grant, because the platform
+    /// may have given the namespace of the earlier build to something else.
     pub async fn rollback(
         &self,
         build: InstallableBuild,
@@ -1434,6 +1465,14 @@ impl<'a> Planner<'a> {
         connection: binding::Connection,
     ) -> Result<Planned, PlanError> {
         let cluster = build.graph().cluster_name.clone();
+        check_grant(
+            &client,
+            ConsumerBuild::of(build.graph())
+                .map(ConsumerBuild::rolled_back)
+                .as_ref(),
+            self.report,
+        )
+        .await?;
         refuse_older_operator(&client, &cluster).await?;
         let baseline = Baseline::of_record(records, &cluster, current, self.report).await?;
         self.planned(build, baseline, Some((client, connection)))
@@ -2844,6 +2883,95 @@ mod tests {
                 crate::manifest::lifecycle::PHASE_FAILED
             );
         }
+    }
+
+    /// Give platform `prod` a current record that grants consumer `acme` the
+    /// namespaces `namespaces`.
+    fn platform_granting(namespaces: Value) -> Value {
+        json!({
+            "apiVersion": keys::API_VERSION,
+            "kind": "Activation",
+            "metadata": {
+                "name": "prod-1",
+                "labels": {
+                    "app.kubernetes.io/managed-by": "kix",
+                    keys::CLUSTER_LABEL: "prod",
+                },
+            },
+            "spec": { "instances": {}, "consumers": { "acme": {
+                "interface": "/nix/store/x.json",
+                "sha256": "aa",
+                "grant": { "namespaces": namespaces },
+            } } },
+            "status": { "phase": crate::manifest::lifecycle::PHASE_ACTIVE },
+        })
+    }
+
+    /// The `bundle-test` build as consumer `acme` of platform `prod`, holding
+    /// only the objects in a namespace.
+    fn consumer_graph() -> StoreGraph {
+        let mut graph = crate::plan::fixtures::bundle_test();
+        let own = graph.activation_path.clone();
+        graph.resources.retain(|path, node| {
+            let id = ResourceId::from_value(&node.manifest);
+            *path == own || id.namespace != crate::manifest::types::CLUSTER_SCOPED
+        });
+        graph.resources.get_mut(&own).unwrap().manifest["spec"]["interfaces"] = json!({
+            "prod": { "consumer": "acme", "path": "kix-interface/prod.json", "sha256": "aa" }
+        });
+        graph
+    }
+
+    /// The checks read the platform's record each time they run, so a build
+    /// that `kix plan` accepted is refused at deploy once the platform has
+    /// narrowed the grant.
+    #[tokio::test]
+    async fn a_grant_narrowed_after_the_plan_refuses_the_deploy() {
+        let checks = TargetChecks::of(&consumer_graph());
+        let connection = binding::Connection::Context {
+            name: Some("prod".into()),
+            server: None,
+        };
+        let api = FakeApi::new([platform_granting(json!({ "*": {} }))]);
+        let silent = |event: PlanEvent<'_>| panic!("{event:?}");
+        checks
+            .run(&api.client(), &connection, &silent)
+            .await
+            .unwrap();
+
+        api.patch_object("Activation", "prod-1", |record| {
+            *record = platform_granting(json!({ "acme-*": {} }));
+        });
+        let err = checks
+            .run(&api.client(), &connection, &silent)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, PlanError::Grant(_)), "{err}");
+    }
+
+    /// A platform whose record says nothing about the grant, as one that an
+    /// older Kix built, does not stop the deploy. The command shows a
+    /// warning.
+    #[tokio::test]
+    async fn a_platform_that_records_no_grant_is_reported() {
+        let mut record = platform_granting(json!({}));
+        record["spec"]["consumers"]["acme"]
+            .as_object_mut()
+            .unwrap()
+            .remove("grant");
+        let api = FakeApi::new([record]);
+        let events = std::sync::Mutex::new(Vec::new());
+        let report = |event: PlanEvent<'_>| events.lock().unwrap().push(format!("{event:?}"));
+        check_grant(
+            &api.client(),
+            ConsumerBuild::of(&consumer_graph()).as_ref(),
+            &report,
+        )
+        .await
+        .unwrap();
+        let events = events.into_inner().unwrap();
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert!(events[0].starts_with("GrantUnchecked"), "{events:?}");
     }
 
     /// Run [`Planner::note_unbound`] for the `bundle-test` build,

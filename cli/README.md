@@ -758,7 +758,7 @@ against such a repository.
 new Build (Build::of_flake, or --bundle → Build::carried; checked for a retired domain, then stamped) → Build::installable refuses a stale pin
   → kix::plan::Planner::run(build, OldSide) (kix/src/plan/planner.rs), which prints nothing and reports through PlanEvent:
     → the command's session (`OldSide::Cluster(LazySession)`, see "Sessions") names the context and API server from its one kubeconfig read, reported as `PlanEvent::Connecting` before it contacts the API server, and the `Connection` is kept on `Connected` for the plan document's `kubernetes` field and the JSON deploy log's first `kubernetes` line
-    → connect, then `TargetChecks::run`: the binding check (`cluster::binding::check`, see "Cluster binding"), the name check (`binding::check_name`), and the Kubernetes version check. A build bound to another Kubernetes cluster, an unbound build where a bound one has deployed, or a key-named build over a cluster that Kix 0.6 deployed as `cluster` is refused before anything else is read
+    → connect, then `TargetChecks::run`: the binding check (`cluster::binding::check`, see "Cluster binding"), the name check (`binding::check_name`), the Kubernetes version check, and the platform grant check (see "Platform grant check"). A build bound to another Kubernetes cluster, an unbound build where a bound one has deployed, or a key-named build over a cluster that Kix 0.6 deployed as `cluster` is refused before anything else is read
     → the baseline: Baseline::of_cluster (or --offline, OldSide::LocalCache: Baseline::of_cache); with no Active record and no `cluster.kubernetes.uid`, `PlanEvent::Unbound` carries the live `kube-system` UID for the note that says how to bind the definition
       (store path GC'd? → reconstruct old manifests from the live objects naming the Active, Failed, or kept-orphan records: SweepScope::Records { cluster, hashes })
       → the baseline's builds feed only the package diff people review: the Active build, the builds the Active record's status.orphansKeptFrom names (a record an older Kix wrote), and each Failed or Partial record's build when this machine has it
@@ -1083,6 +1083,40 @@ streams independent subtrees through in parallel, and drives the inline TUI
 (`--log-format tui`), which draws a live tree grouped by Kix package
 (or by namespace with `--group-by namespace`). `rollback`, `gc`,
 and the operator all run on the same scheduler and `DeployObserver` stream.
+
+## Platform grant check
+
+A platform's Activation record carries each consumer's grant in
+`spec.consumers.<consumer>.grant` (`grantOf` in `kix/lib/eval/consumers.nix`):
+the namespace patterns with their `max`, the platform's namespaces that they
+match, for the holder of `*` the patterns of the other consumers, and the
+cluster-scoped objects. It leaves out quotas, Pod Security levels and services.
+`cluster::platform_grant::check(client, build)` compares every object a
+consumer's build makes with it. The library makes the same check at build
+time against the consumer's own copy of the interface file, which can be old
+or edited.
+
+It runs in `TargetChecks::run` (plan and deploy), in `Planner::rollback`, and
+when the operator starts a Queued record. A build that loads no interface file
+reads nothing from the cluster. The outcomes:
+
+- the build is outside the grant, the platform's record does not list the
+  consumer, or the grant has a shape this Kix does not know: refused with
+  `[K8306]`;
+- the platform has no current record, the record holds no grant (an older
+  library built it, or an older CLI submitted it for the operator without the
+  build's `spec`, `Record::has_build_spec`), or the account may not list
+  Activation records: `platform_grant::Unchecked`, which the CLI prints as a
+  warning (`PlanEvent::GrantUnchecked`) and the operator writes as an Event.
+  The check does not stop the deploy;
+- any other failed read: the command stops, and the operator tries again.
+
+A grant that is missing is a warning, so a platform and its consumers can move
+to a new version of Kix in any order. Not checked:
+
+- what a deploy deletes, because a consumer may always remove its own objects;
+- the operator's redeploy, resume and repair of a record it already started;
+- a grant that changes between the plan and the end of the same command.
 
 ## `kix plan`: the deploy pipeline as a dry run
 

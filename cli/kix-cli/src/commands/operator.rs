@@ -135,7 +135,8 @@ pub(crate) async fn refuse_older_operator(client: &Client, cluster: &str) -> Res
 ///
 /// The CR is created without a phase. The operator treats it as Queued and
 /// advances it through Deploying to Active. `kubernetes_uid` is the build's
-/// `cluster.kubernetes.uid`, which the record carries as a label.
+/// `cluster.kubernetes.uid`, which the record carries as a label. `built` is
+/// the build's own record, whose `spec` the submitted one takes over.
 ///
 /// The command holds no deploy lock, so it writes no revisions and no map of
 /// them. The operator writes both when it deploys the record.
@@ -151,6 +152,7 @@ pub async fn apply_activation(
     source_path: &str,
     identity_hash: Option<&str>,
     kubernetes_uid: Option<&str>,
+    built: Option<&Value>,
     receipt: Option<&Value>,
     accepted: &std::collections::BTreeSet<kix::manifest::types::ResourceId>,
 ) -> Result<String> {
@@ -162,6 +164,7 @@ pub async fn apply_activation(
             source_path,
             identity_hash,
             kubernetes_uid,
+            built,
             &request,
             accepted,
         )
@@ -711,12 +714,21 @@ mod tests {
             "/nix/store/x",
             Some("h"),
             None,
+            Some(&json!({ "spec": {
+                "instances": { "app": { "web": "web-1" } },
+                "consumers": { "acme": { "sha256": "aa" } },
+            } })),
             Some(&json!({ "source": {} })),
             &Default::default(),
         )
         .await
         .unwrap();
-        let status = api.object(RECORD_KIND, "rec").unwrap()["status"].clone();
+        let record = api.object(RECORD_KIND, "rec").unwrap();
+        // The record holds the build's `spec` and names its source.
+        assert_eq!(record["spec"]["consumers"]["acme"]["sha256"], "aa");
+        assert_eq!(record["spec"]["instances"]["app"]["web"], "web-1");
+        assert_eq!(record["spec"]["source"]["path"], "/nix/store/x");
+        let status = record["status"].clone();
         assert!(status.get("revisions").is_none(), "{status}");
         assert!(status.get(keys::PACKAGE_INDEX_FIELD).is_none(), "{status}");
         assert!(api.names(kix::cluster::revision::KIND).is_empty());
@@ -743,6 +755,7 @@ mod tests {
                     "c",
                     "/nix/store/x",
                     Some("h"),
+                    None,
                     None,
                     None,
                     &accepted,

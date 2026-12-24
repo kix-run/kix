@@ -212,7 +212,7 @@ spec:
 | Path | Type | Meaning |
 | --- | --- | --- |
 | `spec.instances` | `object` (`{ <namespace>: { <instance>: string } }`) | Nested map from namespace and instance name to the `PackageInstance` resource name for every active instance in the build. |
-| `spec.consumers` | `object` (optional) | Hosted consumer clusters (`{ <consumer>: { interface, sha256 } }`) declared by a platform cluster. |
+| `spec.consumers` | `object` (optional) | Hosted consumer clusters (`{ <consumer>: { interface, sha256, grant } }`) declared by a platform cluster. `grant` lists the namespaces the consumer may use and the cluster-scoped objects it may own. `kix plan`, `kix deploy`, and `kix rollback` refuse a consumer's build that is outside it. |
 | `spec.interfaces` | `object` (optional) | Platform interfaces (`{ <platform>: { consumer, path, sha256 } }`) that a consumer cluster was built against. |
 | `spec.source` | `object` (optional) | Build location for the Kix operator (`{ type: "storePath", path }`). Written only by `kix deploy --operator` and `kix rollback --operator`. |
 | `spec.request` | `string` (optional) | Random token written on each run of `kix deploy --operator` or `kix rollback --operator` to ask the Kix operator to deploy this record. Compared by equality with `status.startedRequest` and `status.finishedRequest`, so clock differences between machines do not matter. Commands without `--operator` never set it. |

@@ -1010,7 +1010,7 @@ async fn run_deploy_async(
             let (client, connection) = (session.client().clone(), session.connection().clone());
             checked
                 .target_checks()
-                .run(&client, &connection)
+                .run(&client, &connection, &|event| plan::progress::print(event))
                 .await
                 .map_err(|e| miette!("{e}"))?;
             // The plan is made again from the live cluster, and the run uses
@@ -1667,7 +1667,7 @@ fn run_operator(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
         super::operator::require_features(&client).await?;
         if let Some(checks) = &target_checks {
             checks
-                .run(&client, &connection)
+                .run(&client, &connection, &|event| plan::progress::print(event))
                 .await
                 .map_err(|e| miette!("{e}"))?;
         }
@@ -1685,6 +1685,7 @@ fn run_operator(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
             &source_path,
             activation_identity_hash.as_deref(),
             kubernetes_uid.as_deref(),
+            build.graph().record(),
             Some(&receipt),
             &accepted_replaces,
         )
