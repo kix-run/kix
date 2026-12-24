@@ -20,9 +20,11 @@ would, and checks that:
   - an uploaded file reaches the bucket, or the claim
   - an uptime monitor reaches a public address, and none inside the cluster
   - /metrics is not on the route in any spelling, and Prometheus reads it
-  - every event that GlitchTip accepted is stored, also while a pod of
-    GlitchTip, Valkey, Garage, the Gateway, the mail server, and PostgreSQL's
-    primary is deleted (--deletions)
+  - with --deletions, every event that GlitchTip accepted is stored, also
+    while a pod of GlitchTip, Garage, the Gateway, the mail server, and
+    PostgreSQL's primary is deleted, and mail still goes out. The instance with
+    Valkey may lose the events of two seconds, because GlitchTip then holds
+    them in memory only.
 
 Usage: scripts/kind-glitchtip.py [--deletions] [--kubeconfig FILE]
 """
@@ -394,7 +396,7 @@ def check_metrics(site):
     check("Prometheus scrapes both pods", values == ["1", "1"], values)
 
 
-def check_deletions(site, org, dsn):
+def check_deletions(big, small):
     def first(namespace, app):
         return kubectl(
             "get",
@@ -417,14 +419,21 @@ def check_deletions(site, org, dsn):
         "jsonpath={.status.currentPrimary}",
     )
     targets = [
-        ("GlitchTip", "errors", first("errors", "glitchtip")),
-        ("Valkey", "errors", "valkey-0"),
-        ("Garage", "storage", "garage-0"),
-        ("the mail server", "errors", first("errors", "mail")),
-        ("the Gateway", "edge", first("edge", "envoy")),
-        ("PostgreSQL's primary", "data", primary),
+        ("GlitchTip", "errors", first("errors", "glitchtip"), big),
+        ("Garage", "storage", "garage-0", big),
+        ("the mail server", "errors", first("errors", "mail"), big),
+        ("the Gateway", "edge", first("edge", "envoy"), big),
+        ("PostgreSQL's primary", "data", primary, big),
+        ("Valkey", "errors-small", "valkey-0", small),
+        (
+            "GlitchTip with Valkey",
+            "errors-small",
+            first("errors-small", "glitchtip-small"),
+            small,
+        ),
     ]
-    for what, namespace, pod in targets:
+    for what, namespace, pod, (site, org, dsn) in targets:
+        may_lose = 20 if site is small[0] else 0
         message = f"while a pod of {what} is deleted"
         stream = Stream(dsn, message)
         time.sleep(5)
@@ -437,13 +446,23 @@ def check_deletions(site, org, dsn):
         )
         stored = stored or issues(site, org).get(title, 0)
         check(
-            f"every accepted event is stored after a pod of {what} is deleted",
-            stored >= accepted > 0,
+            f"{f'all but {may_lose} accepted events are' if may_lose else 'every accepted event is'}"
+            f" stored after a pod of {what} is deleted",
+            stored >= accepted - may_lose and accepted > 0,
             f"answers {answers}, stored {stored}, longest gap {stream.gap:.1f} s",
         )
-        mail = wait_for(lambda: mails(message), 120, 5)
+        if site is small[0]:
+            continue
+        if what == "the mail server":
+            # GlitchTip does not repeat a mail that failed, and the test server
+            # forgets its mail when it restarts, so look for the next alert.
+            message = "after the mail server is back"
+            urllib.request.urlopen(
+                urllib.request.Request(stream.url, data=envelope(message)), timeout=20
+            )
+        mail = wait_for(lambda: mails(message), 150, 5)
         check(
-            f"the alert is sent after a pod of {what} is deleted", bool(mail), len(mail)
+            f"an alert is sent after a pod of {what} is deleted", bool(mail), len(mail)
         )
 
 
@@ -520,7 +539,7 @@ def main():
     check_uptime(site, org, site.must("GET", f"/api/0/projects/{org}/{project}/")["id"])
     check_metrics(site)
 
-    # The small instance has no Valkey, no mail server, and no users.
+    # The small instance has a Valkey, no mail server, and no users.
     small = Site("errors-small.localtest.me", port)
     small_user = f"{uuid.uuid4().hex[:8]}@example.org"
     kubectl(
@@ -549,11 +568,10 @@ def main():
         found = wait_for(
             lambda: (f := issues(small, small_org)) == wanted and f, 40
         ) or issues(small, small_org)
-        check("the small instance groups events without Valkey", found == wanted, found)
+        check("the small instance groups events with Valkey", found == wanted, found)
         check_uploads(small, small_org, "claim")
-
-    if args.deletions:
-        check_deletions(site, org, dsn)
+        if args.deletions:
+            check_deletions((site, org, dsn), (small, small_org, small_dsn))
     sys.exit(1 if failed else 0)
 
 

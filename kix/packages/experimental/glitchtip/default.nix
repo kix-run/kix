@@ -29,7 +29,8 @@
 #                                GlitchTip hides everything that needs mail.
 #   redis (optional)             a Valkey or Redis (kix.contracts.redis) for
 #                                the cache, the sessions, and the task queue.
-#                                Without it, all three are in PostgreSQL.
+#                                Without it, all three are in PostgreSQL,
+#                                which loses fewer events; see "Valkey".
 #   prometheus (optional)        a ServiceMonitor and an alert, while
 #                                `metrics.enabled` is true.
 #
@@ -117,10 +118,19 @@
 # there is one pod, and an update stops it before it starts the new one. SDKs
 # drop the events they cannot deliver, so events of that minute are lost.
 #
-# Valkey: use one without Sentinel. Events wait there for a moment before they
-# reach PostgreSQL, so a Valkey that loses its memory loses those events.
+# Valkey: leave it out unless PostgreSQL cannot keep up with the events. With a
+# Valkey, GlitchTip takes events off the queue and holds them in memory for up
+# to two seconds, so each pod that stops loses its events of that time, also in
+# an update. A task that fails while PostgreSQL is away is not tried again, so
+# its event is lost too. With the queue in PostgreSQL, tests lost no accepted
+# event in either case. A Valkey in the same namespace binds by itself. To keep
+# it for other workloads only, set `aliases = [ ]` on it. Sentinel is refused.
 # Passwords go into a URL as they are, so they must be made of letters, digits,
 # `.`, `_`, `~`, and `-`.
+#
+# Mail: GlitchTip sends each alert once. While the mail server does not answer,
+# GlitchTip marks the alert as sent, logs nothing, and does not try again. The
+# error is still in GlitchTip.
 #
 # Metrics: `metrics.enabled` turns on `/metrics`, which GlitchTip serves on the
 # port of its web pages without a login. The route then answers `/metrics` with
@@ -216,7 +226,7 @@ in
         ++ lib.optional (usesSentinel dep) {
           assertion = false;
           message = "The redis dependency runs Sentinel, so its Service also reaches read-only replicas, and GlitchTip's writes to them would fail.";
-          fix = "Set deps.redis to a Valkey without Sentinel (sentinel.enabled = false), or set deps.redis = null to keep the queue in PostgreSQL.";
+          fix = "Set deps.redis to a Valkey without Sentinel (sentinel.enabled = false), or set aliases = [ ] on that Valkey to keep the queue in PostgreSQL.";
         };
     };
     s3Bucket.assertions =
@@ -302,13 +312,14 @@ in
         pg = database.out;
         onBucket = s3Bucket != null;
         bucket = if onBucket then s3Bucket.out else null;
+        instanceOf = dep: "${dep._meta.namespaceName or "?"}/${dep._meta.instanceName or "?"}";
 
         _filesCheck =
           if onBucket && storage != null then
             scope.fail {
               dependency = "storage";
-              message = "This instance has both deps.s3Bucket and deps.storage. GlitchTip keeps uploaded files in one place and would ignore the claim, so the files already on it would no longer be found.";
-              fix = "Set deps.s3Bucket = null to keep the files on the claim, or deps.storage = null to use the bucket. To move from the claim to the bucket, copy the folder file_blobs on the claim to uploads/file_blobs in the bucket first.";
+              message = "This instance has deps.s3Bucket (${instanceOf s3Bucket}) and deps.storage (${instanceOf storage}). GlitchTip keeps uploaded files in one place and would ignore the claim, so the files already on it would no longer be found.";
+              fix = "To keep the files on the claim, set aliases = [ ] on ${instanceOf s3Bucket}. To use the bucket, first copy the folder file_blobs on the claim to uploads/file_blobs in the bucket, then set aliases = [ ] on ${instanceOf storage}. Remove any deps line that names the one you stop using.";
             }
           else if !onBucket && storage == null then
             scope.fail {
