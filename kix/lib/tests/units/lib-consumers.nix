@@ -905,7 +905,7 @@ in
       };
       ofAcme.matchExpressions = [
         {
-          key = "kix.run/consumer";
+          key = consumerLabel;
           operator = "In";
           values = [ "acme" ];
         }
