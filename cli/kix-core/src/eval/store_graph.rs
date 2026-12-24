@@ -431,6 +431,14 @@ impl StoreGraph {
         crate::manifest::lifecycle::made_by(self.resources.values().map(|r| &r.manifest)).collect()
     }
 
+    /// Return the manifest of the build's own Activation record, or `None`
+    /// for an empty graph.
+    pub fn record(&self) -> Option<&serde_json::Value> {
+        self.resources
+            .get(&self.activation_path)
+            .map(|r| &r.manifest)
+    }
+
     /// Return each resource manifest keyed by its identity hash, the hash part
     /// of its store path.
     pub fn manifests_by_hash(&self) -> HashMap<String, &serde_json::Value> {

@@ -1685,6 +1685,7 @@ fn run_operator(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
             &source_path,
             activation_identity_hash.as_deref(),
             kubernetes_uid.as_deref(),
+            build.graph().record(),
             Some(&receipt),
             &accepted_replaces,
         )

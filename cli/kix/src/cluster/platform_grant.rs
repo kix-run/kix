@@ -32,7 +32,7 @@ use crate::eval::store_graph::StoreGraph;
 use crate::manifest::keys::ACTIVATIONS_CRD;
 use crate::manifest::types::{CLUSTER_SCOPED, ResourceId};
 
-/// How many objects a refusal lists before it counts the rest.
+/// How many objects a refusal names for one reason before it counts the rest.
 const LISTED: usize = 10;
 
 /// What a platform's record says a consumer may deploy.
@@ -115,19 +115,25 @@ impl Grant {
             .any(|o| o.kind == object.kind && o.name == object.name);
         (!granted).then(|| {
             format!(
-                "it is cluster-scoped, and '{}' does not grant it",
-                build.platform
+                "'{}' grants '{}' none of these cluster-scoped objects",
+                build.platform, build.consumer
             )
         })
     }
 
-    /// Return one line for each object of `build` outside the grant, and for
-    /// each pattern under which the build makes too many namespaces.
+    /// Return one line for each reason `build` is outside the grant: the
+    /// objects that share a reason, and each pattern under which the build
+    /// makes too many namespaces.
     fn problems(&self, build: &ConsumerBuild) -> Vec<String> {
-        let outside = build.objects.iter().filter_map(|object| {
-            let why = self.refuses(object, build)?;
-            Some(format!("{}: {why}", shown(object)))
-        });
+        let mut by_reason: BTreeMap<String, Vec<&ResourceId>> = BTreeMap::new();
+        for object in &build.objects {
+            if let Some(why) = self.refuses(object, build) {
+                by_reason.entry(why).or_default().push(object);
+            }
+        }
+        let outside = by_reason
+            .iter()
+            .map(|(why, objects)| format!("{why}: {}", listed(objects)));
         let over = self.namespaces.iter().filter_map(|(pattern, limit)| {
             let max = limit.max?;
             let made: Vec<&str> = build
@@ -168,13 +174,23 @@ fn shown(object: &ResourceId) -> String {
     }
 }
 
+/// Return `objects` as a message lists them, the first [`LISTED`] by name.
+fn listed(objects: &[&ResourceId]) -> String {
+    let named: Vec<String> = objects.iter().take(LISTED).map(|o| shown(o)).collect();
+    let named = named.join(", ");
+    match objects.len().saturating_sub(LISTED) {
+        0 => named,
+        more => format!("{named}, and {more} more"),
+    }
+}
+
 /// The build of a cluster that loads a platform's interface file.
 #[derive(Debug, Clone)]
 pub struct ConsumerBuild {
     cluster: String,
     platform: String,
     consumer: String,
-    /// The path of the build's copy of the interface file.
+    /// The interface file the build loads, as a message names it.
     interface: String,
     /// Every object the build makes but its own Activation record, sorted.
     objects: Vec<ResourceId>,
@@ -184,7 +200,7 @@ impl ConsumerBuild {
     /// Return the consumer build that `graph` is, or `None` when it loads no
     /// interface file.
     pub fn of(graph: &StoreGraph) -> Option<Self> {
-        let manifest = &graph.resources.get(&graph.activation_path)?.manifest;
+        let manifest = graph.record()?;
         let record: DynamicObject = serde_json::from_value(manifest.clone()).ok()?;
         // The library lets a cluster load one platform's interface.
         let (platform, pinned) = Record::of(&record).interfaces.into_iter().next()?;
@@ -195,7 +211,10 @@ impl ConsumerBuild {
             cluster: graph.cluster_name.clone(),
             platform,
             consumer: pinned.consumer,
-            interface: pinned.path,
+            interface: match &pinned.path {
+                Some(path) => format!("the interface file (`{path}`)"),
+                None => "the interface file".to_string(),
+            },
             objects,
         })
     }
@@ -207,7 +226,8 @@ enum NoAnswer {
     /// The platform has no current record: it was never deployed here with
     /// Kix, or its first deploy did not finish.
     NoLiveDeploy,
-    /// The platform's record lists the consumer without its grant.
+    /// The platform's record does not hold what its build grants, because an
+    /// older Kix built the platform or submitted its record.
     NoGrant,
     /// The account may not read the platform's records.
     Forbidden,
@@ -233,27 +253,29 @@ impl std::fmt::Display for Unchecked {
         } = self;
         let (why, next) = match why {
             NoAnswer::NoLiveDeploy => (
-                format!("platform '{platform}' has no live deploy on this Kubernetes cluster"),
+                format!("'{platform}' has no finished deploy on this Kubernetes cluster"),
                 format!(
                     "Deploy '{platform}' first, or check that this is the right Kubernetes cluster."
                 ),
             ),
             NoAnswer::NoGrant => (
                 format!(
-                    "the live deploy of platform '{platform}' was built with an older version of Kix, which does not record what consumer '{consumer}' may deploy"
+                    "the live deploy of '{platform}' was built or submitted with an older version of Kix, which does not record the grant"
                 ),
-                format!("Build and deploy '{platform}' with this version of Kix or a newer one."),
+                format!(
+                    "To turn the check on, the team that runs '{platform}' updates its Kix library and CLI, and deploys '{platform}' again."
+                ),
             ),
             NoAnswer::Forbidden => (
                 format!(
-                    "this account may not read the deployment records of platform '{platform}' (403 Forbidden)"
+                    "this account may not read the deployment records of '{platform}' (403 Forbidden)"
                 ),
                 format!("Grant it `list` permission on `{ACTIVATIONS_CRD}`."),
             ),
         };
         write!(
             f,
-            "could not check that '{cluster}' stays inside what platform '{platform}' grants it now: {why}. Kix checked '{cluster}' only against its own copy of the interface file. {next}"
+            "could not check '{cluster}' against what platform '{platform}' now grants consumer '{consumer}': {why}. Kix goes on without this check. {next}"
         )
     }
 }
@@ -272,8 +294,9 @@ pub enum GrantError {
         "[K8306] platform '{platform}' has no consumer '{consumer}' in its live deploy, and cluster '{cluster}' was built as that consumer\n  \
          Nothing was applied to the cluster.\n\n  \
          Next:\n    \
-         - If '{platform}' should still have this consumer, ask the team that runs '{platform}' to set `consumers.{consumer}` and deploy it.\n    \
-         - If the consumer was renamed, replace `{interface}` with the interface file of the new name, build '{cluster}' again, and deploy."
+         Ask the team that runs '{platform}' whether consumer '{consumer}' was removed or renamed.\n    \
+         - Removed by mistake: they set `consumers.{consumer}` again and deploy '{platform}'. Then run this command again.\n    \
+         - Renamed: replace {interface} with the one of the new name, and run `kix deploy`."
     )]
     NotAConsumer {
         cluster: String,
@@ -286,9 +309,10 @@ pub enum GrantError {
         "[K8306] this version of Kix cannot read what platform '{platform}' grants consumer '{consumer}' ({source}), likely because a newer version of Kix deployed '{platform}'\n  \
          Nothing was applied to the cluster.\n\n  \
          Next:\n    \
-         Upgrade Kix, then try again."
+         Upgrade Kix, and the Kix operator if it deploys '{cluster}'. Then try again."
     )]
     Unreadable {
+        cluster: String,
         platform: String,
         consumer: String,
         source: serde_json::Error,
@@ -300,7 +324,7 @@ pub enum GrantError {
          Nothing was applied to the cluster.\n\n  \
          Kubernetes API error:\n    {}\n\n  \
          Next:\n    \
-         Check that the API server is reachable and healthy, then try again.",
+         Check your credentials and that the API server is reachable, then try again.",
         api_error(&.source.source)
     )]
     Read {
@@ -327,23 +351,16 @@ fn outside(build: &ConsumerBuild, problems: &[String]) -> String {
         interface,
         ..
     } = build;
-    let mut lines: Vec<String> = problems
-        .iter()
-        .take(LISTED)
-        .map(|p| format!("    - {p}"))
-        .collect();
-    if problems.len() > LISTED {
-        lines.push(format!("    - and {} more", problems.len() - LISTED));
-    }
+    let lines: Vec<String> = problems.iter().map(|p| format!("    - {p}")).collect();
     format!(
-        "[K8306] cluster '{cluster}' is outside what platform '{platform}' grants it\n  \
+        "[K8306] this build of '{cluster}' is outside what platform '{platform}' grants it\n  \
          Nothing was applied to the cluster.\n\n  \
          Not granted:\n{}\n\n  \
          Why:\n    \
-         When '{cluster}' was built, Kix checked it against its own copy of the interface file (`{interface}`). Its objects must also fit what the live deploy of '{platform}' grants consumer '{consumer}'.\n\n  \
-         Next:\n    \
-         - Replace `{interface}` with the current interface file of '{platform}', build '{cluster}' again, and change what the build refuses.\n    \
-         - If '{cluster}' needs these objects, ask the team that runs '{platform}' to grant them in `consumers.{consumer}` and deploy '{platform}'. Then use its new interface file.",
+         The build passed the check against its own copy of {interface}. That copy does not match the live deploy of '{platform}': it is older or newer, or it was edited.\n\n  \
+         Next (choose one):\n    \
+         - To keep these objects, ask the team that runs '{platform}' to grant them in `consumers.{consumer}` and deploy '{platform}'. Then run this command again.\n    \
+         - To leave them out, update {interface} to the current one of '{platform}', remove the objects from '{cluster}', and run `kix deploy`.",
         lines.join("\n")
     )
 }
@@ -382,6 +399,9 @@ pub async fn check(
             });
         }
     };
+    if !record.has_build_spec {
+        return unchecked(NoAnswer::NoGrant);
+    }
     if !record.published_interfaces.contains_key(consumer) {
         return Err(GrantError::NotAConsumer {
             cluster: cluster.clone(),
@@ -395,6 +415,7 @@ pub async fn check(
     };
     let grant: Grant =
         serde_json::from_value(grant.clone()).map_err(|source| GrantError::Unreadable {
+            cluster: cluster.clone(),
             platform: platform.clone(),
             consumer: consumer.clone(),
             source,
@@ -431,7 +452,7 @@ mod tests {
             cluster: "acme-prod".into(),
             platform: "prod".into(),
             consumer: "acme".into(),
-            interface: COPY.into(),
+            interface: format!("the interface file (`{COPY}`)"),
             objects: objects.into_iter().collect(),
         }
     }
@@ -449,9 +470,14 @@ mod tests {
                     keys::CLUSTER_LABEL: "prod",
                 },
             },
-            "spec": { "consumers": consumers },
+            "spec": { "instances": {}, "consumers": consumers },
             "status": { "phase": PHASE_ACTIVE },
         })
+    }
+
+    /// The path of the request that lists Activation records.
+    fn records_path() -> String {
+        format!("/apis/{}/activations", keys::API_VERSION)
     }
 
     /// `spec.consumers` with `grant` for `acme`.
@@ -521,10 +547,9 @@ mod tests {
         let text = refusal(acme_apps(), &build).await;
         assert!(
             text.starts_with(
-                "[K8306] cluster 'acme-prod' is outside what platform 'prod' grants it\n  Nothing was applied to the cluster.\n\n  Not granted:\n    \
-                 - Namespace other-team: namespace other-team matches none of the namespaces granted to 'acme' (acme-*)\n    \
-                 - ConfigMap other-team/web: namespace other-team matches none of the namespaces granted to 'acme' (acme-*)\n    \
-                 - ClusterRole acme-reader: it is cluster-scoped, and 'prod' does not grant it\n\n"
+                "[K8306] this build of 'acme-prod' is outside what platform 'prod' grants it\n  Nothing was applied to the cluster.\n\n  Not granted:\n    \
+                 - 'prod' grants 'acme' none of these cluster-scoped objects: ClusterRole acme-reader\n    \
+                 - namespace other-team matches none of the namespaces granted to 'acme' (acme-*): Namespace other-team, ConfigMap other-team/web\n\n"
             ),
             "{text}"
         );
@@ -588,8 +613,8 @@ mod tests {
     async fn a_long_list_is_cut() {
         let many = build((0..13).map(|n| core("ConfigMap", "other", &format!("c{n}"))));
         let text = refusal(acme_apps(), &many).await;
-        assert_eq!(text.matches("- ConfigMap other/").count(), LISTED, "{text}");
-        assert!(text.contains("- and 3 more\n"), "{text}");
+        assert_eq!(text.matches("ConfigMap other/").count(), LISTED, "{text}");
+        assert!(text.contains(", and 3 more\n"), "{text}");
     }
 
     #[tokio::test]
@@ -609,17 +634,21 @@ mod tests {
         let warning = |checked: Option<Unchecked>| checked.expect("a warning").to_string();
 
         let none = check(&FakeApi::new([]).client(), &outside).await.unwrap();
-        assert!(warning(none).contains("has no live deploy on this Kubernetes cluster"));
+        assert!(warning(none).contains("has no finished deploy on this Kubernetes cluster"));
 
         let older = json!({ "acme": { "interface": "/nix/store/x.json", "sha256": "aa" } });
         let text = warning(checked(platform(older), &outside).await.unwrap());
-        assert!(
-            text.contains("built with an older version of Kix"),
-            "{text}"
-        );
+        assert!(text.contains("with an older version of Kix"), "{text}");
+
+        // A record an older Kix submitted for the operator has no
+        // `spec.consumers` at all.
+        let mut submitted = platform(json!({}));
+        submitted["spec"] = json!({ "cluster": "prod" });
+        let text = warning(checked(submitted, &outside).await.unwrap());
+        assert!(text.contains("with an older version of Kix"), "{text}");
 
         let api = FakeApi::new([platform(granting(acme_apps()))]);
-        api.fail_next("/apis/kix.run/v1alpha1/activations", 1, 403);
+        api.fail_next(&records_path(), 1, 403);
         let text = warning(check(&api.client(), &outside).await.unwrap());
         assert!(text.contains("403 Forbidden"), "{text}");
     }
@@ -629,7 +658,7 @@ mod tests {
     #[tokio::test]
     async fn an_unread_record_stops_the_deploy() {
         let api = FakeApi::new([platform(granting(acme_apps()))]);
-        api.fail_next("/apis/kix.run/v1alpha1/activations", 20, 500);
+        api.fail_next(&records_path(), 20, 500);
         let err = check(&api.client(), &build([])).await.unwrap_err();
         assert!(err.is_unread(), "{err}");
     }
@@ -674,5 +703,13 @@ mod tests {
         assert!(!build.objects.contains(&own));
         assert!(build.objects.contains(&foreign));
         assert!(build.objects.len() > 1);
+        assert_eq!(build.interface, format!("the interface file (`{COPY}`)"));
+
+        // The library records no path for a file outside the project, such as
+        // one from another flake input. The build is still a consumer's.
+        let record = &mut graph.resources.get_mut(&path).unwrap().manifest;
+        record["spec"]["interfaces"]["prod"]["path"] = Value::Null;
+        let build = ConsumerBuild::of(&graph).expect("a consumer's build");
+        assert_eq!(build.interface, "the interface file");
     }
 }

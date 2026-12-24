@@ -11,7 +11,7 @@ use kix::manifest::types::ResourceId;
 fn pinned(sha256: &str) -> PinnedInterface {
     PinnedInterface {
         consumer: "acme".into(),
-        path: "kix-interface/prod.json".into(),
+        path: Some("kix-interface/prod.json".into()),
         sha256: sha256.into(),
     }
 }

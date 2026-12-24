@@ -2896,7 +2896,7 @@ mod tests {
                     keys::CLUSTER_LABEL: "prod",
                 },
             },
-            "spec": { "consumers": { "acme": {
+            "spec": { "instances": {}, "consumers": { "acme": {
                 "interface": "/nix/store/x.json",
                 "sha256": "aa",
                 "grant": { "namespaces": namespaces },

@@ -337,9 +337,14 @@ fn interface_note(
         )),
         Some(sha256) if *sha256 != pinned.sha256 => Some(format!(
             "warning: '{cluster}' was built with an older interface file than platform '{platform}' \
-             is running now.\n  Next: copy '{platform}'s current interface file to `{}`, commit it, \
-             and run `kix deploy {cluster}`.",
-            pinned.path
+             is running now.\n  Next: {}, and run `kix deploy {cluster}`.",
+            match &pinned.path {
+                Some(path) =>
+                    format!("copy '{platform}'s current interface file to `{path}`, commit it"),
+                None => format!(
+                    "update the flake input that '{cluster}' loads '{platform}'s interface file from"
+                ),
+            }
         )),
         Some(_) => None,
     })

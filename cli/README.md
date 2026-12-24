@@ -1102,7 +1102,8 @@ build that loads no interface file reads nothing. The outcomes:
 - outside the grant, or the platform's record does not list the consumer:
   refused with `[K8306]`;
 - the platform has no current record, its record holds no grant (an older
-  library built it), or the account may not list Activation records:
+  library built it, or an older CLI submitted it for the operator without the
+  build's `spec`, `Record::has_build_spec`), or the account may not list Activation records:
   `platform_grant::Unchecked`, which the CLI prints as a warning
   (`PlanEvent::GrantUnchecked`) and the operator writes as an Event, and the
   deploy goes on;

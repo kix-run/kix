@@ -615,7 +615,8 @@ async fn start_queued(
     }
 
     // The platform may have narrowed the grant of this consumer since the
-    // command that queued the build checked it.
+    // command that queued the build checked it. A record that an older Kix
+    // submitted names no interface, and is not checked.
     if !record.interfaces.is_empty() {
         let path = source_path(activation).ok_or(OperatorError::MissingSourcePath)?;
         let consumer = match load_build(&path).map(|build| ConsumerBuild::of(build.graph())) {
@@ -639,6 +640,7 @@ async fn start_queued(
                 Err(e) if e.is_unread() => {
                     let reason = e.to_string();
                     tracing::warn!(name, %reason, "Cannot check the Queued activation's platform grant yet");
+                    events().warn_now("PlatformGrantUnchecked", &reason).await;
                     return Err(OperatorError::DiscoveryError(reason));
                 }
                 Err(e) => {
