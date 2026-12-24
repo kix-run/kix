@@ -92,15 +92,16 @@ let
           instance = instKey nsName mostPermissive.instName;
           message = "`approve` requires Pod Security level \"${mostPermissive.level}\", but namespace '${nsName}' allows at most \"${declared}\"${
             lib.optionalString (fromInterface != null) " (${fromInterface})"
-          }. Kubernetes would reject this instance's pods.";
+          }. Kubernetes would reject pods that need \"${mostPermissive.level}\".";
           fix =
             let
+              unneeded = "Remove each `approve` entry that '${mostPermissive.instName}' does not need. If it needs them all, ";
               move = "move '${mostPermissive.instName}' to a namespace that allows `\"${mostPermissive.level}\"`.";
             in
             if fromInterface != null then
-              "Ask the team that runs the platform to allow `\"${mostPermissive.level}\"` in '${nsName}', or ${move}"
+              "${unneeded}ask the team that runs the platform to allow `\"${mostPermissive.level}\"` in '${nsName}' and to send you the new interface file, or ${move}"
             else
-              "Remove `namespaces.${nsName}.podSecurity`, set it to `\"${mostPermissive.level}\"`, or ${move}";
+              "${unneeded}remove `namespaces.${nsName}.podSecurity`, set it to `\"${mostPermissive.level}\"`, or ${move}";
         }
         // lib.optionalAttrs (fromInterface == null) {
           clusterOption = "namespaces.${nsName}.podSecurity";
