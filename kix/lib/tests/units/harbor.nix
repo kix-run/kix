@@ -1,5 +1,6 @@
-# Tests for the harbor package's rendered environment, on a cluster with
-# stand-ins for the database, valkey, and the blob claim.
+# Tests for the harbor package's rendered environment and blob storage, on
+# a cluster with stand-ins for the database, valkey, the blob claim, and a
+# bucket.
 
 {
   lib,
@@ -9,6 +10,8 @@
   manifests,
   ofKind,
   byName,
+  evalFails,
+  netpolOn,
   ...
 }:
 
@@ -16,94 +19,158 @@ let
   harborPackage = import ../../../packages/stable/harbor;
   secretPackage = import ../../../packages/stable/secret;
 
+  externalBucket = {
+    url = "https://s3.example.net";
+    bucket = "images";
+    region = "eu-west-1";
+  };
+
+  # One Harbor in namespace `registry`. `bucket` is the out of a bucket
+  # stand-in, null for none; `claim` adds the blob claim.
   harborCluster =
-    config:
-    mkCluster [
-      {
-        instances.registry = {
-          harbor = {
-            package = harborPackage;
-            config = {
-              externalURL = "https://harbor.example.com";
-            }
-            // config;
-          };
-          harbor-secrets = {
-            package = secretPackage;
-            aliases = [ "harborSecrets" ];
-            config.stringData = lib.genAttrs [
-              "adminPassword"
-              "secretKey"
-              "coreSecret"
-              "jobserviceSecret"
-              "csrfKey"
-              "registryHttpSecret"
-              "registryPassword"
-              "tokenPrivateKey"
-            ] (_: "test");
-          };
-          harbor-db.package =
-            { ... }:
-            {
-              meta = {
-                version = "test";
-                description = "database stub";
-                owner = "test";
-                defaultAliases = [ "database" ];
+    {
+      config ? { },
+      bucket ? null,
+      claim ? bucket == null,
+      modules ? [ ],
+    }:
+    mkCluster (
+      modules
+      ++ [
+        (
+          { ref, ... }:
+          {
+            instances.registry = {
+              harbor = {
+                package = harborPackage;
+                config = {
+                  externalURL = "https://harbor.example.com";
+                }
+                // config;
               };
-              build =
-                { self, scope, ... }:
+              harbor-secrets = {
+                package = secretPackage;
+                aliases = [ "harborSecrets" ];
+                config.stringData = lib.genAttrs [
+                  "adminPassword"
+                  "secretKey"
+                  "coreSecret"
+                  "jobserviceSecret"
+                  "csrfKey"
+                  "registryHttpSecret"
+                  "registryPassword"
+                  "tokenPrivateKey"
+                ] (_: "test");
+              };
+              harbor-db.package =
+                { ... }:
                 {
-                  credentials = scope.mkSecret {
-                    name = "harbor-db-credentials";
-                    keys = [
-                      "username"
-                      "password"
-                    ];
-                    stringData = {
-                      username = "harbor";
-                      password = "pw";
-                    };
+                  meta = {
+                    version = "test";
+                    description = "database stub";
+                    owner = "test";
+                    defaultAliases = [ "database" ];
                   };
-                  root = {
-                    resource = self.credentials;
-                    out = {
-                      host = "db.registry.svc";
-                      port = "5432";
-                      database = "registry";
-                      username = "harbor";
-                      tls = false;
-                      credentials = self.credentials;
+                  build =
+                    { self, scope, ... }:
+                    {
+                      credentials = scope.mkSecret {
+                        name = "harbor-db-credentials";
+                        keys = [
+                          "username"
+                          "password"
+                        ];
+                        stringData = {
+                          username = "harbor";
+                          password = "pw";
+                        };
+                      };
+                      root = {
+                        resource = self.credentials;
+                        out = {
+                          host = "db.registry.svc";
+                          port = "5432";
+                          database = "registry";
+                          username = "harbor";
+                          tls = false;
+                          credentials = self.credentials;
+                        };
+                      };
                     };
+                };
+              valkey = {
+                package = eval.mkImport {
+                  out = {
+                    host = "valkey.example.net";
+                    port = "6379";
                   };
                 };
-            };
-          valkey = {
-            package = eval.mkImport {
-              out = {
-                host = "valkey.example.net";
-                port = "6379";
+                aliases = [ "redis" ];
+              };
+            }
+            // lib.optionalAttrs claim {
+              blobs = {
+                package = eval.mkImport {
+                  out.name = kixlib.untrackedRef {
+                    name = "blobs";
+                    kind = "PersistentVolumeClaim";
+                  };
+                };
+                aliases = [ "storage" ];
+              };
+            }
+            // lib.optionalAttrs (bucket != null) {
+              images-key = {
+                package = secretPackage;
+                config.stringData = {
+                  accessKeyId = "test";
+                  secretAccessKey = "test";
+                };
+              };
+              images = {
+                aliases = [ "s3Bucket" ];
+                package = eval.mkImport {
+                  scope = "namespace";
+                  out = bucket // {
+                    credentials = ref.registry.images-key;
+                  };
+                };
               };
             };
-            aliases = [ "redis" ];
-          };
-          blobs = {
-            package = eval.mkImport {
-              out.name = kixlib.untrackedRef {
-                name = "blobs";
-                kind = "PersistentVolumeClaim";
-              };
-            };
-            aliases = [ "storage" ];
-          };
-        };
-      }
-    ];
+          }
+        )
+      ]
+    );
+
+  registryOf =
+    args:
+    let
+      all = manifests (harborCluster args);
+      d = byName "harbor-registry" (ofKind "Deployment" all);
+      container = n: lib.findFirst (c: c.name == n) null d.spec.template.spec.containers;
+      cm = byName "harbor-registry" (ofKind "ConfigMap" all);
+      core = byName "harbor-core" (ofKind "ConfigMap" all);
+    in
+    {
+      inherit d;
+      config = builtins.fromJSON cm.data."config.yml";
+      env = map (e: e.name) (container "registry").env;
+      ctlEnv = map (e: e.name) (container "registryctl").env;
+      volumes = map (v: v.name) (d.spec.template.spec.volumes or [ ]);
+      provider = core.data.REGISTRY_STORAGE_PROVIDER_NAME;
+      policies = map (p: p.metadata.name) (ofKind "CiliumNetworkPolicy" all);
+    };
 
   jobserviceEnv =
     config:
     let
-      d = byName "harbor-jobservice" (ofKind "Deployment" (manifests (harborCluster config)));
+      d = byName "harbor-jobservice" (
+        ofKind "Deployment" (
+          manifests (harborCluster {
+            inherit config;
+          })
+        )
+      );
       env = (builtins.head d.spec.template.spec.containers).env;
     in
     builtins.listToAttrs (map (e: lib.nameValuePair e.name (e.value or null)) env);
@@ -128,4 +195,213 @@ in
       && widened.HARBOR_WEBHOOK_EGRESS_ALLOWLIST == "hooks.internal.example"
     )
     || throw "harbor webhook egress: ${builtins.toJSON { inherit default widened; }}";
+
+  # With a bucket, the registry stores layers in it with the S3 driver, the
+  # key arrives as environment variables, redirects are off unless
+  # registry.settings turns them on, and two pods share the bucket. Without
+  # one, nothing changes from the claim.
+  harbor-s3-storage =
+    let
+      claim = registryOf { };
+      onBucket = registryOf { bucket = externalBucket; };
+      redirecting = registryOf {
+        bucket = externalBucket;
+        config.registry.settings.storage.redirect.disable = false;
+      };
+      two = registryOf {
+        bucket = externalBucket;
+        config.registry.replicas = 3;
+      };
+      keys = [
+        "REGISTRY_STORAGE_S3_ACCESSKEY"
+        "REGISTRY_STORAGE_S3_SECRETKEY"
+      ];
+    in
+    (
+      claim.config.storage.filesystem.rootdirectory == "/storage"
+      && claim.config.storage.redirect.disable == false
+      && claim.d.spec.replicas == 1
+      && claim.d.spec.strategy.type == "Recreate"
+      && builtins.elem "registry-data" claim.volumes
+      && claim.provider == "filesystem"
+      && !(onBucket.config.storage ? filesystem)
+      &&
+        onBucket.config.storage.s3 == {
+          bucket = "images";
+          region = "eu-west-1";
+          regionendpoint = "https://s3.example.net";
+          secure = true;
+        }
+      && onBucket.config.storage.redirect.disable == true
+      && lib.all (k: builtins.elem k onBucket.env && builtins.elem k onBucket.ctlEnv) keys
+      && !(builtins.elem "registry-data" onBucket.volumes)
+      # The test cluster's availability is above `none`.
+      && onBucket.d.spec.replicas == 2
+      && onBucket.provider == "s3"
+      && redirecting.config.storage.redirect.disable == false
+      && two.d.spec.replicas == 3
+      && two.d.spec.strategy.type == "RollingUpdate"
+    )
+    || throw "harbor s3 storage: ${builtins.toJSON { inherit (onBucket) config env volumes; }}";
+
+  # The build refuses a bucket that expires objects, a key that cannot read
+  # or write, a bucket beside the claim, neither, several pods on the claim,
+  # the driver's connection settings in registry.settings, and, under
+  # enforced policy, a cluster host that no Kix instance provides.
+  harbor-s3-storage-refusals =
+    (
+      evalFails (harborCluster {
+        bucket = externalBucket // {
+          expireAfterDays = 30;
+        };
+      })
+      && evalFails (harborCluster {
+        bucket = externalBucket // {
+          permissions.read = false;
+        };
+      })
+      && evalFails (harborCluster {
+        bucket = externalBucket // {
+          permissions.write = false;
+        };
+      })
+      && evalFails (harborCluster {
+        bucket = externalBucket;
+        claim = true;
+      })
+      && evalFails (harborCluster {
+        claim = false;
+      })
+      && evalFails (harborCluster {
+        config.registry.replicas = 2;
+      })
+      && evalFails (harborCluster {
+        bucket = externalBucket;
+        config.registry.settings.storage.s3.bucket = "other";
+      })
+      && evalFails (harborCluster {
+        config.registry.settings.storage.s3.bucket = "other";
+      })
+      # distribution reads `tag` as a second storage driver.
+      && evalFails (harborCluster {
+        config.registry.settings.storage.tag.concurrencylimit = 4;
+      })
+      && evalFails (harborCluster {
+        bucket = externalBucket // {
+          url = "http://s3.store.svc.cluster.local:9000";
+        };
+        modules = [ netpolOn ];
+      })
+      && !evalFails (harborCluster {
+        bucket = externalBucket // {
+          expireAfterDays = null;
+          permissions = {
+            read = true;
+            write = true;
+          };
+        };
+        config.registry.settings.storage.s3.chunksize = 10485760;
+      })
+    )
+    || throw "harbor s3 storage: a refusal did not fail";
+
+  # Each part may reach the world only on the ports it needs, in its
+  # `-outside` policy: core and jobservice on 443, the registry on 443 only
+  # with registry.settings, portal and exporter never. Every part that reads
+  # a bucket outside the cluster also gets the bucket's port. Redirects to a
+  # host inside the cluster are refused.
+  harbor-outside-egress =
+    let
+      # The world ports of each `-outside` policy, by part.
+      outsideOf =
+        args:
+        let
+          all = manifests (harborCluster (args // { modules = [ netpolOn ]; }));
+          outside = builtins.filter (p: lib.hasSuffix "-outside" p.metadata.name) (
+            ofKind "CiliumNetworkPolicy" all
+          );
+        in
+        builtins.listToAttrs (
+          map (p: {
+            name = lib.removeSuffix "-outside" (lib.removePrefix "harbor-" p.metadata.name);
+            value = builtins.sort builtins.lessThan (
+              lib.concatMap (r: map (port: port.port) (r.ports or [ ])) p.spec.egress
+            );
+          }) outside
+        );
+      onClaim = outsideOf { };
+      withSettings = outsideOf { config.registry.settings.notifications.endpoints = [ ]; };
+      withMetrics = outsideOf { config.metrics.enabled = true; };
+      bucketOn =
+        url: config:
+        outsideOf {
+          bucket = externalBucket // {
+            inherit url;
+          };
+          inherit config;
+        };
+      other = bucketOn "http://s3.example.net:9000" { };
+      standard = bucketOn "https://s3.example.net" { };
+      redirecting = bucketOn "http://s3.example.net:9000" {
+        registry.settings.storage.redirect.disable = false;
+      };
+    in
+    (
+      onClaim == {
+        core = [ 443 ];
+        jobservice = [ 443 ];
+      }
+      &&
+        withSettings == {
+          core = [ 443 ];
+          jobservice = [ 443 ];
+          registry = [ 443 ];
+        }
+      && withMetrics == onClaim
+      &&
+        other == {
+          core = [ 443 ];
+          jobservice = [ 443 ];
+          registry = [ 9000 ];
+        }
+      &&
+        standard == {
+          core = [ 443 ];
+          jobservice = [ 443 ];
+          registry = [ 443 ];
+        }
+      &&
+        redirecting == {
+          core = [
+            443
+            9000
+          ];
+          jobservice = [
+            443
+            9000
+          ];
+          registry = [
+            443
+            9000
+          ];
+        }
+      && evalFails (harborCluster {
+        bucket = externalBucket // {
+          url = "http://s3.store.svc.cluster.local:9000";
+        };
+        config.registry.settings.storage.redirect.disable = false;
+      })
+    )
+    || throw "harbor outside egress: ${
+      builtins.toJSON {
+        inherit
+          onClaim
+          withSettings
+          withMetrics
+          other
+          standard
+          redirecting
+          ;
+      }
+    }";
 }

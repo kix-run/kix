@@ -722,17 +722,11 @@ in
           {
             # The port of a store outside the cluster. Null for one inside,
             # whose policies Kix derives from the address in the objects.
-            worldPort =
-              if !kix.endpoints.isClusterHost clusterConfig.clusterDomain parsed.host then
-                parsed.port
-              else if builtins.hasContext url || !kix.endpoints.egressEnforced scope then
-                null
-              else
-                scope.fail {
-                  dependency = arg;
-                  message = "deps.${arg} has url \"${url}\", a host inside the cluster that no Kix instance provides. This cluster blocks outgoing traffic that no network policy allows, and Kix cannot write a policy for a host it does not run.";
-                  fix = "Set deps.${arg} to a bucket instance that Kix manages, such as a packages.experimental.garage-bucket instance. For a store outside the cluster, set out.url of the kix.mkImport to its address there.";
-                };
+            worldPort = kix.contracts.s3Bucket.helpers.worldPort {
+              inherit scope dep;
+              inherit (clusterConfig) clusterDomain;
+              dependency = arg;
+            };
             # Return "storage.s3" for the objects below "path".
             s3 =
               path:
