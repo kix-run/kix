@@ -67,6 +67,7 @@ kix.buildCluster {
 | `globalPartsOverlays` | `listOf raw` | `[ ]` | Post-build overlay functions (`scope: self: base: attrset`) applied to every instance. |
 | [`instances`](/docs/reference/instances-and-composition/#instances) | `attrsOf (attrsOf submodule)` | `{ }` | Package instances and imports grouped by `<namespace>.<instanceName>`. |
 | `consumers` | `attrsOf submodule` | `{ }` | Hosted Kix consumer clusters and their granted namespaces, quotas, and shared services. Kix checks a consumer against its interface file at build time, and against the platform's live deploy at plan and deploy time (`[K8306]`). For a consumer that shares nodes with others, set both `podSecurity` and `quota` on its namespaces. |
+| `protectConsumerNamespaces` | `bool` | `true` | Refuse changes to a consumer's Namespace, and to the ResourceQuotas and LimitRanges in it, from an account that may make them only through a RoleBinding in that namespace, so a consumer's own pods cannot loosen them. A cluster with `consumers` gets two ValidatingAdmissionPolicies for this. Set it to `false` if a consumer is deployed by an account that has these rights only through a RoleBinding, then run `kix deploy --prune` to delete the policies. |
 | `reservedNamespaces` | `listOf str` | `[ ]` | Additional namespaces owned by a platform cluster that consumer clusters may not use. |
 | `secretsRecipient` | `nullOr str` | `null` | Public key (such as an age recipient) recorded in generated consumer interface files. |
 

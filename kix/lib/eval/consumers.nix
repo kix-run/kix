@@ -14,9 +14,9 @@
 # `platform` validates `consumers`, describes the ingress each granted service
 # needs (the netpol plugin builds the policies), writes the interface files, and
 # builds the admission policies that stop a consumer's own pods from loosening
-# its namespaces. `interface` loads an interface file as a cluster module. `consumer` stamps the consumer's namespaces, rejects
-# resources outside the grant, and records the interface in the Activation
-# resource. The platform's Activation resource holds each consumer's grant, and
+# its namespaces. `interface` loads an interface file as a cluster module.
+# `consumer` stamps the consumer's namespaces, rejects resources outside the
+# grant, and records the interface in the Activation resource. The platform's Activation resource holds each consumer's grant, and
 # the CLI compares a consumer's build with it at deploy time, because the
 # consumer's copy of the file can be old.
 
@@ -372,7 +372,9 @@ in
       # `authorizer` asks about the whole cluster when no namespace is given,
       # so no Role can pass. An object selector matches the old object too, so
       # it also catches an update that removes the label. The subresources are
-      # listed because an update of `namespaces/status` can change labels.
+      # listed because an update of `namespaces/status` can change labels. A
+      # patch arrives as an UPDATE, so the right to patch allows one too. Kix
+      # and `kubectl apply` change objects with patches.
       namespacePolicies =
         let
           ofConsumers.matchExpressions = [
@@ -388,7 +390,6 @@ in
               selector,
               resources,
               what,
-              here,
             }:
             let
               object =
@@ -423,8 +424,8 @@ in
                   };
                   validations = [
                     {
-                      expression = "authorizer.group('').resource(request.resource.resource).subresource(has(request.subResource) ? request.subResource : '').check(request.operation.lowerAscii()).allowed()";
-                      message = "This namespace belongs to a consumer of Kix cluster '${name}'. Only an account that may change ${what} may change ${here}. Ask the team that runs '${name}' to make the change.";
+                      expression = "(request.operation == 'UPDATE' ? ['update', 'patch'] : [request.operation.lowerAscii()]).exists(verb, authorizer.group('').resource(request.resource.resource).subresource(has(request.subResource) ? request.subResource : '').check(verb).allowed())";
+                      message = "Your account cannot ${what}. The namespace belongs to a consumer of Kix cluster '${name}', so this needs a ClusterRoleBinding to a ClusterRole that allows it. Ask the team that runs '${name}'.";
                       reason = "Forbidden";
                     }
                   ];
@@ -450,8 +451,7 @@ in
             "namespaces"
             "namespaces/*"
           ];
-          what = "every Namespace of the Kubernetes cluster";
-          here = "this one";
+          what = "change or delete this Namespace";
         }
         ++ policy {
           suffix = "consumer-limits";
@@ -461,8 +461,7 @@ in
             "resourcequotas/*"
             "limitranges"
           ];
-          what = "ResourceQuotas and LimitRanges in every namespace";
-          here = "them here";
+          what = "create, change, or delete ResourceQuotas or LimitRanges in this namespace";
         };
 
       # Return the part of interface `i` that says what the consumer may
