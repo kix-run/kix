@@ -16,6 +16,23 @@
 # harbor.harbor.test is the full Harbor, pull.harbor.test the pull-only
 # address. kind's network is 172.18.0.0/16 unless Docker gave it another
 # one; set `outsideUrl` to match.
+#
+# What the kind run checked on the pull-only address, each client signed
+# in as a robot account that can only pull, with redirects on (layer
+# requests answered 307 to the outside store):
+#   - skopeo, docker, and containerd's ctr pulled an image, and the kubelet
+#     pulled one by digest for a pod. containerd's image service asked for
+#     a token with POST first, got 404, and fell back to GET.
+#   - A push with admin credentials got 404 on the manifest from skopeo and
+#     docker; POST, PUT, PATCH, and DELETE under /v2/ got 404.
+#   - /metrics, /api/v2.0/systeminfo, /, /c/login, and
+#     /service/notifications got 404.
+#   - The token address in each 401 named the host the client asked for:
+#     the pull host on the pull host, the full host on the full host. Any
+#     other Host header got 404 from the Gateway; X-Forwarded-Host and
+#     X-Forwarded-Proto changed nothing.
+#   - A GET with a body, with a chunked body, and with a body over h2c got
+#     413; a GET with Content-Length 0 and a HEAD went through.
 
 { kix, packages }:
 
