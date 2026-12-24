@@ -12,12 +12,14 @@
 # or matched by another consumer's pattern (recorded in `claimedNamespaces`).
 #
 # `platform` validates `consumers`, describes the ingress each granted service
-# needs (the netpol plugin builds the policies), and writes the interface files. `interface` loads an interface file
-# as a cluster module. `consumer` stamps the consumer's namespaces, rejects
-# resources outside the grant, and records the interface in the Activation
-# resource. The platform's Activation resource holds each consumer's grant, and
-# the CLI compares a consumer's build with it at deploy time, because the
-# consumer's copy of the file can be old.
+# needs (the netpol plugin builds the policies), writes the interface files, and
+# builds the admission policies that stop a consumer's own pods from loosening
+# its namespaces. `interface` loads an interface file as a cluster module.
+# `consumer` stamps the consumer's namespaces, rejects resources outside the
+# grant, and records the interface in the Activation resource. The platform's
+# Activation resource holds each consumer's grant, and the CLI compares a
+# consumer's build with it at deploy time, because the consumer's copy of the
+# file can be old.
 
 {
   lib,
@@ -365,6 +367,104 @@ in
         consumer: i: builtins.toFile "kix-interface-${consumer}.json" (builtins.toJSON i)
       ) interfacesByConsumer;
 
+      # Refuse changes to the consumers' Namespaces, ResourceQuotas, and
+      # LimitRanges from an account whose rights stop at a namespace, because a
+      # Role in a consumer's build can give its own pods such rights.
+      # `authorizer` asks about the whole cluster when no namespace is given,
+      # so no Role can pass. An object selector matches the old object too, so
+      # it also catches an update that removes the label. The subresources are
+      # listed because an update of `namespaces/status` can change labels. A
+      # patch of an object that exists arrives as an UPDATE, so the right to
+      # patch allows one too. Kix changes objects with patches.
+      namespacePolicies =
+        let
+          ofConsumers.matchExpressions = [
+            {
+              key = consumerLabel;
+              operator = "In";
+              values = builtins.attrNames consumers;
+            }
+          ];
+          policy =
+            {
+              suffix,
+              selector,
+              resources,
+              what,
+            }:
+            let
+              object =
+                args:
+                k8s.mkResource (
+                  args
+                  // {
+                    apiVersion = "admissionregistration.k8s.io/v1";
+                    name = "${name}-${suffix}";
+                    namespace = k8s.clusterScoped;
+                    labels."app.kubernetes.io/managed-by" = "kix";
+                  }
+                );
+              rule = object {
+                kind = "ValidatingAdmissionPolicy";
+                spec = {
+                  failurePolicy = "Fail";
+                  matchConstraints = {
+                    ${selector} = ofConsumers;
+                    resourceRules = [
+                      {
+                        apiGroups = [ "" ];
+                        apiVersions = [ "v1" ];
+                        operations = [
+                          "CREATE"
+                          "UPDATE"
+                          "DELETE"
+                        ];
+                        inherit resources;
+                      }
+                    ];
+                  };
+                  validations = [
+                    {
+                      expression = "(request.operation == 'UPDATE' ? ['update', 'patch'] : [request.operation.lowerAscii()]).exists(verb, authorizer.group('').resource(request.resource.resource).subresource(request.?subResource.orValue('')).name(request.?name.orValue('')).check(verb).allowed())";
+                      message = "Your account cannot ${what}. The namespace belongs to a consumer of Kix cluster '${name}', so your account needs a ClusterRoleBinding to a ClusterRole that allows it. Ask the team that runs '${name}'.";
+                      reason = "Forbidden";
+                    }
+                  ];
+                };
+              };
+            in
+            [
+              rule
+              (object {
+                kind = "ValidatingAdmissionPolicyBinding";
+                spec = {
+                  policyName = "${name}-${suffix}";
+                  validationActions = [ "Deny" ];
+                };
+                extraDeps = [ rule ];
+              })
+            ];
+        in
+        policy {
+          suffix = "consumer-namespaces";
+          selector = "objectSelector";
+          resources = [
+            "namespaces"
+            "namespaces/*"
+          ];
+          what = "change or delete this Namespace";
+        }
+        ++ policy {
+          suffix = "consumer-limits";
+          selector = "namespaceSelector";
+          resources = [
+            "resourcequotas"
+            "resourcequotas/*"
+            "limitranges"
+          ];
+          what = "create, change, or delete ResourceQuotas or LimitRanges in this namespace";
+        };
+
       # Return the part of interface `i` that says what the consumer may
       # deploy. The CLI compares a consumer's build with it at deploy time
       # (`cli/kix/src/cluster/platform_grant.rs`). The entry of an exact name
@@ -392,6 +492,7 @@ in
     else
       {
         inherit ingressGrants;
+        resources = lib.optionals cfg.protectConsumerNamespaces namespacePolicies;
         interfaces = files;
         recordConsumers = lib.mapAttrs (consumer: file: {
           interface = plain file;

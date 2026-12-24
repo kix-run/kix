@@ -1399,6 +1399,27 @@ in
       '';
     };
 
+    protectConsumerNamespaces = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Refuse changes to a consumer's Namespace, and to the ResourceQuotas
+        and LimitRanges in it, from an account whose right to make them
+        comes only from a RoleBinding in that namespace. Without this, a Role in the
+        consumer's build can let its own pods loosen the Pod Security level
+        or raise the quota. An account with a ClusterRoleBinding that allows
+        these changes can still make them, and so can every pod that runs as
+        such an account.
+
+        Kix adds two ValidatingAdmissionPolicies to a cluster with
+        `consumers`. They match only namespaces of its consumers.
+
+        Set this to false if a consumer is deployed by an account that has
+        these rights only through a RoleBinding. Then deploy this cluster with
+        `kix deploy --prune`, which deletes the policies.
+      '';
+    };
+
     reservedNamespaces = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
