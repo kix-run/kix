@@ -888,8 +888,6 @@ in
     )
     || throw "unexpected settings: acme-app ${builtins.toJSON (hardOf "acme-app")}, acme-other ${builtins.toJSON (hardOf "acme-other")}";
 
-  # A LimitRange in the interface reaches the consumer's namespace, and its
-  # default counts for the quota check there.
   # The platform's build holds the policies that stop an account with rights
   # in one namespace from loosening a consumer's namespace, unless it opts out.
   lib-consumers-platform-protects-namespaces =
@@ -929,6 +927,8 @@ in
     )
     || throw "unexpected admission policies: ${builtins.toJSON built}";
 
+  # A LimitRange in the interface reaches the consumer's namespace, and its
+  # default counts for the quota check there.
   lib-consumers-limit-range-from-interface =
     let
       cluster = consumerWith {
