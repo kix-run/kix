@@ -677,7 +677,7 @@ async fn start_queued(
         return Ok(Action::requeue(QUEUED_REQUEUE_INTERVAL));
     }
 
-    // The platform may have narrowed the grant of this consumer since the
+    // The platform may have narrowed the grant of a consumer since the
     // command that queued the build checked it, or an older Kix that does not
     // check queued it.
     let path = source_path(activation).ok_or(OperatorError::MissingSourcePath)?;
@@ -690,30 +690,28 @@ async fn start_queued(
             return Ok(action);
         }
     };
-    if let Some(consumer) = consumer {
-        match platform_grant::check(ctx.session.client(), &consumer).await {
-            Ok(None) => {}
-            Ok(Some(unchecked)) => {
-                let reason = unchecked.to_string();
-                tracing::warn!(name, %reason, "Deploying a consumer without a check of its grant");
-                events().warn_now("PlatformGrantUnchecked", &reason).await;
-            }
-            Err(e) if e.is_unread() => {
-                let reason = e.to_string();
-                tracing::warn!(name, %reason, "Cannot check the Queued activation's platform grant yet");
-                events().warn_now("PlatformGrantUnchecked", &reason).await;
-                return Err(OperatorError::DiscoveryError(reason));
-            }
-            Err(e) => {
-                let reason = e.to_string();
-                tracing::warn!(name, %reason, "Refusing the Queued activation");
-                ctx.records
-                    .fail_queued(name, &reason)
-                    .await
-                    .map_err(|e| OperatorError::LifecycleError(e.to_string()))?;
-                events().warn_now("PlatformGrantRefused", &reason).await;
-                return Ok(Action::await_change());
-            }
+    match platform_grant::check(ctx.session.client(), cluster, consumer.as_ref()).await {
+        Ok(None) => {}
+        Ok(Some(unchecked)) => {
+            let reason = unchecked.to_string();
+            tracing::warn!(name, %reason, "Deploying a consumer without a check of its grant");
+            events().warn_now("PlatformGrantUnchecked", &reason).await;
+        }
+        Err(e) if e.is_unread() => {
+            let reason = e.to_string();
+            tracing::warn!(name, %reason, "Cannot check the Queued activation's platform grant yet");
+            events().warn_now("PlatformGrantUnchecked", &reason).await;
+            return Err(OperatorError::DiscoveryError(reason));
+        }
+        Err(e) => {
+            let reason = e.to_string();
+            tracing::warn!(name, %reason, "Refusing the Queued activation");
+            ctx.records
+                .fail_queued(name, &reason)
+                .await
+                .map_err(|e| OperatorError::LifecycleError(e.to_string()))?;
+            events().warn_now("PlatformGrantRefused", &reason).await;
+            return Ok(Action::await_change());
         }
     }
 

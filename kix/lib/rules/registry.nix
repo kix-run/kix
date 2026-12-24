@@ -53,6 +53,8 @@ let
     (warning "k8sVersionOutsideWindow" "The cluster's Kubernetes version is outside the range this version of Kix supports")
     (warning "packageDeprecated" "An instance uses a deprecated package")
     (warning "noDnsInstance" "The cluster declares no DNS instance, so Kix does not wait for DNS to be ready before deploying workloads")
+    (warning "consumerPodSecurityUnset" "The platform sets no Pod Security level for some namespaces of a consumer, so the consumer chooses it")
+    (warning "consumerQuotaWithoutMin" "The platform sets a quota for a consumer's CPU or memory limits, and no minimum, so a container with a limit of 0 runs without one")
     (warning "optionalDependencyInOtherNamespace" "Kix skipped an optional dependency whose only match is in another namespace")
     (warning "redundantRequires" "A resource lists a dependency in `requires` that its manifest already references")
     (warning "duplicateRequires" "A resource lists the same dependency more than once in `requires`")

@@ -222,10 +222,10 @@ in
         interface = builtins.unsafeDiscardStringContext (toString platform.interfaces.acme);
         sha256 = builtins.hashFile "sha256" platform.interfaces.acme;
         grant = {
-          namespaces = {
-            "acme-*" = { };
-            acme-app = { };
-          };
+          namespaces = lib.genAttrs [ "acme-*" "acme-app" ] (_: {
+            podSecurity = "restricted";
+            quota.pods = "10";
+          });
           platformNamespaces = [ ];
           claimedNamespaces = [ ];
           clusterScoped = [
@@ -240,8 +240,9 @@ in
     || throw "unexpected spec.consumers: ${builtins.toJSON (recordOf platform).spec}";
 
   # The record holds the limits the CLI checks a consumer's build against:
-  # `max`, the platform's namespaces a pattern matches, and the patterns of
-  # other consumers.
+  # `max`, the Pod Security level and quota, the platform's namespaces a
+  # pattern matches, and the patterns of other consumers. An exact name's
+  # entry holds what it takes from the pattern too.
   lib-consumers-record-holds-the-limits =
     let
       grants =
@@ -250,14 +251,27 @@ in
           {
             reservedNamespaces = [ "acme-shared" ];
             consumers.acme.namespaces."acme-*".max = 3;
+            consumers.acme.namespaces.acme-app.quota."limits.memory" = "4Gi";
             consumers.globex.namespaces."*" = { };
           }
         ])).spec.consumers;
     in
     (
-      grants.acme.grant.namespaces."acme-*" == {
-        max = 3;
+      grants.acme.grant.namespaces == {
+        "acme-*" = {
+          max = 3;
+          podSecurity = "restricted";
+          quota.pods = "10";
+        };
+        acme-app = {
+          podSecurity = "restricted";
+          quota = {
+            pods = "10";
+            "limits.memory" = "4Gi";
+          };
+        };
       }
+      && grants.globex.grant.namespaces == { "*" = { }; }
       && grants.acme.grant.platformNamespaces == [ "acme-shared" ]
       &&
         grants.globex.grant.claimedNamespaces == [
@@ -266,6 +280,73 @@ in
         ]
     )
     || throw "unexpected grants: ${builtins.toJSON grants}";
+
+  # The platform's build warns once for a consumer, naming each namespace
+  # entry whose Pod Security level nothing sets.
+  lib-consumers-warns-of-an-open-pod-security-level =
+    let
+      warningsOf =
+        namespaces:
+        builtins.filter (w: w.rule == "library.consumerPodSecurityUnset")
+          (platformWith [
+            { consumers.acme = { inherit namespaces; }; }
+          ]).diagnostics.warnings;
+      open = warningsOf {
+        "acme-*" = { };
+        reports = { };
+        web.podSecurity = "baseline";
+      };
+    in
+    (
+      builtins.length open == 1
+      && lib.hasInfix "for 'acme-*', 'reports', so" (builtins.head open).message
+      &&
+        warningsOf {
+          "acme-*".podSecurity = "privileged";
+          acme-app = { };
+        } == [ ]
+    )
+    || throw "unexpected warnings: ${builtins.toJSON open}";
+
+  # A quota on limits needs a minimum, which an exact name takes from its
+  # pattern.
+  lib-consumers-warns-of-a-quota-without-a-minimum =
+    let
+      warningsOf =
+        namespaces:
+        builtins.filter (w: w.rule == "library.consumerQuotaWithoutMin")
+          (platformWith [
+            { consumers.acme = { inherit namespaces; }; }
+          ]).diagnostics.warnings;
+      range = min: [
+        {
+          type = "Container";
+          default.memory = "128Mi";
+          inherit min;
+        }
+      ];
+      quota."limits.memory" = "1Gi";
+      open = warningsOf {
+        "acme-*" = {
+          inherit quota;
+          limitRange = range { cpu = "1m"; };
+        };
+        reports.quota."requests.memory" = "1Gi";
+      };
+    in
+    (
+      builtins.length open == 1
+      && lib.hasInfix "for 'acme-*'. " (builtins.head open).message
+      &&
+        warningsOf {
+          "acme-*" = {
+            inherit quota;
+            limitRange = range { memory = "1Mi"; };
+          };
+          acme-app = { };
+        } == [ ]
+    )
+    || throw "unexpected warnings: ${builtins.toJSON open}";
 
   # A cluster without consumers or interfaces keeps its record as it was.
   lib-consumers-none-keeps-the-record =

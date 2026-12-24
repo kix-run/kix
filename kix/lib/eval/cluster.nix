@@ -983,6 +983,7 @@ in
           availabilityChecks.clusterWarnings cfg.cluster
           ++ map (named "library.hookWarning") clusterHookWarnings
           ++ dnsWarnings
+          ++ lib.optionals (platformSide != null) platformSide.warnings
           ++ kubernetesVersionCheck.warnings
           ++ validate.rbacWarnings crossResourceInputs
         );
