@@ -67,7 +67,7 @@ kix.buildCluster {
 | `globalPartsOverlays` | `listOf raw` | `[ ]` | Post-build overlay functions (`scope: self: base: attrset`) applied to every instance. |
 | [`instances`](/docs/reference/instances-and-composition/#instances) | `attrsOf (attrsOf submodule)` | `{ }` | Package instances and imports grouped by `<namespace>.<instanceName>`. |
 | [`consumers`](#platforms-and-consumers) | `attrsOf submodule` | `{ }` | Other Kix clusters this cluster hosts on the same Kubernetes cluster, and what each may use. |
-| [`protectConsumerNamespaces`](#what-holds-a-consumer-to-its-grant) | `bool` | `true` | Refuse changes to a consumer's Namespace, ResourceQuotas, and LimitRanges from accounts with rights in that namespace only. |
+| [`protectConsumerNamespaces`](#what-holds-a-consumer-to-its-grant) | `bool` | `true` | Refuse changes to a consumer's Namespace, ResourceQuotas, and LimitRanges from accounts whose right to change them comes only from a RoleBinding. |
 | `reservedNamespaces` | `listOf str` | `[ ]` | Additional namespaces owned by a platform cluster that consumer clusters may not use. |
 | `secretsRecipient` | `nullOr str` | `null` | Public key (such as an age recipient) recorded in generated consumer interface files. |
 
@@ -484,14 +484,16 @@ modules = [
 
 An account with cluster-wide rights can still change anything with `kubectl`.
 
-Set `protectConsumerNamespaces = false;` if a consumer is deployed by an account that has rights in its own namespaces only. Then run `kix deploy --prune` on the platform to delete the two ValidatingAdmissionPolicies.
+Set `protectConsumerNamespaces = false;` if an account that deploys a consumer may change Namespaces, ResourceQuotas, or LimitRanges only through a RoleBinding. Then run `kix deploy --prune` on the platform to delete the two ValidatingAdmissionPolicies.
 
 ### Change what a consumer may use
 
 1. Change `consumers.<name>` and deploy the platform. This does not change the consumer's namespaces.
 2. Copy the new interface file to the consumer's repository, and deploy the consumer.
 
-Between the two steps the consumer keeps running as it was. If the platform now grants less than the consumer uses, Kix refuses the consumer's deploys until its build fits. `kix status` says when a consumer's interface file is out of date.
+If the platform now grants fewer namespaces or stricter settings than the consumer has, its pods keep running, and Kix refuses its deploys and rollbacks until the build fits. `kix status` says when a consumer's interface file is out of date.
+
+Kix does not refuse a consumer that still uses a service you removed from `services`. With generated network policy, deploying the platform with `--prune` closes the consumer's access to that service at once.
 
 To let a consumer go, first delete it from `consumers` and deploy the platform. Only then can the consumer remove `kix.interface` and deploy as an independent cluster.
 
