@@ -358,23 +358,21 @@ impl TargetChecks {
         )
         .await
         .map_err(|e| PlanError::KubernetesVersion(Box::new(e)))?;
-        check_grant(client, self.consumer.as_ref(), report).await
+        check_grant(client, &self.cluster, self.consumer.as_ref(), report).await
     }
 }
 
-/// Refuse the consumer's build `consumer` when it is outside what its
-/// platform grants it ([`platform_grant::check`]), and pass `report` the
-/// event for a grant that could not be checked. A build that is no
-/// consumer's passes with nothing read.
+/// Refuse a build of `cluster` that is outside what its platform grants it, or
+/// that drops the platform ([`platform_grant::check`]), and pass `report` the
+/// event for a grant that could not be checked. `consumer` is `None` for a
+/// build that is no consumer's.
 async fn check_grant(
     client: &Client,
+    cluster: &str,
     consumer: Option<&ConsumerBuild>,
     report: &dyn Fn(PlanEvent<'_>),
 ) -> Result<(), PlanError> {
-    let Some(consumer) = consumer else {
-        return Ok(());
-    };
-    let unchecked = platform_grant::check(client, consumer)
+    let unchecked = platform_grant::check(client, cluster, consumer)
         .await
         .map_err(|e| PlanError::Grant(Box::new(e)))?;
     if let Some(unchecked) = &unchecked {
@@ -1467,6 +1465,7 @@ impl<'a> Planner<'a> {
         let cluster = build.graph().cluster_name.clone();
         check_grant(
             &client,
+            &cluster,
             ConsumerBuild::of(build.graph())
                 .map(ConsumerBuild::rolled_back)
                 .as_ref(),
@@ -2964,6 +2963,7 @@ mod tests {
         let report = |event: PlanEvent<'_>| events.lock().unwrap().push(format!("{event:?}"));
         check_grant(
             &api.client(),
+            "acme-prod",
             ConsumerBuild::of(&consumer_graph()).as_ref(),
             &report,
         )

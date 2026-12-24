@@ -65,6 +65,33 @@ let
     else
       a == b;
 
+  # Return the settings of namespace `ns` under the grant `namespaces`: the
+  # settings of its exact name on top of those of the pattern that matches it.
+  # Platform validation rejects overlapping patterns, so at most one matches.
+  # A pattern matches itself, so `ns` may be one of the grant's own keys.
+  settingsIn =
+    namespaces: ns:
+    let
+      pattern = lib.findFirst (p: (p == "*" || isGlob p) && matches p ns) null (
+        builtins.attrNames namespaces
+      );
+      base =
+        if pattern == null then
+          {
+            podSecurity = null;
+            quota = { };
+            limitRange = [ ];
+          }
+        else
+          namespaces.${pattern};
+      own = namespaces.${ns} or { };
+    in
+    {
+      podSecurity = if (own.podSecurity or null) != null then own.podSecurity else base.podSecurity;
+      quota = base.quota // (own.quota or { });
+      limitRange = if (own.limitRange or [ ]) != [ ] then own.limitRange else base.limitRange or [ ];
+    };
+
   # Return true for Kix's own cluster-level resource, its Activation record,
   # which bypasses consumer grant and platform checks.
   isKixOwn =
@@ -340,10 +367,19 @@ in
 
       # Return the part of interface `i` that says what the consumer may
       # deploy. The CLI compares a consumer's build with it at deploy time
-      # (`cli/kix/src/cluster/platform_grant.rs`).
+      # (`cli/kix/src/cluster/platform_grant.rs`). The entry of an exact name
+      # holds the settings it takes from a pattern too, so the CLI reads one
+      # entry for each namespace.
       grantOf = i: {
         namespaces = lib.mapAttrs (
-          _: n: lib.optionalAttrs (n.max != null) { inherit (n) max; }
+          p: n:
+          let
+            settings = settingsIn i.namespaces p;
+          in
+          lib.optionalAttrs (n.max != null) { inherit (n) max; }
+          // lib.optionalAttrs (settings.podSecurity != null) { inherit (settings) podSecurity; }
+          // lib.optionalAttrs (settings.quota != { }) { inherit (settings) quota; }
+          // lib.optionalAttrs (settings.limitRange != [ ]) { inherit (settings) limitRange; }
         ) i.namespaces;
         inherit (i) platformNamespaces claimedNamespaces clusterScoped;
       };
@@ -363,6 +399,66 @@ in
           grant = grantOf interfacesByConsumer.${consumer};
         }) files;
         interfaceFiles = builtins.attrValues files;
+
+        # Warn about each consumer with namespaces whose Pod Security level the
+        # platform leaves open, and about each whose quota on limits a pod can
+        # get round. Kubernetes counts a container's limit of 0, which means no
+        # limit, as 0, and `min` refuses it. A pod with `spec.resources` needs
+        # no limit on its containers, and `default` or `max` gives them one.
+        warnings = lib.concatLists (
+          lib.mapAttrsToList (
+            consumer: c:
+            let
+              keys = builtins.attrNames c.namespaces;
+              quoted = ps: builtins.concatStringsSep ", " (map (p: "'${p}'") ps);
+              open = builtins.filter (p: (settingsIn c.namespaces p).podSecurity == null) keys;
+              avoidable =
+                resource:
+                builtins.filter (
+                  p:
+                  let
+                    settings = settingsIn c.namespaces p;
+                  in
+                  settings.quota ? "limits.${resource}"
+                  && !(builtins.any (
+                    l:
+                    (l.type or null) == "Container"
+                    && (l.min or { }) ? ${resource}
+                    && ((l.default or { }) // (l.max or { })) ? ${resource}
+                  ) settings.limitRange)
+                ) keys;
+            in
+            lib.optional (open != [ ]) {
+              rule = "library.consumerPodSecurityUnset";
+              message = "consumers.${consumer}.namespaces sets no `podSecurity` for ${quoted open}, so consumer '${consumer}' chooses the Pod Security level there, and Kix lets it run privileged pods.";
+              fix = "Set `podSecurity` to \"baseline\" or \"restricted\" on each of them. If the consumer may run privileged pods, set it to \"privileged\".";
+            }
+            ++
+              lib.concatMap
+                (
+                  resource:
+                  lib.optional (avoidable resource != [ ]) {
+                    rule = "library.consumerQuotaAvoidable";
+                    message = "consumers.${consumer}.namespaces sets a `limits.${resource}` quota for ${quoted (avoidable resource)}, but no `min` and `default` in `limitRange`. Without both, a pod can run with no ${
+                      if resource == "memory" then "memory" else "CPU"
+                    } limit, and the quota does not count it.";
+                    fix =
+                      let
+                        both =
+                          if resource == "memory" then
+                            "min.memory = \"1Mi\"; default.memory = \"128Mi\";"
+                          else
+                            "min.cpu = \"1m\"; default.cpu = \"100m\";";
+                      in
+                      "In `limitRange`, set `${both}` on the `type = \"Container\"` entry. Add that entry if there is none: Kubernetes allows only one. The `min` refuses a limit of 0, which means no limit. The `default` is the limit of each container that sets none, and may not be below `defaultRequest` or above `max`. A `limitRange` on an exact name replaces that of its pattern.";
+                  }
+                )
+                [
+                  "cpu"
+                  "memory"
+                ]
+          ) consumers
+        );
       };
 
   # Load a platform interface file (`kix.interface ./path.json` or
@@ -444,6 +540,7 @@ in
       grant = data.namespaces;
       keys = builtins.attrNames grant;
       patterns = builtins.filter (p: p == "*" || isGlob p) keys;
+      settingsOf = settingsIn grant;
       allowedScoped = map (o: "${o.kind}/${o.name}") data.clusterScoped;
       who =
         m:
@@ -464,30 +561,6 @@ in
             "another consumer of ${data.platform} uses (it matches '${builtins.head by}')"
           else
             null;
-
-      # Resolve settings for namespace `ns` by overlaying exact-name settings on
-      # top of the matching pattern's settings. Platform validation rejects
-      # overlapping patterns, so at most one pattern matches.
-      settingsOf =
-        ns:
-        let
-          pattern = lib.findFirst (p: matches p ns) null patterns;
-          base =
-            if pattern == null then
-              {
-                podSecurity = null;
-                quota = { };
-                limitRange = [ ];
-              }
-            else
-              grant.${pattern};
-          own = grant.${ns} or { };
-        in
-        {
-          podSecurity = if (own.podSecurity or null) != null then own.podSecurity else base.podSecurity;
-          quota = base.quota // (own.quota or { });
-          limitRange = if (own.limitRange or [ ]) != [ ] then own.limitRange else base.limitRange or [ ];
-        };
 
       # Return an error message if manifest `m` falls outside the platform's
       # grant, or null if allowed.

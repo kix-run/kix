@@ -1247,7 +1247,15 @@ in
                         ]
                       );
                       default = null;
-                      description = "The Pod Security level of the namespaces this entry grants.";
+                      description = ''
+                        The Pod Security level of the namespaces this entry
+                        grants. Kix refuses a consumer's build with a looser
+                        level. With null here and on a pattern that matches
+                        the name, the consumer chooses the level and may run
+                        privileged pods, and Kix warns in this cluster's
+                        build. If consumers share nodes, set both
+                        a level and a `quota`.
+                      '';
                     };
                     quota = lib.mkOption {
                       type = lib.types.attrsOf lib.types.str;
@@ -1259,7 +1267,17 @@ in
                       description = ''
                         The ResourceQuota `hard` limits of each namespace this
                         entry grants, with Kubernetes' key names. Each
-                        namespace gets its own quota of these limits.
+                        namespace gets its own quota of these limits, so a
+                        pattern allows this much for every namespace that
+                        matches it. Kix refuses a consumer's build with a
+                        higher limit or without one of them.
+
+                        `limits.memory` and `limits.cpu` bound what the pods
+                        may use, and `requests.*` what they reserve. A pod
+                        can get round a quota on limits, with a limit of 0 or
+                        with resources set on the pod and not on its
+                        containers. To prevent that, set a small `min` and a
+                        `default` for the same resource in `limitRange`.
                       '';
                     };
                     limitRange = lib.mkOption {
@@ -1270,6 +1288,11 @@ in
                         namespace this entry grants, such as default container
                         CPU and memory requests or limits. When non-empty, the
                         consumer cluster creates `LimitRange/<namespace>-limits`.
+                        Kix refuses a consumer's build without the `min`,
+                        `max`, and `maxLimitRequestRatio` set here, or without
+                        a `default` or `max` for a resource that has a
+                        `default` here. This list
+                        replaces the consumer's own.
                         Any `type = "Container"` defaults satisfy unset
                         container requests and limits during build-time
                         `ResourceQuota` checks.

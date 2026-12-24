@@ -1089,19 +1089,29 @@ and the operator all run on the same scheduler and `DeployObserver` stream.
 A platform's Activation record carries each consumer's grant in
 `spec.consumers.<consumer>.grant` (`grantOf` in `kix/lib/eval/consumers.nix`):
 the namespace patterns with their `max`, the platform's namespaces that they
-match, for the holder of `*` the patterns of the other consumers, and the
-cluster-scoped objects. It leaves out quotas, Pod Security levels and services.
-`cluster::platform_grant::check(client, build)` compares every object a
-consumer's build makes with it. The library makes the same check at build
+match, for the holder of `*` the patterns of the other consumers, the
+cluster-scoped objects, and the Pod Security level, quota and LimitRange of
+each namespace entry. The entry of an exact name holds what it takes from a
+pattern too. The grant leaves out services.
+`cluster::platform_grant::check(client, cluster, build)` compares every object a
+consumer's build makes with it. Each Namespace must carry the consumer's own
+`kix.run/consumer` label and a level no looser than granted, and a
+ResourceQuota without scopes must hold each granted key at no more than the
+granted amount. A LimitRange must hold the granted `min`, `max` and
+`maxLimitRequestRatio`: Kubernetes counts a limit of `0` as 0 in a quota and
+runs the container without a limit, and only a `min` refuses it. The amounts
+are compared as quantities, so `1000m` is `1`. The library makes the same check at build
 time against the consumer's own copy of the interface file, which can be old
 or edited.
 
 It runs in `TargetChecks::run` (plan and deploy), in `Planner::rollback`, and
-when the operator starts a Queued record. A build that loads no interface file
-reads nothing from the cluster. The outcomes:
+when the operator starts a Queued record. It reads the cluster's own current
+record first, so a build that loads no interface file costs one list request.
+The outcomes:
 
 - the build is outside the grant, the platform's record does not list the
-  consumer, or the grant has a shape this Kix does not know: refused with
+  consumer, the cluster's record says it is a consumer the platform still
+  lists and the build is not that consumer's, or the grant has a shape this Kix does not know: refused with
   `[K8306]`;
 - the platform has no current record, the record holds no grant (an older
   library built it, or an older CLI submitted it for the operator without the
@@ -1112,8 +1122,19 @@ reads nothing from the cluster. The outcomes:
 - any other failed read: the command stops, and the operator tries again.
 
 A grant that is missing is a warning, so a platform and its consumers can move
-to a new version of Kix in any order. Not checked:
+to a new version of Kix in any order. A grant without a level or quota limits
+neither: the platform set none, or an older library built it. The platform's
+build warns about a missing level (`library.consumerPodSecurityUnset`) and about
+a quota on limits that a pod can get round (`library.consumerQuotaAvoidable`).
+Not checked:
 
+- the first deploy of a cluster whose build loads no interface file, because no
+  record says that it is a consumer;
+- the amount of a LimitRange default, because a container may replace it;
+- the version of the Pod Security standards, so a Namespace a package makes with
+  an old `enforce-version` skips the rules that later versions added;
+- what changes in a namespace after the deploy: a Role in the build may let its
+  own pods edit the quota or the Namespace;
 - what a deploy deletes, because a consumer may always remove its own objects;
 - the operator's redeploy, resume and repair of a record it already started;
 - a grant that changes between the plan and the end of the same command.
