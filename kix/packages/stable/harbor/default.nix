@@ -159,6 +159,26 @@
 # garage-bucket, gets the policy Kix derives from its URL. A private CA for
 # the store goes in `caBundle`.
 #
+# A bucket outside the cluster, with its key in a Secret made outside Kix,
+# in place of the `harbor-registry` claim in the example above:
+#
+#     harbor-bucket = {
+#       package = kix.mkImport {
+#         scope = "namespace";
+#         out = {
+#           url = "https://s3.gra.io.cloud.ovh.net";
+#           bucket = "harbor-images";
+#           region = "gra";
+#           credentials = ref.harbor.harbor-bucket-key;
+#         };
+#       };
+#       aliases = [ "s3Bucket" ];
+#     };
+#     harbor-bucket-key = {
+#       package = packages.secret-ref;
+#       config.keys = [ "accessKeyId" "secretAccessKey" ];
+#     };
+#
 # Moving an existing Harbor from its claim to a bucket is not supported:
 # the package does not copy blobs, and the build refuses `storage` and
 # `s3Bucket` together. Deploy a second Harbor on the bucket and copy the
