@@ -1,0 +1,392 @@
+{
+  "cluster": "lab",
+  "current": "lab-wksbhg8a3q76",
+  "currentReceiptSchema": "kix.run/receipt/v1",
+  "headCurrent": "lab-wksbhg8a3q76",
+  "heads": {
+    "lab": {
+      "current": "lab-wksbhg8a3q76",
+      "generation": 2,
+      "writer": {
+        "program": "cli",
+        "version": "0.15.0"
+      }
+    }
+  },
+  "missingRevisions": [],
+  "objects": [
+    {
+      "appliedHash": "2f1dfc59b45ceb14eb933dad5a53421c929d91f26d928661b28c9a034d9d32dc",
+      "dataVersion": "1.27",
+      "drift": "InSync",
+      "file": "deployment.json",
+      "kind": "Deployment",
+      "lifecycle": "Desired",
+      "name": "web",
+      "namedByOwn": true,
+      "owners": [
+        "lab"
+      ]
+    },
+    {
+      "appliedHash": "1cb489f6568348d70da558dc32eb79c211765ca065a9d4434dd7cf5645d90493",
+      "drift": "InSync",
+      "file": "package-instance.json",
+      "kind": "PackageInstance",
+      "lifecycle": "Desired",
+      "name": "web",
+      "namedByOwn": true,
+      "owners": [
+        "lab"
+      ]
+    },
+    {
+      "appliedHash": "d5b9cd97f34f1289517e38229031c9f72209a8c5c207158a1c98dc63f8a9319b",
+      "drift": "InSync",
+      "file": "validating-admission-policy.json",
+      "kind": "ValidatingAdmissionPolicy",
+      "lifecycle": "Desired",
+      "name": "lab-consumer-namespaces",
+      "namedByOwn": true,
+      "owners": [
+        "lab"
+      ]
+    }
+  ],
+  "problems": [],
+  "receiptSchema": "kix.run/receipt/v1",
+  "records": [
+    {
+      "builtVia": "/nix/store/skcnpw6bdvx363br4kmdldl3svrc5h25-kix-activation-lab.json",
+      "createdAt": "2026-12-24T18:12:23+00:00",
+      "deleting": false,
+      "deployedAt": "2026-12-24T18:12:48.457763154+00:00",
+      "failedAt": null,
+      "failedAttempts": 0,
+      "failureReason": null,
+      "finishedRequest": null,
+      "grants": {
+        "acme": {
+          "claimedNamespaces": [],
+          "clusterScoped": [],
+          "namespaces": {
+            "acme-*": {
+              "limitRange": [
+                {
+                  "default": {
+                    "memory": "64Mi"
+                  },
+                  "type": "Container"
+                }
+              ],
+              "max": 5,
+              "podSecurity": "baseline",
+              "quota": {
+                "pods": "20"
+              }
+            }
+          },
+          "platformNamespaces": []
+        }
+      },
+      "identityHash": "0bzvdc730v5n4h71ghqfv2z90gydig1j",
+      "interfaces": {},
+      "name": "lab-0bzvdc730v5n",
+      "operatorDriven": false,
+      "orphansKeptFrom": [],
+      "packageIndex": null,
+      "pendingRequest": null,
+      "phase": "Superseded",
+      "previousActivation": null,
+      "publishedInterfaces": {
+        "acme": "8ea2ac936506aa238a6e5279fe819d3b1c723b4e2e426b50408df10f52c588af"
+      },
+      "request": null,
+      "startedRequest": null,
+      "totalWaves": 1,
+      "uid": "ff9d4df7-2e4e-4d5d-8b09-df5302966975",
+      "waves": [
+        {
+          "applied": 11,
+          "failed": 0,
+          "resources": 11,
+          "status": "Complete",
+          "wave": 0
+        }
+      ]
+    },
+    {
+      "builtVia": "/nix/store/8b2jg23h43v7pvy9rdhx7wiml5sa9gpp-kix-activation-lab.json",
+      "createdAt": "2026-12-24T18:12:50+00:00",
+      "deleting": false,
+      "deployedAt": "2026-12-24T18:12:52.916987090+00:00",
+      "failedAt": null,
+      "failedAttempts": 0,
+      "failureReason": null,
+      "finishedRequest": null,
+      "grants": {
+        "acme": {
+          "claimedNamespaces": [],
+          "clusterScoped": [],
+          "namespaces": {
+            "acme-*": {
+              "limitRange": [
+                {
+                  "default": {
+                    "memory": "64Mi"
+                  },
+                  "type": "Container"
+                }
+              ],
+              "max": 5,
+              "podSecurity": "baseline",
+              "quota": {
+                "pods": "20"
+              }
+            }
+          },
+          "platformNamespaces": []
+        }
+      },
+      "identityHash": "wksbhg8a3q76r0pjqdnipw8cvbdyrvz9",
+      "interfaces": {},
+      "name": "lab-wksbhg8a3q76",
+      "operatorDriven": false,
+      "orphansKeptFrom": [],
+      "packageIndex": null,
+      "pendingRequest": null,
+      "phase": "Active",
+      "previousActivation": "lab-0bzvdc730v5n",
+      "publishedInterfaces": {
+        "acme": "8ea2ac936506aa238a6e5279fe819d3b1c723b4e2e426b50408df10f52c588af"
+      },
+      "request": null,
+      "revisions": {
+        "clusterLevel": "lab-9db3f623954b83c9915f85b58dd0db1a",
+        "instances": {
+          "kube-system/platform-dns": "lab-88ab9f297552104eafa77e9b98286537",
+          "kube-system/platform-storage": "lab-38d48f36c6882fdcb0cb7632f1b7619c",
+          "lab/web": "lab-68904fb81f54c376f02000c49d159402"
+        },
+        "keptOrphans": null
+      },
+      "startedRequest": null,
+      "totalWaves": 1,
+      "uid": "d8b3253e-31d7-4c98-963b-92f69dc1fe8c",
+      "waves": [
+        {
+          "applied": 3,
+          "failed": 0,
+          "resources": 3,
+          "status": "Complete",
+          "wave": 0
+        }
+      ]
+    }
+  ],
+  "revisions": [
+    {
+      "cluster": "lab",
+      "format": 3,
+      "imports": [
+        {
+          "hash": "0ae03d76145d6dd5b495cb09b5f8280b",
+          "id": "PackageInstance.kix.run kube-system/platform-storage",
+          "manifest": {
+            "apiVersion": "kix.run/v1alpha1",
+            "kind": "PackageInstance",
+            "metadata": {
+              "annotations": {
+                "kix.run/import-apiversion": "storage.k8s.io/v1",
+                "kix.run/import-kind": "StorageClass",
+                "kix.run/import-name": "standard",
+                "kix.run/mode": "import"
+              },
+              "labels": {
+                "app.kubernetes.io/instance": "platform-storage",
+                "app.kubernetes.io/managed-by": "kix"
+              },
+              "name": "platform-storage",
+              "namespace": "kube-system"
+            },
+            "spec": {
+              "instanceName": "platform-storage",
+              "mode": "import",
+              "namespaceName": "kube-system"
+            }
+          },
+          "needs": [
+            "Namespace kube-system"
+          ],
+          "target": "StorageClass.storage.k8s.io kube-system/standard"
+        }
+      ],
+      "name": "lab-38d48f36c6882fdcb0cb7632f1b7619c",
+      "objects": [],
+      "slot": {
+        "kind": "instance",
+        "name": "platform-storage",
+        "namespace": "kube-system"
+      }
+    },
+    {
+      "cluster": "lab",
+      "fixed": {
+        "afed4b500a08e9ac1d83fd98b002f4ec": {
+          "fields": {
+            "spec.selector": "f64f4eb37fbc5a69"
+          },
+          "version": 1
+        },
+        "d21ee9aae166f83f1567ac14cd508073": {
+          "fields": {
+            "spec.clusterIP": "74234e98afe7498f"
+          },
+          "version": 1
+        }
+      },
+      "format": 3,
+      "imports": [],
+      "name": "lab-68904fb81f54c376f02000c49d159402",
+      "objects": [
+        {
+          "applied": "1cb489f6568348d70da558dc32eb79c211765ca065a9d4434dd7cf5645d90493",
+          "hash": "3210bc01cee7d9406504c3709da03698",
+          "id": "PackageInstance.kix.run lab/web",
+          "needs": [
+            "Namespace lab",
+            "Service lab/web"
+          ]
+        },
+        {
+          "applied": "2f1dfc59b45ceb14eb933dad5a53421c929d91f26d928661b28c9a034d9d32dc",
+          "hash": "afed4b500a08e9ac1d83fd98b002f4ec",
+          "id": "Deployment.apps lab/web",
+          "needs": [
+            "ConfigMap lab/web-settings",
+            "Namespace lab"
+          ]
+        },
+        {
+          "applied": "204565a5af00f78606a7c5a46af3fae54c3223054c3c812132d667b9975d98e9",
+          "hash": "b31fb56440aceecbecb0b3de7074ac53",
+          "id": "ConfigMap lab/web-settings",
+          "needs": [
+            "Namespace lab"
+          ]
+        },
+        {
+          "applied": "74d3665bd4138cc6eb579f7adfd9113179686748a7d3d8af2e1ff6a523a284d3",
+          "hash": "d21ee9aae166f83f1567ac14cd508073",
+          "id": "Service lab/web",
+          "needs": [
+            "Namespace lab",
+            "Deployment.apps lab/web"
+          ]
+        }
+      ],
+      "slot": {
+        "kind": "instance",
+        "name": "web",
+        "namespace": "lab"
+      }
+    },
+    {
+      "cluster": "lab",
+      "format": 3,
+      "imports": [
+        {
+          "hash": "bfe5c73dcd596f4e71677692cabf13bf",
+          "id": "PackageInstance.kix.run kube-system/platform-dns",
+          "manifest": {
+            "apiVersion": "kix.run/v1alpha1",
+            "kind": "PackageInstance",
+            "metadata": {
+              "annotations": {
+                "kix.run/import-apiversion": "v1",
+                "kix.run/import-fqdn": "kube-dns.kube-system.svc.cluster.local",
+                "kix.run/import-kind": "Service",
+                "kix.run/import-name": "kube-dns",
+                "kix.run/mode": "import"
+              },
+              "labels": {
+                "app.kubernetes.io/instance": "platform-dns",
+                "app.kubernetes.io/managed-by": "kix"
+              },
+              "name": "platform-dns",
+              "namespace": "kube-system"
+            },
+            "spec": {
+              "instanceName": "platform-dns",
+              "mode": "import",
+              "namespaceName": "kube-system"
+            }
+          },
+          "needs": [
+            "Namespace kube-system"
+          ],
+          "target": "Service kube-system/kube-dns"
+        }
+      ],
+      "name": "lab-88ab9f297552104eafa77e9b98286537",
+      "objects": [],
+      "slot": {
+        "kind": "instance",
+        "name": "platform-dns",
+        "namespace": "kube-system"
+      }
+    },
+    {
+      "cluster": "lab",
+      "format": 3,
+      "imports": [],
+      "name": "lab-9db3f623954b83c9915f85b58dd0db1a",
+      "objects": [
+        {
+          "applied": "299db79cc8f551c4d0f8fd4e58c0846fc7e2eadad7afcb7cad032fcd7cc4f895",
+          "hash": "0145fdebd2e5e1ea6d4be1d351b6ec6f",
+          "id": "ValidatingAdmissionPolicyBinding.admissionregistration.k8s.io lab-consumer-limits",
+          "needs": [
+            "ValidatingAdmissionPolicy.admissionregistration.k8s.io lab-consumer-limits"
+          ]
+        },
+        {
+          "applied": "82b8add34f292b6a135c40c91c3ad252ce24bc262a91c47f1015fd1576bfbf85",
+          "hash": "27b7498611a163bfaa905abd03e79de9",
+          "id": "Namespace lab",
+          "needs": []
+        },
+        {
+          "applied": "ec470da4fc482f8bea0b4bff5f846e36a8e18a7714befca3639e557829f9a5f2",
+          "hash": "3d27e686b123913bbbbfcb41422b1833",
+          "id": "ValidatingAdmissionPolicy.admissionregistration.k8s.io lab-consumer-limits",
+          "needs": []
+        },
+        {
+          "applied": "d4eba957998391745431f1d939f1bf0c69012b8371b7aa7d52b1845c8a30b6d1",
+          "hash": "5595dca67484e0903f9a735fc09bd1f0",
+          "id": "Namespace kube-system",
+          "needs": []
+        },
+        {
+          "applied": "d5b9cd97f34f1289517e38229031c9f72209a8c5c207158a1c98dc63f8a9319b",
+          "hash": "9c43d89637f3a904742300860919486b",
+          "id": "ValidatingAdmissionPolicy.admissionregistration.k8s.io lab-consumer-namespaces",
+          "needs": []
+        },
+        {
+          "applied": "b87c327c547f0be9133ce5bd92face15c311e35e037104e7a9b78bfd27387102",
+          "hash": "eac7654995136dd7f285ec5717a7c209",
+          "id": "ValidatingAdmissionPolicyBinding.admissionregistration.k8s.io lab-consumer-namespaces",
+          "needs": [
+            "ValidatingAdmissionPolicy.admissionregistration.k8s.io lab-consumer-namespaces"
+          ]
+        }
+      ],
+      "slot": {
+        "kind": "clusterLevel"
+      }
+    }
+  ],
+  "source": "Revisions"
+}

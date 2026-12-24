@@ -1,7 +1,7 @@
 +++
 kind = "error"
 id = "K5880"
-remove-in = "0.15"
+remove-in = "0.16"
 cli = ["kix check -o json"]
 library = ["instances.<namespace>.<name>.approve", "cluster.podSecurity", "namespaces.<name>.podSecurity", "meta.unsafe", "meta.podSecurity", "security.noPrivileged", "security.noHostNetwork", "security.noClusterAdmin", "architecture.noUnsafeGrants", "scope.createdPods"]
 packages = ["node-exporter", "persistent-volume-claim", "grafana", "experimental/cilium", "experimental/clickhouse-logs", "experimental/datadog-agent", "experimental/falco", "experimental/kubevirt", "experimental/loki-logs", "experimental/mayastor", "experimental/smartctl-exporter", "experimental/spegel", "experimental/tailscale", "experimental/vcluster", "experimental/velero", "experimental/zfs-localpv"]

@@ -1,0 +1,98 @@
+{
+  "apiVersion": "admissionregistration.k8s.io/v1",
+  "kind": "ValidatingAdmissionPolicy",
+  "metadata": {
+    "creationTimestamp": "2026-12-24T18:12:23Z",
+    "generation": 1,
+    "labels": {
+      "app.kubernetes.io/managed-by": "kix"
+    },
+    "managedFields": [
+      {
+        "apiVersion": "admissionregistration.k8s.io/v1",
+        "fieldsType": "FieldsV1",
+        "fieldsV1": {
+          "f:metadata": {
+            "f:labels": {
+              "f:app.kubernetes.io/managed-by": {}
+            }
+          },
+          "f:spec": {
+            "f:failurePolicy": {},
+            "f:matchConstraints": {},
+            "f:validations": {}
+          }
+        },
+        "manager": "kix/lab",
+        "operation": "Apply",
+        "time": "2026-12-24T18:12:23Z"
+      },
+      {
+        "apiVersion": "admissionregistration.k8s.io/v1",
+        "fieldsType": "FieldsV1",
+        "fieldsV1": {
+          "f:status": {
+            "f:observedGeneration": {},
+            "f:typeChecking": {}
+          }
+        },
+        "manager": "validatingadmissionpolicy-status",
+        "operation": "Apply",
+        "subresource": "status",
+        "time": "2026-12-24T18:12:23Z"
+      }
+    ],
+    "name": "lab-consumer-namespaces",
+    "resourceVersion": "475",
+    "uid": "b5446a76-f1ef-4f01-b7a0-b3b7364f4890"
+  },
+  "spec": {
+    "failurePolicy": "Fail",
+    "matchConstraints": {
+      "matchPolicy": "Equivalent",
+      "namespaceSelector": {},
+      "objectSelector": {
+        "matchExpressions": [
+          {
+            "key": "kix.run/consumer",
+            "operator": "In",
+            "values": [
+              "acme"
+            ]
+          }
+        ]
+      },
+      "resourceRules": [
+        {
+          "apiGroups": [
+            ""
+          ],
+          "apiVersions": [
+            "v1"
+          ],
+          "operations": [
+            "CREATE",
+            "UPDATE",
+            "DELETE"
+          ],
+          "resources": [
+            "namespaces",
+            "namespaces/*"
+          ],
+          "scope": "*"
+        }
+      ]
+    },
+    "validations": [
+      {
+        "expression": "(request.operation == 'UPDATE' ? ['update', 'patch'] : [request.operation.lowerAscii()]).exists(verb, authorizer.group('').resource(request.resource.resource).subresource(request.?subResource.orValue('')).name(request.?name.orValue('')).check(verb).allowed())",
+        "message": "Your account cannot change or delete this Namespace. The namespace belongs to a consumer of Kix cluster 'lab', so your account needs a ClusterRoleBinding to a ClusterRole that allows it. Ask the team that runs 'lab'.",
+        "reason": "Forbidden"
+      }
+    ]
+  },
+  "status": {
+    "observedGeneration": 1,
+    "typeChecking": {}
+  }
+}
