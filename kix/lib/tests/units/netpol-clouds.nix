@@ -499,6 +499,28 @@ in
     )
     || throw "entities: known ${toString (evalFails known)}, unknown intent ${toString (evalFails unknownIntent)}, known external ${toString (evalFails knownExternal)}, unknown external ${toString (evalFails unknownExternal)}";
 
+  # A package's `meta.network`, its intents, and their rules may set only
+  # the fields Kix reads.
+  netpol-clouds-intent-fields-closed-list =
+    let
+      fails = network: evalFails (intentCluster network false);
+      withRule = rule: { intents.peers.egress = [ rule ]; };
+      https = [ { port = 443; } ];
+    in
+    (
+      !(fails (withRule {
+        to = "world";
+        ports = https;
+      }))
+      && fails (withRule {
+        to = "world";
+        port = https;
+      })
+      && fails { intents.peers.egres = [ { to = "world"; } ]; }
+      && fails { intent.peers.egress = [ { to = "world"; } ]; }
+    )
+    || throw "meta.network accepts a field Kix does not read, or refuses one it reads";
+
   # The enforcer builds every workload's DNS rule from the `dns` provider's
   # `meta.dnsPeers`, and from the kube-dns pods in kube-system when it sets
   # none. A managed provider declares them in its package metadata, and a

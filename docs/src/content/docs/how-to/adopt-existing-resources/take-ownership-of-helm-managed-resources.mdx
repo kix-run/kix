@@ -66,6 +66,13 @@ management metadata and lose Helm release metadata, test hooks, and fields
 that only repeat Kubernetes defaults. Correct any other difference before
 deploying.
 
+A field that Helm set and the Kix build leaves out stays on the live object,
+even with `--force-conflicts`. For example, a `hostPath` volume that the build
+drops stays in the Deployment's Pod template. If the deploy also enforces the
+`baseline` Pod Security level on the namespace, Kubernetes refuses the new Pods
+and the rollout stops partway. Remove such a field with a last `helm upgrade`
+before the takeover.
+
 ## Confirm the ownership conflict
 
 Ask the API server to validate the takeover without persisting it:

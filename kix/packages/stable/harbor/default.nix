@@ -99,8 +99,8 @@
 # replication, proxy-cache, and OIDC. Other ports (LDAP on 389 or 636, a
 # plain-HTTP replication source) need a CiliumNetworkPolicy added through
 # the instance's partsOverlays. Through an Ingress, kix.expose opens core
-# and portal to the controller; through a Gateway, no policy admits the
-# Gateway's data plane yet.
+# and portal to the controller; through a Gateway, it opens them to the
+# Gateway's data plane.
 #
 # Webhooks: jobservice sends webhook and Slack notifications to public
 # addresses only (HARBOR_WEBHOOK_EGRESS_POLICY = "public_only"). Harbor

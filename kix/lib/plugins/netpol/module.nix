@@ -90,9 +90,10 @@ let
 
   # Return the cluster's enforcer as an instance at
   # `namespaceName`/`instanceName` uses it: its `out` with `netpol` bound to
-  # the cluster's DNS peers. Return null when network policy is off, when no
-  # instance claims the role, and for the enforcer's own instance, so that it
-  # does not depend on itself. A caller outside any instance passes no names.
+  # the cluster's DNS peers, and with a check on the fields of each intent.
+  # Return null when network policy is off, when no instance claims the role,
+  # and for the enforcer's own instance, so that it does not depend on itself.
+  # A caller outside any instance passes no names.
   enforcerFor =
     cluster:
     {
@@ -107,7 +108,9 @@ let
     then
       null
     else
-      interface.bindDnsPeers cluster.dnsPeers provider.out;
+      interface.checkingIntents (
+        if instanceName == null then null else "${namespaceName}/${instanceName}"
+      ) (interface.bindDnsPeers cluster.dnsPeers provider.out);
 
   # Return the enforcer that package code at `namespaceName` sees as
   # `scope.networkPolicyEnforcer`. Outside `networkPolicy.namespaces` it is
@@ -286,7 +289,10 @@ in
             inherit enforced;
             networkPolicyEnforcer = enforcerFor ctx.cluster { inherit (ctx) instanceName namespaceName; };
             inherit inScope;
-            packageIntents = ctx.packageMeta.network.intents or { };
+            packageIntents =
+              (interface.checkNetworkMeta "${ctx.namespaceName}/${ctx.instanceName}" (
+                ctx.packageMeta.network or { }
+              )).intents or { };
             defaultDenyNamespaces = defaultDenyNamespacesOf ctx.cluster;
             cloudIdentityEgress = ctx.cloudIdentityEgress or [ ];
           };

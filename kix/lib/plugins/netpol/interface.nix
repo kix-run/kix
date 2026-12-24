@@ -74,35 +74,146 @@ let
     "all"
   ];
 
-  # Return `entities` when every name is in `entityNames`, or fail naming
-  # `where` and the unknown names.
-  checkEntities =
+  # Return the errors for the names in `entities` that are not in
+  # `entityNames`. `where` says in an error where the list is.
+  entityErrors =
     where: entities:
     let
       unknown = builtins.filter (e: !(builtins.elem e entityNames)) entities;
     in
-    if unknown == [ ] then
-      entities
-    else
-      fail {
-        id = "K2060";
-        message = "${where} lists unsupported network entities ${builtins.toJSON unknown}.";
-        fix = "Replace ${builtins.toJSON unknown} with supported entity names (${
-          lib.concatMapStringsSep ", " (e: "\"${e}\"") entityNames
-        }). For Cilium-only entities such as \"health\" or \"ingress\", build a custom policy resource with `cilium.out.crds.CiliumNetworkPolicy` instead.";
-      };
+    lib.optional (unknown != [ ]) {
+      id = "K2060";
+      message = "${where} lists unsupported network entities ${builtins.toJSON unknown}.";
+      fix = "Replace ${builtins.toJSON unknown} with supported entity names (${
+        lib.concatMapStringsSep ", " (e: "\"${e}\"") entityNames
+      }). For Cilium-only entities such as \"health\" or \"ingress\", build a custom policy resource with `cilium.out.crds.CiliumNetworkPolicy` instead.";
+    };
 
-  # Return `intents` (an attrset of `{ ingress, egress }` rule lists) after
-  # checking the `entities` of every rule with `checkEntities`.
-  checkIntentEntities =
-    where: intents:
+  # Return `value` when `errors` is empty, or fail with all of them.
+  unlessErrors = errors: value: if errors == [ ] then value else fail errors;
+
+  checkEntities = where: entities: unlessErrors (entityErrors where entities) entities;
+
+  # The fields Kix reads in an intent and in a platform intent.
+  intentFields = [
+    "egress"
+    "ingress"
+  ];
+  platformIntentFields = intentFields ++ [
+    "namespace"
+    "podSelector"
+    "scope"
+    "targetNamespace"
+  ];
+
+  # The fields a port of a rule may set. A rule accepts the ports of a
+  # Service, so this includes the Service fields that no policy reads.
+  portFields = [
+    "port"
+    "targetPort"
+    "endPort"
+    "protocol"
+    "name"
+    "appProtocol"
+    "nodePort"
+  ];
+
+  # Return the fields a rule may set. `peerField` is `to` or `from`, and
+  # `peer` is its value, or null when the rule does not set it. `entities`
+  # and `cidr` narrow one peer each. An enforcer ignores them beside
+  # another peer, so the rule would allow more than it says.
+  ruleFields =
+    peerField: peer:
+    [
+      peerField
+      "ports"
+    ]
+    ++ lib.optional (peer == null || peer == "world") "entities"
+    ++ lib.optional (peerField == "to" && (peer == null || peer == "node-local")) "cidr";
+
+  quoteAll = lib.concatMapStringsSep ", " (n: "`${n}`");
+
+  fieldErrors =
+    where: allowed: value:
     let
-      rulesOf = i: (i.ingress or [ ]) ++ (i.egress or [ ]);
-      allRules = builtins.concatMap rulesOf (builtins.attrValues intents);
+      unknown = lib.subtractLists allowed (builtins.attrNames value);
     in
-    builtins.foldl' (
-      acc: rule: if rule ? entities then builtins.seq (checkEntities where rule.entities) acc else acc
-    ) intents allRules;
+    lib.optional (unknown != [ ]) {
+      id = "K2388";
+      message = "${where} sets ${quoteAll unknown}, which Kix does not read here, so the network policy would not match the rule as written.";
+      fix = "Correct the spelling, or remove ${quoteAll unknown}. The fields you can set here are ${quoteAll allowed}.";
+    };
+
+  # Both enforcers leave out a port entry that has no port number, and a rule
+  # with no entry left allows every port.
+  portErrors =
+    where: port:
+    fieldErrors where portFields port
+    ++ lib.optional ((port.targetPort or null) == null && (port.port or null) == null) {
+      id = "K2388";
+      message = "${where} sets no `port`, so the rule could allow every port.";
+      fix = "Set `port`, such as `{ port = 443; protocol = \"TCP\"; }`. To allow every port, remove `ports` from the rule.";
+    };
+
+  ruleErrors =
+    peerField: where: rule:
+    fieldErrors where (ruleFields peerField (rule.${peerField} or null)) rule
+    ++ entityErrors where (rule.entities or [ ])
+    ++ lib.concatLists (lib.imap1 (i: portErrors "${where}, port ${toString i}") (rule.ports or [ ]));
+
+  # Return the errors in an intent: in its own fields, in its rules, and in
+  # the ports and entities of each rule.
+  intentErrors =
+    allowed: where: intent:
+    let
+      errorsIn =
+        direction: peerField:
+        lib.concatLists (
+          lib.imap1 (i: ruleErrors peerField "${where}: ${direction} rule ${toString i}") (
+            intent.${direction} or [ ]
+          )
+        );
+    in
+    fieldErrors where allowed intent ++ errorsIn "egress" "to" ++ errorsIn "ingress" "from";
+
+  # Return a package's `meta.network`, or fail when it sets another field.
+  checkNetworkMeta =
+    instance: network:
+    unlessErrors (map (e: e // { inherit instance; }) (
+      fieldErrors "`meta.network`" [
+        "externalIngressEntities"
+        "intents"
+      ] network
+    )) network;
+
+  # Return the platform intent, or fail with every error in it.
+  checkPlatformIntent =
+    name: intent:
+    unlessErrors (map (e: e // { clusterOption = "networkPolicy.platformIntents.${name}"; }) (
+      intentErrors platformIntentFields "Platform intent `${name}`" intent
+    )) intent;
+
+  # Return the enforcer's `out` with a `translateIntentRules` that first
+  # checks its intents. They come from `meta.network.intents` and from the
+  # calls packages make themselves. `instance` is the `<namespace>/<name>`
+  # an error names, or null for a caller outside any instance.
+  checkingIntents =
+    instance: enforcerOut:
+    if enforcerOut == null || !(enforcerOut.netpol ? translateIntentRules) then
+      enforcerOut
+    else
+      enforcerOut
+      // {
+        netpol = enforcerOut.netpol // {
+          translateIntentRules =
+            { intents }:
+            unlessErrors (map (e: e // { inherit instance; }) (
+              lib.concatLists (
+                lib.mapAttrsToList (name: intentErrors intentFields "Network intent `${name}`") intents
+              )
+            )) (enforcerOut.netpol.translateIntentRules { inherit intents; });
+        };
+      };
 
 in
 {
@@ -117,6 +228,8 @@ in
     validateEnforcerInterface
     entityNames
     checkEntities
-    checkIntentEntities
+    checkNetworkMeta
+    checkPlatformIntent
+    checkingIntents
     ;
 }

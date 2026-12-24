@@ -186,13 +186,7 @@ in
             ];
           };
         }
-      &&
-        i.platformNamespaces == [
-          "appns"
-          "dbns"
-          "dns"
-          "kube-system"
-        ]
+      && i.platformNamespaces == [ ]
       && i.claimedNamespaces == [ ]
       && db.namespace == "dbns"
       && db.instance == "db"
@@ -309,6 +303,32 @@ in
       && claimedOf "initech" == [ ]
     )
     || throw "the \"*\" holder's claimed patterns are wrong: ${builtins.toJSON (claimedOf "globex")}";
+
+  # An interface file lists only the platform namespaces the consumer's patterns
+  # match, so a consumer does not learn what else the platform runs.
+  lib-consumers-lists-only-matching-platform-namespaces =
+    let
+      cluster = platformWith [
+        grant
+        {
+          reservedNamespaces = [ "acme-shared" ];
+          consumers.globex.namespaces."*" = { };
+        }
+      ];
+      listedFor = c: (builtins.fromJSON (builtins.readFile cluster.interfaces.${c})).platformNamespaces;
+    in
+    (
+      listedFor "acme" == [ "acme-shared" ]
+      &&
+        listedFor "globex" == [
+          "acme-shared"
+          "appns"
+          "dbns"
+          "dns"
+          "kube-system"
+        ]
+    )
+    || throw "wrong platform namespaces: acme ${builtins.toJSON (listedFor "acme")}, globex ${builtins.toJSON (listedFor "globex")}";
 
   lib-consumers-wildcard-secret-in-claimed-namespace-refused =
     let
@@ -580,6 +600,7 @@ in
             i
             // {
               namespaces."*" = i.namespaces."acme-*";
+              platformNamespaces = [ "dbns" ];
             }
           );
         }

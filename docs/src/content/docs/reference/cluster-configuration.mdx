@@ -528,6 +528,8 @@ Each `networkPolicy.platformIntents.<name>` entry supports:
 | `ingress` | `listOf attrs` | Ingress rules (`{ from = "world" \| "all-pods" \| "apiserver"; ports?; entities?; }`). |
 | `egress` | `listOf attrs` | Egress rules (`{ to = "world" \| "pods" \| "all-pods" \| "apiserver" \| "dns" \| "node-local"; ports?; entities?; cidr?; }`). `cidr` is required when `to = "node-local"`. |
 
+Any other field in an entry, a rule, or a port fails evaluation with `[K2388]`.
+
 ### Standard NetworkPolicy
 
 On GKE and EKS, Kix writes standard Kubernetes `NetworkPolicy` objects (`networking.k8s.io/v1`). Every policy sets `spec.policyTypes` explicitly, and each `<namespace>-default-deny` policy uses `podSelector: {}` with no allow rules for the enforced directions. Kubernetes has no cluster-wide `NetworkPolicy` kind, so `networkPolicy.platformIntents` entries with `scope = "clusterwide"` fail the build.
