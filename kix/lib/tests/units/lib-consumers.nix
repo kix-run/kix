@@ -221,9 +221,51 @@ in
       acme = {
         interface = builtins.unsafeDiscardStringContext (toString platform.interfaces.acme);
         sha256 = builtins.hashFile "sha256" platform.interfaces.acme;
+        grant = {
+          namespaces = {
+            "acme-*" = { };
+            acme-app = { };
+          };
+          platformNamespaces = [ ];
+          claimedNamespaces = [ ];
+          clusterScoped = [
+            {
+              kind = "ClusterRole";
+              name = "acme-reader";
+            }
+          ];
+        };
       };
     }
     || throw "unexpected spec.consumers: ${builtins.toJSON (recordOf platform).spec}";
+
+  # The record holds the limits the CLI checks a consumer's build against:
+  # `max`, the platform's namespaces a pattern matches, and the patterns of
+  # other consumers.
+  lib-consumers-record-holds-the-limits =
+    let
+      grants =
+        (recordOf (platformWith [
+          grant
+          {
+            reservedNamespaces = [ "acme-shared" ];
+            consumers.acme.namespaces."acme-*".max = 3;
+            consumers.globex.namespaces."*" = { };
+          }
+        ])).spec.consumers;
+    in
+    (
+      grants.acme.grant.namespaces."acme-*" == {
+        max = 3;
+      }
+      && grants.acme.grant.platformNamespaces == [ "acme-shared" ]
+      &&
+        grants.globex.grant.claimedNamespaces == [
+          "acme-*"
+          "acme-app"
+        ]
+    )
+    || throw "unexpected grants: ${builtins.toJSON grants}";
 
   # A cluster without consumers or interfaces keeps its record as it was.
   lib-consumers-none-keeps-the-record =

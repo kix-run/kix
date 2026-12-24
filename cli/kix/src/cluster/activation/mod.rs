@@ -214,6 +214,14 @@ pub async fn records_exist(client: &Client, cluster: &str) -> Result<bool, Recor
     )
 }
 
+/// Return the current record of Kix cluster `cluster`, as [`Records::active`]
+/// picks it, or `None` when it has none or the Activation CRD is not
+/// installed. Runs before discovery.
+pub async fn read_current(client: &Client, cluster: &str) -> Result<Option<Record>, RecordsError> {
+    let items = list_undiscovered(client, &cluster_selector(cluster), None).await?;
+    Ok(current_of(&items, cluster).map(Record::of))
+}
+
 /// An Activation record that carries the `kix.run/kubernetes-uid` label: the
 /// Kix cluster that deployed it, and the UID its build named.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -831,7 +839,10 @@ impl Records {
     /// Leaves `status.phase` unset so the operator treats the record as `Queued`
     /// and advances it through `Deploying` to `Active`. `kubernetes_uid` is
     /// the build's `cluster.kubernetes.uid`, written as the
-    /// `kix.run/kubernetes-uid` label when the build names one.
+    /// `kix.run/kubernetes-uid` label when the build names one. `built` is
+    /// the build's own record ([`crate::eval::store_graph::StoreGraph::record`]). Its `spec` goes in
+    /// the record, as it does when the CLI deploys the build itself, so a
+    /// platform's record names its consumers and a consumer's its platform.
     ///
     /// `accepted` lists the objects whose replace deletes their data, or
     /// whose data goes back to an older version, and that the person who
@@ -846,9 +857,19 @@ impl Records {
         source_path: &str,
         identity_hash: Option<&str>,
         kubernetes_uid: Option<&str>,
+        built: Option<&Value>,
         request: &str,
         accepted: &BTreeSet<ResourceId>,
     ) -> Result<(), RecordsError> {
+        let mut spec = built
+            .and_then(|record| record["spec"].as_object().cloned())
+            .unwrap_or_default();
+        spec.insert("cluster".into(), json!(cluster));
+        spec.insert(
+            "source".into(),
+            json!({ "type": "storePath", "path": source_path }),
+        );
+        spec.insert(REQUEST_FIELD.into(), json!(request));
         let mut annotations = serde_json::Map::new();
         if !accepted.is_empty() {
             annotations.insert(
@@ -890,14 +911,7 @@ impl Records {
                 "labels": labels,
                 "annotations": annotations,
             },
-            "spec": {
-                "cluster": cluster,
-                "source": {
-                    "type": "storePath",
-                    "path": source_path,
-                },
-                REQUEST_FIELD: request,
-            },
+            "spec": spec,
         });
         // The apply leaves alone a list another field manager wrote, such
         // as one added with kubectl, so a submit that accepts nothing removes

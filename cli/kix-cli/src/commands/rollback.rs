@@ -753,6 +753,7 @@ async fn run_operator_async(
         &target_source_path,
         target_hash.as_deref(),
         planned.checked.kubernetes_uid(),
+        planned.build.graph().record(),
         // A rollback passes no receipt, so the target record keeps the
         // receipt its own deploy wrote.
         None,

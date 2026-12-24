@@ -15,7 +15,9 @@
 # needs (the netpol plugin builds the policies), and writes the interface files. `interface` loads an interface file
 # as a cluster module. `consumer` stamps the consumer's namespaces, rejects
 # resources outside the grant, and records the interface in the Activation
-# resource.
+# resource. The platform's Activation resource holds each consumer's grant, and
+# the CLI compares a consumer's build with it at deploy time, because the
+# consumer's copy of the file can be old.
 
 {
   lib,
@@ -330,10 +332,21 @@ in
         secretsRecipient = cfg.secretsRecipient;
       };
 
+      interfacesByConsumer = lib.mapAttrs interfaceOf consumers;
+
       files = lib.mapAttrs (
-        consumer: c:
-        builtins.toFile "kix-interface-${consumer}.json" (builtins.toJSON (interfaceOf consumer c))
-      ) consumers;
+        consumer: i: builtins.toFile "kix-interface-${consumer}.json" (builtins.toJSON i)
+      ) interfacesByConsumer;
+
+      # Return the part of interface `i` that says what the consumer may
+      # deploy. The CLI compares a consumer's build with it at deploy time
+      # (`cli/kix/src/cluster/platform_grant.rs`).
+      grantOf = i: {
+        namespaces = lib.mapAttrs (
+          _: n: lib.optionalAttrs (n.max != null) { inherit (n) max; }
+        ) i.namespaces;
+        inherit (i) platformNamespaces claimedNamespaces clusterScoped;
+      };
     in
     if refusals != [ ] then
       fail {
@@ -344,9 +357,10 @@ in
       {
         inherit ingressGrants;
         interfaces = files;
-        recordConsumers = lib.mapAttrs (_: file: {
+        recordConsumers = lib.mapAttrs (consumer: file: {
           interface = plain file;
           sha256 = interfaceHash file;
+          grant = grantOf interfacesByConsumer.${consumer};
         }) files;
         interfaceFiles = builtins.attrValues files;
       };
