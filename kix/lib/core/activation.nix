@@ -79,7 +79,8 @@ in
       instances,
       index,
       extraDeps ? [ ],
-      # Hosted consumer clusters (`consumer -> { interface = <store-path>; }`).
+      # Hosted consumer clusters
+      # (`consumer -> { interface = <store-path>; sha256; grant; }`).
       # `interfaceFiles` adds each file to the Activation's store closure.
       consumers ? { },
       interfaceFiles ? [ ],

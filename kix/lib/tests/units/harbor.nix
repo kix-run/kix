@@ -404,4 +404,75 @@ in
           ;
       }
     }";
+
+  # The pull-only address: with its host set and a Gateway, a second
+  # HTTPRoute serves GET and HEAD on /v2/ and GET on /service/token and
+  # nothing else; without a host there is no second route; with an Ingress
+  # the build refuses it.
+  harbor-pull-only-route =
+    let
+      gatewayImport = {
+        package = eval.mkImport {
+          out = {
+            gatewayRef = {
+              name = "edge";
+              namespace = "gwns";
+            };
+            listeners = [
+              {
+                name = "http";
+                port = 80;
+                protocol = "HTTP";
+                allowedRoutes.namespaces.from = "All";
+              }
+            ];
+            podSelector."app.kubernetes.io/name" = "proxy";
+            podNamespace = "gwns";
+            public = true;
+          };
+        };
+        aliases = [ "gateway" ];
+      };
+      routesOf =
+        config:
+        ofKind "HTTPRoute" (
+          manifests (harborCluster {
+            config = {
+              ingress.host = "harbor.example.com";
+            }
+            // config;
+            modules = [ { instances.registry.edge = gatewayImport; } ];
+          })
+        );
+      on = byName "harbor-pullonly" (routesOf {
+        pullonly.ingress.host = "pull.example.com";
+      });
+      matchesOf = rule: map (m: "${m.method or "ANY"} ${m.path.type} ${m.path.value}") rule.matches;
+    in
+    (
+      on.spec.hostnames == [ "pull.example.com" ]
+      &&
+        map matchesOf on.spec.rules == [
+          [
+            "GET PathPrefix /v2/"
+            "HEAD PathPrefix /v2/"
+          ]
+          [ "GET Exact /service/token" ]
+        ]
+      &&
+        map (r: map (b: b.name) r.backendRefs) on.spec.rules == [
+          [ "harbor-core" ]
+          [ "harbor-core" ]
+        ]
+      && byName "harbor-pullonly" (routesOf { }) == null
+      && evalFails (harborCluster {
+        config.pullonly.ingress.host = "pull.example.com";
+        modules = [
+          {
+            instances.ingress.ingress-nginx.package = import ../../../packages/experimental/ingress-nginx;
+          }
+        ];
+      })
+    )
+    || throw "harbor pull-only route: ${builtins.toJSON on}";
 }

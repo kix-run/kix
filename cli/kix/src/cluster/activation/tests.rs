@@ -292,7 +292,7 @@ mod orphans_kept_from_tests {
                 "prod".to_string(),
                 PinnedInterface {
                     consumer: "acme".into(),
-                    path: "kix-interface/prod.json".into(),
+                    path: Some("kix-interface/prod.json".into()),
                     sha256: "aa".into(),
                 }
             )])

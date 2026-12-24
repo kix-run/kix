@@ -48,6 +48,7 @@ use kix::cluster::cancel::CancelToken;
 use kix::cluster::graph::DeleteOrder;
 use kix::cluster::head::{self, Holder, Lock, Purpose, TakeError, WritesStopped};
 use kix::cluster::kubernetes_version;
+use kix::cluster::platform_grant::{self, ConsumerBuild};
 use kix::cluster::prune_guard::{self, Pruned, Removal, Step};
 use kix::cluster::readiness::{self, DeletePath};
 use kix::cluster::revision::RevisionSet;
@@ -674,6 +675,46 @@ async fn start_queued(
             "Waiting for in-progress deploy of this cluster to finish"
         );
         return Ok(Action::requeue(QUEUED_REQUEUE_INTERVAL));
+    }
+
+    // The platform may have narrowed the grant of this consumer since the
+    // command that queued the build checked it, or an older Kix that does not
+    // check queued it.
+    let path = source_path(activation).ok_or(OperatorError::MissingSourcePath)?;
+    let consumer = match load_build(&path).map(|build| ConsumerBuild::of(build.graph())) {
+        Ok(consumer) => consumer,
+        Err(e) => {
+            let action =
+                after_failed_attempt(activation, ctx, &ctx.records, name, &e.to_string()).await?;
+            finish_request(ctx, name, record.request.as_deref()).await?;
+            return Ok(action);
+        }
+    };
+    if let Some(consumer) = consumer {
+        match platform_grant::check(ctx.session.client(), &consumer).await {
+            Ok(None) => {}
+            Ok(Some(unchecked)) => {
+                let reason = unchecked.to_string();
+                tracing::warn!(name, %reason, "Deploying a consumer without a check of its grant");
+                events().warn_now("PlatformGrantUnchecked", &reason).await;
+            }
+            Err(e) if e.is_unread() => {
+                let reason = e.to_string();
+                tracing::warn!(name, %reason, "Cannot check the Queued activation's platform grant yet");
+                events().warn_now("PlatformGrantUnchecked", &reason).await;
+                return Err(OperatorError::DiscoveryError(reason));
+            }
+            Err(e) => {
+                let reason = e.to_string();
+                tracing::warn!(name, %reason, "Refusing the Queued activation");
+                ctx.records
+                    .fail_queued(name, &reason)
+                    .await
+                    .map_err(|e| OperatorError::LifecycleError(e.to_string()))?;
+                events().warn_now("PlatformGrantRefused", &reason).await;
+                return Ok(Action::await_change());
+            }
+        }
     }
 
     // Supersede any older Queued activations.
