@@ -228,9 +228,11 @@
 # the gateway: a pull never sends one, and refusing them keeps the one
 # public address to the smallest set of requests. Gateway API cannot say
 # this. With Envoy Gateway, turn on its Lua extension on the controller
-# (`settings.extensionApis.enableLua = true` on envoy-gateway-controller)
-# and add this policy in Harbor's namespace, for example in a small package
-# of your own that takes the envoy-gateway instance as `gateway`:
+# (`settings.extensionApis.enableLua = true` on envoy-gateway-controller).
+# Once it is on, anyone who can create EnvoyExtensionPolicy objects can run
+# Lua in the gateway's proxies, so limit who has that right. Then add this
+# policy in Harbor's namespace, for example in a small package of your own
+# that takes the envoy-gateway instance as `gateway`:
 #
 #     policy = scope.mkCR gateway.out.crds.EnvoyExtensionPolicy {
 #       name = "harbor-pullonly-no-bodies";
