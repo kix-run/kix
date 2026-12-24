@@ -133,12 +133,24 @@
 # stops can leave a few events behind: they stay in the table `db_queuedtask`
 # with the status `PROCESSING`, because GlitchTip looks for such tasks only
 # under the pod's own name. This SQL statement hands the tasks of stopped pods
-# to the running ones, and is safe to run at any time:
+# to the running ones:
 #
 #   UPDATE db_queuedtask SET status = 'QUEUED', worker_id = NULL
 #   WHERE status = 'PROCESSING' AND worker_id NOT IN (
 #     SELECT value FROM db_vtaskmetadata
 #     WHERE key LIKE 'worker_alive:%' AND expires_at > now());
+#
+# Run it when no pod is stopping and PostgreSQL has answered for a minute. A
+# pod counts as stopped when it has not reported to the database for 15
+# seconds, and a pod that is stopping, or that could not reach the database,
+# may still be working on its tasks. They would run twice, and GlitchTip would
+# count those events twice in its statistics.
+#
+# A container that restarts in the same pod, for example after it ran out of
+# memory, is another case. GlitchTip then gives the tasks it had the status
+# `FAILED`, or leaves them as `PROCESSING` under the name of the new process.
+# The statement finds neither. For the second kind, delete the pod, wait until
+# it is gone, and run the statement a minute later.
 #
 # GlitchTip can keep the queue in a Valkey instead, and the package does not
 # offer that: GlitchTip then holds events in memory for up to two seconds, and
@@ -366,8 +378,8 @@ in
           if imageVersion == null then
             scope.fail {
               option = "image.tag";
-              message = "image.tag is \"${toString config.image.tag}\", which names no version. Kix compares versions to stop a deploy of an older GlitchTip on a newer database.";
-              fix = "Set image.tag to a ${lib.versions.major release}.x version, or remove image to run ${release}.";
+              message = "image.tag is \"${toString config.image.tag}\", which names no version Kix can read. Kix compares versions to stop a deploy of an older GlitchTip on a newer database.";
+              fix = "Set image.tag to a ${lib.versions.major release}.x version, such as ${release} or ${release}-mirror, or remove image to run ${release}.";
             }
           else if lib.versions.major imageVersion != lib.versions.major release then
             scope.fail {
