@@ -305,44 +305,86 @@ in
     )
     || throw "harbor s3 storage: a refusal did not fail";
 
-  # A bucket outside the cluster on another port than 443 gets a policy of
-  # its own for the registry pods, and with redirects on for core and
-  # jobservice too. On 443 the package's intent covers it. Redirects to a
+  # Each part may reach the world only on the ports it needs, in its
+  # `-outside` policy: core and jobservice on 443, the registry on 443 only
+  # with registry.settings, portal and exporter never. Every part that reads
+  # a bucket outside the cluster also gets the bucket's port. Redirects to a
   # host inside the cluster are refused.
-  harbor-s3-storage-egress =
+  harbor-outside-egress =
     let
-      policies =
+      # The world ports of each `-outside` policy, by part.
+      outsideOf =
+        args:
+        let
+          all = manifests (harborCluster (args // { modules = [ netpolOn ]; }));
+          outside = builtins.filter (p: lib.hasSuffix "-outside" p.metadata.name) (
+            ofKind "CiliumNetworkPolicy" all
+          );
+        in
+        builtins.listToAttrs (
+          map (p: {
+            name = lib.removeSuffix "-outside" (lib.removePrefix "harbor-" p.metadata.name);
+            value = builtins.sort builtins.lessThan (
+              lib.concatMap (r: map (port: port.port) (r.ports or [ ])) p.spec.egress
+            );
+          }) outside
+        );
+      onClaim = outsideOf { };
+      withSettings = outsideOf { config.registry.settings.notifications.endpoints = [ ]; };
+      withMetrics = outsideOf { config.metrics.enabled = true; };
+      bucketOn =
         url: config:
-        (registryOf {
+        outsideOf {
           bucket = externalBucket // {
             inherit url;
           };
           inherit config;
-          modules = [ netpolOn ];
-        }).policies;
-      other = policies "http://s3.example.net:9000" { };
-      standard = policies "https://s3.example.net" { };
-      redirecting = policies "http://s3.example.net:9000" {
+        };
+      other = bucketOn "http://s3.example.net:9000" { };
+      standard = bucketOn "https://s3.example.net" { };
+      redirecting = bucketOn "http://s3.example.net:9000" {
         registry.settings.storage.redirect.disable = false;
       };
-      # The store policies among `ps`, by component.
-      storeOf =
-        ps:
-        builtins.sort builtins.lessThan (
-          map (lib.removeSuffix "-object-storage") (
-            map (lib.removePrefix "harbor-") (builtins.filter (lib.hasSuffix "-object-storage") ps)
-          )
-        );
     in
     (
-      storeOf other == [ "registry" ]
-      && storeOf standard == [ ]
+      onClaim == {
+        core = [ 443 ];
+        jobservice = [ 443 ];
+      }
       &&
-        storeOf redirecting == [
-          "core"
-          "jobservice"
-          "registry"
-        ]
+        withSettings == {
+          core = [ 443 ];
+          jobservice = [ 443 ];
+          registry = [ 443 ];
+        }
+      && withMetrics == onClaim
+      &&
+        other == {
+          core = [ 443 ];
+          jobservice = [ 443 ];
+          registry = [ 9000 ];
+        }
+      &&
+        standard == {
+          core = [ 443 ];
+          jobservice = [ 443 ];
+          registry = [ 443 ];
+        }
+      &&
+        redirecting == {
+          core = [
+            443
+            9000
+          ];
+          jobservice = [
+            443
+            9000
+          ];
+          registry = [
+            443
+            9000
+          ];
+        }
       && evalFails (harborCluster {
         bucket = externalBucket // {
           url = "http://s3.store.svc.cluster.local:9000";
@@ -350,5 +392,16 @@ in
         config.registry.settings.storage.redirect.disable = false;
       })
     )
-    || throw "harbor s3 egress: ${builtins.toJSON { inherit other standard redirecting; }}";
+    || throw "harbor outside egress: ${
+      builtins.toJSON {
+        inherit
+          onClaim
+          withSettings
+          withMetrics
+          other
+          standard
+          redirecting
+          ;
+      }
+    }";
 }
