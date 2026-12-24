@@ -644,6 +644,21 @@ let
       };
       prometheus-operator.package = packages.prometheus-operator;
     };
+    # GLITCHTIP_URL from env, since the synthetic cluster routes nothing.
+    glitchtip = {
+      config.env.GLITCHTIP_URL = "https://errors.example.org";
+      instances = {
+        inherit storage;
+        database.package = packages.stackgres-database;
+        database-password = dbPassword;
+        glitchtip-key = {
+          package = packages.secret;
+          aliases = [ "secretKey" ];
+          config.stringData.key = "eval-only";
+        };
+        prometheus-operator.package = packages.prometheus-operator;
+      };
+    };
     harbor = {
       instances = {
         inherit storage;
