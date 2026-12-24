@@ -249,8 +249,53 @@ in
   # the driver's connection settings in registry.settings, and, under
   # enforced policy, a cluster host that no Kix instance provides.
   harbor-s3-storage-refusals =
+    let
+      # The failed messages of the package's deps.s3Bucket assertions for a
+      # bucket with `out`. A build refusal throws, and tryEval loses its
+      # message, so those cases only check that the build fails.
+      bucketMessages =
+        out:
+        let
+          attrs = eval.callPackagePhase1 {
+            package = harborPackage;
+            scope = {
+              instanceName = "harbor";
+              namespaceName = "registry";
+            };
+          };
+        in
+        map (a: a.message) (
+          builtins.filter (a: !a.assertion) (
+            attrs.deps.s3Bucket.assertions {
+              out =
+                externalBucket
+                // {
+                  credentials.out.keyRef = key: { inherit key; };
+                }
+                // out;
+            }
+          )
+        );
+      says = fragment: messages: builtins.any (lib.hasInfix fragment) messages;
+    in
     (
-      evalFails (harborCluster {
+      says "deletes every object 30 days after it was written" (bucketMessages {
+        expireAfterDays = 30;
+      })
+      && says "cannot read from its bucket" (bucketMessages {
+        permissions.read = false;
+      })
+      && says "cannot write to its bucket" (bucketMessages {
+        permissions.write = false;
+      })
+      &&
+        bucketMessages {
+          permissions = {
+            read = true;
+            write = true;
+          };
+        } == [ ]
+      && evalFails (harborCluster {
         bucket = externalBucket // {
           expireAfterDays = 30;
         };
@@ -331,6 +376,10 @@ in
         );
       onClaim = outsideOf { };
       withSettings = outsideOf { config.registry.settings.notifications.endpoints = [ ]; };
+      withProxy = outsideOf {
+        config.registry.settings.proxy.remoteurl = "https://registry-1.docker.io";
+      };
+      withLogLevel = outsideOf { config.registry.settings.log.level = "debug"; };
       withMetrics = outsideOf { config.metrics.enabled = true; };
       bucketOn =
         url: config:
@@ -357,6 +406,8 @@ in
           jobservice = [ 443 ];
           registry = [ 443 ];
         }
+      && withProxy == withSettings
+      && withLogLevel == onClaim
       && withMetrics == onClaim
       &&
         other == {
@@ -380,10 +431,7 @@ in
             443
             9000
           ];
-          registry = [
-            443
-            9000
-          ];
+          registry = [ 9000 ];
         }
       && evalFails (harborCluster {
         bucket = externalBucket // {
@@ -448,6 +496,19 @@ in
         pullonly.ingress.host = "pull.example.com";
       });
       matchesOf = rule: map (m: "${m.method or "ANY"} ${m.path.type} ${m.path.value}") rule.matches;
+      onNginx =
+        config:
+        harborCluster {
+          config = {
+            ingress.host = "harbor.example.com";
+          }
+          // config;
+          modules = [
+            {
+              instances.ingress.ingress-nginx.package = import ../../../packages/experimental/ingress-nginx;
+            }
+          ];
+        };
     in
     (
       on.spec.hostnames == [ "pull.example.com" ]
@@ -465,14 +526,126 @@ in
           [ "harbor-core" ]
         ]
       && byName "harbor-pullonly" (routesOf { }) == null
-      && evalFails (harborCluster {
-        config.pullonly.ingress.host = "pull.example.com";
-        modules = [
-          {
-            instances.ingress.ingress-nginx.package = import ../../../packages/experimental/ingress-nginx;
-          }
-        ];
+      && evalFails (onNginx {
+        pullonly.ingress.host = "pull.example.com";
       })
+      # The control: on ingress-nginx without a pull-only host, Harbor builds
+      # its Ingress.
+      && byName "harbor" (ofKind "Ingress" (manifests (onNginx { }))) != null
     )
     || throw "harbor pull-only route: ${builtins.toJSON on}";
+
+  # deps.pullonlyGateway carries the pull-only route alone, and the full
+  # Harbor stays on deps.gateway or deps.ingressNginx. Sharing one Gateway
+  # warns. `out.pullonlyRoute` names the route, null without a host.
+  harbor-pull-only-gateway =
+    let
+      gatewayImport = name: aliases: {
+        package = eval.mkImport {
+          out = {
+            gatewayRef = {
+              inherit name;
+              namespace = "gwns";
+            };
+            listeners = [
+              {
+                name = "http";
+                port = 80;
+                protocol = "HTTP";
+                allowedRoutes.namespaces.from = "All";
+              }
+            ];
+            podSelector."app.kubernetes.io/name" = name;
+            podNamespace = "gwns";
+          };
+        };
+        inherit aliases;
+      };
+      cluster =
+        {
+          full,
+          pullonly ? true,
+        }:
+        harborCluster {
+          config = {
+            ingress.host = "harbor.example.com";
+          }
+          // lib.optionalAttrs pullonly { pullonly.ingress.host = "pull.example.com"; };
+          modules = [
+            (
+              { ref, ... }:
+              {
+                instances.registry = {
+                  public = gatewayImport "public" [ ];
+                  harbor.deps.pullonlyGateway = lib.mkIf (full != "shared") ref.registry.public;
+                };
+              }
+            )
+          ]
+          ++ (
+            if full == "gateway" then
+              [ { instances.registry.internal = gatewayImport "internal" [ "gateway" ]; } ]
+            else if full == "shared" then
+              [ { instances.registry.public.aliases = lib.mkForce [ "gateway" ]; } ]
+            else
+              [
+                {
+                  instances.ingress.ingress-nginx.package = import ../../../packages/experimental/ingress-nginx;
+                }
+              ]
+          );
+        };
+      parentsOf =
+        c: name: map (r: r.name) (byName name (ofKind "HTTPRoute" (manifests c))).spec.parentRefs;
+      warningsOf =
+        c:
+        builtins.filter (lib.hasPrefix "package.harbor.") (
+          map (w: w.rule or "") c.instances.registry.harbor._diagnostics.warnings
+        );
+      split = cluster { full = "gateway"; };
+      onIngress = cluster { full = "ingress"; };
+      shared = cluster {
+        full = "shared";
+      };
+      sameTwice = harborCluster {
+        config = {
+          ingress.host = "harbor.example.com";
+          pullonly.ingress.host = "pull.example.com";
+        };
+        modules = [
+          (
+            { ref, ... }:
+            {
+              instances.registry = {
+                public = gatewayImport "public" [ "gateway" ];
+                harbor.deps.pullonlyGateway = ref.registry.public;
+              };
+            }
+          )
+        ];
+      };
+      sharedNoPullonly = cluster {
+        full = "shared";
+        pullonly = false;
+      };
+    in
+    (
+      parentsOf split "harbor" == [ "internal" ]
+      && parentsOf split "harbor-pullonly" == [ "public" ]
+      && warningsOf split == [ ]
+      && parentsOf onIngress "harbor-pullonly" == [ "public" ]
+      && byName "harbor" (ofKind "Ingress" (manifests onIngress)) != null
+      && byName "harbor" (ofKind "HTTPRoute" (manifests onIngress)) == null
+      && warningsOf shared == [ "package.harbor.pullonlySharesGateway" ]
+      && warningsOf sharedNoPullonly == [ ]
+      && warningsOf sameTwice == [ "package.harbor.pullonlySharesGateway" ]
+      && split.instances.registry.harbor.out.pullonlyRoute == "harbor-pullonly"
+      && sharedNoPullonly.instances.registry.harbor.out.pullonlyRoute == null
+    )
+    || throw "harbor pull-only gateway: ${
+      builtins.toJSON {
+        split = warningsOf split;
+        shared = warningsOf shared;
+      }
+    }";
 }
