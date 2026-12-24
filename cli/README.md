@@ -1088,31 +1088,35 @@ and the operator all run on the same scheduler and `DeployObserver` stream.
 
 A platform's Activation record carries each consumer's grant in
 `spec.consumers.<consumer>.grant` (`grantOf` in `kix/lib/eval/consumers.nix`):
-the namespace patterns with their `max`, the platform's own namespaces, the
-patterns of other consumers, and the cluster-scoped objects.
+the namespace patterns with their `max`, the platform's namespaces that they
+match, for the holder of `*` the patterns of the other consumers, and the
+cluster-scoped objects. It leaves out quotas, Pod Security levels and services.
 `cluster::platform_grant::check(client, build)` compares every object a
 consumer's build makes with it. The library makes the same check at build
 time against the consumer's own copy of the interface file, which can be old
 or edited.
 
-It runs in `TargetChecks::run` (plan and deploy, with or without
-`--operator`), in `Planner::rollback`, and in the operator's Queued branch. A
-build that loads no interface file reads nothing. The outcomes:
+It runs in `TargetChecks::run` (plan and deploy), in `Planner::rollback`, and
+when the operator starts a Queued record. A build that loads no interface file
+reads nothing from the cluster. The outcomes:
 
-- outside the grant, or the platform's record does not list the consumer:
-  refused with `[K8306]`;
-- the platform has no current record, its record holds no grant (an older
+- the build is outside the grant, the platform's record does not list the
+  consumer, or the grant has a shape this Kix does not know: refused with
+  `[K8306]`;
+- the platform has no current record, the record holds no grant (an older
   library built it, or an older CLI submitted it for the operator without the
-  build's `spec`, `Record::has_build_spec`), or the account may not list Activation records:
-  `platform_grant::Unchecked`, which the CLI prints as a warning
-  (`PlanEvent::GrantUnchecked`) and the operator writes as an Event, and the
-  deploy goes on;
+  build's `spec`, `Record::has_build_spec`), or the account may not list
+  Activation records: `platform_grant::Unchecked`, which the CLI prints as a
+  warning (`PlanEvent::GrantUnchecked`) and the operator writes as an Event.
+  The check does not stop the deploy;
 - any other failed read: the command stops, and the operator tries again.
 
 A grant that is missing is a warning, so a platform and its consumers can move
-to a new version of Kix in any order. What a deploy deletes is not checked,
-because a consumer may always remove its own objects. The operator's repair of
-a current record is not checked either.
+to a new version of Kix in any order. Not checked:
+
+- what a deploy deletes, because a consumer may always remove its own objects;
+- the operator's redeploy, resume and repair of a record it already started;
+- a grant that changes between the plan and the end of the same command.
 
 ## `kix plan`: the deploy pipeline as a dry run
 

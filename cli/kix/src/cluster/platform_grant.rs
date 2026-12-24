@@ -192,6 +192,8 @@ pub struct ConsumerBuild {
     consumer: String,
     /// The interface file the build loads, as a message names it.
     interface: String,
+    /// Whether the build is that of an earlier deploy a rollback applies again.
+    rollback: bool,
     /// Every object the build makes but its own Activation record, sorted.
     objects: Vec<ResourceId>,
 }
@@ -215,8 +217,18 @@ impl ConsumerBuild {
                 Some(path) => format!("the interface file (`{path}`)"),
                 None => "the interface file".to_string(),
             },
+            rollback: false,
             objects,
         })
+    }
+
+    /// Return the build as one a rollback applies again, whose refusal gives
+    /// advice for a rollback.
+    pub fn rolled_back(self) -> Self {
+        ConsumerBuild {
+            rollback: true,
+            ..self
+        }
     }
 }
 
@@ -253,17 +265,17 @@ impl std::fmt::Display for Unchecked {
         } = self;
         let (why, next) = match why {
             NoAnswer::NoLiveDeploy => (
-                format!("'{platform}' has no finished deploy on this Kubernetes cluster"),
+                format!("'{platform}' has no current deployment record on this Kubernetes cluster"),
                 format!(
                     "Deploy '{platform}' first, or check that this is the right Kubernetes cluster."
                 ),
             ),
             NoAnswer::NoGrant => (
                 format!(
-                    "the live deploy of '{platform}' was built or submitted with an older version of Kix, which does not record the grant"
+                    "the live deploy of '{platform}' comes from an older version of Kix, which does not record the grant"
                 ),
                 format!(
-                    "To turn the check on, the team that runs '{platform}' updates its Kix library and CLI, and deploys '{platform}' again."
+                    "To turn the check on, update Kix where '{platform}' is built and deployed, then deploy '{platform}' again."
                 ),
             ),
             NoAnswer::Forbidden => (
@@ -275,7 +287,7 @@ impl std::fmt::Display for Unchecked {
         };
         write!(
             f,
-            "could not check '{cluster}' against what platform '{platform}' now grants consumer '{consumer}': {why}. Kix goes on without this check. {next}"
+            "could not check '{cluster}' against what platform '{platform}' now grants consumer '{consumer}': {why}. {next}"
         )
     }
 }
@@ -294,9 +306,9 @@ pub enum GrantError {
         "[K8306] platform '{platform}' has no consumer '{consumer}' in its live deploy, and cluster '{cluster}' was built as that consumer\n  \
          Nothing was applied to the cluster.\n\n  \
          Next:\n    \
-         Ask the team that runs '{platform}' whether consumer '{consumer}' was removed or renamed.\n    \
-         - Removed by mistake: they set `consumers.{consumer}` again and deploy '{platform}'. Then run this command again.\n    \
-         - Renamed: replace {interface} with the one of the new name, and run `kix deploy`."
+         Ask the team that runs '{platform}' whether consumer '{consumer}' was renamed, was removed, or is not deployed yet.\n    \
+         - Renamed: replace {interface} with the file that '{platform}' writes for the new name, and deploy '{cluster}' again.\n    \
+         - Otherwise: run this command again once the live deploy of '{platform}' has consumer '{consumer}'."
     )]
     NotAConsumer {
         cluster: String,
@@ -306,7 +318,7 @@ pub enum GrantError {
     },
     /// The grant has a shape this version of Kix does not know.
     #[error(
-        "[K8306] this version of Kix cannot read what platform '{platform}' grants consumer '{consumer}' ({source}), likely because a newer version of Kix deployed '{platform}'\n  \
+        "[K8306] this version of Kix cannot read what platform '{platform}' grants consumer '{consumer}' ({source}), likely because a newer version of Kix built '{platform}'\n  \
          Nothing was applied to the cluster.\n\n  \
          Next:\n    \
          Upgrade Kix, and the Kix operator if it deploys '{cluster}'. Then try again."
@@ -324,7 +336,7 @@ pub enum GrantError {
          Nothing was applied to the cluster.\n\n  \
          Kubernetes API error:\n    {}\n\n  \
          Next:\n    \
-         Check your credentials and that the API server is reachable, then try again.",
+         Check the credentials, and that the API server is reachable.",
         api_error(&.source.source)
     )]
     Read {
@@ -349,18 +361,26 @@ fn outside(build: &ConsumerBuild, problems: &[String]) -> String {
         platform,
         consumer,
         interface,
+        rollback,
         ..
     } = build;
+    let leave_out = if *rollback {
+        format!("roll back to a deployment without them, or change '{cluster}' and deploy it")
+    } else {
+        format!(
+            "update {interface} to the current one of '{platform}', remove the objects from '{cluster}', and deploy it again"
+        )
+    };
     let lines: Vec<String> = problems.iter().map(|p| format!("    - {p}")).collect();
     format!(
         "[K8306] this build of '{cluster}' is outside what platform '{platform}' grants it\n  \
          Nothing was applied to the cluster.\n\n  \
          Not granted:\n{}\n\n  \
          Why:\n    \
-         The build passed the check against its own copy of {interface}. That copy does not match the live deploy of '{platform}': it is older or newer, or it was edited.\n\n  \
+         Kix checked the build against its own copy of {interface}. That copy does not match the live deploy of '{platform}'.\n\n  \
          Next (choose one):\n    \
-         - To keep these objects, ask the team that runs '{platform}' to grant them in `consumers.{consumer}` and deploy '{platform}'. Then run this command again.\n    \
-         - To leave them out, update {interface} to the current one of '{platform}', remove the objects from '{cluster}', and run `kix deploy`.",
+         - To keep these objects, ask the team that runs '{platform}' whether consumer '{consumer}' may have them. Once the live deploy of '{platform}' grants them, run this command again.\n    \
+         - To leave them out, {leave_out}.",
         lines.join("\n")
     )
 }
@@ -453,6 +473,7 @@ mod tests {
             platform: "prod".into(),
             consumer: "acme".into(),
             interface: format!("the interface file (`{COPY}`)"),
+            rollback: false,
             objects: objects.into_iter().collect(),
         }
     }
@@ -554,6 +575,16 @@ mod tests {
             "{text}"
         );
         assert!(text.contains(COPY), "{text}");
+        assert!(
+            text.contains("remove the objects from 'acme-prod'"),
+            "{text}"
+        );
+
+        let text = refusal(acme_apps(), &build.rolled_back()).await;
+        assert!(
+            text.contains("roll back to a deployment without them"),
+            "{text}"
+        );
     }
 
     /// The holder of `*` may use neither a namespace of the platform nor one
@@ -623,7 +654,7 @@ mod tests {
         let err = checked(platform(globex), &build([])).await.unwrap_err();
         assert!(matches!(err, GrantError::NotAConsumer { .. }), "{err}");
         assert!(!err.is_unread());
-        assert!(err.to_string().contains("`consumers.acme`"), "{err}");
+        assert!(err.to_string().contains("has no consumer 'acme'"), "{err}");
     }
 
     /// Nothing on the cluster says what the grant is: the deploy goes on with
@@ -634,18 +665,20 @@ mod tests {
         let warning = |checked: Option<Unchecked>| checked.expect("a warning").to_string();
 
         let none = check(&FakeApi::new([]).client(), &outside).await.unwrap();
-        assert!(warning(none).contains("has no finished deploy on this Kubernetes cluster"));
+        assert!(
+            warning(none).contains("has no current deployment record on this Kubernetes cluster")
+        );
 
         let older = json!({ "acme": { "interface": "/nix/store/x.json", "sha256": "aa" } });
         let text = warning(checked(platform(older), &outside).await.unwrap());
-        assert!(text.contains("with an older version of Kix"), "{text}");
+        assert!(text.contains("from an older version of Kix"), "{text}");
 
         // A record an older Kix submitted for the operator has no
         // `spec.consumers` at all.
         let mut submitted = platform(json!({}));
         submitted["spec"] = json!({ "cluster": "prod" });
         let text = warning(checked(submitted, &outside).await.unwrap());
-        assert!(text.contains("with an older version of Kix"), "{text}");
+        assert!(text.contains("from an older version of Kix"), "{text}");
 
         let api = FakeApi::new([platform(granting(acme_apps()))]);
         api.fail_next(&records_path(), 1, 403);

@@ -1467,7 +1467,9 @@ impl<'a> Planner<'a> {
         let cluster = build.graph().cluster_name.clone();
         check_grant(
             &client,
-            ConsumerBuild::of(build.graph()).as_ref(),
+            ConsumerBuild::of(build.graph())
+                .map(ConsumerBuild::rolled_back)
+                .as_ref(),
             self.report,
         )
         .await?;
