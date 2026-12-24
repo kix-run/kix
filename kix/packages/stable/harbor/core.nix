@@ -292,6 +292,9 @@ in
                   REPLICATION_ADAPTER_WHITELIST = "ali-acr,aws-ecr,azure-acr,docker-hub,docker-registry,github-ghcr,google-gcr,harbor,huawei-SWR,jfrog-artifactory,tencent-tcr,volcengine-cr";
                   POSTGRESQL_MAX_IDLE_CONNS = "100";
                   POSTGRESQL_MAX_OPEN_CONNS = "900";
+                  # Core checks a webhook's address against the policy
+                  # jobservice sends under, when the webhook is saved.
+                  HARBOR_WEBHOOK_EGRESS_POLICY = "public_only";
                 };
                 env = config.core.env;
               };

@@ -102,9 +102,8 @@
 # policy `<name>-<part>-outside`:
 # - core: the world on TCP 443, for OIDC sign-in and proxy-cache pulls.
 # - jobservice: the world on TCP 443, for replication and webhooks.
-# - registry: the world on TCP 443 only when `registry.settings` is set,
-#   since its settings accept many things that call outside (such as
-#   notifications). Otherwise only its bucket, below.
+# - registry: the world on TCP 443 only when `registry.settings` sets
+#   `notifications` or `proxy`. Otherwise only its bucket, below.
 # - portal and exporter: nothing outside the cluster.
 # Other ports (LDAP on 389 or 636, a plain-HTTP replication source or
 # webhook) and closed parts open with a platform intent on the cluster,
@@ -116,15 +115,16 @@
 #       egress = [ { to = "world"; ports = [ { port = 443; protocol = "TCP"; } ]; } ];
 #     };
 #
-# Webhooks: jobservice sends webhook and Slack notifications to public
-# addresses only (HARBOR_WEBHOOK_EGRESS_POLICY = "public_only"). Harbor
-# refuses a private, loopback, link-local, or cloud metadata address, and a
-# host name that resolves to one. To reach an internal receiver, set
-# jobservice.env.HARBOR_WEBHOOK_EGRESS_ALLOWLIST to its addresses, host
-# names, or `*.domain` suffixes, or set HARBOR_WEBHOOK_EGRESS_POLICY to
+# Webhooks: Harbor sends webhook and Slack notifications to public
+# addresses only (HARBOR_WEBHOOK_EGRESS_POLICY = "public_only"). Core
+# refuses a webhook to a private, loopback, link-local, or cloud metadata
+# address, or a host name that resolves to one, when it is saved, and
+# jobservice refuses to send to one. To reach an internal receiver, set
+# HARBOR_WEBHOOK_EGRESS_ALLOWLIST to its addresses, host names, or
+# `*.domain` suffixes, or set HARBOR_WEBHOOK_EGRESS_POLICY to
 # "block_restricted" (private networks allowed; loopback, link-local, and
-# cloud metadata still refused) or "allow_all". The network policy above
-# still applies.
+# cloud metadata still refused) or "allow_all". Set the same value in both
+# core.env and jobservice.env. The network policy above still applies.
 #
 # Exposed to the internet: when Harbor's full address is public, consider
 # these settings in core.settings. Any value in core.settings makes every
@@ -154,9 +154,10 @@
 #       egress = [ { to = "world"; ports = [ { port = 514; protocol = "TCP"; } ]; } ];
 #     };
 #
-# If the endpoint goes away later, core writes the audit log to its own
-# output instead. To let only part of Harbor face the internet, see
-# "Pull-only address" below.
+# If the endpoint goes away later, a running core writes the audit log to
+# its own output instead. A core that starts while the endpoint is down
+# exits, so a rollout or restart waits until the syslog server is back. To
+# let only part of Harbor face the internet, see "Pull-only address" below.
 #
 # Anyone who reaches a public Harbor can pull from every public project
 # without signing in, including `library`, which Harbor creates as public,
@@ -213,9 +214,9 @@
 #       package = kix.mkImport {
 #         scope = "namespace";
 #         out = {
-#           url = "https://s3.gra.io.cloud.ovh.net";
+#           url = "https://s3.example.com";
 #           bucket = "harbor-images";
-#           region = "gra";
+#           region = "us-east-1";
 #           credentials = ref.harbor.harbor-bucket-key;
 #         };
 #       };
@@ -569,7 +570,7 @@ in
           memory = "256Mi";
         };
       };
-      env = envOption "core" "LOG_LEVEL, PERMITTED_REGISTRY_TYPES_FOR_PROXY_CACHE, REPLICATION_ADAPTER_WHITELIST, POSTGRESQL_MAX_IDLE_CONNS, and POSTGRESQL_MAX_OPEN_CONNS";
+      env = envOption "core" "LOG_LEVEL, PERMITTED_REGISTRY_TYPES_FOR_PROXY_CACHE, REPLICATION_ADAPTER_WHITELIST, POSTGRESQL_MAX_IDLE_CONNS, POSTGRESQL_MAX_OPEN_CONNS, and HARBOR_WEBHOOK_EGRESS_POLICY";
       settings = lib.mkOption {
         type = lib.types.attrsOf (
           lib.types.oneOf [
