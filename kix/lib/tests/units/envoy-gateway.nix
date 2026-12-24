@@ -379,6 +379,7 @@ in
       }
       &&
         lib.sort lib.lessThan (resourcesOf clusterRole.rules) == [
+          "clustertrustbundles"
           "gatewayclasses"
           "gatewayclasses/status"
           "namespaces"
@@ -410,6 +411,7 @@ in
             "shop"
           ]
       && !(builtins.elem "pods" (resourcesOf allRules))
+      && !(builtins.elem "clustertrustbundles" (resourcesOf (lib.concatMap (m: m.rules) watchRoles)))
       &&
         (watching { }).instances.${ns}.eg.out.watchNamespaces == [
           ns

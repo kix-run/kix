@@ -477,8 +477,10 @@ in
           }
         ) infraManagerRules;
         controllerRules = rbacRules "clusterrole-eg-gateway-helm-envoy-gateway-role.json";
-        # The kinds of the release's controller role that have no
-        # namespace. With a watch list, these stay in the ClusterRole and
+        # The kinds of the release's controller role, and of the proxy
+        # objects it reads, that have no namespace. A Role cannot grant
+        # these: the controller would fail to list ClusterTrustBundles and
+        # crash-loop wherever the API serves them. With a watch list, these stay in the ClusterRole and
         # the rest move to a Role in each watched namespace, as the
         # release's chart does (charts/gateway-helm/templates/
         # envoy-gateway-rbac.yaml).
@@ -488,6 +490,7 @@ in
           "gatewayclasses"
           "gatewayclasses/status"
           "serviceimports"
+          "clustertrustbundles"
         ];
         # Only the topology injector, which this package turns off, uses
         # these. The watch Roles leave them out, as the chart's Roles do
@@ -640,7 +643,7 @@ in
             if watched == null then
               controllerRules ++ [ tokenReviewRule ] ++ infraReadRules
             else
-              builtins.filter (allOf clusterScoped) controllerRules ++ [ tokenReviewRule ];
+              builtins.filter (allOf clusterScoped) (controllerRules ++ infraReadRules) ++ [ tokenReviewRule ];
         };
 
         # With a watch list, the read rules in each watched namespace.
@@ -652,9 +655,9 @@ in
               mkRoleSet (scope.forNamespace watchedNs) {
                 subjects = controllerSubjects;
                 labels = controllerLabels;
-                roles."${name}-watch" =
-                  builtins.filter (rule: !(allOf clusterScoped rule) && !(allOf injectorOnly rule)) controllerRules
-                  ++ infraReadRules;
+                roles."${name}-watch" = builtins.filter (
+                  rule: !(allOf clusterScoped rule) && !(allOf injectorOnly rule)
+                ) (controllerRules ++ infraReadRules);
               }
             )
           ) { } watched
