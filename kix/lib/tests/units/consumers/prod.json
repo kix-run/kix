@@ -53,12 +53,7 @@
     }
   },
   "platform": "prod",
-  "platformNamespaces": [
-    "appns",
-    "dbns",
-    "dns",
-    "kube-system"
-  ],
+  "platformNamespaces": [],
   "secretsRecipient": "age1test",
   "services": {
     "dbns/db": {
