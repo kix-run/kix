@@ -229,10 +229,10 @@
 # public address to the smallest set of requests. Gateway API cannot say
 # this. With Envoy Gateway, turn on its Lua extension on the controller
 # (`settings.extensionApis.enableLua = true` on envoy-gateway-controller).
-# Once it is on, anyone who can create EnvoyExtensionPolicy objects can run
-# Lua in the gateway's proxies, so limit who has that right. Then add this
-# policy in Harbor's namespace, for example in a small package of your own
-# that takes the envoy-gateway instance as `gateway`:
+# Once it is on, whoever may create EnvoyExtensionPolicy objects can run
+# code in the gateway, so that right belongs to administrators only. Then
+# add this policy in Harbor's namespace, for example in a small package of
+# your own that takes the envoy-gateway instance as `gateway`:
 #
 #     policy = scope.mkCR gateway.out.crds.EnvoyExtensionPolicy {
 #       name = "harbor-pullonly-no-bodies";
@@ -261,6 +261,14 @@
 #         } ];
 #       };
 #     };
+#
+# If Lua is off on the controller, or the script fails Envoy Gateway's
+# check, Envoy Gateway answers 500 to every request on the pull-only host.
+# A script error that only some requests reach lets those requests through
+# unchecked. After every gateway upgrade and every change to the policy,
+# check that a GET with a body is refused with 413:
+#
+#     curl -X GET --data-binary x -o /dev/null -w '%{http_code}\n' https://<pull host>/v2/
 #
 # The route is named `<instance>-pullonly`. clusters/test-harbor-public.nix
 # in the Kix repository has a complete example. Allow-lists of sign-in
