@@ -776,25 +776,13 @@ in
         # `out.url` carries, such as garage-bucket's. A URL inside the
         # cluster with no edge would get no egress at all, so it is refused.
         storeWorldPort =
-          let
-            url = bucket.out.url;
-            # The s3Bucket contract parses the URL with the same function.
-            parsed = kix.endpoints.parseUrl url;
-          in
           if !onBucket then
             null
-          else if !kix.endpoints.isClusterHost clusterConfig.clusterDomain parsed.host then
-            parsed.port
-          # Without egress enforcement, or with an edge Kix derives the
-          # policy from, nothing more is needed.
-          else if builtins.hasContext url || !kix.endpoints.egressEnforced scope then
-            null
           else
-            scope.fail {
-              id = "K0607";
-              dependency = "s3Bucket";
-              message = "deps.s3Bucket has url \"${url}\", a host inside the cluster that no Kix instance provides. This cluster blocks outgoing traffic that no network policy allows, and Kix cannot write a policy for a host it does not run.";
-              fix = "Connect deps.s3Bucket to an in-cluster bucket instance managed by Kix (such as garage-bucket), or point kix.mkImport's out.url at an S3 endpoint outside the cluster.";
+            kix.contracts.s3Bucket.helpers.worldPort {
+              inherit scope;
+              inherit (clusterConfig) clusterDomain;
+              dep = bucket;
             };
 
         # Loki parses flags with Go's flag package (pkg/util/cfg/flag.go

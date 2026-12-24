@@ -89,4 +89,35 @@ mkContract {
   alias = "s3Bucket";
   remedyNoun = "S3 bucket";
   inherit fields;
+  helpers = {
+    # Return the TCP port to open to the world for the pods that read the
+    # bucket `dep`, which the consumer in `scope` takes as dependency
+    # `dependency`: the port of its `out.url` when the host is outside the
+    # cluster. Return null for a bucket inside the cluster when Kix derives
+    # the policy from the edge the URL carries, as for a garage-bucket, or
+    # when egress is not enforced. Refuse a host inside the cluster with no
+    # edge under enforced egress, because no policy can reach it.
+    worldPort =
+      {
+        scope,
+        clusterDomain,
+        dep,
+        dependency ? "s3Bucket",
+      }:
+      let
+        url = dep.out.url;
+        parsed = endpoints.parseUrl url;
+      in
+      if !endpoints.isClusterHost clusterDomain parsed.host then
+        parsed.port
+      else if builtins.hasContext url || !endpoints.egressEnforced scope then
+        null
+      else
+        scope.fail {
+          id = "K0607";
+          inherit dependency;
+          message = "deps.${dependency} has url \"${url}\", a host inside the cluster that no Kix instance provides. This cluster blocks outgoing traffic that no network policy allows, and Kix cannot write a policy for a host it does not run.";
+          fix = "Connect deps.${dependency} to an in-cluster bucket instance managed by Kix (such as garage-bucket), or point kix.mkImport's out.url at an S3 endpoint outside the cluster.";
+        };
+  };
 }
