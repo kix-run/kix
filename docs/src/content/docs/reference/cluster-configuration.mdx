@@ -66,8 +66,8 @@ kix.buildCluster {
 | `clusterLabels` | `attrsOf str` | `{ }` | Labels added to `metadata.labels` on every rendered resource. |
 | `globalPartsOverlays` | `listOf raw` | `[ ]` | Post-build overlay functions (`scope: self: base: attrset`) applied to every instance. |
 | [`instances`](/docs/reference/instances-and-composition/#instances) | `attrsOf (attrsOf submodule)` | `{ }` | Package instances and imports grouped by `<namespace>.<instanceName>`. |
-| `consumers` | `attrsOf submodule` | `{ }` | Hosted Kix consumer clusters and their granted namespaces, quotas, and shared services. Kix checks a consumer against its interface file at build time, and against the platform's live deploy at plan and deploy time (`[K8306]`). For a consumer that shares nodes with others, set both `podSecurity` and `quota` on its namespaces. |
-| `protectConsumerNamespaces` | `bool` | `true` | Refuse changes to a consumer's Namespace, and to the ResourceQuotas and LimitRanges in it, from an account whose right to make them comes only from a RoleBinding in that namespace, such as the consumer's own pods. A cluster with `consumers` gets two ValidatingAdmissionPolicies for this. Set it to `false` if a consumer is deployed by an account that has these rights only through a RoleBinding, then run `kix deploy --prune` to delete the policies. |
+| [`consumers`](#platforms-and-consumers) | `attrsOf submodule` | `{ }` | Other Kix clusters this cluster hosts on the same Kubernetes cluster, and what each may use. |
+| [`protectConsumerNamespaces`](#what-holds-a-consumer-to-its-grant) | `bool` | `true` | Refuse changes to a consumer's Namespace, ResourceQuotas, and LimitRanges from accounts with rights in that namespace only. |
 | `reservedNamespaces` | `listOf str` | `[ ]` | Additional namespaces owned by a platform cluster that consumer clusters may not use. |
 | `secretsRecipient` | `nullOr str` | `null` | Public key (such as an age recipient) recorded in generated consumer interface files. |
 
@@ -426,6 +426,74 @@ namespaces.apps = {
 - **Pod Security Admission**: A namespace's enforced level comes from `namespaces.<name>.podSecurity` or a consumer platform interface. When neither sets one, any namespace where Kix deploys packages uses the most permissive level required by its active instances' [approvals](#pod-security-floor-and-approvals), or `cluster.podSecurity` when none require a more permissive level. Evaluation fails if `namespaces.<name>.podSecurity` or a platform interface sets a stricter level than an active instance's approvals require. Kix leaves `kube-system`, `kube-public`, `kube-node-lease`, and `networkPolicy.platformNamespaces` (where Kubernetes or the platform runs its own pods) unlabeled, along with namespaces where Kix deploys no packages, such as import-only namespaces (`kix.mkImport`). On every namespace with an enforced level, Kix sets `pod-security.kubernetes.io/enforce` and pins `pod-security.kubernetes.io/enforce-version` to `v1.36` so newer clusters enforce the same rules as the build. At build time, Kix checks every pod template in the namespace against that Pod Security Standard and reports each pod or container field that violates it.
 - **ResourceQuota**: Kix sums the minimum pod, CPU, memory, and storage usage across all workloads in the namespace (including custom resources whose CRD declares `usesAtLeast`) and compares the total against `namespaces.<name>.resourceQuota`, any unscoped `ResourceQuota` resource in the namespace, and any consumer interface quota. If the minimum usage exceeds a limit, evaluation fails with one error per limit. The error lists the objects Kix counted with their usage, and the objects it could not count: DaemonSets and CronJobs by name, and custom resources whose kind declares no `usesAtLeast` grouped by kind. See [Declaring quota usage](/docs/reference/secrets-crds-and-rbac/#declaring-quota-usage-usesatleast-and-kixusage) for how a package declares it.
 - **Unset CPU and memory requests and limits**: When a namespace quota caps CPU or memory requests (`requests.cpu`, `requests.memory`, `cpu`, or `memory`) or limits (`limits.cpu` or `limits.memory`), Kubernetes rejects any pod unless every container and init container sets that value. Kix stops the build with `[K9285]` and lists each container missing it. A container satisfies the check when it sets the value in its own `resources`, sets a limit for the same resource (which Kubernetes copies into a missing request), gets a default from a `LimitRange` in the build, or runs on a cluster with `cluster.capabilities.fillsContainerRequests = true` (requests only). In a `LimitRange`, a `type = "Container"` entry supplies a limit default through `default` or `max`, and a request default through `default`, `max`, `defaultRequest`, or `min`. Pods that set requests or limits in pod-level `spec.resources` also pass, because Kubernetes then skips per-container quota checks. Kix cannot see defaults injected outside the build by an external `LimitRange` or a mutating webhook (such as Kyverno, Gatekeeper, or Vertical Pod Autoscaler). Declare matching defaults in `namespaces.<name>.limitRange` (which creates `LimitRange/<name>-limits`) so the check can see them. When `cluster.defaultLimits.cpu` or `cluster.defaultLimits.memory` is `"none"`, packages omit that default limit, so capping `limits.cpu` or `limits.memory` in a quota requires `namespaces.<name>.limitRange` or explicit limits on each instance. Both quota checks group resources by `metadata.namespace` (including resources built with `scope.forNamespace`). This check skips workloads that run zero pods (such as `replicas = 0` or suspended `Job`s) and pods that operators create from custom resources.
+
+## Platforms and consumers
+
+One Kix cluster can host others on the same Kubernetes cluster. The host is the *platform*, and each cluster it hosts is a *consumer*. A consumer is a Kix cluster of its own, usually in its own repository.
+
+The platform lists what each consumer may use:
+
+```nix
+consumers.acme = {
+  namespaces."acme-*" = {
+    max = 3;
+    podSecurity = "baseline";
+    quota = {
+      pods = "20";
+      "limits.memory" = "4Gi";
+    };
+    limitRange = [
+      {
+        type = "Container";
+        min.memory = "1Mi";
+        default.memory = "128Mi";
+      }
+    ];
+  };
+  services = [ "data/postgres" ];
+};
+```
+
+If consumers share nodes, set `podSecurity`, `quota`, and `limitRange` for each of them. Kix warns when a consumer has no Pod Security level, and when a pod could get around its quota.
+
+Building the platform writes an interface file for each consumer. Print the one for `acme` in the platform's project (here the platform is the cluster `prod`):
+
+```bash
+index=$(nix eval --raw .#legacyPackages.x86_64-linux.kixClusters.prod.activationIndex)
+cat "$(jq -r .interfaces.acme "$index")"
+```
+
+The consumer commits that file and loads it. The services it may use become imports in `importNamespace`:
+
+```nix
+modules = [
+  (kix.interface {
+    file = ./kix-interface/prod.json;
+    importNamespace = "acme-app";
+  })
+];
+```
+
+### What holds a consumer to its grant
+
+| When | What is checked |
+| --- | --- |
+| The consumer is built | Kix compares the build with the consumer's copy of the interface file. |
+| The consumer is planned, deployed, or rolled back | Kix compares the build with what the platform's live deploy grants, and refuses it with `[K8306]` if it goes beyond that. |
+| The consumer runs | Kubernetes enforces the Pod Security level, quota, and LimitRange. With `protectConsumerNamespaces`, it also refuses changes to them from the consumer's own pods, and from any other account whose right to make them comes only from a RoleBinding in that namespace. |
+
+An account with cluster-wide rights can still change anything with `kubectl`.
+
+Set `protectConsumerNamespaces = false;` if a consumer is deployed by an account that has rights in its own namespaces only. Then run `kix deploy --prune` on the platform to delete the two ValidatingAdmissionPolicies.
+
+### Change what a consumer may use
+
+1. Change `consumers.<name>` and deploy the platform. This does not change the consumer's namespaces.
+2. Copy the new interface file to the consumer's repository, and deploy the consumer.
+
+Between the two steps the consumer keeps running as it was. If the platform now grants less than the consumer uses, Kix refuses the consumer's deploys until its build fits. `kix status` says when a consumer's interface file is out of date.
+
+To let a consumer go, first delete it from `consumers` and deploy the platform. Only then can the consumer remove `kix.interface` and deploy as an independent cluster.
 
 ## autoNamespace
 
