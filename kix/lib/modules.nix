@@ -1404,8 +1404,8 @@ in
       default = true;
       description = ''
         Refuse changes to a consumer's Namespace, and to the ResourceQuotas
-        and LimitRanges in it, from an account that may make them only
-        through a RoleBinding in that namespace. Without this, a Role in the
+        and LimitRanges in it, from an account whose right to make them
+        comes only from a RoleBinding in that namespace. Without this, a Role in the
         consumer's build can let its own pods loosen the Pod Security level
         or raise the quota. An account with a ClusterRoleBinding that allows
         these changes can still make them, and so can every pod that runs as

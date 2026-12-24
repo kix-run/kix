@@ -374,8 +374,8 @@ in
       # so no Role can pass. An object selector matches the old object too, so
       # it also catches an update that removes the label. The subresources are
       # listed because an update of `namespaces/status` can change labels. A
-      # patch arrives as an UPDATE, so the right to patch allows one too. Kix
-      # and `kubectl apply` change objects with patches.
+      # patch of an object that exists arrives as an UPDATE, so the right to
+      # patch allows one too. Kix changes objects with patches.
       namespacePolicies =
         let
           ofConsumers.matchExpressions = [
@@ -425,8 +425,8 @@ in
                   };
                   validations = [
                     {
-                      expression = "(request.operation == 'UPDATE' ? ['update', 'patch'] : [request.operation.lowerAscii()]).exists(verb, authorizer.group('').resource(request.resource.resource).subresource(has(request.subResource) ? request.subResource : '').check(verb).allowed())";
-                      message = "Your account cannot ${what}. The namespace belongs to a consumer of Kix cluster '${name}', so this needs a ClusterRoleBinding to a ClusterRole that allows it. Ask the team that runs '${name}'.";
+                      expression = "(request.operation == 'UPDATE' ? ['update', 'patch'] : [request.operation.lowerAscii()]).exists(verb, authorizer.group('').resource(request.resource.resource).subresource(request.?subResource.orValue('')).name(request.?name.orValue('')).check(verb).allowed())";
+                      message = "Your account cannot ${what}. The namespace belongs to a consumer of Kix cluster '${name}', so your account needs a ClusterRoleBinding to a ClusterRole that allows it. Ask the team that runs '${name}'.";
                       reason = "Forbidden";
                     }
                   ];

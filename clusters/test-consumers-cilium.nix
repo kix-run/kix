@@ -45,7 +45,7 @@
 #         So does a patch from an account that may patch in the whole
 #         cluster but not update, as a deploy account can be:
 #         kubectl create serviceaccount deployer
-#         kubectl create clusterrole patcher --verb=patch --resource=resourcequotas
+#         kubectl create clusterrole patcher --verb=get,patch --resource=resourcequotas
 #         kubectl create clusterrolebinding patcher --clusterrole=patcher \
 #           --serviceaccount=default:deployer
 #         kubectl --as=system:serviceaccount:default:deployer -n acme-one \
