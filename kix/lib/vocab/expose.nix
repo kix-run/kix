@@ -757,8 +757,10 @@ rec {
             p = builtins.head methodPaths;
           in
           scope.fail {
-            message = "This package limits the `paths` entry ${builtins.toJSON p.path} to the methods ${lib.concatStringsSep ", " p.methods}. A Kubernetes Ingress cannot match a method, so through `ingressNginx` that path would accept every method.";
-            fix = "Route this instance through a Gateway API package (such as `envoy-gateway` or `traefik`) instead of `ingress-nginx`, or wire `deps.gateway` in place of `deps.ingressNginx`.";
+            message = "This package limits the `paths` entry ${builtins.toJSON p.path} of the route that `${optionPath}` configures to the methods ${lib.concatStringsSep ", " p.methods}. A Kubernetes Ingress cannot match a method, so through `ingressNginx` that path would accept every method.";
+            fix =
+              "Route this instance through a Gateway API package (such as `envoy-gateway` or `traefik`) instead of `ingress-nginx`, or wire `deps.gateway` in place of `deps.ingressNginx`."
+              + lib.optionalString (!deriveHost) " To leave this route out instead, remove `${optionPath}.host`.";
           }
         else
           null;
