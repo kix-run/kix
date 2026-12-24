@@ -336,10 +336,24 @@ let
         fix = "Set `pathType` to `\"Prefix\"` (the default, mapped to `\"PathPrefix\"`), `\"PathPrefix\"`, `\"Exact\"`, or `\"RegularExpression\"`.";
       };
 
+  # The methods a Gateway API HTTPRouteMatch accepts.
+  httpMethods = [
+    "GET"
+    "HEAD"
+    "POST"
+    "PUT"
+    "DELETE"
+    "CONNECT"
+    "OPTIONS"
+    "TRACE"
+    "PATCH"
+  ];
+
   # Return an HTTPRoute for `host` and `extraHosts` attached to `parentRef`.
   # Its rules are `extraRules`, then one rule per entry of `rules`, each
-  # `{ path; pathType; service; port; }` with a Gateway API `pathType` and the
-  # backend Service's name and port. `timeouts` (null omits them) and
+  # `{ path; pathType; service; port; methods ? null; }` with a Gateway API
+  # `pathType`, the backend Service's name and port, and the HTTP methods
+  # the rule matches (null for every method). `timeouts` (null omits them) and
   # `filters` go on every rule built from `rules`.
   mkHTTPRoute =
     {
@@ -371,14 +385,18 @@ let
           ++ map (
             r:
             {
-              matches = [
-                {
+              # One match per method, or one for every method.
+              matches =
+                let
                   path = {
                     type = r.pathType;
                     value = r.path;
                   };
-                }
-              ];
+                in
+                if (r.methods or null) == null then
+                  [ { inherit path; } ]
+                else
+                  map (method: { inherit path method; }) r.methods;
               backendRefs = [
                 {
                   name = r.service;
@@ -694,8 +712,61 @@ rec {
           [ ];
       extraHostWarnings = lib.concatMap (l: if l == null then [ ] else l.warnings) extraHostListeners;
 
+      # A `paths` entry's `methods` limits it to those HTTP methods, on a
+      # Gateway only. Left out, the entry matches every method.
+      methodPaths = builtins.filter (p: (p.methods or null) != null) (
+        if paths == null then [ ] else paths
+      );
+      notListMethods = builtins.filter (p: !(builtins.isList p.methods)) methodPaths;
+      emptyMethods = builtins.filter (p: p.methods == [ ]) methodPaths;
+      unknownMethods = lib.concatMap (
+        p:
+        map (m: {
+          inherit (p) path;
+          method = m;
+        }) (builtins.filter (m: !(builtins.elem m httpMethods)) p.methods)
+      ) (lib.subtractLists notListMethods methodPaths);
+      methodsFix = "Set `methods` to a list of some of ${lib.concatStringsSep ", " httpMethods}, in capitals, or remove `methods` to match every method.";
+      _methodsCheck =
+        if notListMethods != [ ] then
+          let
+            p = builtins.head notListMethods;
+          in
+          scope.fail {
+            message = "kix.expose: the `paths` entry ${builtins.toJSON p.path} sets `methods` to ${builtins.toJSON p.methods}, which is not a list.";
+            fix = "Write `methods` as a list, such as [ \"GET\" \"HEAD\" ], or remove it to match every method.";
+          }
+        else if emptyMethods != [ ] then
+          let
+            p = builtins.head emptyMethods;
+          in
+          scope.fail {
+            message = "kix.expose: the `paths` entry ${builtins.toJSON p.path} sets `methods` to ${builtins.toJSON p.methods}. An empty list would leave the rule with no match, and Gateway API reads that as a match for every request to the route's hosts.";
+            fix = methodsFix;
+          }
+        else if unknownMethods != [ ] then
+          let
+            u = builtins.head unknownMethods;
+          in
+          scope.fail {
+            message = "kix.expose: the `paths` entry ${builtins.toJSON u.path} lists the method ${builtins.toJSON u.method}, which Gateway API does not accept.";
+            fix = methodsFix;
+          }
+        else if useIngress && methodPaths != [ ] then
+          let
+            p = builtins.head methodPaths;
+          in
+          scope.fail {
+            message = "This package limits the `paths` entry ${builtins.toJSON p.path} to the methods ${lib.concatStringsSep ", " p.methods}. A Kubernetes Ingress cannot match a method, so through `ingressNginx` that path would accept every method.";
+            fix = "Route this instance through a Gateway API package (such as `envoy-gateway` or `traefik`) instead of `ingress-nginx`, or wire `deps.gateway` in place of `deps.ingressNginx`.";
+          }
+        else
+          null;
+
       _ingressCheck =
-        if useIngress && (filters != [ ] || extraRules != [ ]) then
+        if _methodsCheck != null then
+          _methodsCheck
+        else if useIngress && (filters != [ ] || extraRules != [ ]) then
           scope.fail {
             message = "This package configures Gateway API HTTPRoute ${
               if filters != [ ] then "filters" else "rules"
@@ -744,6 +815,7 @@ rec {
             pathType = gatewayPathType scope.fail "kix.expose" (p.pathType or "Prefix");
             service = self.${p.service}.out.name;
             port = pathPort p;
+            methods = p.methods or null;
           }) paths
         else
           [

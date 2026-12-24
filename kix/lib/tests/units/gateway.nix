@@ -466,6 +466,94 @@ in
     )
     || throw "expose route options: ${builtins.toJSON route}";
 
+  # A `paths` entry's `methods` becomes one HTTPRoute match per method on
+  # its path; an entry without it matches every method. An empty list, an
+  # unknown method, and `methods` through an Ingress fail the build.
+  gateway-expose-path-methods =
+    let
+      app = paths: {
+        meta.version = "test";
+        options.ingress = kixlib.options.ingress;
+        build = [
+          (builtins.head backend.build)
+          (kixlib.expose { inherit paths; })
+        ];
+      };
+      cluster =
+        router: paths:
+        mkCluster [
+          router
+          {
+            cluster.domain = "test.local";
+            instances.appns.web = {
+              package = app paths;
+              config.ingress.host = "web.test.local";
+            };
+          }
+        ];
+      gateway = {
+        instances.gatewayapi.gateway-api.package = import ../../../packages/experimental/gateway-api;
+        instances.gwns.envoy-gateway-controller.package = import ../../../packages/experimental/envoy-gateway-controller;
+        instances.gwns.gw.package = envoyGateway;
+      };
+      ingress.instances.ingressns.ingress-nginx.package =
+        import ../../../packages/experimental/ingress-nginx;
+      reads = {
+        path = "/v2/";
+        service = "service";
+        methods = [
+          "GET"
+          "HEAD"
+        ];
+      };
+      all = {
+        path = "/";
+        service = "service";
+      };
+      route = byName "web" (
+        ofKind "HTTPRoute" (
+          manifests (
+            cluster gateway [
+              reads
+              all
+            ]
+          )
+        )
+      );
+      matchesOf = i: (builtins.elemAt route.spec.rules i).matches;
+      v2 = {
+        type = "PathPrefix";
+        value = "/v2/";
+      };
+    in
+    (
+      matchesOf 0 == [
+        {
+          path = v2;
+          method = "GET";
+        }
+        {
+          path = v2;
+          method = "HEAD";
+        }
+      ]
+      &&
+        matchesOf 1 == [
+          {
+            path = {
+              type = "PathPrefix";
+              value = "/";
+            };
+          }
+        ]
+      && evalFails (cluster gateway [ (reads // { methods = [ ]; }) ])
+      && evalFails (cluster gateway [ (reads // { methods = [ "get" ]; }) ])
+      && evalFails (cluster gateway [ (reads // { methods = "GET"; }) ])
+      && evalFails (cluster ingress [ reads ])
+      && succeeds (manifests (cluster ingress [ all ]))
+    )
+    || throw "expose path methods: ${builtins.toJSON route.spec.rules}";
+
   # A listener that admits namespaces by the label every namespace carries
   # with its own name is checked at evaluation: a route from an admitted
   # namespace attaches with no warning, and one from another namespace
