@@ -214,6 +214,14 @@ pub async fn records_exist(client: &Client, cluster: &str) -> Result<bool, Recor
     )
 }
 
+/// Return the current record of Kix cluster `cluster`, as [`Records::active`]
+/// picks it, or `None` when it has none or the Activation CRD is not
+/// installed. Runs before discovery.
+pub async fn read_current(client: &Client, cluster: &str) -> Result<Option<Record>, RecordsError> {
+    let items = list_undiscovered(client, &cluster_selector(cluster), None).await?;
+    Ok(current_of(&items, cluster).map(Record::of))
+}
+
 /// An Activation record that carries the `kix.run/kubernetes-uid` label: the
 /// Kix cluster that deployed it, and the UID its build named.
 #[derive(Debug, Clone, PartialEq, Eq)]
