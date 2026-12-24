@@ -890,6 +890,45 @@ in
 
   # A LimitRange in the interface reaches the consumer's namespace, and its
   # default counts for the quota check there.
+  # The platform's build holds the policies that stop an account with rights
+  # in one namespace from loosening a consumer's namespace, unless it opts out.
+  lib-consumers-platform-protects-namespaces =
+    let
+      policiesOf =
+        modules:
+        builtins.filter (m: lib.hasPrefix "ValidatingAdmissionPolicy" m.kind) (
+          manifests (platformWith modules)
+        );
+      built = policiesOf [ grant ];
+      policy = name: builtins.head (named "ValidatingAdmissionPolicy" name built);
+      selectors = {
+        namespaces = (policy "prod-consumer-namespaces").spec.matchConstraints.objectSelector;
+        limits = (policy "prod-consumer-limits").spec.matchConstraints.namespaceSelector;
+      };
+      ofAcme.matchExpressions = [
+        {
+          key = "kix.run/consumer";
+          operator = "In";
+          values = [ "acme" ];
+        }
+      ];
+    in
+    (
+      builtins.length built == 4
+      &&
+        selectors == {
+          namespaces = ofAcme;
+          limits = ofAcme;
+        }
+      &&
+        policiesOf [
+          grant
+          { protectConsumerNamespaces = false; }
+        ] == [ ]
+      && policiesOf [ ] == [ ]
+    )
+    || throw "unexpected admission policies: ${builtins.toJSON built}";
+
   lib-consumers-limit-range-from-interface =
     let
       cluster = consumerWith {

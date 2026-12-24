@@ -1399,6 +1399,23 @@ in
       '';
     };
 
+    protectConsumerNamespaces = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Refuse changes to the Namespace, ResourceQuotas, and LimitRanges of a
+        consumer's namespace from an account whose rights stop at a
+        namespace. Without this, a consumer's Role can let its own pods
+        loosen the Pod Security level or raise the quota after a deploy. Kix
+        adds two ValidatingAdmissionPolicies to a cluster with `consumers`.
+        They match only namespaces of its consumers.
+
+        Set this to false if a consumer is deployed by an account that may
+        change these objects in its own namespaces only. Kubernetes refuses
+        that account's deploys while this is true.
+      '';
+    };
+
     reservedNamespaces = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];

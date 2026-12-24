@@ -888,6 +888,8 @@ in
               ;
           };
 
+      platformResources = if platformSide == null then [ ] else platformSide.resources;
+
       # `collectResources` can encounter aliases of the same resource. Collapse
       # equal store paths before checking identity collisions and writing the
       # manifest list.
@@ -907,7 +909,8 @@ in
           ++ (if ns.limits != null then [ ns.limits ] else [ ])
           ++ builtins.attrValues ns.netpols
         ) realNsNames)
-        ++ clusterHookResources;
+        ++ clusterHookResources
+        ++ platformResources;
 
       # Remove Nix string context from the manifest list consumed by the CLI,
       # manifest writer, and cross-resource validation.
@@ -922,7 +925,7 @@ in
             _nsName: nsInsts: lib.mapAttrs (_: inst: inst._packageInstance.out.name) nsInsts
           ) activeClusterInstances;
           index = packageIndex;
-          extraDeps = clusterHookResources;
+          extraDeps = clusterHookResources ++ platformResources;
           kubernetesUid = cfg.cluster.kubernetes.uid;
         }
         // lib.optionalAttrs (platformSide != null) {
