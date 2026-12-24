@@ -678,7 +678,9 @@ fn outside(build: &ConsumerBuild, problems: &[String], loose: &[String]) -> Stri
     );
     if !problems.is_empty() {
         let leave_out = if *rollback {
-            format!("remove them from '{cluster}' and deploy it, instead of rolling back")
+            format!(
+                "remove them from the version of '{cluster}' that you roll back to, and deploy that with `kix deploy {cluster}`"
+            )
         } else {
             format!(
                 "replace {interface} with that of the live deploy of '{platform}', remove the objects from '{cluster}', and deploy it again"
@@ -698,11 +700,11 @@ fn outside(build: &ConsumerBuild, problems: &[String], loose: &[String]) -> Stri
     if !loose.is_empty() {
         let take = if *rollback {
             format!(
-                "replace {interface} with that of the live deploy of '{platform}', and deploy '{cluster}' instead of rolling back."
+                "take the version of '{cluster}' that you roll back to, replace {interface} in it with that of the live deploy of '{platform}', and deploy it with `kix deploy {cluster}`."
             )
         } else {
             format!(
-                "ask the team that runs it for the interface file of its live deploy. The settings come from that file. Replace {interface} with it, and deploy '{cluster}' again."
+                "ask the team that runs it for the interface file of its live deploy. Replace {interface} with it, and deploy '{cluster}' again. These settings always come from that file, whatever '{cluster}' sets itself."
             )
         };
         text += &format!(
@@ -1024,7 +1026,7 @@ mod tests {
 
         let text = refusal(acme_apps(), &build.rolled_back()).await;
         assert!(
-            text.contains("and deploy it, instead of rolling back"),
+            text.contains("remove them from the version of 'acme-prod' that you roll back to"),
             "{text}"
         );
     }
@@ -1186,7 +1188,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("and deploy 'acme-prod' instead of rolling back"),
+            text.contains("take the version of 'acme-prod' that you roll back to"),
             "{text}"
         );
     }
