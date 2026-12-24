@@ -475,4 +475,118 @@ in
       })
     )
     || throw "harbor pull-only route: ${builtins.toJSON on}";
+
+  # deps.pullonlyGateway carries the pull-only route alone, and the full
+  # Harbor stays on deps.gateway or deps.ingressNginx. Sharing one Gateway
+  # warns. `out.pullonlyRoute` names the route, null without a host.
+  harbor-pull-only-gateway =
+    let
+      gatewayImport = name: aliases: {
+        package = eval.mkImport {
+          out = {
+            gatewayRef = {
+              inherit name;
+              namespace = "gwns";
+            };
+            listeners = [
+              {
+                name = "http";
+                port = 80;
+                protocol = "HTTP";
+                allowedRoutes.namespaces.from = "All";
+              }
+            ];
+            podSelector."app.kubernetes.io/name" = name;
+            podNamespace = "gwns";
+          };
+        };
+        inherit aliases;
+      };
+      cluster =
+        {
+          full,
+          pullonly ? true,
+        }:
+        harborCluster {
+          config = {
+            ingress.host = "harbor.example.com";
+          }
+          // lib.optionalAttrs pullonly { pullonly.ingress.host = "pull.example.com"; };
+          modules = [
+            (
+              { ref, ... }:
+              {
+                instances.registry = {
+                  public = gatewayImport "public" [ ];
+                  harbor.deps.pullonlyGateway = lib.mkIf (full != "shared") ref.registry.public;
+                };
+              }
+            )
+          ]
+          ++ (
+            if full == "gateway" then
+              [ { instances.registry.internal = gatewayImport "internal" [ "gateway" ]; } ]
+            else if full == "shared" then
+              [ { instances.registry.public.aliases = lib.mkForce [ "gateway" ]; } ]
+            else
+              [
+                {
+                  instances.ingress.ingress-nginx.package = import ../../../packages/experimental/ingress-nginx;
+                }
+              ]
+          );
+        };
+      parentsOf =
+        c: name: map (r: r.name) (byName name (ofKind "HTTPRoute" (manifests c))).spec.parentRefs;
+      warningsOf =
+        c:
+        builtins.filter (lib.hasPrefix "package.harbor.") (
+          map (w: w.rule or "") c.instances.registry.harbor._diagnostics.warnings
+        );
+      split = cluster { full = "gateway"; };
+      onIngress = cluster { full = "ingress"; };
+      shared = cluster {
+        full = "shared";
+      };
+      sameTwice = harborCluster {
+        config = {
+          ingress.host = "harbor.example.com";
+          pullonly.ingress.host = "pull.example.com";
+        };
+        modules = [
+          (
+            { ref, ... }:
+            {
+              instances.registry = {
+                public = gatewayImport "public" [ "gateway" ];
+                harbor.deps.pullonlyGateway = ref.registry.public;
+              };
+            }
+          )
+        ];
+      };
+      sharedNoPullonly = cluster {
+        full = "shared";
+        pullonly = false;
+      };
+    in
+    (
+      parentsOf split "harbor" == [ "internal" ]
+      && parentsOf split "harbor-pullonly" == [ "public" ]
+      && warningsOf split == [ ]
+      && parentsOf onIngress "harbor-pullonly" == [ "public" ]
+      && byName "harbor" (ofKind "Ingress" (manifests onIngress)) != null
+      && byName "harbor" (ofKind "HTTPRoute" (manifests onIngress)) == null
+      && warningsOf shared == [ "package.harbor.pullonlySharesGateway" ]
+      && warningsOf sharedNoPullonly == [ ]
+      && warningsOf sameTwice == [ "package.harbor.pullonlySharesGateway" ]
+      && split.instances.registry.harbor.out.pullonlyRoute == "harbor-pullonly"
+      && sharedNoPullonly.instances.registry.harbor.out.pullonlyRoute == null
+    )
+    || throw "harbor pull-only gateway: ${
+      builtins.toJSON {
+        split = warningsOf split;
+        shared = warningsOf shared;
+      }
+    }";
 }

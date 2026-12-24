@@ -158,6 +158,11 @@
 # output instead. To let only part of Harbor face the internet, see
 # "Pull-only address" below.
 #
+# Anyone who reaches a public Harbor can pull from every public project
+# without signing in, including `library`, which Harbor creates as public,
+# and any public proxy-cache project, which then fetches from its upstream
+# for them. Make the projects you do not mean to publish private.
+#
 # Single sign-on: with `oidc` wired (an oidc-client instance, or a
 # kix.mkImport), core runs in `oidc_auth` mode against that client's issuer,
 # with the client id and secret from its `out.credentials`. Register a
@@ -243,13 +248,36 @@
 #
 # Pull-only address: `pullonly.ingress.host` adds a second host that
 # serves image pulls and nothing else, for example to let machines outside
-# your network pull while the full Harbor stays private. It needs deps.gateway:
-# the route accepts only GET and HEAD under /v2/ and GET on
-# /service/token, so pushes, deletes, the web page, /api, and metrics get
-# 404 there. An Ingress cannot match a method, so with deps.ingressNginx the
-# build refuses the option. Clients sign in on that host, and Harbor sends
-# them to its token service there. Give each puller a robot account that
-# can only pull.
+# your network pull. The route accepts only GET and HEAD under /v2/ and GET
+# on /service/token, so pushes, deletes, the web page, /api, and metrics
+# get 404 there. It needs a Gateway: an Ingress cannot match a method, so
+# the build refuses the option when the route would be an Ingress.
+#
+# Put the pull-only route on its own Gateway with deps.pullonlyGateway, and
+# keep the full Harbor (deps.gateway or deps.ingressNginx) on one that is
+# not public. Every host on a Gateway answers on all of its addresses, so
+# when both routes share one Gateway, whoever reaches that Gateway can also
+# reach the full Harbor by its host name. The build warns when they share
+# one.
+#
+#     harbor = {
+#       package = packages.harbor;
+#       deps.gateway = ref.edge.internal;      # the full Harbor
+#       deps.pullonlyGateway = ref.edge.public;
+#       config.ingress.host = "harbor.internal.example.com";
+#       config.pullonly.ingress.host = "pull.example.com";
+#     };
+#
+# Clients sign in on the pull-only host, and Harbor sends them to its token
+# service there. Harbor takes the token address's scheme from the full
+# address, so serve both hosts over the same scheme. Give each puller a
+# robot account that can only pull.
+#
+# Anyone who reaches the pull-only host can pull from every public project
+# without signing in. Harbor creates its `library` project as public, and a
+# public proxy-cache project lets anyone make Harbor fetch from its upstream.
+# Make `library`, every proxy-cache project, and any other project you do
+# not mean to publish private before you turn the address on.
 #
 # A pull-only address on the internet must also refuse request bodies at
 # the gateway: a pull never sends one, and refusing them keeps the one
@@ -259,7 +287,8 @@
 # Once it is on, whoever may create EnvoyExtensionPolicy objects can run
 # code in the gateway, so that right belongs to administrators only. Then
 # add this policy in Harbor's namespace, for example in a small package of
-# your own that takes the envoy-gateway instance as `gateway`:
+# your own that takes the pull-only host's envoy-gateway instance as
+# `gateway` and the Harbor instance as `harbor`:
 #
 #     policy = scope.mkCR gateway.out.crds.EnvoyExtensionPolicy {
 #       name = "harbor-pullonly-no-bodies";
@@ -267,7 +296,7 @@
 #         targetRefs = [ {
 #           group = "gateway.networking.k8s.io";
 #           kind = "HTTPRoute";
-#           name = "harbor-pullonly";
+#           name = harbor.out.pullonlyRoute;
 #         } ];
 #         lua = [ {
 #           type = "Inline";
@@ -297,7 +326,8 @@
 #
 #     curl -X GET --data-binary x -o /dev/null -w '%{http_code}\n' https://<pull host>/v2/
 #
-# The route is named `<instance>-pullonly`. clusters/test-harbor-public.nix
+# `out.pullonlyRoute` is the route's name, or null without a pull-only
+# host. clusters/test-harbor-public.nix
 # in the Kix repository has a complete example. Allow-lists of sign-in
 # names and rate limits are also worth adding on a public address, and are
 # up to the gateway: Gateway API cannot express either.
@@ -394,6 +424,7 @@ let
 in
 {
   meta = {
+    name = "harbor";
     version = release;
     description = "Harbor: OCI container registry";
     owner = "platform";
@@ -404,7 +435,23 @@ in
       minVersion = "1.20";
       reason = "[K5312] Harbor ${release} supports Kubernetes 1.20 or later";
     };
+    warnings.pullonlySharesGateway.description = "The pull-only route and the full Harbor are on the same Gateway";
   };
+
+  warnings =
+    { config, deps, ... }:
+    let
+      refOf = dep: dep.out.gatewayRef or null;
+      shared =
+        deps ? gateway && (!(deps ? pullonlyGateway) || refOf deps.pullonlyGateway == refOf deps.gateway);
+    in
+    lib.optional (config.pullonly.ingress.host != null && shared) {
+      rule = "pullonlySharesGateway";
+      option = "pullonly.ingress.host";
+      dependency = "pullonlyGateway";
+      message = "The pull-only host and the full Harbor are on the same Gateway. Whoever can reach that Gateway can also reach the full Harbor, with its web page and /api, by its host name.";
+      fix = "Wire deps.pullonlyGateway to a different Gateway for the pull-only host, and keep the full Harbor's Gateway (deps.gateway) off the internet.";
+    };
 
   deps.database.assertions = kix.contracts.postgresDatabase.assertions;
   deps.redis.assertions = kix.contracts.redis.assertions;
@@ -712,6 +759,10 @@ in
             self.exporterService
           ];
           out.version = kix.image.version config.core.image;
+          # For a policy that targets the pull-only route, such as the one
+          # that refuses request bodies (see "Pull-only address").
+          out.pullonlyRoute =
+            if self.pullonlyRoute or null != null then self.pullonlyRoute.out.name else null;
         };
       }
     )
@@ -748,28 +799,51 @@ in
 
     # The pull-only address: reads of the registry API and the token
     # service, and nothing else. A Gateway refuses every other method and
-    # path on this host; an Ingress cannot match a method.
-    (kix.expose {
-      route = "pullonly";
-      deriveHost = false;
-      paths = [
+    # path on this host; an Ingress cannot match a method. The route goes on
+    # deps.pullonlyGateway when it is wired, so that only the pull-only host
+    # answers on that Gateway's address.
+    (
+      {
+        self,
+        config,
+        clusterConfig,
+        scope,
+        lib,
+        gateway ? null,
+        pullonlyGateway ? null,
+        ingressNginx ? null,
+        clusterIssuer ? null,
+      }@args:
+      kix.expose
         {
-          path = "/v2/";
-          service = "coreService";
-          methods = [
-            "GET"
-            "HEAD"
+          route = "pullonly";
+          deriveHost = false;
+          paths = [
+            {
+              path = "/v2/";
+              service = "coreService";
+              methods = [
+                "GET"
+                "HEAD"
+              ];
+            }
+            {
+              path = "/service/token";
+              pathType = "Exact";
+              service = "coreService";
+              methods = [ "GET" ];
+            }
           ];
+          timeouts.request = "0s";
         }
-        {
-          path = "/service/token";
-          pathType = "Exact";
-          service = "coreService";
-          methods = [ "GET" ];
-        }
-      ];
-      timeouts.request = "0s";
-    })
+        (
+          args
+          // lib.optionalAttrs (pullonlyGateway != null) {
+            gateway = pullonlyGateway;
+            ingressNginx = null;
+          }
+        )
+    )
 
     # One ServiceMonitor per metrics Service. The core entry also carries
     # the alert rules for every component.
