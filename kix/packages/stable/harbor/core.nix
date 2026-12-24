@@ -226,6 +226,10 @@ in
     {
       name = "${name}-core";
       labels = componentSelector "core";
+      # Core migrates the database when it starts, and an older core does
+      # not start on it afterwards. Some patch releases migrate too, such as
+      # 2.15.3, so the whole version counts.
+      dataVersion = kix.image.version config.core.image;
       spec = {
         replicas = config.core.replicas;
         revisionHistoryLimit = 5;

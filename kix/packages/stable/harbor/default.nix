@@ -350,8 +350,10 @@
 # account ids to bigint. The registry's blobs on the storage claim need no
 # migration. An older core does not start on a migrated database: it exits
 # with "no migration found for version 190". Upstream supports no
-# downgrade, so the way back is a restore of the database to a time before
-# the upgrade. With a cnpg-cluster database that has `backup` set:
+# downgrade, so `kix deploy` and `kix rollback` stop with [K3398] before
+# they run an older core. The way back is a restore of the database to a
+# time before the upgrade. With a cnpg-cluster database that has `backup`
+# set:
 #
 #   1. kubectl -n <ns> scale deploy <instance>-core <instance>-jobservice
 #      --replicas=0, and <instance>-exporter when it runs.
@@ -364,7 +366,7 @@
 #      backup.serverName, restore.targetTime to a time before the upgrade,
 #      and backup.serverName to a new folder. Set core.image back to the
 #      older release, with each component's digest.
-#   5. kix deploy.
+#   5. kix deploy --accept-migrations, which lets the older core through.
 #
 # This ran on kind from 2.15.5 to 2.16.0 and back
 # (clusters/test-harbor-upgrade.nix): an image pushed before the upgrade

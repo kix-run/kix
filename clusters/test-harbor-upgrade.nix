@@ -28,7 +28,7 @@
 #     -c 'select pg_walfile_name(pg_switch_wal())' -c 'select pg_sleep(15)' \
 #     -c 'select last_archived_wal from pg_stat_archiver'   # the same file
 #   kubectl -n harbor delete cluster harbor-pg
-#   kix deploy harbor-upgrade
+#   kix deploy harbor-upgrade --accept-migrations
 #   # before:1 pulls again; after:1 is gone
 #
 # The restore needs archived WAL from after `restoreTime`. Without it,
