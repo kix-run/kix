@@ -439,7 +439,7 @@ in
                   resource:
                   lib.optional (avoidable resource != [ ]) {
                     rule = "library.consumerQuotaAvoidable";
-                    message = "consumers.${consumer}.namespaces sets a quota for `limits.${resource}` for ${quoted (avoidable resource)}, but no `min` and `default` in `limitRange`. Without both, a pod can run with no ${
+                    message = "consumers.${consumer}.namespaces sets a `limits.${resource}` quota for ${quoted (avoidable resource)}, but no `min` and `default` in `limitRange`. Without both, a pod can run with no ${
                       if resource == "memory" then "memory" else "CPU"
                     } limit, and the quota does not count it.";
                     fix =

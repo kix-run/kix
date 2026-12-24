@@ -672,10 +672,10 @@ fn outside(build: &ConsumerBuild, problems: &[String], loose: &[String]) -> Stri
     );
     if !problems.is_empty() {
         let leave_out = if *rollback {
-            format!("roll back to a deployment without them, or change '{cluster}' and deploy it")
+            format!("remove them from '{cluster}' and deploy it, instead of rolling back")
         } else {
             format!(
-                "update {interface} to the current one of '{platform}', remove the objects from '{cluster}', and deploy it again"
+                "replace {interface} with that of the live deploy of '{platform}', remove the objects from '{cluster}', and deploy it again"
             )
         };
         text += &format!(
@@ -691,18 +691,18 @@ fn outside(build: &ConsumerBuild, problems: &[String], loose: &[String]) -> Stri
     }
     if !loose.is_empty() {
         let take = if *rollback {
-            format!(
-                "Roll back to a deployment that has them. Or replace {interface} with that file, and deploy '{cluster}'."
-            )
+            format!("change '{cluster}' and deploy it, instead of rolling back.")
         } else {
-            format!("Replace {interface} with that file, and deploy '{cluster}' again.")
+            format!(
+                "ask the team that runs it for the interface file of its live deploy. Replace {interface} with that file, and deploy '{cluster}' again."
+            )
         };
         text += &format!(
             "\n\n  \
              Namespaces that do not have the settings '{platform}' requires:\n{}\n\n  \
              Next (choose one):\n    \
-             - To take the settings that '{platform}' requires, ask the team that runs it for the interface file of its live deploy. {take}\n    \
-             - To have other settings, ask that team to change them for consumer '{consumer}'. Once '{platform}' is deployed with the change, run this command again.",
+             - To take the settings that '{platform}' requires, {take}\n    \
+             - To have other settings, ask the team that runs '{platform}' to change them for consumer '{consumer}'. Once '{platform}' is deployed with the change, run this command again.",
             bullets(loose)
         );
     }
@@ -1016,7 +1016,7 @@ mod tests {
 
         let text = refusal(acme_apps(), &build.rolled_back()).await;
         assert!(
-            text.contains("roll back to a deployment without them"),
+            text.contains("and deploy it, instead of rolling back"),
             "{text}"
         );
     }
@@ -1176,7 +1176,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("Roll back to a deployment that has them."),
+            text.contains("change 'acme-prod' and deploy it, instead of rolling back"),
             "{text}"
         );
     }
