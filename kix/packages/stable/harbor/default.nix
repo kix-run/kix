@@ -95,12 +95,26 @@
 #
 # Network policy: every component dials the others through
 # `self.<service>.out.url`, so policy and deploy order derive from the
-# manifests. Every Harbor pod may reach the world on TCP 443 for
-# replication, proxy-cache, and OIDC. Other ports (LDAP on 389 or 636, a
-# plain-HTTP replication source) need a CiliumNetworkPolicy added through
-# the instance's partsOverlays. Through an Ingress, kix.expose opens core
-# and portal to the controller; through a Gateway, it opens them to the
-# Gateway's data plane.
+# manifests. Through an Ingress, kix.expose opens core and portal to the
+# controller; through a Gateway, it opens them to the Gateway's data plane.
+#
+# Outside the cluster, each part may reach only what it needs, in the
+# policy `<name>-<part>-outside`:
+# - core: the world on TCP 443, for OIDC sign-in and proxy-cache pulls.
+# - jobservice: the world on TCP 443, for replication and webhooks.
+# - registry: the world on TCP 443 only when `registry.settings` is set,
+#   since its settings accept many things that call outside (such as
+#   notifications). Otherwise only its bucket, below.
+# - portal and exporter: nothing outside the cluster.
+# Other ports (LDAP on 389 or 636, a plain-HTTP replication source or
+# webhook) and closed parts open with a platform intent on the cluster,
+# for example:
+#
+#     networkPolicy.platformIntents.harbor-registry-outside = {
+#       namespace = "harbor";
+#       podSelector."app.kubernetes.io/component" = "registry";
+#       egress = [ { to = "world"; ports = [ { port = 443; protocol = "TCP"; } ]; } ];
+#     };
 #
 # Webhooks: jobservice sends webhook and Slack notifications to public
 # addresses only (HARBOR_WEBHOOK_EGRESS_POLICY = "public_only"). Harbor
@@ -135,7 +149,7 @@
 # Core discovers the provider at the issuer URL, the public URL, and
 # requires the issuer the provider reports to match it, so it cannot use a
 # Keycloak Service address. Derived policy has no edge for that request.
-# The world:443 egress above admits it when the public URL resolves to a
+# Core's world:443 egress above admits it when the public URL resolves to a
 # load balancer outside the cluster. When it resolves to an address the
 # cluster's own data plane answers (a load balancer IP that Cilium or
 # kube-proxy serves inside the cluster), the request reaches the ingress
@@ -155,7 +169,8 @@
 # tags still point at, and a key whose `out.permissions` cannot read or
 # write. A kix.mkImport that leaves those fields out is accepted, so never
 # give Harbor's bucket an expiry rule. A bucket outside the cluster gets
-# egress to the world on its URL's port; one inside it, such as a
+# egress to the world on its URL's port, in each reader's `-outside`
+# policy; one inside it, such as a
 # garage-bucket, gets the policy Kix derives from its URL. A private CA for
 # the store goes in `caBundle`.
 #
@@ -301,20 +316,6 @@ in
       minVersion = "1.20";
       reason = "[K5312] Harbor ${release} supports Kubernetes 1.20 or later";
     };
-    # Replication, proxy-cache, and OIDC reach external registries and
-    # identity providers over HTTPS. Intents apply to every workload in the
-    # package.
-    network.intents.upstream-https.egress = [
-      {
-        to = "world";
-        ports = [
-          {
-            port = 443;
-            protocol = "TCP";
-          }
-        ];
-      }
-    ];
   };
 
   deps.database.assertions = kix.contracts.postgresDatabase.assertions;

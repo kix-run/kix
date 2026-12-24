@@ -279,62 +279,74 @@ let
     "jobservice"
   ];
 
-  # A bucket outside the cluster gets egress to the world on its port for
-  # each pod that reads it; the package's intent already opens 443. A bucket
-  # inside the cluster gets the policy Kix derives from the edge its
-  # `out.url` carries, such as garage-bucket's. A host inside the cluster
-  # with no edge cannot get a policy, so it is refused when egress is
-  # enforced. Redirects to a host inside the cluster are refused: clients
-  # outside it cannot reach that host.
-  storeInCluster =
-    onBucket && kix.endpoints.isClusterHost clusterConfig.clusterDomain bucketEndpoint.host;
-  storeEgress =
-    component:
-    if !onBucket || !(builtins.elem component storeReaders) then
+  # Each part gets a rule to the world only for what it calls there:
+  # - core: OIDC sign-in and proxy-cache pulls, on 443.
+  # - jobservice: replication and webhooks, on 443.
+  # - registry: 443 only when registry.settings is set. Its settings accept
+  #   many things that call outside, such as notifications, and a list of
+  #   them would soon be wrong.
+  # - portal and exporter: nothing. They talk only to other Harbor parts.
+  # Every part that reads a bucket outside the cluster also gets the
+  # bucket's port. A bucket inside the cluster gets the policy Kix derives
+  # from the edge its `out.url` carries; the helper refuses one with no edge.
+  # Redirects to a host inside the cluster are refused: clients outside it
+  # cannot reach that host.
+  internetParts = [
+    "core"
+    "jobservice"
+  ]
+  ++ lib.optional (config.registry.settings != { }) "registry";
+  storePort =
+    if !onBucket then
       null
-    else if redirectOn && storeInCluster then
+    else if
+      redirectOn && kix.endpoints.isClusterHost clusterConfig.clusterDomain bucketEndpoint.host
+    then
       scope.fail {
         option = "registry.settings.storage.redirect";
         message = "registry.settings.storage.redirect turns redirects on, so the registry answers each layer request with a URL on the bucket's address. deps.s3Bucket has url \"${bucket.url}\", a host inside the cluster, which clients outside the cluster and the nodes that pull images cannot reach.";
         fix = "Remove redirect from registry.settings.storage, so that pulls go through Harbor, or, on a kix.mkImport bucket, set out.url to an address of the same store that the clients can reach.";
       }
-    else if storeInCluster then
-      if builtins.hasContext bucket.url || !kix.endpoints.egressEnforced scope then
-        null
-      else
-        scope.fail {
-          dependency = "s3Bucket";
-          message = "deps.s3Bucket has url \"${bucket.url}\", a host inside the cluster that no Kix instance provides. This cluster blocks outgoing traffic that no network policy allows, and Kix cannot write a policy for a host it does not run.";
-          fix = "Connect deps.s3Bucket to an in-cluster bucket instance managed by Kix (such as garage-bucket), or point kix.mkImport's out.url at an S3 endpoint outside the cluster.";
-        }
-    else if bucketEndpoint.port == 443 then
+    else
+      kix.contracts.s3Bucket.helpers.worldPort {
+        inherit scope;
+        inherit (clusterConfig) clusterDomain;
+        dep = s3Bucket;
+      };
+  outsideEgress =
+    component:
+    let
+      ports = lib.unique (
+        lib.optional (builtins.elem component internetParts) 443
+        ++ lib.optional (builtins.elem component storeReaders && storePort != null) storePort
+      );
+    in
+    if ports == [ ] then
       null
     else
       kix.operandPolicy {
         inherit scope;
-        name = "${name}-${component}-object-storage";
+        name = "${name}-${component}-outside";
         operandOf = null;
         selector = componentSelector component;
         egress =
           (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-            intents.store.egress = [
+            intents.outside.egress = [
               {
                 to = "world";
-                ports = [
-                  {
-                    inherit (bucketEndpoint) port;
-                    protocol = "TCP";
-                  }
-                ];
+                ports = map (port: {
+                  inherit port;
+                  protocol = "TCP";
+                }) ports;
               }
             ];
           }).egressRules;
       };
 in
 {
-  registryStoreEgress = storeEgress "registry";
-  coreStoreEgress = storeEgress "core";
-  jobserviceStoreEgress = storeEgress "jobservice";
+  registryOutside = outsideEgress "registry";
+  coreOutside = outsideEgress "core";
+  jobserviceOutside = outsideEgress "jobservice";
 
   registryConfigMap = scope.mkResource {
     apiVersion = "v1";
