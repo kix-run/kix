@@ -394,7 +394,7 @@ in
             scope.fail {
               option = "metrics.enabled";
               message = "metrics.enabled is true, and this instance has a route through an Ingress. GlitchTip serves /metrics on the port of its web pages without a login, so anyone who can open GlitchTip could read how many organizations, projects, and events it has.";
-              fix = "Set metrics.enabled = false. To keep the metrics, route this instance through a Gateway, where Kix keeps /metrics off the route. When the cluster has both a Gateway and ingress-nginx, set aliases = [ ] on both, and set deps.gateway or deps.ingressNginx on each instance with a route.";
+              fix = "Set metrics.enabled = false. To keep the metrics, route this instance through a Gateway, where Kix keeps /metrics off the route. When the cluster has both a Gateway and ingress-nginx, set aliases = [ ] on both, name neither instance gateway or ingressNginx, and set deps.gateway or deps.ingressNginx on each instance with a route.";
             }
           else
             null;
