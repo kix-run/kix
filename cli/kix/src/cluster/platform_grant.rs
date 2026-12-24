@@ -509,6 +509,15 @@ impl ConsumerBuild {
             ..self
         }
     }
+
+    /// Return the definition to change after a refusal, in words.
+    fn version(&self) -> String {
+        if self.rollback {
+            format!("the version of '{}' that you roll back to", self.cluster)
+        } else {
+            format!("'{}'", self.cluster)
+        }
+    }
 }
 
 /// Return the interface file a build loads as a message names it.
@@ -606,8 +615,8 @@ pub enum GrantError {
          Nothing was applied to the cluster.\n\n  \
          Next:\n    \
          Ask the team that runs '{platform}' whether consumer '{consumer}' was renamed, was removed, or is not deployed yet.\n    \
-         - Renamed: replace {interface} with the file that '{platform}' writes for the new name, and deploy '{cluster}' again.\n    \
-         - Removed: remove `kix.interface` for '{platform}' from '{cluster}', and deploy it again.\n    \
+         - Renamed: in {version}, replace {interface} with the file that '{platform}' writes for the new name. Then deploy it with `kix deploy {cluster}`.\n    \
+         - Removed: in {version}, remove `kix.interface` for '{platform}'. Then deploy it with `kix deploy {cluster}`.\n    \
          - Not deployed yet: run this command again once the live deploy of '{platform}' has consumer '{consumer}'."
     )]
     NotAConsumer {
@@ -615,6 +624,8 @@ pub enum GrantError {
         platform: String,
         consumer: String,
         interface: String,
+        /// The definition to change, in words.
+        version: String,
     },
     /// The grant has a shape this version of Kix does not know.
     #[error(
@@ -672,15 +683,14 @@ fn outside(build: &ConsumerBuild, problems: &[String], loose: &[String]) -> Stri
         rollback,
         ..
     } = build;
+    let version = build.version();
     let mut text = format!(
         "[K8306] this build of '{cluster}' is outside what platform '{platform}' grants it\n  \
          Nothing was applied to the cluster."
     );
     if !problems.is_empty() {
         let leave_out = if *rollback {
-            format!(
-                "remove them from the version of '{cluster}' that you roll back to, and deploy that with `kix deploy {cluster}`"
-            )
+            format!("remove them from {version}, and deploy that with `kix deploy {cluster}`")
         } else {
             format!(
                 "replace {interface} with that of the live deploy of '{platform}', remove the objects from '{cluster}', and deploy it again"
@@ -700,11 +710,11 @@ fn outside(build: &ConsumerBuild, problems: &[String], loose: &[String]) -> Stri
     if !loose.is_empty() {
         let take = if *rollback {
             format!(
-                "take the version of '{cluster}' that you roll back to, replace {interface} in it with that of the live deploy of '{platform}', and deploy it with `kix deploy {cluster}`."
+                "in {version}, replace {interface} with that of the live deploy of '{platform}'. Then deploy it with `kix deploy {cluster}`."
             )
         } else {
             format!(
-                "ask the team that runs it for the interface file of its live deploy. Replace {interface} with it, and deploy '{cluster}' again. These settings always come from that file, whatever '{cluster}' sets itself."
+                "ask the team that runs it for the interface file of its live deploy. Replace {interface} with it, and deploy '{cluster}' again. These settings come from that file, whatever '{cluster}' sets itself."
             )
         };
         text += &format!(
@@ -833,6 +843,7 @@ pub async fn check(
             platform: platform.clone(),
             consumer: consumer.clone(),
             interface: interface.clone(),
+            version: build.version(),
         });
     }
     let Some(grant) = record.grants.get(consumer) else {
@@ -1100,7 +1111,20 @@ mod tests {
         assert!(!err.is_unread());
         let text = err.to_string();
         assert!(text.contains("has no consumer 'acme'"), "{text}");
-        assert!(text.contains("- Removed: remove `kix.interface`"), "{text}");
+        assert!(
+            text.contains("- Removed: in 'acme-prod', remove `kix.interface`"),
+            "{text}"
+        );
+
+        let globex = json!({ "globex": { "interface": "/nix/store/x.json", "sha256": "aa" } });
+        let err = checked(platform(globex), &build([]).rolled_back())
+            .await
+            .unwrap_err();
+        let text = err.to_string();
+        assert!(
+            text.contains("- Removed: in the version of 'acme-prod' that you roll back to, remove `kix.interface`"),
+            "{text}"
+        );
     }
 
     /// Nothing on the cluster says what the grant is: the deploy goes on with
@@ -1188,7 +1212,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("take the version of 'acme-prod' that you roll back to"),
+            text.contains("in the version of 'acme-prod' that you roll back to"),
             "{text}"
         );
     }
