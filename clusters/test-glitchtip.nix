@@ -5,9 +5,9 @@
 # cnpg-operator runs a cnpg-cluster in `data`. In `errors`, `glitchtip` runs
 # two pods on two nodes, with a Garage bucket for uploaded files, an
 # administrator, and a mail server that keeps what it receives
-# (./mail-test-server.nix). Envoy Gateway gives it the route, and Prometheus scrapes it. In `errors-small`, `glitchtip-small`
-# keeps its files on a claim. It has no users and no mail server, and its
-# uptime monitors are off.
+# (./mail-test-server.nix). Envoy Gateway gives it the route, and Prometheus
+# scrapes it. In `errors-small`, `glitchtip-small` keeps its files on a claim.
+# It has no users and no mail server, and its uptime monitors are off.
 #
 # test-glitchtip.rules-test.yaml beside this file tests the alert rule.
 #

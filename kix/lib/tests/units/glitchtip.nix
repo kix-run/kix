@@ -441,6 +441,9 @@ in
       (serverEnv { }).VALKEY_URL == ""
       && (serverEnv { env.VALKEY_URL = fromSecret; }).VALKEY_URL.secretKeyRef.name == "valkey-url"
       && evalFails (clusterWith {
+        env.VALKEY_URL = null;
+      })
+      && evalFails (clusterWith {
         env.VALKEY_URL = "redis://:test@valkey.example.org:6379/0";
       })
     )
@@ -451,7 +454,12 @@ in
     let
       env = serverEnv { env.GLITCHTIP_URL = "https://example.org:8443/glitchtip/"; };
     in
-    env.CSRF_TRUSTED_ORIGINS == "https://example.org:8443"
+    (
+      env.CSRF_TRUSTED_ORIGINS == "https://example.org:8443"
+      && evalFails (clusterWith {
+        env.GLITCHTIP_URL = "errors.example.org";
+      })
+    )
     || throw "glitchtip origin: ${env.CSRF_TRUSTED_ORIGINS}";
 
   # The package runs one major version.
@@ -466,8 +474,13 @@ in
           };
         };
     in
-    (evalFails (tagged "6.2.6") && evalFails (tagged "8.0.0") && !evalFails (tagged "7.0.2"))
-    || throw "glitchtip accepted another major version, or the control failed";
+    (
+      evalFails (tagged "6.2.6")
+      && evalFails (tagged "8.0.0")
+      && evalFails (tagged "latest")
+      && !evalFails (tagged "7.0.2")
+    )
+    || throw "glitchtip accepted another major version or none, or the control failed";
 
   # Without an administrator, the first visitor can create an account.
   glitchtip-first-visitor-warning =
@@ -613,6 +626,30 @@ in
           "/metrics"
           "/tracker/metrics"
         ]
+      &&
+        paths (
+          route (
+            on
+            // {
+              env = {
+                BASE_PATH = null;
+                FORCE_SCRIPT_NAME = "/tracker";
+              };
+            }
+          )
+        ) == exact [
+          "/metrics"
+          "/tracker/metrics"
+        ]
+      && evalFails (
+        clusterWith (
+          on
+          // {
+            env.BASE_PATH = "tracker";
+            modules = [ behindGateway ];
+          }
+        )
+      )
       && redirects (route routed) == [ ]
       && evalFails (clusterWith (on // { modules = [ behindIngress ]; }))
       && !evalFails (clusterWith (routed // { modules = [ behindIngress ]; }))

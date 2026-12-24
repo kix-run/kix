@@ -22,7 +22,9 @@ would, and checks that:
   - /metrics is not on the route in any spelling, and Prometheus reads it
   - with --deletions, every event that GlitchTip accepted is stored, also
     while a pod of GlitchTip, Garage, the Gateway, the mail server, and
-    PostgreSQL's primary is deleted, and mail still goes out
+    PostgreSQL's primary is deleted, and mail still goes out. Events that a
+    stopped pod left in the queue go back to it first, with the statement in
+    the package's header
 
 Usage: scripts/kind-glitchtip.py [--deletions] [--kubeconfig FILE]
 """
@@ -394,6 +396,16 @@ def check_metrics(site):
     check("Prometheus scrapes both pods", values == ["1", "1"], values)
 
 
+# The statement in the package's header that hands the tasks of stopped pods to
+# the running ones.
+REQUEUE = """
+UPDATE db_queuedtask SET status = 'QUEUED', worker_id = NULL
+WHERE status = 'PROCESSING' AND worker_id NOT IN (
+  SELECT value FROM db_vtaskmetadata
+  WHERE key LIKE 'worker_alive:%' AND expires_at > now());
+"""
+
+
 def check_deletions(site, org, dsn):
     def first(namespace, app):
         return kubectl(
@@ -407,21 +419,26 @@ def check_deletions(site, org, dsn):
             "jsonpath={.items[0].metadata.name}",
         )
 
-    primary = kubectl(
-        "get",
-        "cluster.postgresql.cnpg.io",
-        "postgres",
-        "-n",
-        "data",
-        "-o",
-        "jsonpath={.status.currentPrimary}",
-    )
+    def primary():
+        return kubectl(
+            "get",
+            "cluster.postgresql.cnpg.io",
+            "postgres",
+            "-n",
+            "data",
+            "-o",
+            "jsonpath={.status.currentPrimary}",
+        )
+
+    def stored():
+        return issues(site, org).get(title, 0)
+
     targets = [
         ("GlitchTip", "errors", first("errors", "glitchtip")),
         ("Garage", "storage", "garage-0"),
         ("the mail server", "errors", first("errors", "mail")),
         ("the Gateway", "edge", first("edge", "envoy")),
-        ("PostgreSQL's primary", "data", primary),
+        ("PostgreSQL's primary", "data", primary()),
     ]
     for what, namespace, pod in targets:
         message = f"while a pod of {what} is deleted"
@@ -431,14 +448,17 @@ def check_deletions(site, org, dsn):
         time.sleep(55)
         answers = stream.finish()
         accepted, title = answers.get(200, 0), f"StreamError: {message}"
-        stored = wait_for(
-            lambda: (n := issues(site, org).get(title, 0)) >= accepted and n, 60
-        )
-        stored = stored or issues(site, org).get(title, 0)
+        wait_for(lambda: stored() >= accepted, 60)
+        left = accepted - stored()
+        if left:
+            psql = ("psql", "-U", "postgres", "-d", "glitchtip-db", "-c", REQUEUE)
+            kubectl("exec", "-n", "data", primary(), "-c", "postgres", "--", *psql)
+            wait_for(lambda: stored() >= accepted, 60)
         check(
             f"every accepted event is stored after a pod of {what} is deleted",
-            stored >= accepted > 0,
-            f"answers {answers}, stored {stored}, longest gap {stream.gap:.1f} s",
+            stored() >= accepted > 0,
+            f"answers {answers}, stored {stored()}, {left} of them only after the"
+            f" statement in the package's header, longest gap {stream.gap:.1f} s",
         )
         if what == "the mail server":
             # GlitchTip does not repeat a mail that failed, and the test server
