@@ -361,7 +361,15 @@ in
             monitorKinds = [
               "ServiceMonitor"
               "PodMonitor"
+              "Probe"
+              "ScrapeConfig"
               "PrometheusRule"
+              "VMServiceScrape"
+              "VMPodScrape"
+              "VMProbe"
+              "VMStaticScrape"
+              "VMNodeScrape"
+              "VMScrapeConfig"
               "VMRule"
             ];
             monitorParts = builtins.filter (
