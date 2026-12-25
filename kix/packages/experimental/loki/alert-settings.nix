@@ -94,6 +94,27 @@ in
     in
     "(max ${by} (up{${sel}} offset ${age}) and ${on} max ${by} (up{${sel}} == 1)) unless ${on} (sum ${by} (increase(${counter}{${sel},status=\"success\"}[${age}])) > 0)";
 
+  # Return the expressions of the two chunk flush alerts. Loki keeps a chunk
+  # whose flush failed in memory and in the write-ahead log, and tries again
+  # until the store takes it, so a short outage of the store loses nothing.
+  #   mostFail  holds while more than half of the flushes fail.
+  #   anyFails  holds while any flush fails. Loki waits at most a minute
+  #             between tries, and a try ends after `ingester.flush_op_timeout`
+  #             (10 minutes by default), so a chunk that the store always
+  #             refuses fails in every window.
+  # A failure stays in the window for 15 minutes, so a single outage fires
+  # an alert only when it lasts longer than the alert's `for` less 15 minutes.
+  chunkFlush =
+    { sel, by }:
+    let
+      last = counter: "sum ${by} (increase(${counter}{${sel}}[15m]))";
+      failed = last "loki_ingester_chunks_flush_failures_total";
+    in
+    {
+      mostFail = "${failed} / ${last "loki_ingester_chunks_flush_requests_total"} > 0.5";
+      anyFails = "${failed} > 0";
+    };
+
   # The ruler's own failures, with `rules` set. Loki labels the ruler's
   # metrics with the tenant: `user` on the rule and notifier metrics,
   # `tenant` on the remote-write ones.

@@ -68,6 +68,10 @@ let
       "service"
     ];
   };
+  flush = derived.chunkFlush {
+    inherit sel;
+    by = perPod;
+  };
   memoryLimit = config.resources.limits.memory or null;
   memoryBytes = if memoryLimit == null then null else kix.parseQuantity "memory" memoryLimit;
 
@@ -120,16 +124,24 @@ kix.monitor {
       description = "${instance} has completed no index compaction in ${compactionAge}. Queries slow down as index files accumulate. Check its log for \"failed to run compaction\".";
     };
     LokiChunkFlushFailing = {
-      expr = "sum ${by} (increase(loki_ingester_chunks_flush_failures_total{${sel}}[10m])) > 0";
-      "for" = "15m";
+      expr = flush.mostFail;
+      "for" = "30m";
       severity = "warning";
       summary = "Loki fails to flush chunks to storage.";
-      description = "${instance} has failed to write chunks to ${store} for 15 minutes. Unflushed chunks stay in memory and in the write-ahead log, so memory use grows. Check its log for \"failed to flush\" and ${
+      description = "For 30 minutes more than half of the chunk writes to ${store} have failed on ${thePod}, {{ $value | humanizePercentage }} now. Loki tries them again. Until they succeed the chunks stay in memory and in the write-ahead log, so memory use grows. Check its log for \"failed to flush\" and ${
         if onBucket then
           "verify that the S3 endpoint is reachable and the bucket credentials have write access"
         else
           "the volume's free space"
       }.";
+    };
+    # A chunk the store always refuses fails among many that succeed.
+    LokiChunkFlushStuck = {
+      expr = flush.anyFails;
+      "for" = "2h";
+      severity = "warning";
+      summary = "Loki keeps failing to flush some chunks.";
+      description = "Chunk writes to ${store} have kept failing for 2 hours on ${thePod}, {{ $value | printf \"%.0f\" }} in the last 15 minutes. Either ${store} refuses the same chunk every time, or it fails often. A refused chunk exists only in memory and in the write-ahead log. Compare the labels in the \"failed to flush\" lines of its log: the same stream again and again means a refused chunk, and the line gives the reason.";
     };
     LokiWALCheckpointFailing = {
       expr = "sum ${by} (increase(loki_ingester_checkpoint_creations_failed_total{${sel}}[15m])) > 0";
