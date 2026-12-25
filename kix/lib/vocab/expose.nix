@@ -195,6 +195,18 @@ let
     "external-dns.alpha.kubernetes.io/controller"
   ];
 
+  # The ingress-nginx annotations that limit who can reach an application.
+  # An HTTPRoute can carry them, but no Gateway acts on them.
+  nginxAccessKeys = [
+    "nginx.ingress.kubernetes.io/auth-url"
+    "nginx.ingress.kubernetes.io/auth-type"
+    nginxClientCertificateKey
+    "nginx.ingress.kubernetes.io/whitelist-source-range"
+    "nginx.ingress.kubernetes.io/allowlist-source-range"
+    "nginx.ingress.kubernetes.io/denylist-source-range"
+  ];
+  nginxClientCertificateKey = "nginx.ingress.kubernetes.io/auth-tls-secret";
+
   # Compute the public route record that one `kix.expose` call publishes:
   # `{ via; host; rawHost; scheme; url; urlOrNull; writesIngress; writesHTTPRoute; }`.
   # `settings` is the `kix.options.ingress` set that the call reads, found at
@@ -761,6 +773,53 @@ rec {
         // configAnnotations
         // lib.optionalAttrs (way != info.via) (lib.genAttrs dnsControllerKeys (_: "none"));
 
+      # An access limit that only the Ingress applies leaves the way through
+      # the Gateway open. A warning, because the annotations stay on the
+      # Ingress during a move, and Kix cannot see the Gateway's own policies.
+      accessKeysIn = annotations: builtins.filter (k: annotations ? ${k}) nginxAccessKeys;
+      accessKeys = accessKeysIn (defaultAnnotations // configAnnotations);
+      accessWarnings = lib.optional (accessKeys != [ ]) {
+        rule = "library.accessLimitIngressOnly";
+        object = {
+          kind = "HTTPRoute";
+          inherit name;
+        };
+        message =
+          "HTTPRoute ${scope.namespaceName}/${name}: the Gateway ignores ${
+            lib.concatMapStringsSep ", " (k: "`${k}`") accessKeys
+          }, which ${
+            if builtins.length accessKeys == 1 then "works" else "work"
+          } only on an Ingress. Anyone who can reach the Gateway can send requests to this "
+          + "application, unless the Gateway or a policy for this HTTPRoute sets the same limits.";
+        fix =
+          "Set the same limits for this HTTPRoute, before its first deploy if it is new. "
+          + lib.optionalString (accessKeys != [ nginxClientCertificateKey ]) (
+            "With Envoy Gateway, create a SecurityPolicy in namespace ${scope.namespaceName} that targets "
+            + "the HTTPRoute. It replaces the Gateway's own SecurityPolicy for this route, so repeat those "
+            + "limits in it. "
+          )
+          + lib.optionalString (builtins.elem nginxClientCertificateKey accessKeys) (
+            "For client certificates with Envoy Gateway, set `tls.clientValidation` in the Gateway's "
+            + "ClientTrafficPolicy, and in any ClientTrafficPolicy for a single listener that serves this host. "
+            + "Make sure that no HTTP listener serves this host, because the policy checks HTTPS listeners only. "
+          )
+          + "Then "
+          + (
+            if writesIngress then
+              "add `{ rule = \"library.accessLimitIngressOnly\"; namespace = \"${scope.namespaceName}\"; "
+              + "object = \"HTTPRoute/${name}\"; accept = true; reason = \"...\"; }` to `scorecard.exceptions`."
+            else
+              "remove the ingress-nginx annotations from ${
+                lib.concatStringsSep " and " (
+                  lib.optional (accessKeysIn configAnnotations != [ ]) "`config.${optionPath}.annotations`"
+                  ++ lib.optional (
+                    accessKeysIn defaultAnnotations != [ ]
+                  ) "`defaultAnnotations` in the package's `kix.expose` call"
+                )
+              }."
+          );
+      };
+
       # The order of a deploy when `primary` changes. The new primary object
       # loses its `controller` annotation before the other object gets one,
       # so at every moment external-dns finds the host on at least one of
@@ -1228,7 +1287,11 @@ rec {
           )
         )
         |> withWarnings (
-          info.warnings ++ extraHostWarnings ++ gatewayEdgeWarnings ++ selectorlessWarnings gatewayRouter
+          info.warnings
+          ++ extraHostWarnings
+          ++ accessWarnings
+          ++ gatewayEdgeWarnings
+          ++ selectorlessWarnings gatewayRouter
         );
 
       ingressResource =

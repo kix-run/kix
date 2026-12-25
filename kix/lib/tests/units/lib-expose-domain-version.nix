@@ -1941,6 +1941,101 @@ in
       builtins.toJSON (map (x: x.r.message or null) refusals)
     }";
 
+  # A Gateway ignores the ingress-nginx annotations that limit access. Each
+  # one gives a warning wherever `kix.expose` writes an HTTPRoute, whether the
+  # instance or the package sets it. An Ingress alone gives none, and neither
+  # does an annotation that limits nothing.
+  lib-expose-access-limit-warning =
+    let
+      rule = "library.accessLimitIngressOnly";
+      nginx = k: "nginx.ingress.kubernetes.io/${k}";
+      accessKeys = map nginx [
+        "auth-url"
+        "auth-type"
+        "auth-tls-secret"
+        "whitelist-source-range"
+        "allowlist-source-range"
+        "denylist-source-range"
+      ];
+      harmless.${nginx "proxy-body-size"} = "64m";
+      warningsIn =
+        cluster:
+        builtins.filter (w: (w.rule or null) == rule) cluster.instances.appns.web._diagnostics.warnings;
+      warningsOf = args: warningsIn (mkBothCluster args);
+      withKeys =
+        primary: keys:
+        warningsOf {
+          ingress = {
+            inherit primary;
+            annotations = harmless // lib.genAttrs keys (_: "x");
+          };
+        };
+      # One warning, on the HTTPRoute, that names exactly `keys`.
+      names =
+        keys: ws:
+        builtins.length ws == 1
+        && lib.hasPrefix "HTTPRoute appns/web: " (builtins.head ws).message
+        && lib.all (k: lib.hasInfix "`${k}`" (builtins.head ws).message == builtins.elem k keys) (
+          accessKeys ++ builtins.attrNames harmless
+        );
+      gatewayOnly =
+        annotations:
+        warningsIn (mkPolicyIngressCluster {
+          app = mkMovingApp { };
+          appConfig.ingress = { inherit annotations; };
+          gatewayConfig.listeners = [ httpsAll ];
+          ingress = false;
+          issuer = false;
+        });
+      ingressOnly = warningsOf {
+        ingress.annotations = lib.genAttrs accessKeys (_: "x");
+        gatewayConfig = null;
+      };
+      fromPackage = warningsOf {
+        ingress.primary = "ingress";
+        exposeArgs.defaultAnnotations.${builtins.head accessKeys} = "x";
+      };
+      urlOnGateway = gatewayOnly { ${nginx "auth-url"} = "x"; };
+      fixHas = text: ws: lib.hasInfix text (builtins.head ws).fix;
+      results = {
+        # During a move the fix prints an exception for this HTTPRoute alone.
+        # With no Ingress left, it says where to remove the annotation.
+        fixDuringMove =
+          fixHas "namespace = \"appns\"; object = \"HTTPRoute/web\"; accept = true;" fromPackage
+          &&
+            (builtins.head fromPackage).object == {
+              kind = "HTTPRoute";
+              name = "web";
+            }
+          && !(fixHas "remove the" fromPackage);
+        fixGatewayOnly =
+          fixHas "remove the ingress-nginx annotations from `config.ingress.annotations`." urlOnGateway
+          && !(fixHas "scorecard.exceptions" urlOnGateway);
+        clientCertificates =
+          let
+            certificateOnly = withKeys "ingress" [ (nginx "auth-tls-secret") ];
+            both = withKeys "ingress" accessKeys;
+          in
+          fixHas "no HTTP listener serves this host" certificateOnly
+          && !(fixHas "SecurityPolicy" certificateOnly)
+          && fixHas "no HTTP listener serves this host" both
+          && fixHas "SecurityPolicy" both
+          && fixHas "SecurityPolicy" fromPackage
+          && !(fixHas "ClientTrafficPolicy" fromPackage);
+        eachKey = lib.all (k: names [ k ] (withKeys "ingress" [ k ])) accessKeys;
+        bothPrimaries = lib.all (primary: names accessKeys (withKeys primary accessKeys)) [
+          "ingress"
+          "gateway"
+        ];
+        gatewayOnly = names [ (nginx "auth-url") ] urlOnGateway;
+        fromPackage = names [ (builtins.head accessKeys) ] fromPackage;
+        ingressOnly = ingressOnly == [ ];
+        harmless = withKeys "ingress" [ ] == [ ] && gatewayOnly harmless == [ ];
+      };
+    in
+    lib.all lib.id (builtins.attrValues results)
+    || throw "access limit warning: ${builtins.toJSON results}";
+
   # A listener must accept the hosts also while the Ingress is the primary
   # object. The control uses a listener for the host.
   lib-expose-both-checks-listener =
