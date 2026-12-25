@@ -13,6 +13,7 @@
   dataVersionsOf,
   evalFails,
   netpolOn,
+  prometheusStub,
   ...
 }:
 
@@ -368,6 +369,81 @@ in
       })
     )
     || throw "harbor s3 storage: a refusal did not fail";
+
+  # The registry's debug listener also serves its Redis password and pprof,
+  # so with metrics on it listens on loopback, and only the `metrics`
+  # container has a metrics port. Without metrics there is neither.
+  harbor-registry-debug-loopback =
+    let
+      containersOf = r: map (c: c.name) r.d.spec.template.spec.containers;
+      portsOf =
+        r:
+        lib.concatMap (
+          c: map (p: "${c.name}:${toString p.containerPort}") (c.ports or [ ])
+        ) r.d.spec.template.spec.containers;
+      configMapOf = args: byName "harbor-registry" (ofKind "ConfigMap" (manifests (harborCluster args)));
+      withPrometheus = {
+        modules = [ { instances.monitoring.prometheus.package = prometheusStub; } ];
+        config.metrics.enabled = true;
+      };
+      off = registryOf { };
+      on = registryOf withPrometheus;
+      nginx = (configMapOf withPrometheus).data."metrics-nginx.conf";
+      got = {
+        off = {
+          debug = off.config.http.debug or null;
+          containers = containersOf off;
+          ports = portsOf off;
+          files = builtins.attrNames (configMapOf { }).data;
+        };
+        on = {
+          inherit (on.config.http) debug;
+          containers = containersOf on;
+          ports = portsOf on;
+        };
+      };
+    in
+    (
+      got == {
+        off = {
+          debug = null;
+          containers = [
+            "registry"
+            "registryctl"
+          ];
+          ports = [
+            "registry:5000"
+            "registryctl:8080"
+          ];
+          files = [
+            "config.yml"
+            "ctl-config.yml"
+          ];
+        };
+        on = {
+          debug = {
+            addr = "127.0.0.1:8002";
+            prometheus = {
+              enabled = true;
+              path = "/metrics";
+            };
+          };
+          containers = [
+            "registry"
+            "registryctl"
+            "metrics"
+          ];
+          ports = [
+            "registry:5000"
+            "registryctl:8080"
+            "metrics:8001"
+          ];
+        };
+      }
+      && lib.hasInfix "location = /metrics {" nginx
+      && lib.hasInfix "proxy_pass http://127.0.0.1:8002/metrics;" nginx
+    )
+    || throw "harbor registry debug listener: ${builtins.toJSON got}";
 
   # Each part may reach the world only on the ports it needs, in its
   # `-outside` policy: core and jobservice on 443, the registry on 443 only

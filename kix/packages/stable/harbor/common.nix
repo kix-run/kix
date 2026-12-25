@@ -12,8 +12,11 @@ rec {
   release = "2.16.0";
   tag = "v${release}";
 
-  # Every component serves /metrics on this port when metrics are on.
+  # Every component serves /metrics on this port when metrics are on. For
+  # the registry, the `metrics` container in its pod does.
   metricsPort = 8001;
+  # The registry's debug listener, on loopback in the registry pod.
+  registryDebugPort = 8002;
   registryUser = "harbor_registry_user";
 
   # Service names, shared by the Service builders and the alert selectors.
@@ -378,6 +381,14 @@ rec {
       };
       registryCtlProbe = lib.recursiveUpdate probeBase { httpGet.path = "/api/health"; };
       jobserviceProbe = lib.recursiveUpdate probeBase { httpGet.path = "/api/v1/stats"; };
+      # nginx answers this path itself, so a registry that is down does not
+      # restart the proxy in front of its metrics.
+      registryMetricsProbe = lib.recursiveUpdate probeBase {
+        httpGet = {
+          path = "/healthz";
+          port = metricsPort;
+        };
+      };
       exporterProbe = lib.recursiveUpdate probeBase {
         httpGet = {
           path = "/";

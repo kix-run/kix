@@ -1,4 +1,5 @@
-# Harbor registry (OCI blob storage) and registryctl sidecar.
+# Harbor registry (OCI blob storage), with the registryctl sidecar and, when
+# metrics are on, the nginx that serves the registry's metrics.
 
 { availability }:
 {
@@ -23,6 +24,7 @@ let
   inherit (c)
     name
     metricsPort
+    registryDebugPort
     registryUser
     svc
     ;
@@ -59,6 +61,7 @@ let
     harborPodDefaults
     registryProbe
     registryCtlProbe
+    registryMetricsProbe
     metricsContainerPort
     metricsServicePort
     ;
@@ -247,13 +250,21 @@ let
               };
             }
             // lib.optionalAttrs redisSentinel { sentinelMasterSet = redisServer.out.sentinel.primarySet; };
+            # Distribution serves its metrics on the debug listener only.
+            # That listener also serves /debug/vars, which shows the Redis
+            # settings with the password, and /debug/pprof, without a login.
+            # So it answers inside the pod only, and nginx in the `metrics`
+            # container passes on /metrics alone. Without `debug`, there is
+            # no listener.
             http = {
               addr = ":5000";
               relativeurls = false;
+            }
+            // lib.optionalAttrs metricsEnabled {
               debug = {
-                addr = ":${toString metricsPort}";
+                addr = "127.0.0.1:${toString registryDebugPort}";
                 prometheus = {
-                  enabled = metricsEnabled;
+                  enabled = true;
                   path = "/metrics";
                 };
               };
@@ -367,6 +378,42 @@ in
         log_level: info
         registry_config: "/etc/registry/config.yml"
       '';
+    }
+    // lib.optionalAttrs metricsEnabled {
+      # The exact match and the path on proxy_pass send the registry nothing
+      # but /metrics, however the request spells its path.
+      "metrics-nginx.conf" = ''
+        worker_processes 1;
+        pid /tmp/nginx.pid;
+        error_log /dev/stderr warn;
+        events {
+            worker_connections 64;
+        }
+        http {
+            access_log off;
+            client_body_temp_path /tmp/client_body_temp;
+            proxy_temp_path /tmp/proxy_temp;
+            fastcgi_temp_path /tmp/fastcgi_temp;
+            uwsgi_temp_path /tmp/uwsgi_temp;
+            scgi_temp_path /tmp/scgi_temp;
+            server {
+                listen ${toString metricsPort};
+                listen [::]:${toString metricsPort};
+                location = /metrics {
+                    limit_except GET {
+                        deny all;
+                    }
+                    proxy_pass http://127.0.0.1:${toString registryDebugPort}/metrics;
+                }
+                location = /healthz {
+                    return 200;
+                }
+                location / {
+                    return 404;
+                }
+            }
+        }
+      '';
     };
   };
 
@@ -405,6 +452,11 @@ in
         name = "registry-config";
         mountPath = "/etc/registryctl/config.yml";
         subPath = "ctl-config.yml";
+      };
+      metricsConfigMount = kix.mount.configMap self.registryConfigMap {
+        name = "registry-config";
+        mountPath = "/etc/nginx/nginx.conf";
+        subPath = "metrics-nginx.conf";
       };
       dataMounts = lib.optional (!onBucket) (
         kix.mount.pvc storage {
@@ -497,7 +549,7 @@ in
                 "/etc/registry/config.yml"
               ];
               imagePullPolicy = config.registry.image.pullPolicy;
-              ports = [ (kix.port "registry" 5000) ] ++ metricsContainerPort;
+              ports = [ (kix.port "registry" 5000) ];
               livenessProbe = registryProbe // {
                 initialDelaySeconds = 300;
               };
@@ -533,7 +585,17 @@ in
               resources = config.registryctl.resources;
               securityContext = containerSecurityContext;
             }
-          ];
+          ]
+          ++ lib.optional metricsEnabled {
+            name = "metrics";
+            image = kix.image.ref config.portal.image;
+            imagePullPolicy = config.portal.image.pullPolicy;
+            ports = metricsContainerPort;
+            livenessProbe = registryMetricsProbe;
+            readinessProbe = registryMetricsProbe;
+            resources = config.registryMetrics.resources;
+            securityContext = containerSecurityContext;
+          };
         };
       };
     }
@@ -552,6 +614,15 @@ in
       caBundleMount
       (tmpMount "registryctl-tmp")
     ]
+    |> (
+      if metricsEnabled then
+        kix.withMountsOn "metrics" [
+          metricsConfigMount
+          (tmpMount "registry-metrics-tmp")
+        ]
+      else
+        lib.id
+    )
     |> reloadOn [
       secrets
       ca
