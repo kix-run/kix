@@ -1287,6 +1287,52 @@ in
     )
     || throw "envoy-gateway policies: ${builtins.toJSON { inherit ctp btp sp; }}";
 
+  # A deploy waits until the controller accepts each policy, and stops at
+  # once only when another policy has the target. The Gateway waits for no
+  # more than the existence of its policies, because they get no status
+  # before it exists. The EnvoyProxy declares nothing: its status depends on
+  # what names it.
+  envoy-gateway-policies-declare-readiness =
+    let
+      ms = msWith {
+        config = {
+          clientTrafficPolicy.tls.minVersion = "1.3";
+          backendTrafficPolicy.timeout.http.requestTimeout = "0s";
+          securityPolicy.authorization.defaultAction = "Deny";
+        };
+      };
+      readinessOf = kind: map (m: m.metadata.annotations.${kixKeys.readiness} or null) (ofKind kind ms);
+      accepted = status: {
+        path = "/status/ancestors";
+        type = "Accepted";
+        inherit status;
+      };
+      expected = [
+        (builtins.toJSON {
+          dependentsWaitFor = "existence";
+          everyCondition = accepted "True";
+          failed = [
+            {
+              anyCondition = accepted "False" // {
+                reason = "Conflicted";
+              };
+              hint = "If the other policy left your build, for example because you renamed it, first fix any other failure in this deploy, then run `kix deploy <cluster> --prune` to delete it. This also deletes other objects that left the build. If both policies are in your build, remove one from it, then deploy with `--prune`. If Kix did not create the other policy, delete that policy, then deploy again.";
+            }
+          ];
+        })
+      ];
+      found = lib.genAttrs [
+        "BackendTrafficPolicy"
+        "ClientTrafficPolicy"
+        "SecurityPolicy"
+      ] readinessOf;
+    in
+    (
+      lib.all (v: v == expected) (lib.attrValues found)
+      && lib.all (v: v == null) (readinessOf "EnvoyProxy")
+    )
+    || throw "envoy-gateway policy readiness: ${builtins.toJSON found}";
+
   # httpsClientTrafficPolicy renders a second ClientTrafficPolicy for the
   # active HTTPS listeners, by name, and the Gateway waits for it. It holds
   # the Gateway's settings with the differences on top. Header changes are

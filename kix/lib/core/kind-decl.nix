@@ -102,10 +102,11 @@ rec {
       # condition in any entry of a list (`anyCondition`), or a path value.
       # The condition's status is required: a controller reports a
       # rejection as `Valid=False` or `Accepted=False`, and the status says
-      # which side of the condition the rejection is. A path entry may add
-      # `rejected = true` when the state is the controller's verdict on the
-      # spec, `hint` with what to do next, and `message`, one JSON pointer
-      # or a list of them, whose values the failure message quotes.
+      # which side of the condition the rejection is. An `anyCondition` or
+      # path entry may add `hint` with what to do next. A path entry may also
+      # add `rejected = true` when the state is the controller's verdict on
+      # the spec, and `message`, one JSON pointer or a list of them, whose
+      # values the failure message quotes.
       isConditionMatch =
         c:
         builtins.isAttrs c
@@ -130,8 +131,9 @@ rec {
       isFailedAnyCondition =
         e:
         builtins.isAttrs e
-        && builtins.attrNames e == [ "anyCondition" ]
-        && isListedCondition e.anyCondition;
+        && builtins.attrNames (removeAttrs e [ "hint" ]) == [ "anyCondition" ]
+        && isListedCondition e.anyCondition
+        && isOptionalString (e.hint or null);
       pathEntryKeys = [
         "equals"
         "hint"
@@ -149,7 +151,7 @@ rec {
         && isPointer e.path
         && builtins.isString e.equals
         && (e.rejected or null == null || builtins.isBool e.rejected)
-        && (e.hint or null == null || builtins.isString e.hint)
+        && isOptionalString (e.hint or null)
         && (e.message or null == null || isPointer e.message || isPointerList e.message);
       failedOk =
         failed == null
@@ -189,7 +191,9 @@ rec {
         if e ? condition then
           { condition = lib.filterAttrs (_: v: v != null) e.condition; }
         else if e ? anyCondition then
-          { anyCondition = lib.filterAttrs (_: v: v != null) e.anyCondition; }
+          lib.filterAttrs (_: v: v != null) (
+            e // { anyCondition = lib.filterAttrs (_: v: v != null) e.anyCondition; }
+          )
         else
           lib.filterAttrs (k: v: v != null && (k != "rejected" || v)) (
             e // lib.optionalAttrs (builtins.isString (e.message or null)) { message = [ e.message ]; }
@@ -227,14 +231,14 @@ rec {
       fail ''
         ${context}: readiness.failed for ${groupKind} must be a list whose entries are
           { condition = { type = "<Type>"; status = "False"; reason = "<Reason>"; }; }
-          { anyCondition = { path = "/status/..."; type = "<Type>"; status = "False"; reason = "<Reason>"; }; }
+          { anyCondition = { path = "/status/..."; type = "<Type>"; status = "False"; reason = "<Reason>"; }; hint = "<text>"; }
           { path = "/status/..."; equals = "<value>"; rejected = <bool>; hint = "<text>"; message = "/status/..."; }
         (reason is optional and matches any reason when omitted; anyCondition
         matches once one item in the list at the path has the condition in its own
-        `conditions`; rejected, hint, and message are optional keys of a path entry:
-        rejected = true says the state is the controller's verdict on the spec,
-        hint is what to do next, and message is a JSON pointer, or a list of them,
-        whose values the failure quotes; no other keys). Each entry names a state
+        `conditions`; hint is optional and says what to do next; rejected and
+        message are optional keys of a path entry: rejected = true says the state is
+        the controller's verdict on the spec, and message is a JSON pointer, or a
+        list of them, whose values the failure quotes; no other keys). Each entry names a state
         the controller does not leave on its own.
         Got: ${builtins.toJSON failed}
       ''

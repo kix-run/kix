@@ -487,7 +487,8 @@ edge but NO netpol hole. Consequences when authoring:
   field, with `rejected = true` when the phase is a verdict on the spec,
   `message` (a JSON pointer or list) naming status fields to quote, and
   `hint` with the next step for a runtime outcome such as a failed backup
-  (`velero/workloads.nix`, `cdi/default.nix`). Declare only verified
+  (`velero/workloads.nix`, `cdi/default.nix`). `{ anyCondition; hint ?; }`
+  matches a condition in any entry of a list. Declare only verified
   permanent states: a `Ready=False` the operator retries (cert-manager,
   external-secrets) or a `Pending` is not one, and neither is a phase with
   no generation and no timestamp that a restarting controller may leave

@@ -4524,6 +4524,7 @@ fn every_condition_parses_with_its_failed_form() {
             condition_type: "Accepted".into(),
             status: "False".into(),
             reason: None,
+            hint: None,
         }]
     );
     for bad in [
@@ -4611,6 +4612,32 @@ fn any_condition_fails_on_one_refused_entry() {
     // An old verdict in one entry does not hide a current one in another.
     assert!(declared_failure(&policy(&[refused(1), refused(2)]), kind, None).is_some());
     assert!(declared_failure(&policy(&[]), kind, None).is_none());
+}
+
+/// A package's hint replaces the generic next step of a rejection.
+#[test]
+fn a_hint_replaces_the_next_step_of_a_rejection() {
+    let any = r#"{"everyCondition":{"path":"/status/ancestors","status":"True","type":"Accepted"},"failed":[{"anyCondition":{"path":"/status/ancestors","status":"False","type":"Accepted"},"hint":"Do this."}]}"#;
+    let path = r#"{"path":"/status/phase","equals":"Ready","failed":[{"path":"/status/phase","equals":"Bad","rejected":true,"hint":"Do this."}]}"#;
+    let condition = json!({"type": "Accepted", "status": "False", "reason": "Taken"});
+    for (rule, status, reported) in [
+        (
+            any,
+            json!({"ancestors": [{"conditions": [condition]}]}),
+            "Accepted=False (Taken)",
+        ),
+        (path, json!({"phase": "Bad"}), "status.phase=Bad"),
+    ] {
+        let obj = make_annotated_obj(rule, json!({ "status": status }));
+        assert_eq!(
+            declared_failure(&obj, gk("Widget"), None)
+                .expect("matches")
+                .message,
+            format!(
+                "its controller rejected it with {reported}. This will not fix itself, so Kix stopped waiting. Do this."
+            )
+        );
+    }
 }
 
 #[test]

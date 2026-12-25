@@ -320,13 +320,20 @@ in
                 status = "False";
                 reason = null;
               };
+              hint = null;
+            }
+            {
+              anyCondition = policyForm.everyCondition // {
+                status = "Unknown";
+              };
+              hint = "Delete the other policy.";
             }
           ];
         }
       );
     in
     written
-    == ''{"everyCondition":{"path":"/status/ancestors","status":"True","type":"Accepted"},"failed":[{"anyCondition":{"path":"/status/ancestors","status":"False","type":"Accepted"}}]}''
+    == ''{"everyCondition":{"path":"/status/ancestors","status":"True","type":"Accepted"},"failed":[{"anyCondition":{"path":"/status/ancestors","status":"False","type":"Accepted"}},{"anyCondition":{"path":"/status/ancestors","status":"Unknown","type":"Accepted"},"hint":"Delete the other policy."}]}''
     || throw "unexpected annotation: ${toString written}";
 
   lib-readiness-listed-condition-refused-shapes =
@@ -358,6 +365,16 @@ in
         {
           anyCondition = everyCondition // {
             message = "x";
+          };
+        }
+        # A hint that is not a string, and one inside the condition.
+        {
+          anyCondition = everyCondition;
+          hint = [ "Delete the other policy." ];
+        }
+        {
+          anyCondition = everyCondition // {
+            hint = "Delete the other policy.";
           };
         }
       ];

@@ -103,7 +103,9 @@
 #   out.crds.<Kind>       CRD handles for Envoy Gateway's policy kinds:
 #                         Backend, BackendTrafficPolicy, ClientTrafficPolicy,
 #                         EnvoyExtensionPolicy, EnvoyPatchPolicy, EnvoyProxy,
-#                         HTTPRouteFilter, and SecurityPolicy.
+#                         HTTPRouteFilter, and SecurityPolicy. A deploy waits
+#                         until the controller accepts a policy, and fails at
+#                         once when another policy already has its target.
 #   out.extraImages       the Envoy and rate limit images the controller
 #                         runs.
 #
@@ -413,7 +415,8 @@ in
         Gateway of this controller, a route or policy that attaches to one,
         or a Service or Secret one of them names. Objects anywhere else are
         not seen: a route there does not attach, and its status is never
-        written. An `envoy-gateway` instance in a namespace not listed
+        written, so a deploy that applies an Envoy Gateway policy there waits
+        until its time limit. An `envoy-gateway` instance in a namespace not listed
         fails the build. Every listed namespace must exist in the cluster.
         Changing the list restarts the controller.
       '';
@@ -610,25 +613,69 @@ in
           };
         }
         //
+          # The controller writes no status on an HTTPRouteFilter, and on an
+          # EnvoyProxy only while a Gateway or GatewayClass names it, so
+          # these kinds declare no readiness.
+          lib.genAttrs
+            [
+              "envoyproxies"
+              "httproutefilters"
+            ]
+            (
+              plural:
+              scope.mkCRD {
+                spec = vendored "${plural}.gateway.envoyproxy.io.json";
+                controller = self.deployment;
+                holdsData = false;
+                usesAtLeast = _: { };
+              }
+            )
+        //
           lib.genAttrs
             [
               "backendtrafficpolicies"
               "clienttrafficpolicies"
               "envoyextensionpolicies"
               "envoypatchpolicies"
-              "envoyproxies"
-              "httproutefilters"
               "securitypolicies"
             ]
             (
               plural:
-              # Policies and filters report status per target in
-              # status.ancestors, with no top-level conditions.
+              # A policy has no top-level conditions. It reports Accepted once
+              # per Gateway or listener in status.ancestors.
               scope.mkCRD {
                 spec = vendored "${plural}.gateway.envoyproxy.io.json";
                 controller = self.deployment;
                 holdsData = false;
                 usesAtLeast = _: { };
+                readiness = {
+                  everyCondition = {
+                    path = "/status/ancestors";
+                    type = "Accepted";
+                    status = "True";
+                  };
+                  # Another policy already has the target. The controller
+                  # clears the other reasons on its own: Invalid once a missing
+                  # Secret or ConfigMap exists, and TargetNotFound once the
+                  # Gateway has the listener.
+                  failed = [
+                    {
+                      anyCondition = {
+                        path = "/status/ancestors";
+                        type = "Accepted";
+                        status = "False";
+                        reason = "Conflicted";
+                      };
+                      # The new policy exists by now, so deleting the old
+                      # one leaves no moment without a policy. `--prune`
+                      # deletes nothing when anything in the deploy fails.
+                      hint = "If the other policy left your build, for example because you renamed it, first fix any other failure in this deploy, then run `kix deploy <cluster> --prune` to delete it. This also deletes other objects that left the build. If both policies are in your build, remove one from it, then deploy with `--prune`. If Kix did not create the other policy, delete that policy, then deploy again.";
+                    }
+                  ];
+                  # The controller writes the status only once the Gateway
+                  # exists, and the Gateway requires its policies.
+                  dependentsWaitFor = "existence";
+                };
               }
             );
 
