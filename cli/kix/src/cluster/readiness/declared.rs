@@ -91,7 +91,9 @@ fn check_service_ready(data: &Value) -> bool {
 /// [`ReadyRule`] shapes, and three optional keys:
 ///
 /// * `"failed"`, a list of [`FailedRule`] entries: `{"condition": {"type":
-///   "Valid", "status": "False", "reason": "<optional>"}}` or `{"path":
+///   "Valid", "status": "False", "reason": "<optional>"}}`,
+///   `{"anyCondition": {"path": "/status/ancestors", "type": "Accepted",
+///   "status": "False", "reason": "<optional>"}}`, or `{"path":
 ///   "/status/phase", "equals": "Failed"}`.
 /// * `"observedGeneration"`, the JSON pointer of the status field that holds
 ///   the generation the controller has acted on, or `false` when the kind
@@ -140,7 +142,7 @@ enum Observed<'a> {
 
 /// A state in which the controller has accepted the current spec and the
 /// running workload still runs the previous one until it restarts. It has the
-/// two shapes of a [`FailedRule`]: a condition that matches on type and
+/// `condition` and `path` shapes of a [`FailedRule`]: a condition that matches on type and
 /// status, and on reason when one is declared, or the scalar at `path`. `hint`
 /// says how to restart the workload, and `message` lists the JSON pointers
 /// whose values the report quotes.
@@ -183,6 +185,11 @@ pub(super) enum PendingState {
 ///   (or the declared [`GenerationField`] if the condition omits its own) has
 ///   reached `metadata.generation`. If neither generation field is present, no
 ///   generation guard applies.
+/// * `{"everyCondition": {"path": "/status/ancestors", "type": "<Type>",
+///   "status": "True"}}` is ready when `path` holds a list with at least one
+///   entry, and the `conditions` of every entry contain a matching condition
+///   under the generation guard of the `condition` form. A Gateway API policy
+///   has such a list in `status.ancestors`.
 pub(super) enum ReadyRule {
     Path {
         path: String,
@@ -199,15 +206,27 @@ pub(super) enum ReadyRule {
         condition_type: String,
         status: String,
     },
+    EveryCondition {
+        list: String,
+        condition_type: String,
+        status: String,
+    },
 }
 
 /// A state the controller does not leave on its own. A condition entry
-/// matches on type and status, and on reason when one is declared; a path
-/// entry matches the scalar at `path` by its text, as [`ReadyRule::Path`]
-/// does.
+/// matches on type and status, and on reason when one is declared. An
+/// `anyCondition` entry matches in the same way when the `conditions` of at
+/// least one entry of the list at `path` hold the condition. A path entry
+/// matches the scalar at `path` by its text, as [`ReadyRule::Path`] does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum FailedRule {
     Condition {
+        condition_type: String,
+        status: String,
+        reason: Option<String>,
+    },
+    AnyCondition {
+        list: String,
         condition_type: String,
         status: String,
         reason: Option<String>,
@@ -303,6 +322,13 @@ fn parse_ready_rule(v: &Value) -> Option<ReadyRule> {
             status: condition.get("status")?.as_str()?.to_string(),
         });
     }
+    if let Some(condition) = v.get("everyCondition") {
+        return Some(ReadyRule::EveryCondition {
+            list: list_pointer(condition)?,
+            condition_type: condition.get("type")?.as_str()?.to_string(),
+            status: condition.get("status")?.as_str()?.to_string(),
+        });
+    }
     let path = v.get("path")?.as_str()?.to_string();
     if let Some(not_equals) = v.get("notEquals") {
         return Some(ReadyRule::PathNot {
@@ -323,6 +349,15 @@ fn parse_failed_rule(v: &Value) -> Option<FailedRule> {
     if let Some(condition) = v.get("condition") {
         let (condition_type, status, reason) = parse_condition(condition)?;
         return Some(FailedRule::Condition {
+            condition_type,
+            status,
+            reason,
+        });
+    }
+    if let Some(condition) = v.get("anyCondition") {
+        let (condition_type, status, reason) = parse_condition(condition)?;
+        return Some(FailedRule::AnyCondition {
+            list: list_pointer(condition)?,
             condition_type,
             status,
             reason,
@@ -366,6 +401,13 @@ fn parse_condition(condition: &Value) -> Option<(String, String, Option<String>)
         condition.get("status")?.as_str()?.to_string(),
         optional_string(condition, "reason")?,
     ))
+}
+
+/// Read the `path` key of a condition match: the JSON pointer of the list
+/// whose entries hold the conditions.
+fn list_pointer(condition: &Value) -> Option<String> {
+    let pointer = condition.get("path")?.as_str()?;
+    pointer.starts_with('/').then(|| pointer.to_string())
 }
 
 /// Read an optional string key. The outer `None` means the key holds
@@ -427,27 +469,28 @@ pub(super) fn declared_failure(
             status,
             reason,
         } => {
-            let c = find_state(data, condition_type, status, reason.as_deref())?;
-            let observed = observed_generation(data, field, Some(c));
-            if !generation_observed(generation, observed) {
-                return None;
-            }
-            let confirmed = if generation_known(generation, observed) {
-                true
-            } else {
-                match (transition_time(c), applied_at) {
-                    (Some(transitioned), Some(applied)) if transitioned < applied => return None,
-                    (Some(_), _) => true,
-                    (None, _) => false,
-                }
-            };
-            let reported = reported_condition(condition_type, status, condition_reason(c));
-            let detail = condition_message(c).map(|m| format!(": {m}"));
-            Some(DeclaredFailure {
-                message: rejected_message(kind.kind, &reported, detail.as_deref()),
-                confirmed,
-            })
+            let c = find_state(
+                status_conditions(data),
+                condition_type,
+                status,
+                reason.as_deref(),
+            )?;
+            condition_failure(obj, kind, field, c, applied_at)
         }
+        FailedRule::AnyCondition {
+            list,
+            condition_type,
+            status,
+            reason,
+        } => entries_at(data, list).iter().find_map(|entry| {
+            let c = find_state(
+                entry.get("conditions"),
+                condition_type,
+                status,
+                reason.as_deref(),
+            )?;
+            condition_failure(obj, kind, field, c, applied_at)
+        }),
         FailedRule::Path {
             path,
             equals,
@@ -476,6 +519,38 @@ pub(super) fn declared_failure(
                 confirmed: generation_known(generation, observed),
             })
         }
+    })
+}
+
+/// Return the failure that the matched condition `c` reports, or `None` when
+/// it is known to describe an older spec, as for [`declared_failure`].
+fn condition_failure(
+    obj: &DynamicObject,
+    kind: GroupKind<'_>,
+    field: &GenerationField,
+    c: &Value,
+    applied_at: Option<DateTime<Utc>>,
+) -> Option<DeclaredFailure> {
+    let generation = obj.metadata.generation;
+    let observed = observed_generation(&obj.data, field, Some(c));
+    if !generation_observed(generation, observed) {
+        return None;
+    }
+    let confirmed = if generation_known(generation, observed) {
+        true
+    } else {
+        match (transition_time(c), applied_at) {
+            (Some(transitioned), Some(applied)) if transitioned < applied => return None,
+            (Some(_), _) => true,
+            (None, _) => false,
+        }
+    };
+    let text = |key: &str| c.get(key).and_then(Value::as_str).unwrap_or("?");
+    let reported = reported_condition(text("type"), text("status"), condition_reason(c));
+    let detail = condition_message(c).map(|m| format!(": {m}"));
+    Some(DeclaredFailure {
+        message: rejected_message(kind.kind, &reported, detail.as_deref()),
+        confirmed,
     })
 }
 
@@ -517,7 +592,12 @@ pub(super) fn declared_pending_restart(
             status,
             reason,
         } => {
-            let c = find_state(data, condition_type, status, reason.as_deref())?;
+            let c = find_state(
+                status_conditions(data),
+                condition_type,
+                status,
+                reason.as_deref(),
+            )?;
             let reported = reported_condition(condition_type, status, condition_reason(c));
             (reported, Some(c))
         }
@@ -724,6 +804,17 @@ pub fn check_readiness(obj: &DynamicObject, kind: GroupKind<'_>) -> bool {
                         observed_generation(&obj.data, field, Some(c)),
                     )
             }),
+            ReadyRule::EveryCondition {
+                list,
+                condition_type,
+                status,
+            } => {
+                let entries = entries_at(&obj.data, &list);
+                !entries.is_empty()
+                    && entries
+                        .iter()
+                        .all(|entry| entry_ready(obj, field, entry, &condition_type, &status))
+            }
         };
     }
 
@@ -991,29 +1082,62 @@ fn check_generic_ready(data: &Value) -> bool {
 
 /// Return the entry in `status.conditions` whose `type` matches `condition_type`.
 fn find_condition<'a>(data: &'a Value, condition_type: &str) -> Option<&'a Value> {
-    conditions_of_type(data, condition_type).next()
+    conditions_of_type(status_conditions(data), condition_type).next()
 }
 
-/// Return the entry in `status.conditions` with this type and status, and with
+fn status_conditions(data: &Value) -> Option<&Value> {
+    data.pointer("/status/conditions")
+}
+
+/// Return the entries of the list at the JSON pointer `list`, or none when
+/// the status has no list there.
+fn entries_at<'a>(data: &'a Value, list: &str) -> &'a [Value] {
+    data.pointer(list)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+}
+
+/// Return true when the conditions of `entry` say `condition_type=status` for
+/// the current spec of `obj`.
+fn entry_ready(
+    obj: &DynamicObject,
+    field: &GenerationField,
+    entry: &Value,
+    condition_type: &str,
+    status: &str,
+) -> bool {
+    conditions_of_type(entry.get("conditions"), condition_type)
+        .next()
+        .is_some_and(|c| {
+            c.get("status").and_then(Value::as_str) == Some(status)
+                && generation_observed(
+                    obj.metadata.generation,
+                    observed_generation(&obj.data, field, Some(c)),
+                )
+        })
+}
+
+/// Return the entry in `conditions` with this type and status, and with
 /// `reason` when one is given. Some controllers write several conditions of one
 /// type, each with a reason of its own, so every entry is compared.
 fn find_state<'a>(
-    data: &'a Value,
+    conditions: Option<&'a Value>,
     condition_type: &str,
     status: &str,
     reason: Option<&str>,
 ) -> Option<&'a Value> {
-    conditions_of_type(data, condition_type).find(|c| {
+    conditions_of_type(conditions, condition_type).find(|c| {
         c.get("status").and_then(Value::as_str) == Some(status)
             && reason.is_none_or(|r| condition_reason(c) == Some(r))
     })
 }
 
 fn conditions_of_type<'a>(
-    data: &'a Value,
+    conditions: Option<&'a Value>,
     condition_type: &str,
 ) -> impl Iterator<Item = &'a Value> {
-    data.pointer("/status/conditions")
+    conditions
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
@@ -1089,6 +1213,28 @@ fn stale_note(generation: Option<i64>, observed: Observed<'_>) -> String {
     }
 }
 
+/// Describe what the condition `c` of type `condition_type` reports now, for
+/// an object that waits for another state.
+fn current_condition(
+    obj: &DynamicObject,
+    field: &GenerationField,
+    c: Option<&Value>,
+    condition_type: &str,
+) -> String {
+    let Some(c) = c else {
+        return format!("no {condition_type} condition yet");
+    };
+    let actual = c.get("status").and_then(Value::as_str).unwrap_or("?");
+    let stale = stale_note(
+        obj.metadata.generation,
+        observed_generation(&obj.data, field, Some(c)),
+    );
+    match c.get("message").and_then(Value::as_str) {
+        Some(msg) if !msg.is_empty() => format!("{condition_type}={actual} ({msg}){stale}"),
+        _ => format!("{condition_type}={actual}{stale}"),
+    }
+}
+
 fn has_condition(data: &Value, condition_type: &str, expected_status: &str) -> bool {
     find_condition(data, condition_type)
         .and_then(|c| c.get("status"))
@@ -1152,22 +1298,38 @@ pub fn not_ready_reason(obj: &DynamicObject, kind: GroupKind<'_>) -> String {
                 condition_type,
                 status,
             } => {
-                let current = match find_condition(&obj.data, &condition_type) {
-                    None => format!("no {condition_type} condition yet"),
-                    Some(c) => {
-                        let actual = c.get("status").and_then(Value::as_str).unwrap_or("?");
-                        let stale =
-                            stale_note(generation, observed_generation(&obj.data, field, Some(c)));
-                        match c.get("message").and_then(Value::as_str) {
-                            Some(msg) if !msg.is_empty() => {
-                                format!("{condition_type}={actual} ({msg}){stale}")
-                            }
-                            _ => format!("{condition_type}={actual}{stale}"),
-                        }
+                let c = find_condition(&obj.data, &condition_type);
+                let current = current_condition(obj, field, c, &condition_type);
+                format!(
+                    "declared readiness condition {condition_type}={status}, currently {current}"
+                )
+            }
+            ReadyRule::EveryCondition {
+                list,
+                condition_type,
+                status,
+            } => {
+                let entries = entries_at(&obj.data, &list);
+                let list = dotted_path(&list);
+                let waiting = entries
+                    .iter()
+                    .position(|e| !entry_ready(obj, field, e, &condition_type, &status));
+                let current = match waiting {
+                    None if entries.is_empty() => format!("{list} has no entries yet"),
+                    None => "every entry has it".to_string(),
+                    Some(i) => {
+                        let c = conditions_of_type(entries[i].get("conditions"), &condition_type)
+                            .next();
+                        format!(
+                            "entry {} of {} has {}",
+                            i + 1,
+                            entries.len(),
+                            current_condition(obj, field, c, &condition_type)
+                        )
                     }
                 };
                 format!(
-                    "declared readiness condition {condition_type}={status}, currently {current}"
+                    "declared readiness condition {condition_type}={status} in every entry of {list}, currently {current}"
                 )
             }
         };

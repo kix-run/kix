@@ -23,6 +23,12 @@ let
     status = "True";
   };
 
+  policyForm.everyCondition = {
+    path = "/status/ancestors";
+    type = "Accepted";
+    status = "True";
+  };
+
   # A package that references a Widget CRD with the given readiness and
   # builds one Widget.
   widgetPackage = readiness: {
@@ -300,6 +306,65 @@ in
     in
     (builtins.all lib.id results && !(refused validForm))
     || throw "readiness.failed shapes refused: ${builtins.toJSON results} (expected every entry true)";
+
+  # A status with a list of entries that each have conditions: the ready rule
+  # asks for the condition in every entry, and a failed state for any entry.
+  lib-readiness-listed-condition-annotation =
+    let
+      written = annotationOf (
+        policyForm
+        // {
+          failed = [
+            {
+              anyCondition = policyForm.everyCondition // {
+                status = "False";
+                reason = null;
+              };
+            }
+          ];
+        }
+      );
+    in
+    written
+    == ''{"everyCondition":{"path":"/status/ancestors","status":"True","type":"Accepted"},"failed":[{"anyCondition":{"path":"/status/ancestors","status":"False","type":"Accepted"}}]}''
+    || throw "unexpected annotation: ${toString written}";
+
+  lib-readiness-listed-condition-refused-shapes =
+    let
+      inherit (policyForm) everyCondition;
+      badRules = [
+        # No list, a list that is not a JSON pointer, and no status.
+        { everyCondition = removeAttrs everyCondition [ "path" ]; }
+        {
+          everyCondition = everyCondition // {
+            path = "status.ancestors";
+          };
+        }
+        { everyCondition = removeAttrs everyCondition [ "status" ]; }
+        # A reason says why a state failed, and a ready rule takes none.
+        {
+          everyCondition = everyCondition // {
+            reason = "Accepted";
+          };
+        }
+        # Two ready rules.
+        (policyForm // validForm)
+        # `anyCondition` would be ready while another entry is refused.
+        { anyCondition = everyCondition; }
+      ];
+      badFailed = [
+        { inherit everyCondition; }
+        { anyCondition = removeAttrs everyCondition [ "path" ]; }
+        {
+          anyCondition = everyCondition // {
+            message = "x";
+          };
+        }
+      ];
+      results = map refused badRules ++ map (e: refused (policyForm // { failed = [ e ]; })) badFailed;
+    in
+    (builtins.all lib.id results && !(refused policyForm))
+    || throw "listed condition shapes refused: ${builtins.toJSON results} (expected every entry true)";
 
   # A `failed` key beside a ready rule of a shape Kix does not know fails
   # like any other malformed declaration.

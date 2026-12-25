@@ -22,9 +22,9 @@
 # It is written even with no kind to list, because kube-state-metrics keeps
 # the last configuration it read when the file disappears.
 #
-# Kinds left out: those whose ready rule reads a status path instead of a
-# condition, and those whose custom resources declare different rules,
-# because the configuration has one rule for each kind.
+# Kinds left out: those whose ready rule reads a status path or a list of
+# entries instead of one condition, and those whose custom resources declare
+# different rules, because the configuration has one rule for each kind.
 
 { lib, ... }:
 

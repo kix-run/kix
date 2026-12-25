@@ -17,7 +17,10 @@ rec {
 
   # Validate a readiness declaration, allowing null to omit it. The ready
   # rule is { path; equals; }, { path; notEquals; }, { path; present = true; },
-  # or { condition; }. Three optional keys sit beside it:
+  # { condition; }, or { everyCondition; }. The last is for a status that holds
+  # a list whose entries each have `conditions` of their own, such as the
+  # `status.ancestors` of a Gateway API policy. Three optional keys sit beside
+  # the rule:
   # - `failed` lists the states that mean the custom resource will not become
   #   ready until its spec changes, so `kix deploy` stops waiting as soon as
   #   one matches.
@@ -80,20 +83,24 @@ rec {
           ]
         && builtins.isString ready.condition.type
         && builtins.isString ready.condition.status;
+      isEveryConditionForm =
+        builtins.isAttrs ready
+        && builtins.attrNames ready == [ "everyCondition" ]
+        && isListedCondition ready.everyCondition
+        && !(ready.everyCondition ? reason);
 
-      # A failed entry is a condition with an optional reason, or a path
-      # value. The condition's status is required: a controller reports a
+      # A failed entry is a condition with an optional reason, the same
+      # condition in any entry of a list (`anyCondition`), or a path value.
+      # The condition's status is required: a controller reports a
       # rejection as `Valid=False` or `Accepted=False`, and the status says
       # which side of the condition the rejection is. A path entry may add
       # `rejected = true` when the state is the controller's verdict on the
       # spec, `hint` with what to do next, and `message`, one JSON pointer
       # or a list of them, whose values the failure message quotes.
-      isFailedCondition =
-        e:
-        builtins.isAttrs e
-        && builtins.attrNames e == [ "condition" ]
-        && builtins.isAttrs e.condition
-        && builtins.elem (builtins.attrNames e.condition) [
+      isConditionMatch =
+        c:
+        builtins.isAttrs c
+        && builtins.elem (builtins.attrNames c) [
           [
             "status"
             "type"
@@ -104,9 +111,18 @@ rec {
             "type"
           ]
         ]
-        && builtins.isString e.condition.type
-        && builtins.isString e.condition.status
-        && (e.condition.reason or null == null || builtins.isString e.condition.reason);
+        && builtins.isString c.type
+        && builtins.isString c.status
+        && (c.reason or null == null || builtins.isString c.reason);
+      isListedCondition =
+        c: builtins.isAttrs c && isPointer (c.path or null) && isConditionMatch (removeAttrs c [ "path" ]);
+      isFailedCondition =
+        e: builtins.isAttrs e && builtins.attrNames e == [ "condition" ] && isConditionMatch e.condition;
+      isFailedAnyCondition =
+        e:
+        builtins.isAttrs e
+        && builtins.attrNames e == [ "anyCondition" ]
+        && isListedCondition e.anyCondition;
       pathEntryKeys = [
         "equals"
         "hint"
@@ -128,7 +144,10 @@ rec {
         && (e.message or null == null || isPointer e.message || isPointerList e.message);
       failedOk =
         failed == null
-        || (builtins.isList failed && builtins.all (e: isFailedCondition e || isFailedPath e) failed);
+        || (
+          builtins.isList failed
+          && builtins.all (e: isFailedCondition e || isFailedAnyCondition e || isFailedPath e) failed
+        );
       # `false` says the kind reports no generation. Null means "not set"
       # elsewhere in the library, so it cannot carry that meaning here.
       observedGenerationOk =
@@ -160,6 +179,8 @@ rec {
         e:
         if e ? condition then
           { condition = lib.filterAttrs (_: v: v != null) e.condition; }
+        else if e ? anyCondition then
+          { anyCondition = lib.filterAttrs (_: v: v != null) e.anyCondition; }
         else
           lib.filterAttrs (k: v: v != null && (k != "rejected" || v)) (
             e // lib.optionalAttrs (builtins.isString (e.message or null)) { message = [ e.message ]; }
@@ -174,17 +195,22 @@ rec {
     in
     if readiness == null then
       null
-    else if !(isPathForm || isPathNotForm || isPresentForm || isConditionForm) then
+    else if
+      !(isPathForm || isPathNotForm || isPresentForm || isConditionForm || isEveryConditionForm)
+    then
       fail ''
         ${context}: readiness declaration for ${groupKind} must be one of
           { path = "/status/..."; equals = "<value>"; }
           { path = "/status/..."; notEquals = "<value>"; }
           { path = "/status/..."; present = true; }
           { condition = { type = "<Type>"; status = "True"; }; }
+          { everyCondition = { path = "/status/..."; type = "<Type>"; status = "True"; }; }
         (path: a JSON pointer string starting with "/"; every value a string,
         and equals = "true" or "3" also matches a JSON true or 3 at the path;
         notEquals is ready while the path is absent or holds another value;
         present is ready once the path holds a value that is not null or empty;
+        everyCondition is ready once the list at the path is not empty and every
+        item in it has the condition in its own `conditions`;
         no other keys except the optional `failed`, `observedGeneration`, and
         `pendingRestart`)
       ''
@@ -192,13 +218,15 @@ rec {
       fail ''
         ${context}: readiness.failed for ${groupKind} must be a list whose entries are
           { condition = { type = "<Type>"; status = "False"; reason = "<Reason>"; }; }
+          { anyCondition = { path = "/status/..."; type = "<Type>"; status = "False"; reason = "<Reason>"; }; }
           { path = "/status/..."; equals = "<value>"; rejected = <bool>; hint = "<text>"; message = "/status/..."; }
-        (reason is optional and matches any reason when omitted; rejected, hint,
-        and message are optional: rejected = true says the state is the
-        controller's verdict on the spec, hint is what to do next, and message is
-        a JSON pointer, or a list of them, whose values the failure quotes; no
-        other keys). Each entry names a state the controller does not leave on
-        its own.
+        (reason is optional and matches any reason when omitted; anyCondition
+        matches once one item in the list at the path has the condition in its own
+        `conditions`; rejected, hint, and message are optional keys of a path entry:
+        rejected = true says the state is the controller's verdict on the spec,
+        hint is what to do next, and message is a JSON pointer, or a list of them,
+        whose values the failure quotes; no other keys). Each entry names a state
+        the controller does not leave on its own.
         Got: ${builtins.toJSON failed}
       ''
     else if !observedGenerationOk then

@@ -4488,3 +4488,143 @@ mod restart_waits {
         );
     }
 }
+
+/// A rule for a policy with one status entry for each Gateway or listener.
+const POLICY_RULE: &str = r#"{"everyCondition":{"path":"/status/ancestors","status":"True","type":"Accepted"},"failed":[{"anyCondition":{"path":"/status/ancestors","status":"False","type":"Accepted"}}]}"#;
+
+/// Build a policy at generation 2 whose `status.ancestors` has one entry for
+/// each list of conditions.
+fn policy(entries: &[Value]) -> DynamicObject {
+    let ancestors: Vec<Value> = entries
+        .iter()
+        .map(|conditions| json!({"ancestorRef": {"name": "web"}, "conditions": conditions}))
+        .collect();
+    with_generation(
+        make_annotated_obj(POLICY_RULE, json!({"status": {"ancestors": ancestors}})),
+        2,
+    )
+}
+
+fn accepted(status: &str, generation: i64) -> Value {
+    json!({"type": "Accepted", "status": status, "observedGeneration": generation})
+}
+
+#[test]
+fn every_condition_parses_with_its_failed_form() {
+    let parsed = declared_readiness(&make_annotated_obj(POLICY_RULE, json!({}))).expect("parses");
+    assert!(matches!(
+        parsed.ready,
+        ReadyRule::EveryCondition { list, condition_type, status }
+            if list == "/status/ancestors" && condition_type == "Accepted" && status == "True"
+    ));
+    assert_eq!(
+        parsed.failed,
+        vec![FailedRule::AnyCondition {
+            list: "/status/ancestors".into(),
+            condition_type: "Accepted".into(),
+            status: "False".into(),
+            reason: None,
+        }]
+    );
+    for bad in [
+        r#"{"everyCondition":{"type":"Accepted","status":"True"}}"#,
+        r#"{"everyCondition":{"path":"status.ancestors","type":"Accepted","status":"True"}}"#,
+        r#"{"everyCondition":{"path":"/status/ancestors","type":"Accepted"}}"#,
+        r#"{"everyCondition":{"path":"/status/ancestors","status":"True"}}"#,
+    ] {
+        let obj = make_annotated_obj(bad, json!({}));
+        assert!(declared_readiness(&obj).is_none(), "should reject: {bad}");
+    }
+}
+
+// Every entry must have the condition for the current spec, wherever it stands
+// among the entry's conditions. A policy with no entry waits.
+#[test]
+fn every_condition_waits_for_all_entries() {
+    let overridden = json!({"type": "Overridden", "status": "True", "observedGeneration": 2});
+    let first = json!([overridden, accepted("True", 2)]);
+    let second = json!([accepted("True", 2)]);
+    let kind = gk("ClientTrafficPolicy");
+    assert!(check_readiness(&policy(&[first.clone(), second]), kind));
+
+    let reason = |obj: &DynamicObject| {
+        assert!(!check_readiness(obj, kind));
+        not_ready_reason(obj, kind)
+    };
+    let rule =
+        "declared readiness condition Accepted=True in every entry of status.ancestors, currently";
+    let no_status = with_generation(make_annotated_obj(POLICY_RULE, json!({})), 2);
+    for empty in [no_status, policy(&[])] {
+        assert_eq!(
+            reason(&empty),
+            format!("{rule} status.ancestors has no entries yet")
+        );
+    }
+    assert_eq!(
+        reason(&policy(&[first.clone(), json!([overridden])])),
+        format!("{rule} entry 2 of 2 has no Accepted condition yet")
+    );
+    assert_eq!(
+        reason(&policy(&[first.clone(), json!([accepted("True", 1)])])),
+        format!("{rule} entry 2 of 2 has Accepted=True, observed generation 1 of 2")
+    );
+    assert_eq!(
+        reason(&policy(&[first, json!([accepted("Unknown", 2)])])),
+        format!("{rule} entry 2 of 2 has Accepted=Unknown")
+    );
+}
+
+// One refused entry ends the wait at once with the controller's own reason and
+// message, although another entry is accepted. A verdict on an older spec does
+// not.
+#[test]
+fn any_condition_fails_on_one_refused_entry() {
+    let refused = |generation: i64| {
+        json!([
+            {"type": "Overridden", "status": "True", "observedGeneration": generation},
+            {
+                "type": "Accepted",
+                "status": "False",
+                "reason": "Conflicted",
+                "message": "Unable to target Gateway web, another ClientTrafficPolicy has already attached to it",
+                "observedGeneration": generation,
+            },
+        ])
+    };
+    let kind = gk("ClientTrafficPolicy");
+    let failure = declared_failure(
+        &policy(&[json!([accepted("True", 2)]), refused(2)]),
+        kind,
+        None,
+    )
+    .expect("matches");
+    assert!(failure.confirmed);
+    assert_eq!(
+        failure.message,
+        "its controller rejected it with Accepted=False (Conflicted): Unable to target Gateway web, another ClientTrafficPolicy has already attached to it. This will not fix itself, so Kix stopped waiting. Change this ClientTrafficPolicy in the package or cluster definition that creates it, then deploy again."
+    );
+
+    let stale = policy(&[json!([accepted("True", 2)]), refused(1)]);
+    assert!(declared_failure(&stale, kind, None).is_none());
+    assert!(!check_readiness(&stale, kind));
+
+    // An old verdict in one entry does not hide a current one in another.
+    assert!(declared_failure(&policy(&[refused(1), refused(2)]), kind, None).is_some());
+    assert!(declared_failure(&policy(&[]), kind, None).is_none());
+}
+
+#[test]
+fn any_condition_compares_a_declared_reason() {
+    let rule = r#"{"everyCondition":{"path":"/status/ancestors","status":"True","type":"Accepted"},"failed":[{"anyCondition":{"path":"/status/ancestors","reason":"Conflicted","status":"False","type":"Accepted"}}]}"#;
+    let refused = |reason: &str| {
+        make_annotated_obj(
+            rule,
+            json!({"status": {"ancestors": [{"conditions": [
+                {"type": "Accepted", "status": "False", "reason": reason}
+            ]}]}}),
+        )
+    };
+    let kind = gk("ClientTrafficPolicy");
+    assert!(declared_failure(&refused("Conflicted"), kind, None).is_some());
+    assert!(declared_failure(&refused("TargetNotFound"), kind, None).is_none());
+}
