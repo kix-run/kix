@@ -609,7 +609,7 @@
         "how-to/package-valkey/check",
         "how-to/package-valkey/resources"
       ],
-      "unverifiedNixBlocks": 3,
+      "unverifiedNixBlocks": 4,
       "packages": [
         "valkey"
       ]

@@ -899,18 +899,29 @@ in
       # the package index built from these resources.
       resourcesBeforeRecord =
         (builtins.concatMap collectResources allInstancesList)
-        ++ (builtins.concatMap (
-          nsName:
-          let
-            ns = nsResources.${nsName};
-          in
-          [ ns.resource ]
-          ++ (if ns.quota != null then [ ns.quota ] else [ ])
-          ++ (if ns.limits != null then [ ns.limits ] else [ ])
-          ++ builtins.attrValues ns.netpols
-        ) realNsNames)
+        ++ (builtins.concatMap namespaceResources realNsNames)
         ++ clusterHookResources
         ++ platformResources;
+
+      # Return the Namespace of `nsName` and the objects the cluster sets on it.
+      namespaceResources =
+        nsName:
+        let
+          ns = nsResources.${nsName};
+        in
+        [ ns.resource ]
+        ++ (if ns.quota != null then [ ns.quota ] else [ ])
+        ++ (if ns.limits != null then [ ns.limits ] else [ ])
+        ++ builtins.attrValues ns.netpols;
+
+      # The objects of each namespace that `namespaces.<name>` names and no
+      # active instance is in. An active instance refers to its own namespace.
+      # The namespaces of inactive optional instances stay out of the build.
+      emptyNamespaceResources = builtins.concatMap namespaceResources (
+        builtins.filter (n: !isSentinelNs n && (activeClusterInstances.${n} or { }) == { }) (
+          builtins.attrNames cfg.namespaces
+        )
+      );
 
       # Remove Nix string context from the manifest list consumed by the CLI,
       # manifest writer, and cross-resource validation.
@@ -925,7 +936,9 @@ in
             _nsName: nsInsts: lib.mapAttrs (_: inst: inst._packageInstance.out.name) nsInsts
           ) activeClusterInstances;
           index = packageIndex;
-          extraDeps = clusterHookResources ++ platformResources;
+          # The build is what the record reaches, and no instance refers to an
+          # empty namespace.
+          extraDeps = emptyNamespaceResources ++ clusterHookResources ++ platformResources;
           kubernetesUid = cfg.cluster.kubernetes.uid;
         }
         // lib.optionalAttrs (platformSide != null) {

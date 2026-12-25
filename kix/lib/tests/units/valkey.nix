@@ -200,6 +200,7 @@ in
         notName = settingsOf { "appendonly yes\nport" = "7000"; };
         monitor = primaryOf { monitor = "x"; };
         primaryRename = primaryOf { rename-command = "x"; };
+        primaryScript = primaryOf { client-reconfig-script = "/x"; };
         ordinary = settingsOf {
           maxmemory-policy = "allkeys-lru";
           save = [ "900 1" ];
@@ -222,6 +223,7 @@ in
       && says ''settings."appendonly yes\nport" is not a valid Valkey directive name'' got.notName
       && says "sentinel.primarySettings.monitor cannot be set here" got.monitor
       && says "sentinel.primarySettings.rename-command cannot be set here" got.primaryRename
+      && says "sentinel.primarySettings.client-reconfig-script cannot be set here" got.primaryScript
       && got.ordinary == [ ]
     )
     || throw "valkey refusals: ${builtins.toJSON got}";
@@ -261,6 +263,58 @@ in
       primaryInt = true;
     }
     || throw "valkey line breaks: ${builtins.toJSON results}";
+
+  # A Sentinel pod saves the current primary on its data volume, and is Ready
+  # only when the other Sentinels see it in sync. A standalone pod has none of
+  # this.
+  valkey-sentinel-state-and-readiness =
+    let
+      shape =
+        enabled:
+        let
+          objects = manifests (valkeyCluster {
+            config.sentinel = { inherit enabled; };
+          });
+          containers = (byName "valkey" (ofKind "StatefulSet" objects)).spec.template.spec.containers;
+          sentinel = lib.findFirst (c: c.name == "sentinel") null containers;
+          files = (byName "valkey-config" (ofKind "ConfigMap" objects)).data;
+        in
+        {
+          remembers = files ? "remember.sh";
+          setsScript = lib.hasInfix "sentinel client-reconfig-script primary /opt/valkey/remember.sh\n" (
+            files."sentinel.conf" or ""
+          );
+          dataMount =
+            sentinel != null
+            && builtins.any (m: m.name == "data" && m.mountPath == "/data") sentinel.volumeMounts;
+          ready = if sentinel == null then null else sentinel.readinessProbe.exec.command;
+          timeout = if sentinel == null then null else sentinel.readinessProbe.timeoutSeconds;
+        };
+      got = map shape [
+        true
+        false
+      ];
+    in
+    got == [
+      {
+        remembers = true;
+        setsScript = true;
+        dataMount = true;
+        ready = [
+          "/opt/valkey/probe.sh"
+          "joined"
+        ];
+        timeout = 10;
+      }
+      {
+        remembers = false;
+        setsScript = false;
+        dataMount = false;
+        ready = null;
+        timeout = null;
+      }
+    ]
+    || throw "valkey sentinel state: ${builtins.toJSON got}";
 
   # The three topology assertions fail with their messages and fixes; the
   # default shapes pass.

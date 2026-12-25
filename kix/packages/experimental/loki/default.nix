@@ -455,8 +455,10 @@
 #   LokiRetentionStale            warning   the same for retention runs and
 #                                           `compactor.apply_retention_interval`,
 #                                           when `compactor.retention_enabled`
-#   LokiChunkFlushFailing         warning   chunks fail to reach the volume
-#                                           or the bucket
+#   LokiChunkFlushFailing         warning   most chunk writes to the volume or
+#                                           the bucket fail for 30 minutes
+#   LokiChunkFlushStuck           warning   some of them keep failing for 2
+#                                           hours
 #   LokiIndexUploadFailing        warning   index tables fail to reach the
 #                                           bucket, with a bucket
 #   LokiWALCheckpointFailing      warning   write-ahead log checkpoints fail
@@ -473,8 +475,9 @@
 #   LokiRulerRemoteWriteBehind    warning   recorded series not sent for
 #                                           10 minutes, with recording rules
 # With several pods, LokiPodDown, LokiDiskNearlyFull, LokiPodDiskFull,
-# LokiMemoryNearLimit, and LokiRulerNoAlertmanager fire per pod and name
-# it; a write needs two live ingesters, so one pod's trouble is a warning.
+# LokiChunkFlushFailing, LokiChunkFlushStuck, LokiMemoryNearLimit, and
+# LokiRulerNoAlertmanager fire per pod and name it; a write needs two live
+# ingesters, so one pod's trouble is a warning.
 # The disk rules read Loki's own gauge of the volume, which also works on
 # hostPath-backed claims where the kubelet reports no volume stats. Loki
 # updates that gauge only while `ingester.wal.disk_full_threshold` is above

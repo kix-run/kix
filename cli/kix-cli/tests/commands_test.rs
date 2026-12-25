@@ -533,3 +533,84 @@ fn inspect_exits_1_when_a_check_fails() {
         .code(1)
         .stdout(predicate::str::is_empty());
 }
+
+/// A build of a project that Kix's local store does not hold leaves no copy
+/// of the project there. A copy for each state of the working tree would fill
+/// the disk.
+#[test]
+fn a_build_does_not_copy_the_project_into_the_store() {
+    use std::process::Command;
+
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap();
+    let project = common::tempdir();
+    let dir = project.path();
+    let run = |cmd: &mut Command| {
+        let out = cmd.current_dir(dir).output().unwrap();
+        assert!(out.status.success(), "{cmd:?}: {out:?}");
+    };
+
+    let lock: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(repo.join("flake.lock")).unwrap()).unwrap();
+    let nixpkgs = lock["nodes"]["nixpkgs"]["locked"]["rev"].as_str().unwrap();
+    let flake = format!(
+        r#"{{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/{nixpkgs}";
+  inputs.kix.url = "git+file://{}?dir=kix";
+  outputs =
+    inputs:
+    inputs.kix.lib.mkFlake {{
+      inherit inputs;
+      clusters.demo = ./cluster.nix;
+    }};
+}}
+"#,
+        repo.display()
+    );
+    std::fs::write(dir.join("flake.nix"), flake).unwrap();
+    std::fs::copy(
+        repo.join("clusters/test-cli-fixture.nix"),
+        dir.join("cluster.nix"),
+    )
+    .unwrap();
+    // The name of the temporary folder differs in each run, so the store
+    // cannot hold a copy of this project from an earlier one.
+    let marker = dir.file_name().unwrap().to_str().unwrap();
+    std::fs::write(dir.join("marker"), marker).unwrap();
+
+    let nix =
+        kix::runtime::program_path(kix::runtime::Tool::Nix, kix::runtime::Want::Shipped).unwrap();
+    run(Command::new("git").args(["init", "-q"]));
+    run(Command::new("git").args(["add", "-A"]));
+    run(Command::new(nix).args([
+        "--extra-experimental-features",
+        "nix-command flakes",
+        "flake",
+        "lock",
+        // The Kix repository may have uncommitted changes.
+        "--allow-dirty-locks",
+    ]));
+    run(Command::new("git").args(["add", "-A"]));
+
+    // The test reads Kix's own store, so it always uses the `kix` builder.
+    let store = kix::eval::store::bundled_store_root();
+    kix()
+        .current_dir(dir)
+        .env_remove("KIX_TEST_BUILDER")
+        .env("KIX_STORE_ROOT", &store)
+        .args(["build", "demo"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("apiVersion"));
+
+    let copies: Vec<_> = std::fs::read_dir(store.join("nix/store"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            std::fs::read_to_string(path.join("marker")).is_ok_and(|text| text == marker)
+        })
+        .collect();
+    assert!(copies.is_empty(), "copies of the project: {copies:?}");
+}
