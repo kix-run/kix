@@ -447,10 +447,9 @@ in
           ];
         };
 
-        # Off, because the metrics Service serves only this Valkey's metrics:
-        # `/scrape` reads any server the request names. Go's flag package,
-        # which the exporter uses, takes the last value of a flag, so
-        # metrics.extraArgs can set it again.
+        # The exporter serves only its own pod's metrics. Go's flag package,
+        # which it uses, takes the last value of a flag, so metrics.extraArgs
+        # can turn `/scrape` on again.
         exporterDefaults = [ "--disable-scrape-endpoint" ];
         exporterArgs = kix.mergeArgs {
           inherit scope;
