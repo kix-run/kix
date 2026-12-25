@@ -166,6 +166,52 @@ logs:
   ]}
 />
 
+## Redirect HTTP to HTTPS
+
+Set `httpsRedirect = true` to answer every request on the HTTP listeners with
+a redirect to HTTPS. If some clients support only plain HTTP, give them an HTTP
+listener with a `hostname` of its own and name it in `httpsRedirectExcept`.
+Both HTTP listeners can use port 80:
+
+```nix
+config = {
+  listeners = [
+    { name = "http"; port = 80; protocol = "HTTP"; }
+    {
+      name = "devices";
+      port = 80;
+      protocol = "HTTP";
+      hostname = "*.example.net";
+      allowedRoutes.namespaces.from = "All";
+    }
+    {
+      name = "https";
+      port = 443;
+      protocol = "HTTPS";
+      hostname = "*.example.com";
+      tls.certificateRefs = [ { name = "example-com-tls"; } ];
+      allowedRoutes.namespaces.from = "All";
+    }
+  ];
+  httpsRedirect = true;
+  httpsRedirectExcept = [ "devices" ];
+};
+```
+
+Choose a hostname that no HTTPS listener matches. An application on
+`meter.example.net` then gets the URL `http://meter.example.net` from
+`kix.expose` and needs no HTTPS listener. When an HTTPS listener matches the
+host too, the application answers on both listeners and its URL starts with
+`https://`.
+
+On a listener that the redirect leaves out:
+
+- Requests and answers are not encrypted, including passwords and cookies.
+- `tls.clientValidation` does not check for a client certificate.
+- `securityPolicy`, such as an IP limit, still applies.
+- The application receives `X-Forwarded-Proto: http`. If you set `trustedCIDRs`,
+  set this header too, as the next section shows, or a client can forge it.
+
 ## Trust a proxy in front of the Gateway
 
 When a CDN or another proxy forwards requests to the Gateway, list its

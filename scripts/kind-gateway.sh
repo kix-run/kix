@@ -9,6 +9,8 @@
 #     namespace, and the controller can create workloads only there
 #   - the public Gateway redirects HTTP to HTTPS, serves the certificate
 #     the ClusterIssuer signed, and adds Strict-Transport-Security
+#   - the listener left out of the redirect serves plain HTTP on the same
+#     port, and there a forged X-Forwarded-Proto becomes http
 #   - a forged X-Forwarded-For from a source outside the trusted range does
 #     not change the client address the proxy records
 #   - the HTTPS listeners set X-Forwarded-Proto to https, keep the
@@ -76,6 +78,10 @@ echo "== the public Gateway"
 check "HTTP redirects to HTTPS" is \
   "$(node curl -s -m 10 -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Host: files.envoy.test' "http://$WORKER:$HTTP/x")" \
   "301 https://files.envoy.test/x"
+# The deploy does not wait for the proxies to load a new route.
+for _ in $(seq 20); do [ "$(code -H 'Host: files.plain.test' "http://$WORKER:$HTTP/")" = 503 ] || break; sleep 3; done
+check "the listener left out of the redirect serves plain HTTP" is \
+  "$(code -H 'Host: files.plain.test' "http://$WORKER:$HTTP/")" 200
 check "HTTPS serves the application" is \
   "$(code --resolve "files.envoy.test:$HTTPS:$WORKER" "https://files.envoy.test:$HTTPS/")" 200
 # The Certificate the package wrote for the listener `https`, and the name
@@ -137,8 +143,10 @@ apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata: { name: probe, namespace: tenant-a }
 spec:
-  parentRefs: [ { name: envoy-gateway, namespace: edge, sectionName: https } ]
-  hostnames: [ probe.envoy.test ]
+  parentRefs:
+    - { name: envoy-gateway, namespace: edge, sectionName: https }
+    - { name: envoy-gateway, namespace: edge, sectionName: plain }
+  hostnames: [ probe.envoy.test, probe.plain.test ]
   rules: [ { backendRefs: [ { name: probe, port: 80 } ] } ]
 EOF
 k -n tenant-a wait pod/probe --for=condition=Ready --timeout=120s >/dev/null
@@ -154,6 +162,8 @@ check "the Gateway's ClientTrafficPolicy is accepted" is "$(policy envoy-gateway
 check "the HTTPS listeners' ClientTrafficPolicy is accepted for both" is "$(policy envoy-gateway-https)" "True True"
 check "a forged X-Forwarded-Proto does not reach the application" is \
   "$(probe '/header?key=X-Forwarded-Proto' -H 'X-Forwarded-Proto: http')" https
+check "a forged X-Forwarded-Proto becomes http on a plain HTTP listener" is \
+  "$(node curl -s -m 10 -H 'Host: probe.plain.test' -H 'X-Forwarded-Proto: https' "http://$WORKER:$HTTP/header?key=X-Forwarded-Proto")" http
 check "a forged X-Forwarded-Host does not reach the application" is \
   "$(probe '/header?key=X-Forwarded-Host' -H 'X-Forwarded-Host: forged.example.com')" "probe.envoy.test:$HTTPS"
 check "an answer that takes 20 seconds completes" is \

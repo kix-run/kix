@@ -5,7 +5,8 @@
 # gateway-api installs the Gateway API CRDs, envoy-gateway-controller
 # installs the controller and its GatewayClass, and two envoy-gateway
 # instances add a Gateway each, in a namespace of its own:
-#   edge/envoy-gateway   public. HTTP redirects to HTTPS, the HTTPS
+#   edge/envoy-gateway   public. HTTP redirects to HTTPS, except on the
+#                        listener for *.plain.test, and the HTTPS
 #                        listeners take certificates from a self-signed
 #                        ClusterIssuer, one listener admits only the
 #                        namespace tenant-a, and a ClientTrafficPolicy
@@ -20,7 +21,7 @@
 #                        SecurityPolicy allow-list.
 # filebrowser is exposed through kix.expose on each Gateway, so it gets an
 # HTTPRoute and a policy that admits that Gateway's proxies to its pod
-# port. The kind flavour binds the loadBalancer role absent, so the public
+# port. A third filebrowser answers plain HTTP on *.plain.test. The kind flavour binds the loadBalancer role absent, so the public
 # proxy Service is a NodePort. prometheus-operator answers the `prometheus`
 # alias, so the packages render their metrics Service, ServiceMonitor,
 # PodMonitor, and alert rules, which test-envoy-gateway.rules-test.yaml
@@ -108,6 +109,13 @@ kix.buildCluster {
                 protocol = "HTTP";
               }
               {
+                name = "plain";
+                port = 80;
+                protocol = "HTTP";
+                hostname = "*.plain.test";
+                allowedRoutes.namespaces.from = "All";
+              }
+              {
                 name = "https";
                 port = 443;
                 protocol = "HTTPS";
@@ -126,6 +134,7 @@ kix.buildCluster {
               }
             ];
             httpsRedirect = true;
+            httpsRedirectExcept = [ "plain" ];
             clientTrafficPolicy = {
               # Only this range may say who the client is.
               clientIPDetection.xForwardedFor.trustedCIDRs = [ "192.0.2.0/24" ];
@@ -199,6 +208,18 @@ kix.buildCluster {
           filebrowser = {
             package = packages.experimental.filebrowser;
             config.ingress.host = "files.envoy.test";
+          };
+          filebrowser-data = {
+            package = packages.persistent-volume-claim;
+            aliases = [ "storage" ];
+            config.size = "1Gi";
+          };
+        };
+
+        plain-files = {
+          filebrowser = {
+            package = packages.experimental.filebrowser;
+            config.ingress.host = "files.plain.test";
           };
           filebrowser-data = {
             package = packages.persistent-volume-claim;

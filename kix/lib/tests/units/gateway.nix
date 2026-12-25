@@ -602,6 +602,51 @@ in
       matchLabels."kubernetes.io/metadata.name" = "tenant-a";
     });
 
+  # On an envoy-gateway instance that redirects HTTP, a host that only a
+  # listener in `httpsRedirectExcept` accepts gets an http URL and needs no
+  # HTTPS listener. Without the exception no listener accepts its route. A
+  # host that an HTTPS listener accepts too gets an https URL.
+  gateway-expose-on-listener-without-redirect =
+    let
+      via =
+        hostname: httpsHostname: httpsRedirectExcept:
+        exposedVia {
+          package = envoyGateway;
+          config = {
+            httpsRedirect = true;
+            inherit httpsRedirectExcept;
+            listeners = [
+              {
+                name = "http";
+                port = 80;
+                protocol = "HTTP";
+              }
+              {
+                name = "devices";
+                port = 80;
+                protocol = "HTTP";
+                inherit hostname;
+                allowedRoutes.namespaces.from = "All";
+              }
+              {
+                name = "https";
+                port = 443;
+                protocol = "HTTPS";
+                hostname = httpsHostname;
+                tls.certificateRefs = [ { name = "wildcard"; } ];
+                allowedRoutes.namespaces.from = "All";
+              }
+            ];
+          };
+        } { };
+      urlOf = cluster: cluster.instances.appns.web.raw.exposure.url;
+      plainHttp = via "web.test.local" "*.example.com" [ "devices" ];
+    in
+    urlOf plainHttp == "http://web.test.local"
+    && succeeds (manifests plainHttp)
+    && evalFails (via "web.test.local" "*.example.com" [ ])
+    && urlOf (via "web.test.local" "*.test.local" [ "devices" ]) == "https://web.test.local";
+
   # Two Gateways that both answer `gateway` are refused when a package
   # routes through the alias, so a forgotten `aliases = [ ]` cannot send a
   # private application to the public Gateway. With the alias left to one

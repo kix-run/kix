@@ -75,7 +75,8 @@
 # package writes it merged over `clientTrafficPolicy`, as a second
 # ClientTrafficPolicy, because Envoy Gateway applies only the most specific
 # ClientTrafficPolicy to a listener. `httpsRedirect` answers every request
-# on the HTTP listeners with a redirect to HTTPS. Access logs go to the
+# on the HTTP listeners with a redirect to HTTPS, except on the listeners in
+# `httpsRedirectExcept`, which serve plain HTTP. Access logs go to the
 # proxies' stdout as JSON unless `proxySpec.telemetry.accessLog` says
 # otherwise.
 #
@@ -431,7 +432,32 @@ in
         HTTP listener and sets `allowedRoutes.namespaces.from = "Same"` on
         HTTP listeners so routes from other namespaces attach only to HTTPS
         listeners. Requires at least one HTTP listener and one active HTTPS
-        listener.
+        listener. `httpsRedirectExcept` leaves listeners out.
+      '';
+    };
+
+    httpsRedirectExcept = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "devices" ];
+      description = ''
+        Names of HTTP listeners that `httpsRedirect` leaves out, for clients
+        that support only plain HTTP. These listeners keep the
+        `allowedRoutes` set in `listeners` and serve the routes that attach
+        to them. A listener can share port 80 with a redirected one when the
+        two have different `hostname` values: Envoy uses the listener with
+        the most specific hostname that matches the request.
+
+        Requests on these listeners are not encrypted, and
+        `clientTrafficPolicy.tls.clientValidation` does not check them for a
+        client certificate. `securityPolicy` and the header settings of
+        `clientTrafficPolicy` do apply. Applications receive
+        `X-Forwarded-Proto: http`, but with `trustedCIDRs` a client can forge
+        that header unless you set it (see `clientTrafficPolicy`).
+
+        Kix fails evaluation when a name is not an HTTP listener in
+        `listeners`, when `httpsRedirect` is `false`, or when the list leaves
+        no HTTP listener to redirect.
       '';
     };
 
@@ -613,7 +639,7 @@ in
           ) unknownListenerIssuers;
 
         # Listeners with the certificate filled in, and, with httpsRedirect,
-        # the HTTP ones closed to routes of other namespaces.
+        # the redirected HTTP ones closed to routes of other namespaces.
         withCertificate =
           l:
           if issuers != { } && needsCertificate l then
@@ -632,12 +658,10 @@ in
             }
           else
             l;
-        withRedirect =
+        redirects =
           l:
-          if config.httpsRedirect && l.protocol == "HTTP" then
-            l // { allowedRoutes.namespaces.from = "Same"; }
-          else
-            l;
+          config.httpsRedirect && l.protocol == "HTTP" && !(builtins.elem l.name config.httpsRedirectExcept);
+        withRedirect = l: if redirects l then l // { allowedRoutes.namespaces.from = "Same"; } else l;
         # Raised by whichever of the listeners and the Certificates is read
         # first.
         certificatesChecked =
@@ -656,6 +680,8 @@ in
         httpListeners = builtins.filter (l: l.protocol == "HTTP") activeListeners;
         httpsListeners = builtins.filter (l: l.protocol == "HTTPS") activeListeners;
         hasHttps = httpsListeners != [ ];
+        redirectedListeners = builtins.filter redirects activeListeners;
+        unknownExcepted = lib.subtractLists (map (l: l.name) httpListeners) config.httpsRedirectExcept;
 
         # A policy's spec, with the target the package owns.
         policySpec =
@@ -1080,10 +1106,27 @@ in
               spec = policySpec "securityPolicy" config.securityPolicy;
             };
 
-        # Attached to the HTTP listeners by name, which admit routes of this
-        # namespace only, so no application route competes with it.
+        # Attached to the redirected HTTP listeners by name, which admit
+        # routes of this namespace only, so no application route competes
+        # with it.
         httpsRedirect =
-          if !config.httpsRedirect then
+          if unknownExcepted != [ ] then
+            scope.fail {
+              option = "httpsRedirectExcept";
+              message = "`httpsRedirectExcept` lists ${
+                lib.concatMapStringsSep ", " (n: "\"${n}\"") unknownExcepted
+              }, but this Gateway has no HTTP listener with that name. Its HTTP listeners: ${
+                if httpListeners == [ ] then "none" else lib.concatMapStringsSep ", " (l: l.name) httpListeners
+              }.";
+              fix = "Set `httpsRedirectExcept` to names of listeners in `listeners` with `protocol = \"HTTP\"`. Kix never redirects other listeners.";
+            }
+          else if config.httpsRedirectExcept != [ ] && !config.httpsRedirect then
+            scope.fail {
+              option = "httpsRedirectExcept";
+              message = "`httpsRedirectExcept` is set, but `httpsRedirect` is `false`, so this Gateway redirects no HTTP listener.";
+              fix = "Set `httpsRedirect = true`, or remove `httpsRedirectExcept`.";
+            }
+          else if !config.httpsRedirect then
             null
           else if httpListeners == [ ] || !hasHttps then
             scope.fail {
@@ -1093,6 +1136,14 @@ in
               }. Kix omits HTTPS listeners that have neither `tls.certificateRefs` nor a `clusterIssuer` dependency.";
               fix = "Configure an HTTP listener and an HTTPS listener with a certificate (`tls.certificateRefs` or `deps.clusterIssuer`), or set `httpsRedirect = false`.";
             }
+          else if redirectedListeners == [ ] then
+            scope.fail {
+              option = "httpsRedirectExcept";
+              message = "`httpsRedirectExcept` lists every HTTP listener of this Gateway (${
+                lib.concatMapStringsSep ", " (l: l.name) httpListeners
+              }), so `httpsRedirect` has no HTTP listener to redirect from.";
+              fix = "Remove a listener from `httpsRedirectExcept`, or remove both `httpsRedirect` and `httpsRedirectExcept` to serve plain HTTP on every HTTP listener.";
+            }
           else
             scope.mkCR gatewayCrds.HTTPRoute {
               name = "${name}-https-redirect";
@@ -1101,7 +1152,7 @@ in
                 parentRefs = map (l: {
                   name = self.gateway.out.name;
                   sectionName = l.name;
-                }) httpListeners;
+                }) redirectedListeners;
                 rules = [
                   {
                     filters = [
