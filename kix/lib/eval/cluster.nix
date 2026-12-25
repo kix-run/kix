@@ -914,10 +914,13 @@ in
         ++ (if ns.limits != null then [ ns.limits ] else [ ])
         ++ builtins.attrValues ns.netpols;
 
-      # `realNsNames` also holds the namespaces of inactive optional
-      # instances, which the build leaves out.
-      declaredNamespaceResources = builtins.concatMap namespaceResources (
-        builtins.filter (n: !isSentinelNs n) (builtins.attrNames cfg.namespaces)
+      # The objects of each namespace that `namespaces.<name>` names and no
+      # active instance is in. An active instance refers to its own namespace.
+      # The namespaces of inactive optional instances stay out of the build.
+      emptyNamespaceResources = builtins.concatMap namespaceResources (
+        builtins.filter (n: !isSentinelNs n && (activeClusterInstances.${n} or { }) == { }) (
+          builtins.attrNames cfg.namespaces
+        )
       );
 
       # Remove Nix string context from the manifest list consumed by the CLI,
@@ -933,9 +936,9 @@ in
             _nsName: nsInsts: lib.mapAttrs (_: inst: inst._packageInstance.out.name) nsInsts
           ) activeClusterInstances;
           index = packageIndex;
-          # The build is what the record reaches. No instance refers to the
-          # objects of a namespace that only `namespaces.<name>` names.
-          extraDeps = declaredNamespaceResources ++ clusterHookResources ++ platformResources;
+          # The build is what the record reaches, and no instance refers to an
+          # empty namespace.
+          extraDeps = emptyNamespaceResources ++ clusterHookResources ++ platformResources;
           kubernetesUid = cfg.cluster.kubernetes.uid;
         }
         // lib.optionalAttrs (platformSide != null) {
