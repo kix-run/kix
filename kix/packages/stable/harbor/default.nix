@@ -344,6 +344,36 @@
 #
 # Not supported: the Trivy scanner and internal TLS.
 #
+# Cleaning up: Harbor frees no image data until garbage collection runs, and
+# nothing schedules it at first. Until then, the layers of deleted images
+# and of replaced tags stay on the storage claim or in the bucket. Harbor
+# keeps the schedule in its database, so the package has no option for it.
+# Set it after the first deploy, in the web page under Administration,
+# Clean Up, or over the API as a system administrator:
+#
+#     curl -u admin https://<host>/api/v2.0/system/gc/schedule \
+#       -H 'Content-Type: application/json' \
+#       -d '{"schedule": {"type": "Custom", "cron": "0 0 3 * * *"},
+#            "parameters": {"delete_untagged": true}}'
+#
+# The cron expression starts with a field for seconds, which must be 0, and
+# is in UTC. `delete_untagged` also deletes every artifact without a tag,
+# whatever its age. An image that a cluster pulls by digest has no tag once
+# its tag moves to another image, so it then stops pulling: leave the
+# parameter out in that case. A run keeps layers younger than two hours,
+# which GC_TIME_WINDOW_HOURS in `core.env` changes.
+#
+# Garbage collection keeps everything an artifact still uses. To delete old
+# artifacts too, give each project tag retention rules, which have their own
+# schedule (the project's Policy tab). The audit log in the database also
+# grows until a purge is scheduled (Clean Up, Log Rotation).
+#
+# When the storage claim fills up, pushes fail. The alert
+# KubePersistentVolumeFillingUp in `prometheus-default-rules` warns before
+# that. No alert warns about a bucket that grows: the exporter's
+# `harbor_statistics_total_storage_consumption` gives the size of all image
+# data in bytes, and falls after a garbage collection.
+#
 # Upgrades: core migrates the database when it starts, so a new version
 # reads the data an older one wrote. From 2.15.5, 2.16.0 applies schema 190,
 # which adds the columns for custom project roles and widens the robot
