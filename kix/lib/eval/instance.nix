@@ -362,6 +362,9 @@ in
               "ServiceMonitor"
               "PodMonitor"
               "PrometheusRule"
+              "VMServiceScrape"
+              "VMPodScrape"
+              "VMProbe"
               "VMRule"
             ];
             monitorParts = builtins.filter (
