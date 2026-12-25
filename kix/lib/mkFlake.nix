@@ -346,10 +346,12 @@ let
         # Kix reads this to name the library release in its
         # messages and to compare it with its own version. Kix shows the
         # stack frames of an error that sit under `projectRoot`, the
-        # project's own files, and hides the rest.
+        # project's own files, and hides the rest. It reads only the text, and
+        # with string context `nix eval` would copy the whole project into
+        # the store to print it.
         kixLibrary = {
           inherit (kix) version;
-          projectRoot = if self == null then null else toString self;
+          projectRoot = if self == null then null else builtins.unsafeDiscardStringContext (toString self);
         };
         # The library and package set the flake's builder uses, in the shape
         # a cluster function receives them. A project that merges these
