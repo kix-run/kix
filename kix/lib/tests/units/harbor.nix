@@ -13,6 +13,7 @@
   dataVersionsOf,
   evalFails,
   netpolOn,
+  prometheusStub,
   ...
 }:
 
@@ -27,12 +28,14 @@ let
   };
 
   # One Harbor in namespace `registry`. `bucket` is the out of a bucket
-  # stand-in, null for none; `claim` adds the blob claim.
+  # stand-in, null for none; `claim` adds the blob claim; `redis` adds
+  # fields to the Redis stand-in's out.
   harborCluster =
     {
       config ? { },
       bucket ? null,
       claim ? bucket == null,
+      redis ? { },
       modules ? [ ],
     }:
     mkCluster (
@@ -104,7 +107,8 @@ let
                   out = {
                     host = "valkey.example.net";
                     port = "6379";
-                  };
+                  }
+                  // redis;
                 };
                 aliases = [ "redis" ];
               };
@@ -194,6 +198,67 @@ in
       "Deployment/harbor-core" = "2.15.5";
     }
     || throw "harbor data versions: ${builtins.toJSON got}";
+
+  # With a Redis server that serves TLS, every part connects over TLS:
+  # `rediss` URLs for core, jobservice, and the exporter, and `enableTLS`
+  # for the registry. Without it, no part does.
+  harbor-redis-tls =
+    let
+      schemesOf =
+        redis:
+        let
+          args = {
+            inherit redis;
+            modules = [ { instances.monitoring.prometheus.package = prometheusStub; } ];
+            config.metrics.enabled = true;
+          };
+          envOf = d: lib.concatMap (c: c.env or [ ]) d.spec.template.spec.containers;
+          urls = lib.filter (e: lib.hasInfix "REDIS_URL" e.name) (
+            lib.concatMap envOf (ofKind "Deployment" (manifests (harborCluster args)))
+          );
+        in
+        {
+          urls = lib.listToAttrs (map (e: lib.nameValuePair e.name e.value) urls);
+          registry = lib.filterAttrs (n: _: n == "enableTLS") (registryOf args).config.redis;
+        };
+      urlsWith = base: {
+        HARBOR_REDIS_URL = "${base}/1";
+        JOB_SERVICE_POOL_REDIS_URL = "${base}/1";
+        _REDIS_URL_CORE = "${base}/0?idle_timeout_seconds=30";
+        _REDIS_URL_REG = "${base}/2?idle_timeout_seconds=30";
+      };
+      got = {
+        unset = schemesOf { };
+        off = schemesOf { tls = false; };
+        on = schemesOf { tls = true; };
+        sentinel = schemesOf {
+          tls = true;
+          sentinel = {
+            port = "26379";
+            primarySet = "primary";
+          };
+        };
+      };
+      plain = {
+        urls = urlsWith "redis://valkey.example.net:6379";
+        registry = { };
+      };
+    in
+    (
+      got == {
+        unset = plain;
+        off = plain;
+        on = {
+          urls = urlsWith "rediss://valkey.example.net:6379";
+          registry.enableTLS = true;
+        };
+        sentinel = {
+          urls = urlsWith "rediss+sentinel://valkey.example.net:26379/primary";
+          registry.enableTLS = true;
+        };
+      }
+    )
+    || throw "harbor redis TLS: ${builtins.toJSON got}";
 
   # Webhook and Slack notifications reach public addresses only, and
   # jobservice.env can widen that.

@@ -39,7 +39,7 @@ Applications that use Redis (`betterdb`, `harbor`, `immich`, and `n8n`) take a `
 
 <Snippet {...importedRedisCache} />
 
-Omit `credentials` and `scope = "namespace"` when the Redis server takes no password. Set `tls = true` when the server requires TLS (`n8n` connects over TLS when `tls = true`, while `harbor` and `immich` refuse a TLS-only Redis server).
+Omit `credentials` and `scope = "namespace"` when the Redis server takes no password. Set `tls = true` when the server requires TLS (`betterdb`, `harbor`, and `n8n` connect over TLS when `tls = true`, while `immich` refuses a TLS-only Redis server). For a server whose certificate a private CA signed, `harbor` also needs that CA in its `caBundle` dependency.
 
 ## Connect an SMTP mail server (`smtp`)
 

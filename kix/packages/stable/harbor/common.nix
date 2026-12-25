@@ -170,7 +170,7 @@ rec {
             }; this package reads its `username` and `password` keys.";
             fix = "Wire a database whose out.credentials declares both.";
           };
-      redisServer = kix.contracts.redis.helpers.requirePlaintext scope redis;
+      redisServer = redis;
       valkeySecret = redisServer.out.credentials or null;
 
       # A pod template annotation that changes with a Secret's content,
@@ -230,16 +230,20 @@ rec {
       # registry's `sentinelMasterSet`, as harbor-helm writes them for an
       # external Sentinel.
       redisSentinel = kix.contracts.redis.helpers.usesSentinel redisServer;
+      # For a server with TLS, `rediss` in the URL and the registry's
+      # `enableTLS`. Harbor checks the certificate against the public CAs and
+      # caBundle.
+      redisTls = redisServer.out.tls or false;
       redisAddr =
         if redisSentinel then
           "${redisServer.out.host}:${redisServer.out.sentinel.port}"
         else
           "${redisServer.out.host}:${redisServer.out.port}";
+      redisScheme =
+        (if redisTls then "rediss" else "redis") + lib.optionalString redisSentinel "+sentinel";
       redisUrl =
         db:
-        "${
-          if redisSentinel then "redis+sentinel" else "redis"
-        }://${lib.optionalString redisAuth ":$(REDIS_PASSWORD)@"}${redisAddr}${lib.optionalString redisSentinel "/${redisServer.out.sentinel.primarySet}"}/${toString db}";
+        "${redisScheme}://${lib.optionalString redisAuth ":$(REDIS_PASSWORD)@"}${redisAddr}${lib.optionalString redisSentinel "/${redisServer.out.sentinel.primarySet}"}/${toString db}";
       redisPasswordRef = var: valkeySecret.out.keyRef "password" // { name = var; };
       redisPasswordEnv = lib.optional redisAuth (redisPasswordRef "REDIS_PASSWORD");
       valkeyChecksum = checksumOf "valkey-password" valkeySecret;
