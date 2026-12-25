@@ -252,6 +252,24 @@ If the proxy in front receives HTTPS and connects to the Gateway over plain
 HTTP, these settings tell the application `http`. Have the proxy connect to
 an HTTPS listener instead.
 
+## Rename a policy
+
+Envoy Gateway applies only one policy of a kind to a target, except for
+`EnvoyPatchPolicy`. It refuses a second one with the reason `Conflicted`. After
+you rename a policy, the old one is still on the cluster, so replacing it takes
+two deploys:
+
+1. Run `kix deploy <cluster>`. Kix creates the new policy, and the deploy fails
+   because Envoy Gateway refuses it. The old policy still applies. Fix any other
+   failure before you go on.
+2. Run `kix deploy <cluster> --prune`. Kix deletes the old policy and other
+   objects that left the build, which `kix plan <cluster> --prune` lists. Envoy
+   Gateway then applies the new policy.
+
+Do not start with `--prune-first`. It deletes the old policy before the new one
+exists, so for a moment the Gateway serves requests with no policy. If that
+policy is a `SecurityPolicy`, requests that it refuses get through.
+
 ## Match the behavior of ingress-nginx
 
 Envoy Gateway treats some requests differently from ingress-nginx. If your

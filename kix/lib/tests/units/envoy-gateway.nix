@@ -1316,6 +1316,7 @@ in
               anyCondition = accepted "False" // {
                 reason = "Conflicted";
               };
+              hint = "If the other policy left your build, for example because you renamed it, first fix any other failure in this deploy, then run `kix deploy <cluster> --prune` to delete it. This also deletes other objects that left the build. If both policies are in your build, remove one from it, then deploy with `--prune`. If Kix did not create the other policy, delete that policy, then deploy again.";
             }
           ];
         })
