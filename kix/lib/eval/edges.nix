@@ -88,6 +88,11 @@ rec {
       }
     ) { } (builtins.filter isServiceRef resources);
 
+  # Return the attribute name of a Service in the index. The name of a namespace
+  # with a ResourceQuota or a LimitRange carries their store paths, which Nix
+  # refuses in an attribute name.
+  serviceKey = namespace: name: builtins.unsafeDiscardStringContext "${namespace}/${name}";
+
   # Map `"<namespace>/<name>"` to the Service or import marker resource in this
   # instance's resolved dependencies so network policies can attach `extraDeps`
   # to the target Service. Real Services take precedence over import markers.
@@ -97,14 +102,19 @@ rec {
       acc: r:
       acc
       // {
-        "${importedNamespace r}/${r.rawManifest.metadata.annotations.${kixKeys.importName} or r.name}" = r;
+        ${
+          serviceKey (importedNamespace r) (
+            r.rawManifest.metadata.annotations.${kixKeys.importName} or r.name
+          )
+        } =
+          r;
       }
     ) { } (builtins.filter isServiceRef resources)
     // builtins.foldl' (
       acc: r:
       acc
       // {
-        "${k8s.nsOf r}/${r.name}" = r;
+        ${serviceKey (k8s.nsOf r) r.name} = r;
       }
     ) { } (builtins.filter isService resources);
 
