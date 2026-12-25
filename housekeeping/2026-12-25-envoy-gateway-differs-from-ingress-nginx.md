@@ -34,9 +34,3 @@ a page of the docs.
   whole Gateway reaches them.
 - Take a separate `clientTrafficPolicy` for the HTTPS listeners.
 - Limit the proxies' egress to named namespaces. Today it is every pod.
-
-**What `kix.expose` cannot do yet**
-
-- Write an Ingress and an HTTPRoute for one instance during a move. The design
-  has to say which of the two gives the app its URL, and which one publishes
-  the DNS name.

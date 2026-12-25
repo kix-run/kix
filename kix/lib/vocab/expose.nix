@@ -184,12 +184,39 @@ let
         };
       };
 
-  # Compute the public route record `{ via; host; rawHost; scheme; url; urlOrNull; }`
-  # that one `kix.expose` call publishes. `settings` is the
-  # `kix.options.ingress` set that the call reads, found at `optionPath` in
-  # the instance's config. `route` is the call's route id, or null.
+  # Ends the fix of an error that asks for one route dependency less.
+  aliasNote = "An instance whose name or alias is `gateway` or `ingressNginx` is wired even without a `deps` entry. To stop that, set `aliases = [ ]` on it, rename it if it has such a name, and list it in `deps` where you still use it.";
+
+  # The external-dns annotation that names the controller an object belongs
+  # to, under the prefix external-dns reads and under the older one it can be
+  # told to read as well.
+  dnsControllerKeys = [
+    "external-dns.kubernetes.io/controller"
+    "external-dns.alpha.kubernetes.io/controller"
+  ];
+
+  # The ingress-nginx annotations that limit who can reach an application.
+  # An HTTPRoute can carry them, but no Gateway acts on them.
+  nginxAccessKeys = [
+    "nginx.ingress.kubernetes.io/auth-url"
+    "nginx.ingress.kubernetes.io/auth-type"
+    nginxClientCertificateKey
+    "nginx.ingress.kubernetes.io/whitelist-source-range"
+    "nginx.ingress.kubernetes.io/allowlist-source-range"
+    "nginx.ingress.kubernetes.io/denylist-source-range"
+  ];
+  nginxClientCertificateKey = "nginx.ingress.kubernetes.io/auth-tls-secret";
+
+  # Compute the public route record that one `kix.expose` call publishes:
+  # `{ via; host; rawHost; scheme; url; urlOrNull; writesIngress; writesHTTPRoute; }`.
+  # `settings` is the `kix.options.ingress` set that the call reads, found at
+  # `optionPath` in the instance's config. `route` is the call's route id, or
+  # null.
   #
-  # `via` is "gateway", "ingress", or null when no route is configured.
+  # `via` is "gateway", "ingress", or null when no route is configured. An
+  # instance with both an Ingress and an HTTPRoute takes it from
+  # `settings.primary`, and `writesIngress` and `writesHTTPRoute` say which of
+  # the two objects exist.
   # `scheme` is null when the gateway does not publish `out.listeners` (such as
   # a `kix.mkImport`). `url` throws when no route or scheme is available, while
   # `urlOrNull` returns null for packages that can run without a public URL.
@@ -207,6 +234,9 @@ let
       ingressNginx,
       clusterIssuer,
       deriveHost ? true,
+      # Whether the route uses something an Ingress cannot do, so that it can
+      # never be written both ways.
+      gatewayOnly ? false,
     }:
     let
       publicDomain = clusterConfig.cluster.domain or null;
@@ -237,26 +267,60 @@ let
       # HTTPRoute.
       checkedGateway = if hasGateway then gatewayContract.require scope gateway else null;
       hasIngress = ingressNginx != null;
-      mode =
-        if hasGateway then
-          if hasIngress then
+
+      primary = settings.primary or null;
+      # Fail when `primary` is set and there is nothing to choose between.
+      primaryCheck =
+        if primary != null && !(hasGateway && hasIngress) then
+          scope.fail {
+            option = "${optionPath}.primary";
+            message = "`${optionPath}.primary` is \"${primary}\", but this route has ${
+              if hasGateway then
+                "a `gateway` dependency and no `ingressNginx` dependency"
+              else if hasIngress then
+                "an `ingressNginx` dependency and no `gateway` dependency"
+              else
+                "neither a `gateway` nor an `ingressNginx` dependency"
+            }. The setting is only for a route that has both an Ingress and an HTTPRoute, and that needs both dependencies.";
+            fix = "Remove `${optionPath}.primary`.";
+          }
+        else
+          null;
+
+      via =
+        if candidateHost == null then
+          null
+        else if hasGateway && hasIngress then
+          if primary != null then
+            primary
+          else
             scope.fail {
               message = "Both `gateway` and `ingressNginx` dependencies are wired to this instance, so Kix cannot choose whether to create an HTTPRoute or an Ingress.";
-              fix = "Wire exactly one via deps in the cluster definition.";
+              fix =
+                (
+                  if gatewayOnly then
+                    "Wire `deps.gateway` without `deps.ingressNginx`, because this route uses something that an Ingress cannot do."
+                  else
+                    "Wire exactly one via deps in the cluster definition."
+                )
+                +
+                  lib.optionalString (settings ? primary && !gatewayOnly)
+                    " To create both while you move the instance from one to the other, set `${optionPath}.primary` to \"ingress\" or \"gateway\", whichever its URL and DNS record should use now."
+                + " ${aliasNote}";
             }
-          else
-            "gateway"
+        else if hasGateway then
+          "gateway"
         else if hasIngress then
           "ingress"
         else
           null;
-
-      via = if mode != null && candidateHost != null then mode else null;
+      writesHTTPRoute = via != null && hasGateway;
+      writesIngress = via != null && hasIngress;
       rawHost = if via != null then candidateHost else null;
       host = if rawHost == null then null else builtins.unsafeDiscardStringContext rawHost;
 
       listener =
-        if via == "gateway" then
+        if writesHTTPRoute then
           gatewayListener {
             inherit
               name
@@ -277,20 +341,20 @@ let
             "https"
           else
             "http"
-        else if listener != null then
+        else if via == "gateway" && listener != null then
           listener.scheme
         else
           null;
 
       defaultPort = if scheme == "https" then 443 else 80;
       portSuffix = lib.optionalString (
-        listener != null && listener.port != defaultPort
+        via == "gateway" && listener != null && listener.port != defaultPort
       ) ":${toString listener.port}";
 
       urlOrNull = if scheme == null then null else "${scheme}://${host}${portSuffix}";
       gwRef = checkedGateway.out.gatewayRef;
       missing =
-        if mode == null then
+        if !hasGateway && !hasIngress then
           "nothing routes to it: wire a gateway or ingressNginx dependency"
         else if candidateHost == null then
           if deriveHost then
@@ -307,8 +371,14 @@ let
         rawHost
         scheme
         urlOrNull
+        writesIngress
+        writesHTTPRoute
+        primaryCheck
+        # The listener the HTTPRoute attaches to. Reading it fails when no
+        # listener accepts the route.
+        listener
         ;
-      # Warnings about the route, which `kix.expose` attaches to it.
+      # Warnings about the HTTPRoute, which `kix.expose` attaches to it.
       warnings = if listener != null then listener.warnings else [ ];
       url =
         if urlOrNull != null then
@@ -561,6 +631,11 @@ rec {
   # or an Ingress resource, and publish route metadata in the part
   # `exposure`, or `<route>Exposure` when `route` is set.
   #
+  # With `primary` in the route's option set, it builds both for the same
+  # hosts. The primary object is the part `route`, and the other one is the
+  # part `routeSecondary`. external-dns skips the secondary object, so a name
+  # never has both addresses.
+  #
   # A second call on the same instance sets `route`, which gives its
   # resources, settings, and parts names of their own.
   expose =
@@ -588,8 +663,8 @@ rec {
       timeouts ? null,
       # Gateway API HTTPRouteFilter entries added to every rule the route
       # builds, and whole HTTPRouteRule entries placed before them, such as
-      # a redirect on one exact path. Both need a Gateway: with an Ingress
-      # the build fails, because an Ingress has neither.
+      # a redirect on one exact path. Both need a Gateway: when the call
+      # writes an Ingress the build fails, because an Ingress has neither.
       filters ? [ ],
       extraRules ? [ ],
       # When false, require an explicit `host` in the route's option set
@@ -664,15 +739,16 @@ rec {
           clusterIssuer
           deriveHost
           ;
+        gatewayOnly = methodPaths != [ ] || filters != [ ] || extraRules != [ ];
       };
 
       effectiveHost = info.rawHost;
       hasExposure = info.via != null;
-      useGateway = info.via == "gateway";
-      useIngress = info.via == "ingress";
-      externalRouter = if useIngress then externalRouterOf ingressNginx else null;
+      inherit (info) writesHTTPRoute writesIngress;
+      writesBoth = writesHTTPRoute && writesIngress;
+      externalRouter = if writesIngress then externalRouterOf ingressNginx else null;
       outsideRouter = externalRouter != null;
-      hasTls = useIngress && clusterIssuer != null && !outsideRouter;
+      hasTls = writesIngress && clusterIssuer != null && !outsideRouter;
       tlsSecretName = "${name}-tls";
 
       ingressClassName =
@@ -686,7 +762,100 @@ rec {
       routerAnnotations = lib.optionalAttrs outsideRouter (
         addressReadiness // externalRouter.annotations or { }
       );
-      routeAnnotations = routerAnnotations // defaultAnnotations // configAnnotations;
+      # Annotations of the object that routes `way`, "ingress" or "gateway".
+      # external-dns skips an object whose `controller` annotation names
+      # another controller. Without it, external-dns reads the hosts of both
+      # objects and publishes the addresses of both.
+      annotationsFor =
+        way:
+        lib.optionalAttrs (way == "ingress") routerAnnotations
+        // defaultAnnotations
+        // configAnnotations
+        // lib.optionalAttrs (way != info.via) (lib.genAttrs dnsControllerKeys (_: "none"));
+
+      # An access limit that only the Ingress applies leaves the way through
+      # the Gateway open. A warning, because the annotations stay on the
+      # Ingress during a move, and Kix cannot see the Gateway's own policies.
+      accessKeysIn = annotations: builtins.filter (k: annotations ? ${k}) nginxAccessKeys;
+      accessKeys = accessKeysIn (defaultAnnotations // configAnnotations);
+      accessWarnings = lib.optional (accessKeys != [ ]) {
+        rule = "library.accessLimitIngressOnly";
+        object = {
+          kind = "HTTPRoute";
+          inherit name;
+        };
+        message =
+          "HTTPRoute ${scope.namespaceName}/${name}: the Gateway ignores ${
+            lib.concatMapStringsSep ", " (k: "`${k}`") accessKeys
+          }, which ${
+            if builtins.length accessKeys == 1 then "works" else "work"
+          } only on an Ingress. Anyone who can reach the Gateway can send requests to this "
+          + "application, unless the Gateway or a policy for this HTTPRoute sets the same limits.";
+        fix =
+          "Set the same limits for this HTTPRoute, before its first deploy if it is new. "
+          + lib.optionalString (accessKeys != [ nginxClientCertificateKey ]) (
+            "With Envoy Gateway, create a SecurityPolicy in namespace ${scope.namespaceName} that targets "
+            + "the HTTPRoute. It replaces the Gateway's own SecurityPolicy for this route, so repeat those "
+            + "limits in it. "
+          )
+          + lib.optionalString (builtins.elem nginxClientCertificateKey accessKeys) (
+            "For client certificates with Envoy Gateway, set `tls.clientValidation` in the Gateway's "
+            + "ClientTrafficPolicy, and in any ClientTrafficPolicy for a single listener that serves this host. "
+            + "Make sure that no HTTP listener serves this host, because the policy checks HTTPS listeners only. "
+          )
+          + "Then "
+          + (
+            if writesIngress then
+              "add `{ rule = \"library.accessLimitIngressOnly\"; namespace = \"${scope.namespaceName}\"; "
+              + "object = \"HTTPRoute/${name}\"; accept = true; reason = \"...\"; }` to `scorecard.exceptions`."
+            else
+              "remove the ingress-nginx annotations from ${
+                lib.concatStringsSep " and " (
+                  lib.optional (accessKeysIn configAnnotations != [ ]) "`config.${optionPath}.annotations`"
+                  ++ lib.optional (
+                    accessKeysIn defaultAnnotations != [ ]
+                  ) "`defaultAnnotations` in the package's `kix.expose` call"
+                )
+              }."
+          );
+      };
+
+      # The order of a deploy when `primary` changes. The new primary object
+      # loses its `controller` annotation before the other object gets one,
+      # so at every moment external-dns finds the host on at least one of
+      # them. The part is read from `self`, which has the instance's
+      # `partsOverlays`.
+      orderFor = way: lib.optionalAttrs (way != info.via) { requires = [ self.${routePart} ]; };
+
+      dnsControllerCheck =
+        let
+          setByPackage = builtins.filter (k: defaultAnnotations ? ${k}) dnsControllerKeys;
+          setByInstance = builtins.filter (k: configAnnotations ? ${k}) dnsControllerKeys;
+          fromInstance = setByInstance != [ ];
+          set = if fromInstance then setByInstance else setByPackage;
+          keys = lib.concatMapStringsSep " and " (k: "`${k}`") set;
+          several = builtins.length set > 1;
+          skipped = if info.via == "ingress" then "HTTPRoute" else "Ingress";
+        in
+        if writesBoth && setByInstance ++ setByPackage != [ ] then
+          scope.fail (
+            {
+              message = "${
+                if fromInstance then "`${optionPath}.annotations`" else "This package"
+              } sets the annotation${lib.optionalString several "s"} ${keys}. While `${optionPath}.primary` is set, Kix sets ${
+                if several then "them" else "it"
+              } to \"none\" on the ${skipped}, so that external-dns skips the ${skipped}.";
+              fix =
+                if fromInstance then
+                  "Remove ${keys} from `${optionPath}.annotations` while `${optionPath}.primary` is set."
+                else
+                  "Remove ${keys} from `defaultAnnotations` in the package's `kix.expose` call. Without that change, this route cannot have an Ingress and an HTTPRoute at the same time.";
+            }
+            // lib.optionalAttrs fromInstance { option = "${optionPath}.annotations"; }
+          )
+        else
+          null;
+
       extraHosts = settings.extraHosts or [ ];
       hosts = [ effectiveHost ] ++ extraHosts;
       instanceTimeouts = settings.timeouts or null;
@@ -695,7 +864,7 @@ rec {
 
       # Every further hostname must attach to a listener too.
       extraHostListeners =
-        if useGateway then
+        if writesHTTPRoute then
           map (
             host:
             gatewayListener {
@@ -727,6 +896,11 @@ rec {
         }) (builtins.filter (m: !(builtins.elem m httpMethods)) p.methods)
       ) (lib.subtractLists notListMethods methodPaths);
       methodsFix = "Set `methods` to a list of some of ${lib.concatStringsSep ", " httpMethods}, in capitals, or remove `methods` to match every method.";
+      gatewayOnlyFix =
+        if writesBoth then
+          "This route cannot use an Ingress and an HTTPRoute at the same time. Remove `${optionPath}.primary`, and wire `deps.gateway` without `deps.ingressNginx`. ${aliasNote}"
+        else
+          "Route this instance through a Gateway API package (such as `envoy-gateway` or `traefik`) instead of `ingress-nginx`, or wire `deps.gateway` in place of `deps.ingressNginx`.";
       _methodsCheck =
         if notListMethods != [ ] then
           let
@@ -752,14 +926,14 @@ rec {
             message = "kix.expose: the `paths` entry ${builtins.toJSON u.path} lists the method ${builtins.toJSON u.method}, which Gateway API does not accept.";
             fix = methodsFix;
           }
-        else if useIngress && methodPaths != [ ] then
+        else if writesIngress && methodPaths != [ ] then
           let
             p = builtins.head methodPaths;
           in
           scope.fail {
             message = "This package limits the `paths` entry ${builtins.toJSON p.path} of the route that `${optionPath}` configures to the methods ${lib.concatStringsSep ", " p.methods}. A Kubernetes Ingress cannot match a method, so through `ingressNginx` that path would accept every method.";
             fix =
-              "Route this instance through a Gateway API package (such as `envoy-gateway` or `traefik`) instead of `ingress-nginx`, or wire `deps.gateway` in place of `deps.ingressNginx`."
+              gatewayOnlyFix
               + lib.optionalString (!deriveHost) " To leave this route out instead, remove `${optionPath}.host`.";
           }
         else
@@ -768,12 +942,12 @@ rec {
       _ingressCheck =
         if _methodsCheck != null then
           _methodsCheck
-        else if useIngress && (filters != [ ] || extraRules != [ ]) then
+        else if writesIngress && (filters != [ ] || extraRules != [ ]) then
           scope.fail {
             message = "This package configures Gateway API HTTPRoute ${
               if filters != [ ] then "filters" else "rules"
             }, which Kubernetes Ingress resources do not support. Because this instance is wired to `ingressNginx`, Kix cannot build its route.";
-            fix = "Route this instance through a Gateway API package (such as `envoy-gateway` or `traefik`) instead of `ingress-nginx`, or wire `deps.gateway` in place of `deps.ingressNginx`.";
+            fix = gatewayOnlyFix;
           }
         else
           null;
@@ -846,15 +1020,26 @@ rec {
             }
           ];
 
-      routerOut =
-        if useGateway then
-          gateway.out
-        else if useIngress then
-          ingressNginx.out or { }
-        else
-          { };
-      controllerSelector = routerOut.podSelector or null;
-      controllerNamespace = routerOut.podNamespace or null;
+      # The pods that send requests to the backends, one entry per object this
+      # call writes. `policyType` ends the names of their network policies,
+      # and `pods` names them in warnings.
+      gatewayRouter = {
+        way = "gateway";
+        policyType = "gateway";
+        pods = "gateway's proxy pods";
+        selector = gateway.out.podSelector or null;
+        namespace = gateway.out.podNamespace or null;
+        outside = false;
+      };
+      ingressRouter = {
+        way = "ingress";
+        policyType = "ingress-controller";
+        pods = "ingress controller";
+        selector = ingressNginx.out.podSelector or null;
+        namespace = ingressNginx.out.podNamespace or null;
+        outside = outsideRouter;
+      };
+      routers = lib.optional writesHTTPRoute gatewayRouter ++ lib.optional writesIngress ingressRouter;
 
       # A controller edge is an ingress-only policy. Where the cluster does
       # not enforce ingress, it would be the first ingress policy on the
@@ -862,39 +1047,33 @@ rec {
       wantsControllerEdge =
         hasExposure && scope.networkPolicyEnforcer != null && scope.networkPolicyEnforced.ingress;
 
-      controllerEdgeWarnings =
-        if wantsControllerEdge && useIngress && controllerSelector == null && !outsideRouter then
-          [
-            {
-              rule = "library.routePolicyMissing";
-              message =
-                "Ingress '${name}': the ingress controller does not publish `out.podSelector` "
-                + "and `out.podNamespace`, so Kix did not create a network policy allowing traffic "
-                + "from the controller to the backend pods. Under default-deny ingress, requests "
-                + "through this Ingress will time out. Set `out.podSelector` and `out.podNamespace` "
-                + "on the ingress controller's `out` (in its package `root` or `kix.mkImport`), or "
-                + "create a network policy outside Kix.";
-            }
-          ]
-        else if wantsControllerEdge && useGateway && controllerSelector == null then
-          let
-            gw = gateway.out.gatewayRef;
-          in
-          [
-            {
-              rule = "library.routePolicyMissing";
-              message =
-                "HTTPRoute ${scope.namespaceName}/${name}: Gateway ${gw.namespace}/${gw.name} does not "
-                + "publish `out.podSelector` and `out.podNamespace`, so Kix did not create a network "
-                + "policy allowing traffic from the gateway's proxy pods to the backend pods. Under "
-                + "default-deny ingress, requests through this HTTPRoute will time out. Set "
-                + "`out.podSelector` and `out.podNamespace` on the gateway's `out`, use a gateway "
-                + "package that publishes them (`traefik` or `envoy-gateway`), or create a network "
-                + "policy outside Kix.";
-            }
-          ]
-        else
-          [ ];
+      ingressEdgeWarnings =
+        lib.optional (wantsControllerEdge && ingressRouter.selector == null && !outsideRouter)
+          {
+            rule = "library.routePolicyMissing";
+            message =
+              "Ingress '${name}': the ingress controller does not publish `out.podSelector` "
+              + "and `out.podNamespace`, so Kix did not create a network policy allowing traffic "
+              + "from the controller to the backend pods. Under default-deny ingress, requests "
+              + "through this Ingress will time out. Set `out.podSelector` and `out.podNamespace` "
+              + "on the ingress controller's `out` (in its package `root` or `kix.mkImport`), or "
+              + "create a network policy outside Kix.";
+          };
+      gatewayEdgeWarnings =
+        let
+          gw = gateway.out.gatewayRef;
+        in
+        lib.optional (wantsControllerEdge && gatewayRouter.selector == null) {
+          rule = "library.routePolicyMissing";
+          message =
+            "HTTPRoute ${scope.namespaceName}/${name}: Gateway ${gw.namespace}/${gw.name} does not "
+            + "publish `out.podSelector` and `out.podNamespace`, so Kix did not create a network "
+            + "policy allowing traffic from the gateway's proxy pods to the backend pods. Under "
+            + "default-deny ingress, requests through this HTTPRoute will time out. Set "
+            + "`out.podSelector` and `out.podNamespace` on the gateway's `out`, use a gateway "
+            + "package that publishes them (`traefik` or `envoy-gateway`), or create a network "
+            + "policy outside Kix.";
+        };
 
       # A Service without a selector (ExternalName, or one backed by
       # EndpointSlices managed elsewhere) names no pods, and an empty
@@ -903,17 +1082,17 @@ rec {
       selectorOf = b: b.svc.rawManifest.spec.selector or { };
       selectorlessBackends = builtins.filter (b: selectorOf b == { }) backends;
       selectorlessWarnings =
-        lib.optional (wantsControllerEdge && controllerSelector != null && selectorlessBackends != [ ])
-          {
-            rule = "library.routePolicyMissing";
-            message =
-              "Route ${scope.namespaceName}/${name}: no pod selector (`spec.selector`) is set on Service "
-              + lib.concatMapStringsSep ", " (b: b.svc.name) selectorlessBackends
-              + ", so Kix did not create a network policy allowing traffic from the "
-              + (if useGateway then "gateway's proxy pods" else "ingress controller")
-              + " to its endpoints. If those endpoints are pods under default-deny ingress, "
-              + "requests will time out until you create a network policy outside Kix.";
-          };
+        router:
+        lib.optional (wantsControllerEdge && router.selector != null && selectorlessBackends != [ ]) {
+          rule = "library.routePolicyMissing";
+          message =
+            "Route ${scope.namespaceName}/${name}: no pod selector (`spec.selector`) is set on Service "
+            + lib.concatMapStringsSep ", " (b: b.svc.name) selectorlessBackends
+            + ", so Kix did not create a network policy allowing traffic from the "
+            + router.pods
+            + " to its endpoints. If those endpoints are pods under default-deny ingress, "
+            + "requests will time out until you create a network policy outside Kix.";
+        };
 
       # cert-manager answers an HTTP-01 challenge from solver pods it starts
       # in the Ingress's namespace, and the ingress controller forwards the
@@ -952,22 +1131,13 @@ rec {
             // lib.optionalAttrs (externalRouter ? httpsFix) { fix = externalRouter.httpsFix; }
           );
 
-      # Attach the route's warnings to the route resource as `_warnings`,
-      # which the instance collects into its warnings.
-      withRouteWarnings =
-        route:
-        route
+      # Attach `warnings` to the Ingress or the HTTPRoute they are about as
+      # `_warnings`, which the instance collects into its warnings.
+      withWarnings =
+        warnings: resource:
+        resource
         // {
-          _warnings =
-            (route._warnings or [ ])
-            ++ ownWarnings (
-              info.warnings
-              ++ extraHostWarnings
-              ++ controllerEdgeWarnings
-              ++ selectorlessWarnings
-              ++ acmeUnknownWarnings
-              ++ issuerUnusedWarnings
-            );
+          _warnings = (resource._warnings or [ ]) ++ ownWarnings warnings;
         };
 
       # Resolve the backend pod ports corresponding to the routed Service port.
@@ -995,7 +1165,7 @@ rec {
         };
 
       controllerEdgeFor =
-        b:
+        router: b:
         scope.networkPolicyEnforcer.netpol.mkPolicy {
           mkResource = scope.mkResource;
           selector = selectorOf b;
@@ -1003,15 +1173,15 @@ rec {
           # addresses, which Kix does not know, as for a LoadBalancer Service.
           ingress = [
             (
-              if outsideRouter then
+              if router.outside then
                 scope.networkPolicyEnforcer.netpol.mkExternalIngressRule {
                   entities = [ "world" ];
                   ports = podPortsFor b;
                 }
               else
                 scope.networkPolicyEnforcer.netpol.mkCallerIngressRule {
-                  callerSelector = controllerSelector;
-                  callerNamespace = controllerNamespace;
+                  callerSelector = router.selector;
+                  callerNamespace = router.namespace;
                   ports = podPortsFor b;
                 }
             )
@@ -1022,10 +1192,8 @@ rec {
             # adds its id, because two routes can reach one Service on
             # different ports. The id goes last and holds no '-', so the name
             # cannot equal a policy name built for another Service.
-            name = "${b.svc.name}-from-${if useGateway then "gateway" else "ingress-controller"}${
-              lib.optionalString (route != null) "-${route}"
-            }";
-            labels.${kixKeys.policyType} = if useGateway then "gateway" else "ingress-controller";
+            name = "${b.svc.name}-from-${router.policyType}${lib.optionalString (route != null) "-${route}"}";
+            labels.${kixKeys.policyType} = router.policyType;
             annotations = operandOfService b.svc;
             # Attach the policy to the Service so it is included in the built
             # resource graph even though `spec.selector` has no string context.
@@ -1049,8 +1217,8 @@ rec {
         selector = acmeSolverSelector;
         ingress = [
           (scope.networkPolicyEnforcer.netpol.mkCallerIngressRule {
-            callerSelector = controllerSelector;
-            callerNamespace = controllerNamespace;
+            callerSelector = ingressRouter.selector;
+            callerNamespace = ingressRouter.namespace;
             ports = [
               {
                 port = acmeSolverPort;
@@ -1069,22 +1237,119 @@ rec {
         };
       };
 
-      controllerEdgeParts =
-        if !(wantsControllerEdge && (controllerSelector != null || outsideRouter)) then
-          { }
-        else
-          builtins.listToAttrs (
-            map (b: {
-              name = "${routePart}-netpol-${b.part}";
-              # The part names must not read the Services, which are parts
-              # of the same instance, so a selectorless backend's part is
-              # null rather than absent.
-              value = if selectorOf b == { } then null else controllerEdgeFor b;
-            }) backends
+      # Return the name of the part that holds the Ingress or the HTTPRoute.
+      partFor = way: if way == info.via then routePart else "${routePart}Secondary";
+
+      controllerEdgeParts = lib.mergeAttrsList (
+        map (
+          router:
+          lib.optionalAttrs (wantsControllerEdge && (router.selector != null || router.outside)) (
+            builtins.listToAttrs (
+              map (b: {
+                name = "${partFor router.way}-netpol-${b.part}";
+                # The part names must not read the Services, which are parts
+                # of the same instance, so a selectorless backend's part is
+                # null rather than absent.
+                value = if selectorOf b == { } then null else controllerEdgeFor router b;
+              }) backends
+            )
           )
-          // lib.optionalAttrs (acmeSolverSelector != null) {
-            "${routePart}-netpol-acme-solver" = acmeSolverEdge;
-          };
+        ) routers
+        ++ lib.optional (
+          wantsControllerEdge
+          && (ingressRouter.selector != null || outsideRouter)
+          && acmeSolverSelector != null
+        ) { "${routePart}-netpol-acme-solver" = acmeSolverEdge; }
+      );
+
+      # Reading `info.listener` runs the listener check even when no consumer
+      # reads `exposure.url`, or the URL comes from the Ingress.
+      httpRouteResource =
+        builtins.seq info.listener (builtins.deepSeq (map (l: l.scheme or null) extraHostListeners)) (
+          scope.mkCR routeCrd (
+            let
+              annotations = annotationsFor "gateway";
+            in
+            mkHTTPRoute {
+              inherit
+                name
+                extraHosts
+                filters
+                extraRules
+                ;
+              host = effectiveHost;
+              parentRef = gateway.out.gatewayRef;
+              timeouts = if effectiveTimeouts == { } then null else effectiveTimeouts;
+              rules = gatewayRules;
+            }
+            // lib.optionalAttrs (annotations != { }) { inherit annotations; }
+            // orderFor "gateway"
+          )
+        )
+        |> withWarnings (
+          info.warnings
+          ++ extraHostWarnings
+          ++ accessWarnings
+          ++ gatewayEdgeWarnings
+          ++ selectorlessWarnings gatewayRouter
+        );
+
+      ingressResource =
+        (
+          if paths != null then
+            {
+              apiVersion = "networking.k8s.io/v1";
+              kind = "Ingress";
+              inherit name;
+              annotations = annotationsFor "ingress";
+              spec = {
+                inherit ingressClassName;
+                rules = multiPathRules;
+              }
+              // lib.optionalAttrs hasTls {
+                tls = [
+                  {
+                    inherit hosts;
+                    secretName = tlsSecretName;
+                  }
+                ];
+              };
+            }
+          else
+            svc
+            |> ingress.fromService ({
+              inherit name;
+              host = effectiveHost;
+              className = ingressClassName;
+              tls = lib.optional hasTls {
+                inherit hosts;
+                secretName = tlsSecretName;
+              };
+              annotations = annotationsFor "ingress";
+              port = resolveServicePort scope.fail "kix.expose" port svc;
+            })
+            # One rule per hostname, each with the same paths.
+            |> (
+              ing:
+              ing
+              // {
+                spec = ing.spec // {
+                  rules = lib.concatMap (host: map (rule: rule // { inherit host; }) ing.spec.rules) hosts;
+                };
+              }
+            )
+        )
+        // orderFor "ingress"
+        |> (if hasTls then clusterIssuer.out.withCert else lib.id)
+        |> scope.mkResource
+        |> withWarnings (
+          ingressEdgeWarnings
+          ++ selectorlessWarnings ingressRouter
+          ++ acmeUnknownWarnings
+          ++ issuerUnusedWarnings
+        );
+
+      resourceFor = way: if way == "gateway" then httpRouteResource else ingressResource;
     in
     # Refuse an invalid route id first, so the K4565 fix never names a part
     # built from it.
@@ -1143,11 +1408,20 @@ rec {
         message = "kix.expose: route \"${route}\" reads its settings from `${optionPath}`, but the package does not declare `options.${optionPath}`.";
         fix = "Add `options.${optionPath} = kix.options.ingress;` to the package.";
       }
+    else if info.primaryCheck != null then
+      info.primaryCheck
+    else if _modeCheck == null && _ingressCheck != null then
+      _ingressCheck
+    else if dnsControllerCheck != null then
+      dnsControllerCheck
     else
-      builtins.seq _modeCheck (builtins.seq _ingressCheck) (builtins.seq settings) (
+      builtins.seq _modeCheck (builtins.seq settings) (
         controllerEdgeParts
-        // lib.optionalAttrs (hasExposure && useGateway) {
+        // lib.optionalAttrs writesHTTPRoute {
           "${routePart}Crd" = routeCrd;
+        }
+        // lib.optionalAttrs writesBoth {
+          "${routePart}Secondary" = resourceFor (if info.via == "gateway" then "ingress" else "gateway");
         }
         // {
           # Tag the record with `_type` so part walkers (`collectTypedAttrs` in
@@ -1160,83 +1434,12 @@ rec {
               scheme
               url
               urlOrNull
+              writesIngress
+              writesHTTPRoute
               ;
           };
 
-          # Force `info.scheme` so listener validation runs even when no consumer
-          # reads `exposure.url`.
-          ${routePart} =
-            if hasExposure && useGateway then
-              builtins.seq info.scheme (builtins.deepSeq (map (l: l.scheme or null) extraHostListeners)) (
-                scope.mkCR routeCrd (
-                  mkHTTPRoute {
-                    inherit
-                      name
-                      extraHosts
-                      filters
-                      extraRules
-                      ;
-                    host = effectiveHost;
-                    parentRef = gateway.out.gatewayRef;
-                    timeouts = if effectiveTimeouts == { } then null else effectiveTimeouts;
-                    rules = gatewayRules;
-                  }
-                  // lib.optionalAttrs (routeAnnotations != { }) { annotations = routeAnnotations; }
-                )
-              )
-              |> withRouteWarnings
-
-            else if hasExposure && useIngress then
-              (
-                if paths != null then
-                  {
-                    apiVersion = "networking.k8s.io/v1";
-                    kind = "Ingress";
-                    inherit name;
-                    annotations = routeAnnotations;
-                    spec = {
-                      inherit ingressClassName;
-                      rules = multiPathRules;
-                    }
-                    // lib.optionalAttrs hasTls {
-                      tls = [
-                        {
-                          inherit hosts;
-                          secretName = tlsSecretName;
-                        }
-                      ];
-                    };
-                  }
-                else
-                  svc
-                  |> ingress.fromService ({
-                    inherit name;
-                    host = effectiveHost;
-                    className = ingressClassName;
-                    tls = lib.optional hasTls {
-                      inherit hosts;
-                      secretName = tlsSecretName;
-                    };
-                    annotations = routeAnnotations;
-                    port = resolveServicePort scope.fail "kix.expose" port svc;
-                  })
-                  # One rule per hostname, each with the same paths.
-                  |> (
-                    ing:
-                    ing
-                    // {
-                      spec = ing.spec // {
-                        rules = lib.concatMap (host: map (rule: rule // { inherit host; }) ing.spec.rules) hosts;
-                      };
-                    }
-                  )
-              )
-              |> (if hasTls then clusterIssuer.out.withCert else lib.id)
-              |> scope.mkResource
-              |> withRouteWarnings
-
-            else
-              null;
+          ${routePart} = if hasExposure then resourceFor info.via else null;
         }
       );
 }

@@ -268,7 +268,9 @@
 # not public. Every host on a Gateway answers on all of its addresses, so
 # when both routes share one Gateway, whoever reaches that Gateway can also
 # reach the full Harbor by its host name. The build warns when they share
-# one.
+# one. While `ingress.primary` gives the full Harbor both an Ingress and an
+# HTTPRoute, the pull-only route needs deps.pullonlyGateway, because it cannot
+# be an Ingress.
 #
 #     harbor = {
 #       package = packages.harbor;

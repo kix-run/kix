@@ -402,11 +402,11 @@ in
         # Forced by the variable and not by the attribute set below, because
         # `self.exposure` needs the names in that set.
         _metricsCheck =
-          if config.metrics.enabled && self.exposure.via == "ingress" then
+          if config.metrics.enabled && self.exposure.writesIngress then
             scope.fail {
               option = "metrics.enabled";
               message = "metrics.enabled is true, and this instance has a route through an Ingress. GlitchTip serves /metrics on the port of its web pages without a login, so anyone who can open GlitchTip could read how many organizations, projects, and events it has.";
-              fix = "Set metrics.enabled = false. To keep the metrics, route this instance through a Gateway, where Kix keeps /metrics off the route. When the cluster has both a Gateway and ingress-nginx, set aliases = [ ] on both, name neither instance gateway or ingressNginx, and set deps.gateway or deps.ingressNginx on each instance with a route.";
+              fix = "Set metrics.enabled = false. To keep the metrics, route this instance only through a Gateway, where Kix keeps /metrics off the route. When the cluster has both a Gateway and ingress-nginx, set aliases = [ ] on both, name neither instance gateway or ingressNginx, and set deps.gateway or deps.ingressNginx on each instance with a route.";
             }
           else
             null;
@@ -890,9 +890,11 @@ in
         service = "service";
         # GlitchTip limits the size of an event and of an upload itself.
         defaultAnnotations."nginx.ingress.kubernetes.io/proxy-body-size" = "0";
-        # Redirects /metrics to the start page. _metricsCheck refuses metrics on
-        # an Ingress route.
-        extraRules = lib.optional (config.metrics.enabled && gateway != null) {
+        # Redirects /metrics to the start page. An Ingress cannot do that, so
+        # _metricsCheck refuses metrics on an instance with an Ingress, also
+        # when it has an HTTPRoute as well. The rule is left out there, so that
+        # the reader gets that error and not the one of kix.expose.
+        extraRules = lib.optional (config.metrics.enabled && gateway != null && ingressNginx == null) {
           matches =
             map
               (value: {

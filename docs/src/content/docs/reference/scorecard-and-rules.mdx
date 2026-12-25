@@ -562,6 +562,7 @@ Package warnings use `library.packageWarning` unless the package declares a name
 | `library.scrapeTargetPartlyIsolated` | Another ingress policy isolates only a subset of pods in a scrape target |
 | `library.scrapeTargetUnreachable` | Kix writes no network policy rule that lets a monitoring server reach a scrape target |
 | `library.listenerSelectorUnverified` | `HTTPRoute` uses a `Gateway` listener whose namespace label selector Kix cannot verify |
+| `library.accessLimitIngressOnly` | `HTTPRoute` has `ingress-nginx` annotations that limit access, such as `auth-url` or `whitelist-source-range`, which a `Gateway` ignores |
 | `library.routePolicyMissing` | Missing controller or backend selector prevented Kix from generating an ingress or gateway network policy |
 | `library.acmeSolverPolicyUnknown` | `clusterIssuer` omits `out.http01SolverSelector`, so Kix could not generate an HTTP-01 solver network policy |
 | `library.clusterIssuerUnused` | `Ingress` serves plain HTTP although the instance has a `clusterIssuer`, because its load balancer runs outside the cluster and has no certificate |
