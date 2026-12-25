@@ -243,7 +243,7 @@ in
         type = lib.types.listOf lib.types.str;
         default = [ ];
         example = [ "--include-system-metrics" ];
-        description = "Flags appended to the exporter's command line. The package owns the flags for the address, credentials, listen address, and metrics path.";
+        description = "Flags appended to the exporter's command line. The package owns the flags for the address, credentials, listen address, and metrics path. It turns the exporter's `/scrape` endpoint off; `--disable-scrape-endpoint=false` turns it on.";
       };
       image = kix.options.image {
         repository = "docker.io/oliver006/redis_exporter";
@@ -447,8 +447,11 @@ in
           ];
         };
 
-        # redis_exporter parses flags with Go's flag package (main.go
-        # upstream).
+        # Off, because the metrics Service serves only this Valkey's metrics:
+        # `/scrape` reads any server the request names. Go's flag package,
+        # which the exporter uses, takes the last value of a flag, so
+        # metrics.extraArgs can set it again.
+        exporterDefaults = [ "--disable-scrape-endpoint" ];
         exporterArgs = kix.mergeArgs {
           inherit scope;
           parser = "go";
@@ -498,7 +501,9 @@ in
           };
           securityContext = hardening;
         }
-        // lib.optionalAttrs (exporterArgs != [ ]) { args = exporterArgs; };
+        // {
+          args = exporterDefaults ++ lib.subtractLists exporterDefaults exporterArgs;
+        };
 
         valkeyPort = {
           name = "valkey";
