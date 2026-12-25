@@ -103,6 +103,15 @@ A primary that crashes does not come back as the primary while another pod can
 take over. Its pod waits until Sentinel has promoted the other one, which takes
 about 5 seconds, and then starts as a replica.
 
+A client also needs DNS to find the new primary. When the lost node ran one of the
+cluster's DNS pods, some lookups get no answer until the cluster stops using that
+DNS pod. In our tests Valkey had a new primary after about 5 seconds, and clients
+went on writing after 10 to 42 seconds. Give a client a time limit for each
+attempt, and let it try again for at least a minute.
+
+Do not delete the primary's pod with `--force`. That cuts its handover short, and
+writes can then fail for about 30 seconds.
+
 When every pod stopped, for example in a power cut, Valkey takes writes again
 once more than half of the pods run. The pods first tell each other which one
 was the primary last, because a pod that had been away for a while has old data.
@@ -120,6 +129,22 @@ kubectl -n cache exec valkey-1 -c valkey -- valkey-cli CONFIG SET replica-priori
 
 Sentinel tries again about every 20 seconds. Writes that this pod did not have
 are lost.
+
+Sentinel also refuses a pod whose data may be too old: one that lost the primary
+more than 30 seconds before Sentinel saw that the primary was gone. That happens
+when Sentinel itself restarts after the primary failed. The alert
+`ValkeyPrimaryCount` fires, and the log of the `sentinel` container says
+`-failover-abort-no-good-slave`. If the old primary comes back, nothing has to be
+done. If it does not, allow 10 minutes, on every pod that runs:
+
+```sh
+kubectl -n cache exec valkey-0 -c valkey -- \
+  valkey-cli -p 26379 --user sentinel-admin SENTINEL SET primary down-after-milliseconds 60000
+```
+
+The limit is ten times this value. After the failover, run the command again with
+`3000`, the package's default, because Sentinel now also waits a minute before it
+calls a primary lost.
 
 A cache can live with that. When Valkey holds data you cannot fetch again,
 such as the messages of a queue, let the primary refuse writes while no

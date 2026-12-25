@@ -13,6 +13,8 @@
 set -eu
 . /opt/valkey/lib.sh
 
+follow_peers &
+
 # The shell is process 1, which ignores a signal it sets no trap for.
 trap 'exit 143' TERM
 # When this pod was the primary, the other Sentinels may be promoting another

@@ -5,6 +5,7 @@
 #   VALKEY_REPLICAS              StatefulSet replicas (Sentinel only)
 #   PRIMARY_SET                  the name Sentinel monitors (Sentinel only)
 #   POD_NAME                     this pod's name, <statefulset>-<ordinal>
+#   POD_IP                       this pod's address (Sentinel only)
 
 # Pod ordinal and the stable DNS name of pod N. The headless Service
 # publishes unready addresses, so a peer resolves before it is Ready.
@@ -30,6 +31,69 @@ password_rules() {
         [ -z "$accepted" ] ||
             printf '#%s ' "$(printf '%s' "$accepted" | sha256sum | cut -d ' ' -f 1)"
     done
+}
+
+# Sentinel and valkey-server look a peer's name up again each time they
+# reconnect to it, and do nothing else until the lookup ends. A Sentinel that
+# waits for a DNS server that does not answer misses the failover: after 2s it
+# stops acting for 30s, and later it finds every replica out of date. So the
+# containers find the peers in /etc/hosts, and follow_peers keeps that file up
+# to date.
+HOSTS=${HOSTS:-/etc/hosts}
+
+# Prints the address DNS has for the name $1, or nothing. The option -s leaves
+# out /etc/hosts.
+look_up() {
+    timeout 2 getent -s hosts:dns ahosts "$1" | awk 'NR == 1 { print $1 }'
+}
+
+# Prints the /etc/hosts for this pod, with the address DNS has for each peer. A
+# peer whose lookup fails keeps the address it has in $HOSTS. A peer without an
+# address is left out, and then the name goes to DNS.
+peer_hosts() {
+    echo "127.0.0.1 localhost"
+    echo "::1 localhost ip6-localhost ip6-loopback"
+    echo "$POD_IP $SELF $POD_NAME"
+    i=0
+    while [ "$i" -lt "$VALKEY_REPLICAS" ]; do
+        if [ "$i" != "$ordinal" ]; then
+            address=$(look_up "$(peer "$i")")
+            [ -n "$address" ] ||
+                address=$(awk -v name="$(peer "$i")" '$2 == name { print $1 }' "$HOSTS")
+            [ -z "$address" ] || echo "$address $(peer "$i")"
+        fi
+        i=$((i + 1))
+    done
+}
+
+# Writes $1 to $HOSTS in one write and without emptying the file first, so that
+# a lookup never reads half of it. The comment line of spaces covers what is
+# left of a longer text. The file is a mount, so it cannot be replaced.
+write_hosts() {
+    printf '%s\n#%*s\n' "$1" "$((4000 - ${#1}))" "" 1<>"$HOSTS"
+}
+
+# Touched after each round of follow_peers. The liveness probe of the sentinel
+# container restarts it when the rounds stop.
+FOLLOWED=/sentinel/followed
+
+# Keeps $HOSTS up to date for as long as the container runs.
+follow_peers() {
+    written=
+    while :; do
+        hosts=$(peer_hosts)
+        if [ "$hosts" != "$written" ]; then
+            write_hosts "$hosts" && written=$hosts
+        fi
+        touch "$FOLLOWED"
+        sleep 1
+    done
+}
+
+# Whether follow_peers finished a round in the last minute. A round takes at
+# most 2s for each peer.
+peers_followed() {
+    [ -n "$(find "$FOLLOWED" -newermt '-60 seconds' 2>/dev/null)" ]
 }
 
 # What this pod's Sentinel last knew of the primary and the epochs, kept on
