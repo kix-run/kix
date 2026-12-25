@@ -432,7 +432,16 @@ in
             && out ? version
             && (out.crds or { }) ? EnvoyProxy
           then
-            out
+            # A controller that does not watch this namespace never sees
+            # the Gateway, which then never becomes Programmed.
+            if out.watchNamespaces or null != null && !(builtins.elem ns out.watchNamespaces) then
+              scope.fail {
+                dependency = "envoyGateway";
+                message = "this envoy-gateway instance is in namespace '${ns}', which the envoy-gateway-controller instance does not watch (its `watchNamespaces` is ${builtins.toJSON out.watchNamespaces}). The controller would never see this Gateway.";
+                fix = "Add \"${ns}\" to `watchNamespaces` on the envoy-gateway-controller instance.";
+              }
+            else
+              out
           else
             scope.fail {
               dependency = "envoyGateway";
