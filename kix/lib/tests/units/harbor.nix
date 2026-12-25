@@ -10,6 +10,7 @@
   manifests,
   ofKind,
   byName,
+  namesOf,
   dataVersionsOf,
   evalFails,
   netpolOn,
@@ -553,6 +554,70 @@ in
       && byName "harbor" (ofKind "Ingress" (manifests (onNginx { }))) != null
     )
     || throw "harbor pull-only route: ${builtins.toJSON on}";
+
+  # Harbor can have an Ingress and an HTTPRoute at the same time. Its
+  # pull-only route cannot, so it needs deps.pullonlyGateway then, and
+  # without a pull-only host it asks for no choice.
+  harbor-both-ways =
+    let
+      gatewayImport = {
+        package = eval.mkImport {
+          out = {
+            gatewayRef = {
+              name = "edge";
+              namespace = "edge-system";
+            };
+            listeners = [
+              {
+                name = "http";
+                port = 80;
+                protocol = "HTTP";
+                allowedRoutes.namespaces.from = "All";
+              }
+            ];
+          };
+        };
+      };
+      cluster =
+        config: pullonlyGateway:
+        harborCluster {
+          config = lib.recursiveUpdate {
+            ingress = {
+              host = "harbor.example.com";
+              primary = "gateway";
+            };
+          } config;
+          modules = [
+            (
+              { ref, ... }:
+              {
+                instances.registry = {
+                  edge = gatewayImport // {
+                    aliases = [ "gateway" ];
+                  };
+                  pull = gatewayImport // {
+                    aliases = [ ];
+                  };
+                  harbor.deps = lib.optionalAttrs pullonlyGateway { pullonlyGateway = ref.registry.pull; };
+                };
+                instances.ingress.ingress-nginx.package = import ../../../packages/experimental/ingress-nginx;
+              }
+            )
+          ];
+        };
+      pullonly.pullonly.ingress.host = "pull.example.com";
+      ms = manifests (cluster { } false);
+      split = manifests (cluster pullonly true);
+    in
+    (
+      namesOf (ofKind "Ingress" ms) == [ "harbor" ]
+      && namesOf (ofKind "HTTPRoute" ms) == [ "harbor" ]
+      && namesOf (ofKind "Ingress" split) == [ "harbor" ]
+      && builtins.length (ofKind "HTTPRoute" split) == 2
+      && evalFails (cluster pullonly false)
+      && evalFails (cluster { ingress.primary = null; } false)
+    )
+    || throw "harbor both ways: ${builtins.toJSON (map (r: r.metadata) (ofKind "HTTPRoute" split))}";
 
   # deps.pullonlyGateway carries the pull-only route alone, and the full
   # Harbor stays on deps.gateway or deps.ingressNginx. Sharing one Gateway

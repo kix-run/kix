@@ -597,7 +597,8 @@ in
     || throw "glitchtip cluster host check";
 
   # GlitchTip serves /metrics on its public port. A Gateway keeps it off the
-  # route, and an Ingress cannot, so metrics behind an Ingress are refused.
+  # route, and an Ingress cannot, so metrics behind an Ingress are refused,
+  # also when the instance has an HTTPRoute as well and that is its primary.
   glitchtip-metrics-route =
     let
       on = lib.recursiveUpdate routed { config.metrics.enabled = true; };
@@ -618,6 +619,17 @@ in
         type = "Exact";
         inherit value;
       });
+      both =
+        primary: args:
+        clusterWith (
+          lib.recursiveUpdate args { config.ingress = { inherit primary; }; }
+          // {
+            modules = [
+              behindGateway
+              behindIngress
+            ];
+          }
+        );
     in
     (
       paths (route on) == exact [ "/metrics" ]
@@ -653,6 +665,10 @@ in
       && redirects (route routed) == [ ]
       && evalFails (clusterWith (on // { modules = [ behindIngress ]; }))
       && !evalFails (clusterWith (routed // { modules = [ behindIngress ]; }))
+      && lib.all (primary: evalFails (both primary on) && !evalFails (both primary routed)) [
+        "ingress"
+        "gateway"
+      ]
     )
     || throw "glitchtip metrics route: ${builtins.toJSON (route on)}";
 

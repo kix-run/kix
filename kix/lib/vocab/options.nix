@@ -287,6 +287,16 @@ in
       example = [ "www.example.com" ];
       description = "Additional hostnames added to the Ingress or HTTPRoute alongside `host`. In Gateway mode, a listener must accept each hostname or evaluation fails. The route's public URL (`self.exposure.url`, or `self.<route>Exposure.url` for a named route) still uses `host`.";
     };
+    primary = lib.mkOption {
+      type = lib.types.nullOr (
+        lib.types.enum [
+          "ingress"
+          "gateway"
+        ]
+      );
+      default = null;
+      description = "For the time an instance moves between an ingress controller and a Gateway. When set, Kix creates both an Ingress and an HTTPRoute for the same hostnames, and this names the one that gives the instance its public URL and that external-dns publishes. Both `deps.ingressNginx` and `deps.gateway` must be wired. Null creates one object, for the one dependency that is wired.";
+    };
     annotations = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
       default = { };
