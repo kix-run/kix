@@ -318,6 +318,7 @@ When the external identity provider has a single issuer URL, declare a `kix.mkIm
 | `podSelector` | No (required on provider `check`) | non-empty attrset of `str`, or `null` | Labels of the gateway data-plane pods so `kix.expose` can generate an ingress `NetworkPolicy` on exposed backends. Must be set together with `podNamespace` (or both must be `null`). |
 | `podNamespace` | No (required on provider `check`) | `str` or `null` | Namespace of the gateway data-plane pods. Must be set together with `podSelector` (or both must be `null`). |
 | `public` | No (required on provider `check`) | `bool` or `null` | Whether the Gateway may be reachable from outside the cluster: `false` when its `Service` is `ClusterIP`, `true` for other `Service` types, or `null` when unknown. Consumers that refuse public exposure should treat `null` as `true`. |
+| `backendNamespaces` | No | `list` of `str`, or `null` | Namespaces whose pods the gateway data plane can reach. `kix.expose` fails evaluation for an instance in any other namespace. Unset or `null` when network policy does not limit the data plane. |
 
 ### `gateway` helper functions
 

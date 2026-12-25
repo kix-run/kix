@@ -17,6 +17,8 @@
 #     Gateway's X-Forwarded-Host, and pass on neither header from a client
 #   - an answer that takes longer than Envoy's 15 seconds completes, and a
 #     request with no data for longer than the idle limit ends
+#   - the proxies reach the pods in the namespaces the public Gateway
+#     lists, and not a pod in another namespace
 #   - a route from a namespace the tenant listener does not admit is
 #     refused, and a route from the admitted namespace attaches
 #   - the private Gateway's Service has the fixed cluster IP, answers a
@@ -107,16 +109,17 @@ CLIENT=$(printf '%s' "$LOG" | sed -n 's/.*"downstream_remote_address":"\([^":]*\
 check "the access log records the request" test -n "$CLIENT"
 check "a forged X-Forwarded-For does not become the client address" test "$CLIENT" != "203.0.113.99"
 
-k create namespace tenant-a --dry-run=client -o yaml | k apply -f - >/dev/null
+for ns in tenant-a outside; do k create namespace "$ns" --dry-run=client -o yaml | k apply -f - >/dev/null; done
 
 echo "== headers and time limits"
 # A server that answers with a request header, or after a delay. Kix does not
 # manage its namespace, and Cilium refuses traffic no policy admits, so it
 # brings a policy that admits every client.
-cat <<'EOF' | k apply -f - >/dev/null
+deploy_probe() { # namespace
+  cat <<EOF | k apply -n "$1" -f - >/dev/null
 apiVersion: v1
 kind: Pod
-metadata: { name: probe, namespace: tenant-a, labels: { app: probe } }
+metadata: { name: probe, labels: { app: probe } }
 spec:
   containers:
     - name: probe
@@ -126,7 +129,7 @@ spec:
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: { name: probe, namespace: tenant-a }
+metadata: { name: probe }
 spec:
   podSelector: { matchLabels: { app: probe } }
   policyTypes: [ Ingress ]
@@ -134,25 +137,27 @@ spec:
 ---
 apiVersion: v1
 kind: Service
-metadata: { name: probe, namespace: tenant-a }
+metadata: { name: probe }
 spec:
   selector: { app: probe }
   ports: [ { port: 80, targetPort: 8080 } ]
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
-metadata: { name: probe, namespace: tenant-a }
+metadata: { name: probe }
 spec:
   parentRefs:
     - { name: envoy-gateway, namespace: edge, sectionName: https }
     - { name: envoy-gateway, namespace: edge, sectionName: plain }
-  hostnames: [ probe.envoy.test, probe.plain.test ]
+  hostnames: [ probe-$1.envoy.test, probe-$1.plain.test ]
   rules: [ { backendRefs: [ { name: probe, port: 80 } ] } ]
 EOF
-k -n tenant-a wait pod/probe --for=condition=Ready --timeout=120s >/dev/null
+  k -n "$1" wait pod/probe --for=condition=Ready --timeout=120s >/dev/null
+}
+deploy_probe tenant-a; deploy_probe outside
 probe() { # path, further curl arguments
   local path=$1; shift
-  node curl -sk -m 60 --resolve "probe.envoy.test:$HTTPS:$WORKER" "$@" "https://probe.envoy.test:$HTTPS$path"
+  node curl -sk -m 60 --resolve "probe-tenant-a.envoy.test:$HTTPS:$WORKER" "$@" "https://probe-tenant-a.envoy.test:$HTTPS$path"
 }
 for _ in $(seq 20); do [ "$(probe /healthz -o /dev/null -w '%{http_code}')" = 200 ] && break; sleep 3; done
 policy() { # name
@@ -163,13 +168,21 @@ check "the HTTPS listeners' ClientTrafficPolicy is accepted for both" is "$(poli
 check "a forged X-Forwarded-Proto does not reach the application" is \
   "$(probe '/header?key=X-Forwarded-Proto' -H 'X-Forwarded-Proto: http')" https
 check "a forged X-Forwarded-Proto becomes http on a plain HTTP listener" is \
-  "$(node curl -s -m 10 -H 'Host: probe.plain.test' -H 'X-Forwarded-Proto: https' "http://$WORKER:$HTTP/header?key=X-Forwarded-Proto")" http
+  "$(node curl -s -m 10 -H 'Host: probe-tenant-a.plain.test' -H 'X-Forwarded-Proto: https' "http://$WORKER:$HTTP/header?key=X-Forwarded-Proto")" http
 check "a forged X-Forwarded-Host does not reach the application" is \
-  "$(probe '/header?key=X-Forwarded-Host' -H 'X-Forwarded-Host: forged.example.com')" "probe.envoy.test:$HTTPS"
+  "$(probe '/header?key=X-Forwarded-Host' -H 'X-Forwarded-Host: forged.example.com')" "probe-tenant-a.envoy.test:$HTTPS"
 check "an answer that takes 20 seconds completes" is \
   "$(probe '/shell?cmd=sleep%2020' -o /dev/null -w '%{http_code}')" 200
 check "a request with no data for 30 seconds ends" is \
   "$(probe '/shell?cmd=sleep%2045' -o /dev/null -w '%{http_code}')" 504
+
+echo "== the namespaces the proxies reach"
+check "the route from outside is accepted" is \
+  "$(k -n outside get httproute probe -o jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}')" True
+check "the node reaches the pod in outside" is \
+  "$(code "http://$(k -n outside get pod probe -o jsonpath='{.status.podIP}'):8080/healthz")" 200
+check "the proxies do not reach the pod in outside" is \
+  "$(code -H 'Host: probe-outside.plain.test' -m 30 "http://$WORKER:$HTTP/healthz")" 503
 
 echo "== the tenant listener"
 route() { # namespace

@@ -15,17 +15,19 @@
 #                        X-Forwarded-Host and X-Forwarded-Proto a client
 #                        sends. A second one for the HTTPS listeners sets
 #                        X-Forwarded-Proto to https. A BackendTrafficPolicy
-#                        lets a long answer complete.
+#                        lets a long answer complete. The proxies reach
+#                        only the pods in the namespaces of its routes.
 #   internal/private     private. A ClusterIP Service at 10.96.200.10, no
 #                        clients from outside the cluster, and a
 #                        SecurityPolicy allow-list.
 # filebrowser is exposed through kix.expose on each Gateway, so it gets an
-# HTTPRoute and a policy that admits that Gateway's proxies to its pod
-# port. A third filebrowser answers plain HTTP on *.plain.test. The kind flavour binds the loadBalancer role absent, so the public
-# proxy Service is a NodePort. prometheus-operator answers the `prometheus`
-# alias, so the packages render their metrics Service, ServiceMonitor,
-# PodMonitor, and alert rules, which test-envoy-gateway.rules-test.yaml
-# tests. No Prometheus server runs.
+# HTTPRoute and a policy that admits that Gateway's proxies to its pod port.
+# A third filebrowser answers plain HTTP on *.plain.test. The kind flavour
+# binds the loadBalancer role absent, so the public proxy Service is a
+# NodePort. prometheus-operator answers the `prometheus` alias, so the
+# packages render their metrics Service, ServiceMonitor, PodMonitor, and
+# alert rules, which test-envoy-gateway.rules-test.yaml tests. No Prometheus
+# server runs.
 #
 # Bring-up and the behaviour checks: scripts/kind-gateway.sh, which creates
 # the kind cluster, deploys this cluster, and sends the requests.
@@ -135,6 +137,12 @@ kix.buildCluster {
             ];
             httpsRedirect = true;
             httpsRedirectExcept = [ "plain" ];
+            # scripts/kind-gateway.sh adds routes in tenant-a.
+            backendNamespaces = [
+              "files"
+              "plain-files"
+              "tenant-a"
+            ];
             clientTrafficPolicy = {
               # Only this range may say who the client is.
               clientIPDetection.xForwardedFor.trustedCIDRs = [ "192.0.2.0/24" ];

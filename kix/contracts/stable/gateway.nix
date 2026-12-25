@@ -1,10 +1,10 @@
 # Define the `gateway` contract for packages that answer the `gateway` alias
 # and expose a Gateway API Gateway on `root.out` (`kix.contracts.gateway`).
 #
-# Provider packages call `check`, which requires every field. `kix.expose`
-# validates its `gateway` dependency with `require`, which requires only the
-# `required` fields so a `kix.mkImport` stand-in only needs to publish
-# `gatewayRef`.
+# Provider packages call `check`, which requires every field without
+# `providerMayOmit`. `kix.expose` validates its `gateway` dependency with
+# `require`, which requires only the `required` fields so a `kix.mkImport`
+# stand-in only needs to publish `gatewayRef`.
 {
   lib,
   mkContract,
@@ -58,6 +58,15 @@ let
       required = false;
       shape = "a boolean indicating whether the Gateway may be reachable from outside the cluster, or null when unknown";
       test = v: v == null || builtins.isBool v;
+    };
+    # Lets `kix.expose` refuse a route to a backend that network policy
+    # keeps the data plane from reaching. A provider that does not limit its
+    # data plane may leave it out.
+    backendNamespaces = {
+      required = false;
+      providerMayOmit = true;
+      shape = "a list of the namespaces whose pods the data plane can reach, or null when network policy does not limit it";
+      test = v: v == null || (builtins.isList v && lib.all isString v);
     };
   };
 in

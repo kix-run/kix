@@ -206,7 +206,9 @@ in
     ) ? podSelector
     && !succeeds (contract.check scope importOut)
     && !succeeds (contract.check scope (providerOut // { podNamespace = null; }))
-    && !succeeds (contract.check scope (providerOut // { podSelector = { }; }));
+    && !succeeds (contract.check scope (providerOut // { podSelector = { }; }))
+    && succeeds (contract.check scope (providerOut // { backendNamespaces = [ "appns" ]; }))
+    && !succeeds (contract.check scope (providerOut // { backendNamespaces = "appns"; }));
 
   # A consumer accepts an import with only gatewayRef and refuses one
   # without it. A present optional field is still checked.
@@ -646,6 +648,39 @@ in
     && succeeds (manifests plainHttp)
     && evalFails (via "web.test.local" "*.example.com" [ ])
     && urlOf (via "web.test.local" "*.test.local" [ "devices" ]) == "https://web.test.local";
+
+  # An application in a namespace that `backendNamespaces` leaves out is
+  # refused, and one in a listed namespace is not. Without network policy
+  # nothing limits the proxies, so the list refuses nothing. An import may
+  # publish the field too.
+  gateway-expose-needs-a-reachable-namespace =
+    let
+      via =
+        backendNamespaces:
+        exposedVia {
+          package = envoyGateway;
+          config = {
+            inherit backendNamespaces;
+          };
+        };
+      imported =
+        backendNamespaces:
+        exposedVia {
+          package = eval.mkImport {
+            out = importOut // {
+              inherit backendNamespaces;
+            };
+          };
+          aliases = [ "gateway" ];
+        } netpolOn;
+    in
+    succeeds (manifests (via [ "appns" ] netpolOn))
+    && succeeds (manifests (via null netpolOn))
+    && evalFails (via [ "other" ] netpolOn)
+    && evalFails (via [ ] netpolOn)
+    && succeeds (manifests (via [ "other" ] { }))
+    && succeeds (manifests (imported [ "appns" ]))
+    && evalFails (imported [ "other" ]);
 
   # Two Gateways that both answer `gateway` are refused when a package
   # routes through the alias, so a forgotten `aliases = [ ]` cannot send a

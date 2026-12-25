@@ -1724,6 +1724,24 @@ in
     in
     check "ingress" && check "gateway";
 
+  # The Gateway must reach the application's namespace also while the Ingress
+  # is the primary way.
+  lib-expose-both-needs-a-reachable-namespace =
+    let
+      cluster =
+        backendNamespaces: primary:
+        mkBothCluster {
+          ingress = { inherit primary; };
+          gatewayConfig = {
+            listeners = [ (httpsAll // { port = 8443; }) ];
+            inherit backendNamespaces;
+          };
+        };
+      refused =
+        primary: evalFails (cluster [ "other" ] primary) && !(evalFails (cluster [ "appns" ] primary));
+    in
+    refused "ingress" && refused "gateway";
+
   # The object that is not the primary waits for the primary one, whichever
   # way `primary` changes, and the primary one waits for neither. With an
   # overlay on the primary object, the other waits for the object as deployed.
