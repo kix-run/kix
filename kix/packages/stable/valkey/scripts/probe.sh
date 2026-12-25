@@ -1,7 +1,8 @@
 #!/bin/sh
 # Container probes. $1 is the mode:
 #   liveness   valkey-server answers PONG, or is loading its dataset
-#              (LOADING) or is a replica without a primary (MASTERDOWN)
+#              (LOADING) or is a replica without a primary (MASTERDOWN), or
+#              the start script still waits for the Sentinels
 #   readiness  valkey-server answers PONG
 #   sentinel   Sentinel answers PONG
 #   joined     Sentinel answers PONG, and since it started the other
@@ -32,6 +33,10 @@ joined:PONG)
     ;;
 *:PONG) exit 0 ;;
 liveness:*LOADING* | liveness:*MASTERDOWN*) exit 0 ;;
+liveness:*)
+    . /opt/valkey/lib.sh
+    [ ! -e "$WAITING" ] || exit 0
+    ;;
 esac
 echo "$reply"
 exit 1

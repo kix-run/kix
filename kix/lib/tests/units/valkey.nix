@@ -265,8 +265,8 @@ in
     || throw "valkey line breaks: ${builtins.toJSON results}";
 
   # A Sentinel pod saves the current primary on its data volume, and is Ready
-  # only when the other Sentinels see it in sync. A standalone pod has none of
-  # this.
+  # only when the other Sentinels see it in sync. The pods start together,
+  # because each waits for the others. A standalone pod has none of this.
   valkey-sentinel-state-and-readiness =
     let
       shape =
@@ -275,11 +275,13 @@ in
           objects = manifests (valkeyCluster {
             config.sentinel = { inherit enabled; };
           });
-          containers = (byName "valkey" (ofKind "StatefulSet" objects)).spec.template.spec.containers;
+          inherit (byName "valkey" (ofKind "StatefulSet" objects)) spec;
+          inherit (spec.template.spec) containers;
           sentinel = lib.findFirst (c: c.name == "sentinel") null containers;
           files = (byName "valkey-config" (ofKind "ConfigMap" objects)).data;
         in
         {
+          start = spec.podManagementPolicy;
           remembers = files ? "remember.sh";
           setsScript = lib.hasInfix "sentinel client-reconfig-script primary /opt/valkey/remember.sh\n" (
             files."sentinel.conf" or ""
@@ -297,6 +299,7 @@ in
     in
     got == [
       {
+        start = "Parallel";
         remembers = true;
         setsScript = true;
         dataMount = true;
@@ -307,6 +310,7 @@ in
         timeout = 10;
       }
       {
+        start = "OrderedReady";
         remembers = false;
         setsScript = false;
         dataMount = false;

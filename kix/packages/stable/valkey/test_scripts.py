@@ -88,7 +88,11 @@ class Scripts(unittest.TestCase):
             "PRIMARY_SET": "primary",
             "VALKEY_PASSWORD": "password",
         }
-        script = f". {LIB}\nSTATE={self.tmp}/state\nsleep() {{ :; }}\n{code}"
+        (self.tmp / "valkey.conf").touch()
+        script = (
+            f". {LIB}\nSTATE={self.tmp}/state\nCONF={self.tmp}/valkey.conf\n"
+            f"sleep() {{ :; }}\n{code}"
+        )
         return subprocess.run(
             ["sh", "-c", script], env=env, capture_output=True, text=True
         )
@@ -100,7 +104,7 @@ class Scripts(unittest.TestCase):
         )
 
     def primary(self, **kwargs):
-        return self.run_lib("find_primary", **kwargs).stdout.strip()
+        return self.run_lib("ask_sentinels | newest_primary", **kwargs).stdout.strip()
 
 
 class FindPrimary(Scripts):
@@ -131,6 +135,106 @@ class FindPrimary(Scripts):
         self.assertEqual(self.primary(), f"0 {pod(0)} 6379")
 
 
+class Majority(Scripts):
+    def majority(self, **kwargs):
+        code = 'is_majority "$(ask_sentinels)"'
+        return self.run_lib(code, **kwargs).returncode == 0
+
+    def test_nobody_answers(self):
+        self.assertFalse(self.majority())
+
+    def test_one_of_three(self):
+        self.sentinel(pod(0), 3, 0)
+        self.assertFalse(self.majority())
+
+    def test_two_of_three(self):
+        self.sentinel(pod(0), 3, 0)
+        self.sentinel(pod(1), 4, 2)
+        self.assertTrue(self.majority())
+
+    def test_two_of_four(self):
+        self.sentinel(pod(0), 3, 0)
+        self.sentinel(pod(1), 4, 2)
+        self.assertFalse(self.majority(replicas=4))
+
+
+class SettledPrimary(Scripts):
+    """What pod 0, the primary until it stopped, has to start as."""
+
+    def peers(self, *replicas, epoch=3, primary=0, sdown=5000):
+        for n in (1, 2):
+            self.sentinel(pod(n), epoch, primary, True, replicas)
+            path = self.tmp / "replies" / pod(n) / "SENTINEL PRIMARY primary"
+            with path.open("a") as reply:
+                reply.write(entry(s_down_time=sdown, down_after_milliseconds=3000))
+
+    def replica(self, n=1, flags="slave", priority=100, link_down=5000):
+        return entry(
+            name=pod(n),
+            ip=pod(n),
+            flags=flags,
+            master_link_down_time=link_down,
+            slave_priority=priority,
+        )
+
+    def settled(self, ordinal=0):
+        return self.run_lib("settled_primary", ordinal=ordinal).stdout.strip()
+
+    def test_a_replica_can_take_over(self):
+        self.peers(self.replica(1, priority=0), self.replica(2))
+        self.assertEqual(self.settled(), "")
+
+    def test_a_replica_took_over(self):
+        self.peers(self.replica(0, "s_down,slave"), epoch=4, primary=2)
+        self.assertEqual(self.settled(), f"4 {pod(2)} 6379")
+
+    def test_all_pods_were_stopped(self):
+        self.peers(self.replica(1, priority=0), self.replica(2, priority=0))
+        self.assertEqual(self.settled(), f"3 {pod(0)} 6379")
+
+    def test_the_replicas_are_down(self):
+        down = "s_down,slave,disconnected"
+        self.peers(self.replica(1, down), self.replica(2, "slave,disconnected"))
+        self.assertEqual(self.settled(), f"3 {pod(0)} 6379")
+
+    def test_the_replicas_lost_the_primary_long_before(self):
+        self.peers(self.replica(link_down=35001))
+        self.assertEqual(self.settled(), f"3 {pod(0)} 6379")
+        self.peers(self.replica(link_down=35000))
+        self.assertEqual(self.settled(), "")
+
+    def test_a_replica_does_not_wait(self):
+        self.peers(self.replica(1), self.replica(2))
+        self.assertEqual(self.settled(ordinal=2), f"3 {pod(0)} 6379")
+
+    def test_too_few_answers(self):
+        self.sentinel(pod(1), 3, 1)
+        self.assertEqual(self.settled(), "")
+
+
+class AllowPromotion(Scripts):
+    def test_a_sentinel_counts_the_primary_as_down(self):
+        self.sentinel(pod(0), 1, 0)
+        self.assertTrue(self.allow("role:slave", "master_link_status:up"))
+        self.sentinel(pod(1), 1, 0, down=True)
+        self.assertFalse(self.allow("role:slave", "master_link_status:up"))
+
+    def allow(self, *lines):
+        self.reply("localhost", "CONFIG SET replica-priority 100", "OK\n")
+        self.reply("localhost", "INFO replication", "\r\n".join(lines) + "\r\n")
+        # Waiting ends the test instead of asking again.
+        return self.run_lib("sleep() { exit 1; }\nallow_promotion").returncode == 0
+
+    def test_in_sync(self):
+        self.assertTrue(self.allow("role:slave", "master_link_status:up"))
+
+    def test_primary(self):
+        self.assertTrue(self.allow("role:master"))
+
+    def test_not_in_sync(self):
+        self.assertFalse(self.allow("role:slave", "master_link_status:down"))
+
+
 class Joined(Scripts):
     def setUp(self):
         super().setUp()
@@ -138,7 +242,7 @@ class Joined(Scripts):
         self.sentinel("localhost", 1, 0)
         self.reply(pod(0), "PING", "PONG\n")
 
-    def replica(self, run_id="new", link="ok", primary=0):
+    def replica(self, run_id="new", link="ok", primary=0, priority=100):
         return entry(
             name=pod(2),
             ip=pod(2),
@@ -146,6 +250,7 @@ class Joined(Scripts):
             flags="slave",
             master_link_status=link,
             master_host=pod(primary),
+            slave_priority=priority,
         )
 
     def peers(self, replica, sentinel=True, down=False):
@@ -158,6 +263,15 @@ class Joined(Scripts):
 
     def test_in_sync(self):
         self.peers(self.replica())
+        self.assertTrue(self.joined())
+
+    def test_may_not_be_promoted_yet(self):
+        self.peers(self.replica(priority=0))
+        self.assertFalse(self.joined())
+
+    def test_configured_priority(self):
+        (self.tmp / "valkey.conf").write_text("replica-priority 20\n")
+        self.peers(self.replica(priority=20))
         self.assertTrue(self.joined())
 
     def test_not_in_sync(self):

@@ -17,9 +17,10 @@ restart checks that:
   - every number that Valkey confirmed is in the list
 
 With --failures it then deletes every pod at once, kills the primary's pod with
-no time to hand over, and freezes the primary's process for 20 seconds. After
-each it makes the first two checks and that the probe can write again. Valkey
-copies a write to the replicas after it has confirmed it, so a primary that is
+no time to hand over, kills only the primary's process, starts all pods together
+after one of them missed a failover, and freezes the primary's process for 20
+seconds. After each it makes the first two checks and that the probe can write
+again. Valkey copies a write to the replicas after it has confirmed it, so a primary that is
 lost can lose the last ones; the script prints how many. A primary that returns
 takes writes on the connections it still has until Sentinel makes it a replica,
 which can be 10 seconds. For the frozen primary the script therefore also counts
@@ -173,13 +174,20 @@ def failures():
     recovered("all pods deleted", before)
 
     before = len(lost())
-    primary = [
-        p for p in pods() if in_pod(p, "valkey-cli ROLE | head -n 1") == "master"
-    ]
     kubectl(
-        "delete", "pod", "-n", opts.namespace, *primary, "--force", "--grace-period=0"
-    )
+        "delete", "pod", "-n", opts.namespace, primary_pod(), "--force",
+        "--grace-period=0",
+    )  # fmt: skip
     recovered("primary killed", before)
+
+    before = len(lost())
+    crash_primary()
+    recovered("primary's process crashed", before)
+
+    before = len(lost())
+    return_after_failover()
+    recovered("all pods stopped, one with old data", before)
+    check("the data of the last primary is kept", len(lost()) <= before)
 
     before = len(lost())
     open_connection_lost = freeze_primary()
@@ -191,21 +199,54 @@ def failures():
     )
 
 
+def primary_pod():
+    (primary,) = [
+        p for p in pods() if in_pod(p, "valkey-cli ROLE | head -n 1") == "master"
+    ]
+    return primary
+
+
+def containerd_task():
+    """The ctr command for tasks on the node of the primary's pod, and the ID of
+    its valkey container."""
+    node, container = kubectl(
+        "get", "pod", "-n", opts.namespace, primary_pod(), "-o",
+        "jsonpath={.spec.nodeName} "
+        '{.status.containerStatuses[?(@.name=="valkey")].containerID}',
+    ).split()  # fmt: skip
+    task = ["docker", "exec", node, "ctr", "-n", "k8s.io", "task"]
+    return task, container.removeprefix("containerd://")
+
+
+def crash_primary():
+    """Kill the primary's process. The kubelet starts the container again."""
+    task, container = containerd_task()
+    subprocess.run([*task, "kill", "--signal", "SIGKILL", container], check=True)
+    time.sleep(10)
+
+
+def return_after_failover():
+    """Keep the primary's pod away while another takes over and gets writes, then
+    stop all pods and start them together."""
+    away = primary_pod()
+    nodes = kubectl("get", "nodes", "-o", "name").split()
+    force = ("-n", opts.namespace, "--force", "--grace-period=0")
+    kubectl("cordon", *nodes)
+    try:
+        kubectl("delete", "pod", *force, away)
+        time.sleep(30)
+        kubectl("delete", "pod", *force, *(p for p in pods() if p != away))
+    finally:
+        kubectl("uncordon", *nodes)
+
+
 def freeze_primary():
     """Stop the primary's process for 20 seconds while a client is connected to it.
 
     Return a function that counts the writes the client saw confirmed and that
     are not in the list."""
-    (primary,) = [
-        p for p in pods() if in_pod(p, "valkey-cli ROLE | head -n 1") == "master"
-    ]
-    node, container = kubectl(
-        "get", "pod", "-n", opts.namespace, primary, "-o",
-        "jsonpath={.spec.nodeName} "
-        '{.status.containerStatuses[?(@.name=="valkey")].containerID}',
-    ).split()  # fmt: skip
-    task = ["docker", "exec", node, "ctr", "-n", "k8s.io", "task"]
-    container = container.removeprefix("containerd://")
+    primary = primary_pod()
+    task, container = containerd_task()
 
     in_pod(primary, "valkey-cli DEL log-open")
     namespace, name = opts.probe.split("/")
@@ -225,10 +266,7 @@ def freeze_primary():
 
     def count():
         replies = client.communicate()[0].splitlines()
-        (now,) = [
-            p for p in pods() if in_pod(p, "valkey-cli ROLE | head -n 1") == "master"
-        ]
-        stored = int(in_pod(now, "valkey-cli LLEN log-open"))
+        stored = int(in_pod(primary_pod(), "valkey-cli LLEN log-open"))
         return sum(r.isdigit() for r in replies) - stored
 
     return count

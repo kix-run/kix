@@ -3,7 +3,12 @@
 # pod; from "node" up, three pods, each with a Sentinel sidecar, fail over
 # automatically. Pod 0 is the primary on a first start. Each Sentinel then
 # saves the current primary on its pod's data volume, so a restarted pod does
-# not go back to an earlier one.
+# not go back to an earlier one. When all pods stopped, valkey-server starts
+# again once more than half of the pods have told what they saved. Sentinel
+# promotes a pod only when it has been in sync with the primary since it
+# started. Otherwise a pod that was away could bring back old data. A primary
+# that stopped without a handover, and that another pod can replace, waits
+# until Sentinel has done so. Otherwise both would take writes.
 #
 # Required dependency `valkeyPassword`: a `secret` or `secret-ref` in this
 # namespace, aliased `valkeyPassword`, with key `password`. Auth is always
@@ -530,10 +535,10 @@ in
             spec = {
               headlessService = self.headlessService;
               replicas = if sentinel then config.replicas else 1;
-              # A starting pod asks the Sentinels of the pods already running
-              # for the primary. Parallel would start every pod before any
-              # Sentinel answers, and each would make itself the primary.
-              podManagementPolicy = "OrderedReady";
+              # With Sentinel, valkey-server starts once more than half of the
+              # pods have told which one is the primary, so the pods must start
+              # together. A rolling update still restarts one pod at a time.
+              podManagementPolicy = if sentinel then "Parallel" else "OrderedReady";
               updateStrategy.type = "RollingUpdate";
               selector.matchLabels = scope.selectorLabels;
               template = {
