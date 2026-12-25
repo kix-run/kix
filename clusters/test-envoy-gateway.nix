@@ -9,8 +9,12 @@
 #                        listeners take certificates from a self-signed
 #                        ClusterIssuer, one listener admits only the
 #                        namespace tenant-a, and a ClientTrafficPolicy
-#                        trusts X-Forwarded-For from one range and adds
-#                        Strict-Transport-Security.
+#                        trusts X-Forwarded-For from one range, adds
+#                        Strict-Transport-Security, and replaces the
+#                        X-Forwarded-Host and X-Forwarded-Proto a client
+#                        sends. A second one for the HTTPS listeners sets
+#                        X-Forwarded-Proto to https. A BackendTrafficPolicy
+#                        lets a long answer complete.
 #   internal/private     private. A ClusterIP Service at 10.96.200.10, no
 #                        clients from outside the cluster, and a
 #                        SecurityPolicy allow-list.
@@ -131,6 +135,26 @@ kix.buildCluster {
                   value = "max-age=31536000; includeSubDomains";
                 }
               ];
+              headers.earlyRequestHeaders.set = [
+                {
+                  name = "X-Forwarded-Proto";
+                  value = "http";
+                }
+                {
+                  name = "X-Forwarded-Host";
+                  value = "%REQ(:AUTHORITY)%";
+                }
+              ];
+            };
+            httpsClientTrafficPolicy.headers.earlyRequestHeaders.set = [
+              {
+                name = "X-Forwarded-Proto";
+                value = "https";
+              }
+            ];
+            backendTrafficPolicy.timeout.http = {
+              requestTimeout = "0s";
+              streamIdleTimeout = "30s";
             };
           };
         };

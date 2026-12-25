@@ -64,14 +64,20 @@
 #   };
 # A route from another namespace then cannot attach to the listener.
 #
-# Policies: `clientTrafficPolicy` and `securityPolicy` are the specs of an
-# Envoy Gateway ClientTrafficPolicy and SecurityPolicy that the package
-# targets at the Gateway. The first holds the TLS minimum version, whose
-# X-Forwarded-For the Gateway believes, HTTP/2, and headers added to every
-# response, such as Strict-Transport-Security. The second holds a
-# source-address allow-list. `httpsRedirect` answers every request on the
-# HTTP listeners with a redirect to HTTPS. Access logs go to the proxies'
-# stdout as JSON unless `proxySpec.telemetry.accessLog` says otherwise.
+# Policies: `clientTrafficPolicy`, `backendTrafficPolicy`, and
+# `securityPolicy` are the specs of an Envoy Gateway ClientTrafficPolicy,
+# BackendTrafficPolicy, and SecurityPolicy that the package targets at the
+# Gateway. The first holds the TLS minimum version, whose X-Forwarded-For
+# the Gateway believes, HTTP/2, and headers added to every response, such as
+# Strict-Transport-Security. The second holds the time limits of a request
+# to a backend, and the third a source-address allow-list.
+# `httpsClientTrafficPolicy` holds what differs on the HTTPS listeners. The
+# package writes it merged over `clientTrafficPolicy`, as a second
+# ClientTrafficPolicy, because Envoy Gateway applies only the most specific
+# ClientTrafficPolicy to a listener. `httpsRedirect` answers every request
+# on the HTTP listeners with a redirect to HTTPS. Access logs go to the
+# proxies' stdout as JSON unless `proxySpec.telemetry.accessLog` says
+# otherwise.
 #
 # The proxy Service: `proxySpec.provider.kubernetes.envoyService` sets its
 # `type`, `labels`, and `annotations`, which is where a load balancer's
@@ -114,10 +120,10 @@
 # and request errors and latency to the site's own objectives. The
 # controller's alerts are the envoy-gateway-controller package's.
 #
-# Escape hatches: `proxySpec` (the EnvoyProxy spec), `clientTrafficPolicy`
-# and `securityPolicy` (the policies' specs), `listeners` and `addresses`
-# (the Gateway's), the CRD handles on `out.crds`, and the instance's
-# `partsOverlays`.
+# Escape hatches: `proxySpec` (the EnvoyProxy spec), `clientTrafficPolicy`,
+# `httpsClientTrafficPolicy`, `backendTrafficPolicy`, and `securityPolicy`
+# (the policies' specs), `listeners` and `addresses` (the Gateway's), the
+# CRD handles on `out.crds`, and the instance's `partsOverlays`.
 #
 # Limits: under network policy, the proxies reach only pods in the
 # cluster. A Backend with an FQDN or IP outside the cluster, and an
@@ -309,6 +315,75 @@ in
         to `"1.2"`); `tls.alpnProtocols = [ "http/1.1" ]` disables HTTP/2; and
         `headers.lateResponseHeaders` adds response headers across all routes on
         the Gateway.
+
+        While `trustedCIDRs` is set, Envoy passes on the `X-Forwarded-Proto`
+        header that a client sends, also from addresses outside those ranges,
+        so a client can make a plain HTTP request look like an HTTPS one to
+        the application. To prevent that, set the header to `http` here
+        (`headers.earlyRequestHeaders.set`) and to `https` in
+        `httpsClientTrafficPolicy`.
+      '';
+    };
+
+    httpsClientTrafficPolicy = lib.mkOption {
+      type = lib.types.attrsOf lib.types.anything;
+      default = { };
+      example = lib.literalExpression ''
+        {
+          headers.earlyRequestHeaders.set = [
+            {
+              name = "X-Forwarded-Proto";
+              value = "https";
+            }
+          ];
+        }
+      '';
+      description = ''
+        `ClientTrafficPolicy` `spec` fields that differ on the Gateway's HTTPS
+        listeners. When non-empty, the package creates a second
+        `ClientTrafficPolicy`, `<instance>-https`, attached to every active
+        HTTPS listener. Envoy Gateway applies only that policy to those
+        listeners, so Kix fills it with the settings of `clientTrafficPolicy`
+        and puts the fields set here on top. Set only the differences.
+
+        Header changes under `headers.earlyRequestHeaders` and
+        `headers.lateResponseHeaders` are combined: the HTTPS listeners keep
+        every header change of `clientTrafficPolicy`, except for the headers
+        named here. Any other list set here, such as `tls.ciphers` or
+        `trustedCIDRs`, replaces the list in `clientTrafficPolicy`.
+
+        Kix rejects `targetRef`, `targetRefs`, and `targetSelectors`, and
+        fails evaluation when the Gateway has no active HTTPS listener.
+      '';
+    };
+
+    backendTrafficPolicy = lib.mkOption {
+      type = lib.types.attrsOf lib.types.anything;
+      default = { };
+      example = lib.literalExpression ''
+        {
+          timeout.http = {
+            requestTimeout = "0s";
+            streamIdleTimeout = "60s";
+          };
+        }
+      '';
+      description = ''
+        Envoy Gateway `BackendTrafficPolicy` `spec` fields
+        (`gateway.envoyproxy.io/v1alpha1`) applied to every route on this
+        `Gateway` unless overridden by a route-level policy, such as time
+        limits, retries, and load balancing. When non-empty, the package
+        creates a `BackendTrafficPolicy` attached to this `Gateway`. Kix
+        rejects `targetRef`, `targetRefs`, and `targetSelectors`.
+
+        Without a time limit here or on the route, Envoy ends a request after
+        15 seconds, even while the backend is still sending its answer.
+        `timeout.http.requestTimeout` changes that limit, and `"0s"` removes
+        it. `timeout.http.streamIdleTimeout` ends a request once no data has
+        passed in either direction for that long. The example gives the
+        limits ingress-nginx has by default: long answers complete, and a
+        request ends after 60 seconds of silence. A request timeout on a
+        route (`timeouts.request`) takes precedence over `requestTimeout`.
       '';
     };
 
@@ -574,7 +649,8 @@ in
           map (l: withRedirect (withCertificate l)) config.listeners
         );
         httpListeners = builtins.filter (l: l.protocol == "HTTP") activeListeners;
-        hasHttps = builtins.any (l: l.protocol == "HTTPS") activeListeners;
+        httpsListeners = builtins.filter (l: l.protocol == "HTTPS") activeListeners;
+        hasHttps = httpsListeners != [ ];
 
         # A policy's spec, with the target the package owns.
         policySpec =
@@ -599,6 +675,62 @@ in
               ];
             }
             spec;
+
+        # Combine two sets of header changes (an Envoy Gateway
+        # HTTPHeaderFilter). A header that `overrides` names loses its changes
+        # in `base`, whatever the list or the case of the name, because Envoy
+        # Gateway keeps the first change it finds for a header and compares
+        # names without case (translateHeaderModifier in
+        # internal/gatewayapi/clienttrafficpolicy.go).
+        mergeHeaderChanges =
+          base: overrides:
+          let
+            headerOf =
+              change:
+              let
+                header =
+                  if builtins.isString change then
+                    change
+                  else
+                    change.name or change.write.header.name or change.remove or null;
+              in
+              if header == null then null else lib.toLower header;
+            overridden = builtins.filter (h: h != null) (
+              map headerOf (lib.concatLists (builtins.attrValues overrides))
+            );
+            kept = lib.mapAttrs (
+              _: builtins.filter (change: !(builtins.elem (headerOf change) overridden))
+            ) base;
+          in
+          lib.filterAttrs (_: changes: changes != [ ]) (
+            lib.zipAttrsWith (_: lib.concatLists) [
+              kept
+              overrides
+            ]
+          );
+
+        # The whole policy of the HTTPS listeners. Envoy Gateway applies the
+        # policy with the listener's `sectionName` and ignores the Gateway's
+        # (ProcessClientTrafficPolicies in the same file).
+        httpsClientTrafficSpec =
+          let
+            base = policySpec "clientTrafficPolicy" config.clientTrafficPolicy;
+            overrides = policySpec "httpsClientTrafficPolicy" config.httpsClientTrafficPolicy;
+            merged = lib.recursiveUpdate base overrides;
+            headerChanges = lib.genAttrs [
+              "earlyRequestHeaders"
+              "lateResponseHeaders"
+            ] (field: mergeHeaderChanges (base.headers.${field} or { }) (overrides.headers.${field} or { }));
+          in
+          merged
+          // {
+            targetRefs = lib.concatMap (
+              target: map (l: target // { sectionName = l.name; }) httpsListeners
+            ) base.targetRefs;
+          }
+          // lib.optionalAttrs (merged ? headers) {
+            headers = merged.headers // builtins.intersectAttrs merged.headers headerChanges;
+          };
         # Envoy runs unprivileged, so the controller moves a listener port
         # below 1024 up by 10000, unless proxySpec sets
         # useListenerPortAsContainerPort (servicePortToContainerPort in
@@ -907,6 +1039,32 @@ in
               spec = policySpec "clientTrafficPolicy" config.clientTrafficPolicy;
             };
 
+        httpsClientTrafficPolicy =
+          if config.httpsClientTrafficPolicy == { } then
+            null
+          else if !hasHttps then
+            scope.fail {
+              option = "httpsClientTrafficPolicy";
+              message = "`httpsClientTrafficPolicy` is set, but this Gateway has no HTTPS listener to apply it to. Kix omits HTTPS listeners that have neither `tls.certificateRefs` nor a `clusterIssuer` dependency.";
+              fix = "Configure an HTTPS listener with a certificate (`tls.certificateRefs` or `deps.clusterIssuer`), or remove `httpsClientTrafficPolicy`.";
+            }
+          else
+            scope.mkCR controller.crds.ClientTrafficPolicy {
+              name = "${name}-https";
+              labels = scope.selectorLabels;
+              spec = httpsClientTrafficSpec;
+            };
+
+        backendTrafficPolicy =
+          if config.backendTrafficPolicy == { } then
+            null
+          else
+            scope.mkCR controller.crds.BackendTrafficPolicy {
+              inherit name;
+              labels = scope.selectorLabels;
+              spec = policySpec "backendTrafficPolicy" config.backendTrafficPolicy;
+            };
+
         securityPolicy =
           if config.securityPolicy == { } then
             null
@@ -984,15 +1142,17 @@ in
               # The controller needs the Role to create the proxies, and the
               # proxies need their network policy to become ready.
               # The policies come first, so the Gateway never serves without
-              # an allow-list or a TLS floor it was given. Each listener
-              # names its Certificate's Secret, which already makes the
-              # Gateway wait for the Certificate.
+              # an allow-list, a TLS floor, or a time limit it was given.
+              # Each listener names its Certificate's Secret, which already
+              # makes the Gateway wait for the Certificate.
               requires =
                 builtins.attrValues self.infraRole
                 ++ builtins.filter (p: p != null) [
                   self.proxyIngress
                   self.proxyEgress
                   self.clientTrafficPolicy
+                  self.httpsClientTrafficPolicy
+                  self.backendTrafficPolicy
                   self.securityPolicy
                 ];
               spec = {

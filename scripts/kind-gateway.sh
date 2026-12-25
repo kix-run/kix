@@ -11,6 +11,10 @@
 #     the ClusterIssuer signed, and adds Strict-Transport-Security
 #   - a forged X-Forwarded-For from a source outside the trusted range does
 #     not change the client address the proxy records
+#   - the HTTPS listeners set X-Forwarded-Proto to https, keep the
+#     Gateway's X-Forwarded-Host, and pass on neither header from a client
+#   - an answer that takes longer than Envoy's 15 seconds completes, and a
+#     request with no data for longer than the idle limit ends
 #   - a route from a namespace the tenant listener does not admit is
 #     refused, and a route from the admitted namespace attaches
 #   - the private Gateway's Service has the fixed cluster IP, answers a
@@ -97,8 +101,67 @@ CLIENT=$(printf '%s' "$LOG" | sed -n 's/.*"downstream_remote_address":"\([^":]*\
 check "the access log records the request" test -n "$CLIENT"
 check "a forged X-Forwarded-For does not become the client address" test "$CLIENT" != "203.0.113.99"
 
-echo "== the tenant listener"
 k create namespace tenant-a --dry-run=client -o yaml | k apply -f - >/dev/null
+
+echo "== headers and time limits"
+# A server that answers with a request header, or after a delay. Kix does not
+# manage its namespace, and Cilium refuses traffic no policy admits, so it
+# brings a policy that admits every client.
+cat <<'EOF' | k apply -f - >/dev/null
+apiVersion: v1
+kind: Pod
+metadata: { name: probe, namespace: tenant-a, labels: { app: probe } }
+spec:
+  containers:
+    - name: probe
+      image: registry.k8s.io/e2e-test-images/agnhost:2.53
+      args: [ netexec, --http-port=8080 ]
+      readinessProbe: { httpGet: { path: /healthz, port: 8080 } }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: probe, namespace: tenant-a }
+spec:
+  podSelector: { matchLabels: { app: probe } }
+  policyTypes: [ Ingress ]
+  ingress: [ {} ]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: probe, namespace: tenant-a }
+spec:
+  selector: { app: probe }
+  ports: [ { port: 80, targetPort: 8080 } ]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: probe, namespace: tenant-a }
+spec:
+  parentRefs: [ { name: envoy-gateway, namespace: edge, sectionName: https } ]
+  hostnames: [ probe.envoy.test ]
+  rules: [ { backendRefs: [ { name: probe, port: 80 } ] } ]
+EOF
+k -n tenant-a wait pod/probe --for=condition=Ready --timeout=120s >/dev/null
+probe() { # path, further curl arguments
+  local path=$1; shift
+  node curl -sk -m 60 --resolve "probe.envoy.test:$HTTPS:$WORKER" "$@" "https://probe.envoy.test:$HTTPS$path"
+}
+for _ in $(seq 20); do [ "$(probe /healthz -o /dev/null -w '%{http_code}')" = 200 ] && break; sleep 3; done
+policy() { # name
+  k -n edge get clienttrafficpolicy "$1" -o jsonpath='{.status.ancestors[*].conditions[?(@.type=="Accepted")].status}'
+}
+check "the Gateway's ClientTrafficPolicy is accepted" is "$(policy envoy-gateway)" True
+check "the HTTPS listeners' ClientTrafficPolicy is accepted for both" is "$(policy envoy-gateway-https)" "True True"
+check "a forged X-Forwarded-Proto does not reach the application" is \
+  "$(probe '/header?key=X-Forwarded-Proto' -H 'X-Forwarded-Proto: http')" https
+check "a forged X-Forwarded-Host does not reach the application" is \
+  "$(probe '/header?key=X-Forwarded-Host' -H 'X-Forwarded-Host: forged.example.com')" "probe.envoy.test:$HTTPS"
+check "an answer that takes 20 seconds completes" is \
+  "$(probe '/shell?cmd=sleep%2020' -o /dev/null -w '%{http_code}')" 200
+check "a request with no data for 30 seconds ends" is \
+  "$(probe '/shell?cmd=sleep%2045' -o /dev/null -w '%{http_code}')" 504
+
+echo "== the tenant listener"
 route() { # namespace
   cat <<EOF | k apply -f - >/dev/null
 apiVersion: gateway.networking.k8s.io/v1

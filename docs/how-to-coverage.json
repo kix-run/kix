@@ -661,7 +661,7 @@
       "liveCaptures": [
         "how-to/package-envoy-gateway/gateway-resources"
       ],
-      "unverifiedNixBlocks": 1,
+      "unverifiedNixBlocks": 3,
       "packages": [
         "experimental/gateway-api",
         "experimental/envoy-gateway-controller",
