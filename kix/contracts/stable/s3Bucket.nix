@@ -36,7 +36,9 @@ let
     };
     # Path-style addressing puts the bucket in the path (`<url>/<bucket>`).
     # A store reached by a Service name has no wildcard DNS for
-    # `<bucket>.<host>`, so it needs path style.
+    # `<bucket>.<host>`, so it needs path style. False, or absent, does not
+    # say which host a consumer connects to: a program that supports one
+    # style only uses that one.
     pathStyle = {
       required = false;
       shape = "true or false for whether clients must put the bucket name in the URL path (<url>/<bucket>) instead of the hostname";

@@ -216,6 +216,16 @@
 # garage-bucket, gets the policy Kix derives from its URL. A private CA for
 # the store goes in `caBundle`.
 #
+# The registry always puts the bucket's name in the path
+# (`<out.url>/<bucket>`), also when the bucket's `pathStyle` is false or left
+# out, because its S3 driver cannot send requests to `<bucket>.<host>`. The
+# store must accept path-style requests. Every request goes to the host in
+# `out.url`, and so do the signed URLs of redirects (below). In a policy or
+# firewall rule that names hosts, allow that host. The package publishes it
+# as `out.bucketEndpoint`. With redirects on, core reads each pushed image
+# back from that host. When a policy lets core reach only `<bucket>.<host>`,
+# a push uploads every layer and then fails on its manifest with HTTP 500.
+#
 # A bucket outside the cluster, with its key in a Secret made outside Kix,
 # in place of the `harbor-registry` claim in the example above:
 #
@@ -379,7 +389,14 @@
 #
 # root = the route when exposed, otherwise the core Service.
 #
-# `out`: `version`, the Harbor version `core.image.tag` names.
+# `out`:
+#   out.version         The Harbor version `core.image.tag` names.
+#   out.bucketEndpoint  With `s3Bucket`, `{ host; port; }`: where the registry
+#                       and, with redirects on, core, jobservice, and every
+#                       client that pulls send their requests for image
+#                       layers. Null without a bucket.
+#   out.pullonlyRoute   The name of the pull-only route, or null without a
+#                       pull-only host.
 
 {
   scope,
@@ -756,7 +773,12 @@ in
     ./jobservice.nix
 
     (
-      { self, config, ... }:
+      {
+        self,
+        config,
+        s3Bucket ? null,
+        ...
+      }:
       {
         # Reachable through the route: the core and portal Services.
         # Neither the core nor the jobservice Service carries a workload
@@ -771,6 +793,22 @@ in
             self.exporterService
           ];
           out.version = kix.image.version config.core.image;
+          # For a policy that names hosts. The registry ignores the bucket's
+          # `pathStyle` (see "Object storage"), so the host is the URL's own.
+          out.bucketEndpoint =
+            if s3Bucket == null then
+              null
+            else
+              let
+                inherit (s3Bucket.out) url;
+                endpoint = kix.endpoints.parseUrl url;
+              in
+              {
+                # parseUrl drops the string context, which carries the
+                # dependency on a bucket inside the cluster.
+                host = lib.addContextFrom url endpoint.host;
+                inherit (endpoint) port;
+              };
           # For a policy that targets the pull-only route, such as the one
           # that refuses request bodies (see "Pull-only address").
           out.pullonlyRoute =
