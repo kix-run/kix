@@ -278,7 +278,7 @@ parser.add_argument("--failures", action="store_true")
 parser.add_argument("--kubeconfig", default="/tmp/kc-kix-valkey")
 parser.add_argument("--namespace", default="cache")
 parser.add_argument("--instance", default="sentinel")
-parser.add_argument("--probe", default="cache/probe")
+parser.add_argument("--probe", default="apps/probe")
 opts = parser.parse_args()
 
 check("before: one primary, all in sync", not (wrong := settle(60)), "; ".join(wrong))

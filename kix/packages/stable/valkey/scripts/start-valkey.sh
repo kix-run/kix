@@ -6,7 +6,12 @@ set -eu
 . /opt/valkey/lib.sh
 
 if [ -z "$REDISCLI_AUTH" ]; then
-    echo "valkey: key password of the valkeyPassword secret is empty, and requirepass \"\" would turn authentication off; set a password" >&2
+    echo "valkey: key password of the valkeyPassword secret is empty; set a password" >&2
+    exit 1
+fi
+# An empty second password would let clients in with an empty one.
+if [ "${SECOND_PASSWORD-unset}" = "" ]; then
+    echo "valkey: key second-password of the valkeyPassword secret is empty; set a password, or remove the key" >&2
     exit 1
 fi
 if [ "$SENTINEL_ENABLED" = yes ]; then
@@ -28,7 +33,8 @@ umask 077
     echo "include /opt/valkey/valkey.conf"
     echo "port $VALKEY_PORT"
     echo "dir /data"
-    printf 'requirepass %s\nprimaryauth %s\n' "$password" "$password"
+    echo "user default on $(password_rules "$REDISCLI_AUTH")~* &* +@all"
+    printf 'primaryauth %s\n' "$password"
     if [ "$SENTINEL_ENABLED" = yes ]; then
         echo "replica-announce-ip $SELF"
         echo "replica-announce-port $VALKEY_PORT"

@@ -3,6 +3,7 @@
 Run: python3 -m unittest discover -s kix/packages/stable/valkey
 """
 
+import hashlib
 import os
 import subprocess
 import tempfile
@@ -312,6 +313,22 @@ class Joined(Scripts):
         self.peers(self.replica(link="err"))
         self.reply(pod(0), "PING", "NOAUTH Authentication required.\n")
         self.assertTrue(self.joined())
+
+
+class PasswordRules(Scripts):
+    # The hashes as `sha256sum` prints them for "password" and "new 'y$".
+    FIRST = "#" + hashlib.sha256(b"password").hexdigest()
+    SECOND = "#" + hashlib.sha256(b"new 'y$").hexdigest()
+
+    def rules(self, setup):
+        return self.run_lib(f'{setup}\npassword_rules "$VALKEY_PASSWORD"').stdout
+
+    def test_one_password(self):
+        self.assertEqual(self.rules(":"), f"{self.FIRST} ")
+
+    def test_a_second_one(self):
+        rules = self.rules('SECOND_PASSWORD="new \'y\\$"')
+        self.assertEqual(rules, f"{self.FIRST} {self.SECOND} ")
 
 
 class HandedOver(Scripts):

@@ -731,7 +731,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 |---|---|
 | Release binding, digest, `startupSeconds` in one `let` | metabase:108-118, 136-140 |
 | Shared release file for a release group | `immich/release.nix`, immich:125 |
-| Running version published from the image (`out.version`) | echo-server:247; among several images, valkey:687 |
+| Running version published from the image (`out.version`) | echo-server:247; among several images, valkey:694 |
 | Image tag checked against the vendored release (`kix.image.checkRelease`) | cnpg-operator:236-245 |
 | Follower image tag with `tagText` and `mkDefault` | n8n:312-318, 351 |
 | `kix.contracts.secret.helpers.use`, read through the binding | metabase:178-183, 228, 283 |
@@ -754,11 +754,11 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | Contracts: consumer `assertions`, provider `check` | metabase:131; stackgres-database:547; keycloak:213; tempo:792 |
 | `pick` as an option default with `defaultText` | `cnpg-cluster/options.nix`:12-18 |
 | `pick` inline, header names the instance override (O19) | keycloak:269, header 80-81 |
-| `atLeast` | valkey:134 |
+| `atLeast` | valkey:133 |
 | `accept` on a builder call, per container, with pinned version in `reason` | `cert-manager/cainjector.nix`:172-178; multiple containers, `mayastor/node.nix`:80-91 |
 | `accept` on `importChart` (`"<Kind>/<name>"`), guarded so it covers only the expected finding | cilium:439-457, 463-473 |
 | `accept` matching an upstream manifest, naming both the pinned version and that manifest | coredns:470-476 |
-| Ceilings: package-wide, per builder | tempo:318; valkey:589, `harbor/registry.nix`:248, `harbor/jobservice.nix`:337 |
+| Ceilings: package-wide, per builder | tempo:318; valkey:596, `harbor/registry.nix`:248, `harbor/jobservice.nix`:337 |
 | `kix.expose`, `exposure.urlOrNull` | metabase:195, 386 |
 | Metrics toggle that does not restart the workload | metabase:172-176, 239-248; keycloak header 30-35 |
 | `kix.monitor` with alerts | openbao:418-425; clickhouse:669-672 and `alerts.nix` |

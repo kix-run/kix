@@ -13,6 +13,7 @@
   byName,
   dataVersionsOf,
   evalFails,
+  netpolOn,
   ...
 }:
 
@@ -319,6 +320,160 @@ in
       }
     ]
     || throw "valkey sentinel state: ${builtins.toJSON got}";
+
+  # A consumer in another namespace is wired only by a `ref`. The network rules
+  # cover both directions, and reading Valkey's own secret from there fails.
+  valkey-serves-other-namespaces =
+    let
+      consumer =
+        ownPassword:
+        { scope, ... }:
+        {
+          meta = {
+            description = "Reads a Valkey";
+            owner = "app-team";
+          };
+          build =
+            {
+              self,
+              redis,
+              valkeyPassword,
+              ...
+            }:
+            {
+              root = self.app;
+              app = scope.mkDeployment {
+                name = "app";
+                spec = {
+                  replicas = 1;
+                  selector.matchLabels.app = "app";
+                  template.spec.containers = [
+                    {
+                      name = "app";
+                      image = "example.com/app:1";
+                      env = kixlib.mkEnvVars {
+                        HOST = redis.out.host;
+                        SENTINEL_PORT = redis.out.sentinel.port;
+                        PASSWORD = (if ownPassword then valkeyPassword else redis.out.credentials).out.keyRef "password";
+                      };
+                      resources.limits.memory = "64Mi";
+                    }
+                  ];
+                };
+              };
+            };
+        };
+      secretFor = {
+        package = secretPackage;
+        aliases = [ "valkeyPassword" ];
+        config.stringData.password = "pw";
+      };
+      cluster =
+        {
+          ownPassword ? true,
+          named ? true,
+        }:
+        mkCluster [
+          netpolOn
+          (
+            { ref, ... }:
+            {
+              instances.cache = {
+                valkey-password = secretFor;
+                valkey = {
+                  package = valkeyPackage;
+                  config.sentinel.enabled = true;
+                };
+              };
+              instances.shop = {
+                valkey-password = secretFor;
+                app = {
+                  package = consumer ownPassword;
+                  deps = lib.optionalAttrs named { redis = ref.cache.valkey; };
+                };
+              };
+            }
+          )
+        ];
+      policies = ofKind "CiliumNetworkPolicy" (manifests (cluster { }));
+      # Return the ports of the rules of `kind` with `attrs` in `namespace`.
+      portsOf =
+        namespace: kind: attrs:
+        lib.concatMap (r: map (p: toString p.port) r.ports) (
+          builtins.filter (r: r.stubRule or null == kind && lib.matchAttrs attrs r) (
+            lib.concatMap (p: (p.spec.egress or [ ]) ++ (p.spec.ingress or [ ])) (
+              builtins.filter (p: p.metadata.namespace == namespace) policies
+            )
+          )
+        );
+      hasBoth =
+        ports:
+        lib.subtractLists ports [
+          "6379"
+          "26379"
+        ] == [ ];
+      got = {
+        clientMayCall = hasBoth (portsOf "shop" "service-egress" { namespace = "cache"; });
+        valkeyMayBeCalled = hasBoth (portsOf "cache" "caller-ingress" { callerNamespace = "shop"; });
+        unnamedFails = evalFails (cluster {
+          named = false;
+        });
+        foreignSecretFails = evalFails (cluster {
+          ownPassword = false;
+        });
+      };
+    in
+    builtins.all lib.id (builtins.attrValues got)
+    || throw "valkey in another namespace: ${builtins.toJSON got}";
+
+  # Only a secret that declares `second-password` gives the pods a second one.
+  valkey-second-password =
+    let
+      secondOf =
+        secretData:
+        map
+          (
+            c:
+            (lib.findFirst (e: e.name == "SECOND_PASSWORD") { valueFrom.secretKeyRef.key = null; } c.env)
+            .valueFrom.secretKeyRef.key
+          )
+          (
+            builtins.filter
+              (
+                c:
+                builtins.elem c.name [
+                  "valkey"
+                  "sentinel"
+                ]
+              )
+              (byName "valkey" (
+                ofKind "StatefulSet" (
+                  manifests (valkeyCluster {
+                    inherit secretData;
+                    config.sentinel.enabled = true;
+                  })
+                )
+              )).spec.template.spec.containers
+          );
+      got = map secondOf [
+        { password = "pw"; }
+        {
+          password = "pw";
+          second-password = "new";
+        }
+      ];
+    in
+    got == [
+      [
+        null
+        null
+      ]
+      [
+        "second-password"
+        "second-password"
+      ]
+    ]
+    || throw "valkey second password: ${builtins.toJSON got}";
 
   # The three topology assertions fail with their messages and fixes; the
   # default shapes pass.

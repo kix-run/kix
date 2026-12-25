@@ -10,17 +10,19 @@
 # that stopped without a handover, and that another pod can replace, waits
 # until Sentinel has done so. Otherwise both would take writes.
 #
-# Required dependency `valkeyPassword`: a `secret` or `secret-ref` in this
-# namespace, aliased `valkeyPassword`, with key `password`. Auth is always
-# on.
+# Required dependency `valkeyPassword`: a secret in this namespace, aliased
+# `valkeyPassword`, with key `password`. Auth is always on. A secret that also
+# declares `second-password` lets clients in with either one, so that the
+# password can change one client at a time.
 #
 # `out` honours `kix.contracts.redis`: `host`, `port`, `credentials` (the
 # valkeyPassword secret), `tls = false`, and `sentinel`: null, or with
 # Sentinel `{ port; primarySet; }`. It also keeps the Service's `name` and `fqdn`.
-# Consumers run in this namespace (`meta.scope`). With Sentinel the Service
-# also reaches replicas, so a client that writes asks Sentinel for the
-# primary, without AUTH. It also carries `version`, the Valkey version
-# `image.tag` names.
+# A consumer in another namespace names this instance with a `ref`, and reads
+# the password from a secret of its own, because a pod cannot read
+# `credentials` from there. With Sentinel the Service also reaches replicas, so
+# a client that writes asks Sentinel for the primary, without AUTH. It also
+# carries `version`, the Valkey version `image.tag` names.
 #
 # Upgrades: Valkey 9.2 reads the data files of 9.1, 9.0, and 8.1, so a
 # deploy from any of them restarts the pods and keeps the data. With
@@ -86,9 +88,6 @@ in
     description = "Valkey, a Redis-compatible data store: one primary, or a primary with replicas and Sentinel failover";
     owner = "platform";
     lifecycle = "stateful";
-    # Consumers read `out.credentials` through a secretKeyRef, which
-    # Kubernetes resolves only in the pod's own namespace.
-    scope = "namespace";
     defaultAliases = [ "redis" ];
     k8s.minVersion = "1.25";
   };
@@ -294,6 +293,12 @@ in
           keys = [ "password" ];
         };
         passwordRef = password.out.keyRef "password";
+        # While the password changes, the pods accept a second one.
+        secondPasswordRef =
+          if builtins.elem "second-password" password.out.keys then
+            password.out.keyRef "second-password"
+          else
+            null;
 
         storageClassName =
           if config.storage.storageClassName != null then
@@ -364,6 +369,7 @@ in
             // topologyEnv
             // {
               REDISCLI_AUTH = passwordRef;
+              SECOND_PASSWORD = secondPasswordRef;
               POD_NAME = podName;
               SENTINEL_ENABLED = if sentinel then "yes" else "no";
             }
@@ -405,6 +411,7 @@ in
             // topologyEnv
             // {
               VALKEY_PASSWORD = passwordRef;
+              SECOND_PASSWORD = secondPasswordRef;
               POD_NAME = podName;
               SENTINEL_QUORUM = toString config.sentinel.quorum;
             }

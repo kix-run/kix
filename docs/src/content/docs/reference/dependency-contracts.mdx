@@ -171,7 +171,7 @@ Until the pods restart with the new image, PostgreSQL does not have the new upda
 | --- | --- | --- | --- |
 | `host` | Yes | `str` | Server hostname, such as a Service FQDN or an ElastiCache endpoint. |
 | `port` | Yes | `str` of digits | Redis port as a string of digits (for example, `"6379"`). |
-| `credentials` | No (required on provider `check`) | secret (`password`) | Secret or secret instance exposing `out.keyRef "password"`. Omit on a `kix.mkImport` when the external server takes no password. |
+| `credentials` | No (required on provider `check`) | secret (`password`) | Secret or secret instance exposing `out.keyRef "password"`, in the server's namespace. A consumer in another namespace reads the password from [a secret of its own](/docs/how-to/package-task-guides/deploy-valkey-redis/#connect-an-application-in-another-namespace). Omit on a `kix.mkImport` when the external server takes no password. |
 | `tls` | No (required on provider `check`) | `bool` | Whether the server serves TLS (`false` on managed `valkey`). |
 | `sentinel` | No (required on provider `check`) | `null` or `{ port; primarySet; }` | When Redis Sentinel fronts the server, an attribute set with `port` (string of digits, such as `"26379"`) and `primarySet` (string, such as `"primary"`). `null` when Sentinel is disabled. |
 
