@@ -35,6 +35,10 @@ pub struct PlanNodeEntry {
     /// Whether the manifest has a `kix.run/readiness` rule. An unchanged node
     /// carries no manifest, and an Ingress waits only when it has a rule.
     pub declares_readiness: bool,
+    /// Whether the nodes that depend on this one wait only until it is
+    /// applied ([`readiness::dependents_wait_for_existence`]). The scheduler
+    /// then waits for its readiness once all of them are on the cluster.
+    pub releases_dependents_early: bool,
 }
 
 /// What reading the last runs of a plan's Jobs found
@@ -133,6 +137,7 @@ impl DeployPlan {
                 meta,
                 rerun,
                 declares_readiness: readiness::manifest_declares_readiness(node.manifest),
+                releases_dependents_early: readiness::dependents_wait_for_existence(node.manifest),
             });
         }
 
@@ -354,6 +359,12 @@ pub(super) struct SchedulerState {
     /// objects it changed, reached directly or through other nodes. Each list
     /// is sorted by kind, namespace, and name.
     inputs_changed: HashMap<NodeId, Vec<ResourceId>>,
+    /// Nodes whose dependents run although the node is not ready yet
+    /// ([`PlanNodeEntry::releases_dependents_early`]).
+    released: HashSet<NodeId>,
+    /// Nodes this run put on the cluster, ready or not. An unchanged node is
+    /// on the cluster without being listed.
+    on_cluster: HashSet<NodeId>,
 }
 
 impl SchedulerState {
@@ -403,7 +414,32 @@ impl SchedulerState {
             terminal: HashSet::new(),
             checked,
             inputs_changed: HashMap::new(),
+            released: HashSet::new(),
+            on_cluster: HashSet::new(),
         }
+    }
+
+    /// Let the dependents of `id` run before `id` is ready. From then on, a
+    /// failure of `id` cancels none of them.
+    pub(super) fn release_dependents(&mut self, id: &NodeId) {
+        self.promote_dependents(id);
+        self.released.insert(id.clone());
+    }
+
+    /// Return whether every dependent of `id` is on the cluster, so the
+    /// controller has what it needs to judge `id`.
+    pub(super) fn dependents_exist(&self, id: &NodeId) -> bool {
+        let exists = |d: &NodeId| {
+            self.node_entry(d).kind == TransitionKind::Skip || self.on_cluster.contains(d)
+        };
+        self.dependents
+            .get(id)
+            .is_none_or(|dependents| dependents.iter().all(exists))
+    }
+
+    /// Record that the object of `id` is on the cluster.
+    pub(super) fn mark_on_cluster(&mut self, id: &NodeId) {
+        self.on_cluster.insert(id.clone());
     }
 
     /// Return the objects this deploy changed that `id` depends on,
@@ -510,6 +546,9 @@ impl SchedulerState {
 
     /// Promote every dependent of `id` whose last predecessor is now ready.
     pub(super) fn promote_dependents(&mut self, id: &NodeId) {
+        if self.released.contains(id) {
+            return;
+        }
         let deps = self.dependents.get(id).cloned().unwrap_or_default();
         for dep in deps {
             let Some(count) = self.pending_preds.get_mut(&dep) else {
@@ -528,6 +567,9 @@ impl SchedulerState {
     /// cancelled node IDs so the caller can emit events.
     pub(super) fn cascade_cancel(&mut self, id: &NodeId) -> Vec<NodeId> {
         let mut cancelled = Vec::new();
+        if self.released.contains(id) {
+            return cancelled;
+        }
         let mut queue: VecDeque<NodeId> = self
             .dependents
             .get(id)

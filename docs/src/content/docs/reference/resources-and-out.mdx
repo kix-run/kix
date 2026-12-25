@@ -231,8 +231,9 @@ proxies = scope.createdPods {
   - Field equality: `{ path = "/status/phase"; equals = "Running"; }`
   - Field non-equality: `{ path = "/status/currentRevision"; notEquals = ""; }`
   - Field presence: `{ path = "/status/address"; present = true; }`, ready once the field holds a value that is not `null` or empty
+  - Condition in every entry of a list: `{ everyCondition = { path = "/status/ancestors"; type = "Accepted"; status = "True"; }; }`
 
-  The optional keys `failed`, `observedGeneration`, and `pendingRestart` sit beside the rule (see [`kix.run/readiness`](/docs/reference/annotations-crds-and-receipts/#kixrunreadiness)). A custom resource whose ready state depends on its own spec passes `readiness` to `scope.mkCR`, which replaces the kind's rule for that resource and is validated the same way.
+  The optional keys `failed`, `observedGeneration`, `pendingRestart`, and `dependentsWaitFor` sit beside the rule (see [`kix.run/readiness`](/docs/reference/annotations-crds-and-receipts/#kixrunreadiness)). A custom resource whose ready state depends on its own spec passes `readiness` to `scope.mkCR`, which replaces the kind's rule for that resource and is validated the same way.
 
 ---
 

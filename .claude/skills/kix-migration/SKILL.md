@@ -442,7 +442,13 @@ edge but NO netpol hole. Consequences when authoring:
   configuration kinds). When the controller writes a value nobody knows in
   advance, such as an address, `readiness = { path = "/status/address";
   present = true; }` is ready once the field holds a value that is not null
-  or empty. `kix.expose` puts such a rule on an Ingress when the controller's
+  or empty. When the status holds a list whose entries each have their own
+  `conditions`, such as `status.ancestors`, `readiness = { everyCondition =
+  { path = "/status/ancestors"; type = "Accepted"; status = "True"; }; }`
+  asks for the condition in every entry, and waits while the list is empty.
+  When the controller writes an entry only once an object that requires the
+  resource exists (a policy that its Gateway requires), add
+  `dependentsWaitFor = "existence"`, or the two wait for each other. `kix.expose` puts such a `present` rule on an Ingress when the controller's
   `out.externalRouter` is set. Any other Ingress is ready as soon as it
   exists. No form trusts a
   status older than the spec: a path rule also waits for
