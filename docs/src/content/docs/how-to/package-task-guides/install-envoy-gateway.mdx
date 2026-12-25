@@ -215,10 +215,6 @@ config = {
       { name = "X-Forwarded-Host"; value = "%REQ(:AUTHORITY)%"; }
     ];
     http1.http10 = { };
-    path = {
-      escapedSlashesAction = "KeepUnchanged";
-      disableMergeSlashes = true;
-    };
   };
   backendTrafficPolicy.timeout.http = {
     requestTimeout = "0s";
@@ -239,9 +235,32 @@ config = {
 - **`X-Forwarded-Host`** (`earlyRequestHeaders`): by default, the application
   receives the value the client sent, which can be forged. This setting
   replaces it with the host of the request.
-- **`%2F` and `//` in a path** (`path`): by default, Envoy decodes `%2F` and
-  redirects the client to the new path, and it merges `//` into `/`. These
-  settings pass both on unchanged.
+
+### Keep `%2F` and `//` in a path
+
+By default, Envoy decodes `%2F` in a path and redirects the client to the new
+path, and it merges `//` into `/`. Some applications need the path as the client
+wrote it, for example when an identifier in the path contains a slash:
+
+```nix
+config.clientTrafficPolicy.path = {
+  escapedSlashesAction = "KeepUnchanged";
+  disableMergeSlashes = true;
+};
+```
+
+:::caution
+With either setting, a rule for one path no longer covers its other spellings.
+Envoy compares `//metrics` or `/%2Fmetrics` as written, so a route that closes
+`/metrics` does not match it, and many applications then serve `/metrics` all
+the same. ingress-nginx compares the decoded and merged path, so the same rule
+was safe there.
+
+Use these settings only on a Gateway where no route or policy closes or
+protects a path. Two packages close paths: `glitchtip` with `metrics.enabled`,
+and the pull-only address of `harbor`. Give such an application a Gateway of its
+own.
+:::
 
 ## Migrate from a Helm installation
 

@@ -322,6 +322,11 @@ in
         the application. To prevent that, set the header to `http` here
         (`headers.earlyRequestHeaders.set`) and to `https` in
         `httpsClientTrafficPolicy`.
+
+        With `path.escapedSlashesAction = "KeepUnchanged"` or
+        `path.disableMergeSlashes = true`, a route or policy that closes or
+        protects `/admin` no longer covers `/%2Fadmin` or `//admin`, which
+        many applications serve as `/admin`.
       '';
     };
 
