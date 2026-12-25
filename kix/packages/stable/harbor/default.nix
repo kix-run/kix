@@ -108,6 +108,13 @@
 # the package names such Secrets in reloader's annotation on the
 # Deployments that read them; without one, a change to them restarts no pod.
 #
+# Metrics: core, jobservice, and the exporter serve /metrics themselves. The
+# registry serves it on its debug listener, which is not meant for other
+# pods. That listener therefore answers on loopback only, and an nginx in the
+# registry pod (container `metrics`, from `portal.image`) passes on /metrics
+# and nothing else. Without a prometheus dependency, or with
+# `metrics.enabled = false`, the pod has neither.
+#
 # Network policy: every component dials the others through
 # `self.<service>.out.url`, so policy and deploy order derive from the
 # manifests. Through an Ingress, kix.expose opens core and portal to the
@@ -708,6 +715,23 @@ in
           memory = "128Mi";
         };
       };
+    };
+
+    registryMetrics.resources = kix.options.resources {
+      requests = {
+        cpu = "10m";
+        memory = "16Mi";
+      };
+      limits = {
+        cpu = "100m";
+        memory = "64Mi";
+      };
+      description = ''
+        Resource requests and limits for the registry pod's `metrics`
+        container, an nginx from `portal.image` that serves the registry's
+        `/metrics`. Each field keeps its default until set, and null removes
+        a default.
+      '';
     };
 
     jobservice = {
