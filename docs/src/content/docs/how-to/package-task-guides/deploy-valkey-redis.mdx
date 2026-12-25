@@ -68,6 +68,12 @@ the package sets itself or relies on, such as `port`, `bind`, the password,
 replication, and `rename-command`, are refused, and so is a value with a line
 break.
 
+A Valkey that copies all data from another server, such as a new replica or an
+instance you fill from an old Redis, ignores `maxmemory` until the copy is
+done. If the data does not fit into `resources.limits.memory`, Kubernetes
+kills the pod. Before you move data from an old server, set the limit to about
+twice the memory the old server uses.
+
 When the cluster has a `prometheus` provider, each pod also runs a
 redis_exporter sidecar, and the instance gets a ServiceMonitor and alerts.
 The sidecar is part of the pod template, so adding the first provider, or

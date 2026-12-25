@@ -14,6 +14,7 @@
   dataVersionsOf,
   evalFails,
   netpolOn,
+  prometheusStub,
   ...
 }:
 
@@ -45,8 +46,10 @@ let
       secretData ? {
         password = "pw";
       },
+      extra ? { },
     }:
     mkCluster [
+      extra
       {
         instances.cache = {
           valkey-password = {
@@ -535,6 +538,43 @@ in
       })
     )
     || throw "valkey maxmemory: default ${builtins.toJSON defaultConf}, no limit ${builtins.toJSON noLimitConf}";
+
+  # The exporter answers only for its own pod. `metrics.extraArgs` comes after
+  # the package's flag, so it can turn `/scrape` on, and repeating the flag
+  # does not pass it twice.
+  valkey-exporter-scrape-endpoint-off =
+    let
+      argsWith =
+        extraArgs:
+        let
+          pod =
+            (byName "valkey" (
+              ofKind "StatefulSet" (
+                manifests (valkeyCluster {
+                  config.metrics = { inherit extraArgs; };
+                  extra.instances.monitoring.prometheus.package = prometheusStub;
+                })
+              )
+            )).spec.template.spec;
+        in
+        (byContainer "metrics" pod).args;
+      byContainer = name: pod: lib.findFirst (c: c.name == name) null pod.containers;
+      off = "--disable-scrape-endpoint";
+    in
+    (
+      argsWith [ ] == [ off ]
+      && argsWith [ off ] == [ off ]
+      &&
+        argsWith [
+          "${off}=false"
+          "--include-system-metrics"
+        ] == [
+          off
+          "${off}=false"
+          "--include-system-metrics"
+        ]
+    )
+    || throw "valkey exporter args: ${builtins.toJSON (argsWith [ ])}";
 
   # The StatefulSet carries the major.minor of the image tag, and nothing when
   # the tag names no version.
