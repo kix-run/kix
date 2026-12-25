@@ -103,12 +103,11 @@
 # Deployments that read them; without one, a change to them restarts no pod.
 #
 # Metrics: core, jobservice, and the exporter serve /metrics themselves. The
-# registry serves it only on its debug listener, which also shows the
-# registry's Redis settings with the password (/debug/vars) and Go profiles
-# (/debug/pprof), all without a login. That listener therefore answers on
-# loopback only, and an nginx in the registry pod (container `metrics`, from
-# `portal.image`) passes on /metrics and nothing else. Without a prometheus
-# dependency, or with `metrics.enabled = false`, the pod has neither.
+# registry serves it on its debug listener, which is not meant for other
+# pods. That listener therefore answers on loopback only, and an nginx in the
+# registry pod (container `metrics`, from `portal.image`) passes on /metrics
+# and nothing else. Without a prometheus dependency, or with
+# `metrics.enabled = false`, the pod has neither.
 #
 # Network policy: every component dials the others through
 # `self.<service>.out.url`, so policy and deploy order derive from the

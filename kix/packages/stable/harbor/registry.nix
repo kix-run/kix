@@ -251,11 +251,10 @@ let
             }
             // lib.optionalAttrs redisSentinel { sentinelMasterSet = redisServer.out.sentinel.primarySet; };
             # Distribution serves its metrics on the debug listener only.
-            # That listener also serves /debug/vars, which shows the Redis
-            # settings with the password, and /debug/pprof, without a login.
-            # So it answers inside the pod only, and nginx in the `metrics`
-            # container passes on /metrics alone. Without `debug`, there is
-            # no listener.
+            # That listener has no login and is not meant for other pods, so
+            # it must stay on loopback. nginx in the `metrics` container
+            # passes on /metrics alone. Without `debug`, there is no
+            # listener.
             http = {
               addr = ":5000";
               relativeurls = false;

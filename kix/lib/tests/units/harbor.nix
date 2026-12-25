@@ -370,9 +370,9 @@ in
     )
     || throw "harbor s3 storage: a refusal did not fail";
 
-  # The registry's debug listener also serves its Redis password and pprof,
-  # so with metrics on it listens on loopback, and only the `metrics`
-  # container has a metrics port. Without metrics there is neither.
+  # With metrics on, the registry's debug listener answers on loopback, and
+  # only the `metrics` container has a metrics port. Without metrics there
+  # is neither.
   harbor-registry-debug-loopback =
     let
       containersOf = r: map (c: c.name) r.d.spec.template.spec.containers;
