@@ -383,8 +383,8 @@ empty lists like `matchExpressions: []`, empty maps, or `clusterIP: ""` on a
 | `VolumeSnapshotContent` (`snapshot.storage.k8s.io`) | `spec.source` | Deletes snapshot data when `spec.deletionPolicy` is `Delete` |
 | Custom resource | Fields listed in [`replaceOnChange`](/docs/reference/secrets-crds-and-rbac/#replace-an-object-when-a-field-changes-replaceonchange) | Deletes owned child objects; Kix treats this as deleting stored data when `holdsData` is `true` for the resource |
 
-In `kix plan` (including `--read-only` and `--offline`), live or snapshot
-`kix diff`, and the deploy preview, each replaced object gets a `↻` line naming
+In `kix plan` (including `--read-only` and `--offline`), `kix diff` (except
+against a manifest directory), and the deploy preview, each replaced object gets a `↻` line naming
 the changed fields and what happens to its pods, volume claims, and stored
 data. The summary counts them as `N object(s) replaced`. During `kix deploy`,
 the object's status line shows `replaced (<fields> changed)` (with

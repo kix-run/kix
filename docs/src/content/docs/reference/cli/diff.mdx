@@ -118,6 +118,13 @@ When a stateful resource appears to have moved between packages or names,
 the report adds a "Stateful workload replacements" section. It is informational;
 Kix does not migrate data.
 
+The report also names each object that a deploy
+[deletes and recreates](/docs/reference/cli/deploy/#objects-kix-replaces),
+such as a PersistentVolumeClaim whose storage class changes. An object that
+loses its stored data this way is listed in the same section. Between two
+builds, this describes a deploy to a cluster that runs the older build. Against
+a manifest directory, Kix cannot tell which objects a deploy recreates.
+
 ## Objects Kix did not apply
 
 Kix sets the label `app.kubernetes.io/managed-by=kix` on every object it applies. Every command that reads the live cluster (`kix plan`, `kix plan --read-only`, `kix snapshot`, `kix status`, `kix gc`, and `kix deploy`), along with the Kix operator, lists only objects carrying that label.
@@ -202,7 +209,11 @@ describes the top-level keys, the checked-section shape, and the
 | `packages.unchanged` | Number of unchanged packages |
 
 Stateful migrations are under the top-level `migrations` section, each
-`{ slot, source, target, reason }`.
+`{ slot, source, target, reason }`. When a deploy would delete an object with
+its stored data and create it again, `source` and `target` are the same object
+and `replaced` lists the changed fields. The top-level
+[`replaces`](/docs/reference/cli/plan/#the-plan-document) lists every object a
+deploy recreates.
 
 A Secret value reads `(secret, not shown)`, or `(secret, changed, not shown)`
 on the new side when the value changes. Secret hashes and `checksum/*`

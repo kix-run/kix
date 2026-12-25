@@ -1792,6 +1792,9 @@ top-level `replaces` (`document::Replaced`: `resource`, the changed `fields`,
 `packages.summary.replaced`. `Replaced::of_changes` makes them from the
 decided actions, and `kix plan --read-only` makes the same list with
 `decide::fixed_replaces` from the live objects and the tenancy's revisions.
+`kix diff` between two builds makes it with
+`apply::fixed_replaces_between_builds` from the older build's
+`kix.run/fixed-fields` notes.
 `kix deploy` applies with force exactly the objects whose label reverts drift
 (`Label::reverts_drift`, `ops::Force::Only`;
 `--force-conflicts` still forces every apply), so a revert of drift takes back

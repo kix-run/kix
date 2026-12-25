@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use kix::build_source;
 use kix::cluster::activation::{self, Records};
-use kix::cluster::apply::ApplyError;
+use kix::cluster::apply::{ApplyError, fixed_replaces_between_builds};
 use kix::cluster::binding::Connection;
 use kix::cluster::drift::{self, DriftReport, DriftVerdict};
 use kix::cluster::field_manager::FieldManager;
@@ -358,12 +358,14 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
         OldSide::Build | OldSide::Manifests => &none,
     };
     let mut migration_pairs = detect_migration_pairs(&new_manifests, &old_manifests, instances);
-    // Against the cluster, the revisions say which fixed fields Kix applied,
-    // so the comparison shows the objects a deploy would replace, and stops
-    // on those that lose their data, as a deploy does.
+    // The revisions on the cluster, or the old build, say which fixed fields
+    // Kix applied, so the comparison shows the objects a deploy would replace,
+    // and those that lose their data as migrations. Manifests in a directory
+    // do not say it.
     let replaces = match side {
         OldSide::Live(live) => live.replaces.clone(),
-        OldSide::Build | OldSide::Manifests => Vec::new(),
+        OldSide::Build => fixed_replaces_between_builds(&new_manifests, &old_manifests),
+        OldSide::Manifests => Vec::new(),
     };
     migration_pairs.extend(with_older_data(
         replaces_losing_data(&replaces),
@@ -1610,6 +1612,59 @@ mod tests {
             .sum();
         assert_eq!(diffs, 1, "{}", result.doc.to_json());
         assert!(result.packages.cluster_level.is_none());
+    }
+
+    /// A build of cluster `c` with one claim, whose storage class is `class`.
+    fn claim_build(class: &str) -> StoreGraph {
+        let note = json!({
+            "version": 1,
+            "fields": { "spec.storageClassName": { "hash": class, "owned": "none" } },
+            "losesData": true,
+        });
+        let claim = json!({
+            "apiVersion": "v1",
+            "kind": "PersistentVolumeClaim",
+            "metadata": {
+                "name": "data",
+                "namespace": "app",
+                "annotations": {
+                    (keys::IDENTITY_HASH): class,
+                    (keys::FIXED_FIELDS): note.to_string(),
+                },
+            },
+            "spec": { "storageClassName": class },
+        });
+        let path: std::path::PathBuf = format!("/nix/store/{class}-claim").into();
+        let mut graph = StoreGraph::empty("c");
+        graph.resources.insert(
+            path.clone(),
+            ResourceNode {
+                store_path: path,
+                manifest: claim,
+            },
+        );
+        graph
+    }
+
+    /// Two builds say which objects a deploy deletes and creates again, and
+    /// which of those lose their data, as a comparison with the cluster does.
+    #[test]
+    fn a_diff_of_two_builds_names_an_object_that_would_lose_its_data() {
+        let (old, new) = (claim_build("slow"), claim_build("fast"));
+        let result = diff_graphs(&old, &new, &OldSide::Build, Detail::Plain);
+        let [replaced] = result.packages.replaces.as_slice() else {
+            panic!("{:?}", result.packages.replaces);
+        };
+        assert_eq!(replaced.fields, ["spec.storageClassName"]);
+        assert!(replaced.loses_data);
+        let [migration] = result.migration_pairs.as_slice() else {
+            panic!("{:?}", result.migration_pairs);
+        };
+        assert_eq!(migration.replaced, ["spec.storageClassName"]);
+        assert!(text_output(&result).contains("spec.storageClassName"));
+
+        let same = diff_graphs(&old, &old, &OldSide::Build, Detail::Plain);
+        assert!(same.packages.replaces.is_empty() && same.migration_pairs.is_empty());
     }
 
     /// Return a build of cluster `c` whose Activation record is `record`,
