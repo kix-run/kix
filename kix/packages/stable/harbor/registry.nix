@@ -47,6 +47,7 @@ let
     reloadOn
     redisAuth
     redisSentinel
+    redisTls
     redisAddr
     redisPasswordRef
     valkeyChecksum
@@ -238,6 +239,8 @@ let
             # distribution reads REGISTRY_* env over the file.
             redis = {
               addr = redisAddr;
+              # Null leaves the key out of the file.
+              enableTLS = if redisTls then true else null;
               db = 2;
               readtimeout = "10s";
               writetimeout = "10s";

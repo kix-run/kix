@@ -181,7 +181,7 @@ Until the pods restart with the new image, PostgreSQL does not have the new upda
 | --- | --- | --- |
 | `kix.contracts.redis.fields.credentials.keys` | `[ "password" ]` | Required key names when `out.credentials` is present. |
 | `kix.contracts.redis.helpers.usesSentinel` | `dep -> bool` | Returns `true` when `dep.out.sentinel` is non-null. |
-| `kix.contracts.redis.helpers.requirePlaintext` | `scope -> dep -> dep` | Fails through `scope.fail` (with `dependency = "redis"`) if `dep.out.tls` is `true`; otherwise returns `dep`. Used by `harbor` and `immich`, which do not support Redis over TLS (`betterdb` and `n8n` support `tls = true`). |
+| `kix.contracts.redis.helpers.requirePlaintext` | `scope -> dep -> dep` | Fails through `scope.fail` (with `dependency = "redis"`) if `dep.out.tls` is `true`; otherwise returns `dep`. Used by `immich`, which does not support Redis over TLS (`betterdb`, `harbor`, and `n8n` support `tls = true`). |
 
 ### Importing an external Redis server
 

@@ -16,9 +16,14 @@
 #                             database.sslmode.
 #   redis (required)          a Redis cache and job queue honouring
 #                             kix.contracts.redis: a valkey, or a
-#                             kix.mkImport for a server without TLS. Harbor
-#                             asks Sentinel for the primary when the server
-#                             publishes out.sentinel. Harbor uses fixed
+#                             kix.mkImport. With out.tls = true, Harbor
+#                             connects over TLS and checks the server's
+#                             certificate against the public CAs and
+#                             caBundle. Harbor asks Sentinel for the primary
+#                             when the server publishes out.sentinel. With
+#                             TLS, it connects to Sentinel over TLS too, and
+#                             the certificates must cover the names Sentinel
+#                             announces. Harbor uses fixed
 #                             database indexes 0 to 2 and a fixed job-queue
 #                             prefix, so give each Harbor instance its own
 #                             server; for a second Harbor in one namespace,
@@ -32,7 +37,8 @@
 #                             common.nix.
 #   caBundle (optional)       a Secret declaring `ca.crt`: extra CA certificates
 #                             (PEM) for a replication source, an OIDC provider,
-#                             or a database behind a private CA.
+#                             a database, or a Redis server behind a private
+#                             CA.
 #   ingressNginx / gateway / clusterIssuer (optional)  the route and its TLS,
 #                             through kix.expose.
 #   prometheus (optional)     the exporter, ServiceMonitors, and alerts.
