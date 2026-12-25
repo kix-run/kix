@@ -354,14 +354,14 @@
 #     curl -u admin https://<host>/api/v2.0/system/gc/schedule \
 #       -H 'Content-Type: application/json' \
 #       -d '{"schedule": {"type": "Custom", "cron": "0 0 3 * * *"},
-#            "parameters": {"delete_untagged": true}}'
+#            "parameters": {"delete_untagged": false}}'
 #
 # The cron expression starts with a field for seconds, which must be 0, and
-# is in UTC. `delete_untagged` also deletes every artifact without a tag,
-# whatever its age. An image that a cluster pulls by digest has no tag once
-# its tag moves to another image, so it then stops pulling: leave the
-# parameter out in that case. A run keeps layers younger than two hours,
-# which GC_TIME_WINDOW_HOURS in `core.env` changes.
+# is in UTC. With `delete_untagged` set to true, a run also deletes every
+# artifact without a tag, whatever its age. An image that a cluster pulls by
+# digest has no tag once its tag moves to another image, so it then stops
+# pulling. Turn this on only when nothing pulls by digest. A run keeps layers
+# younger than two hours, which GC_TIME_WINDOW_HOURS in `core.env` changes.
 #
 # Garbage collection keeps everything an artifact still uses. To delete old
 # artifacts too, give each project tag retention rules, which have their own
