@@ -1832,7 +1832,7 @@ in
       && lib.hasInfix "an `ingressNginx` dependency and no `gateway` dependency" onlyIngress.message
       && lib.hasInfix "neither a `gateway` nor an `ingressNginx`" neither.message
       && unrelated.message == onlyIngress.message
-      && lib.hasPrefix "Remove `ingress.primary`." onlyGateway.fix
+      && onlyGateway.fix == "Remove `ingress.primary`."
       && onlyGateway.option == "ingress.primary"
       && evalFails (build {
         ingress = {

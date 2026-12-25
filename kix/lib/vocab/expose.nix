@@ -184,6 +184,9 @@ let
         };
       };
 
+  # Ends the fix of an error that asks for one route dependency less.
+  aliasNote = "An instance whose name or alias is `gateway` or `ingressNginx` is wired even without a `deps` entry. To stop that, set `aliases = [ ]` on it, rename it if it has such a name, and list it in `deps` where you still use it.";
+
   # The external-dns annotation that names the controller an object belongs
   # to, under the prefix external-dns reads and under the older one it can be
   # told to read as well.
@@ -259,15 +262,15 @@ let
         if primary != null && !(hasGateway && hasIngress) then
           scope.fail {
             option = "${optionPath}.primary";
-            message = "`${optionPath}.primary` is \"${primary}\", but this instance has ${
+            message = "`${optionPath}.primary` is \"${primary}\", but this route has ${
               if hasGateway then
                 "a `gateway` dependency and no `ingressNginx` dependency"
               else if hasIngress then
                 "an `ingressNginx` dependency and no `gateway` dependency"
               else
                 "neither a `gateway` nor an `ingressNginx` dependency"
-            }. The setting chooses between an Ingress and an HTTPRoute, so it needs both dependencies.";
-            fix = "Remove `${optionPath}.primary`. If the instance should still have both an Ingress and an HTTPRoute, wire both `deps.gateway` and `deps.ingressNginx` instead.";
+            }. The setting is only for a route that has both an Ingress and an HTTPRoute, and that needs both dependencies.";
+            fix = "Remove `${optionPath}.primary`.";
           }
         else
           null;
@@ -282,10 +285,16 @@ let
             scope.fail {
               message = "Both `gateway` and `ingressNginx` dependencies are wired to this instance, so Kix cannot choose whether to create an HTTPRoute or an Ingress.";
               fix =
-                "Wire exactly one via deps in the cluster definition."
+                (
+                  if gatewayOnly then
+                    "Wire `deps.gateway` without `deps.ingressNginx`, because this route uses something that an Ingress cannot do."
+                  else
+                    "Wire exactly one via deps in the cluster definition."
+                )
                 +
                   lib.optionalString (settings ? primary && !gatewayOnly)
-                    " To create both while you move the instance from one to the other, set `${optionPath}.primary` to \"ingress\" or \"gateway\", whichever its URL and DNS record should use now.";
+                    " To create both while you move the instance from one to the other, set `${optionPath}.primary` to \"ingress\" or \"gateway\", whichever its URL and DNS record should use now."
+                + " ${aliasNote}";
             }
         else if hasGateway then
           "gateway"
@@ -763,24 +772,28 @@ rec {
         let
           setByPackage = builtins.filter (k: defaultAnnotations ? ${k}) dnsControllerKeys;
           setByInstance = builtins.filter (k: configAnnotations ? ${k}) dnsControllerKeys;
-          key = builtins.head (setByInstance ++ setByPackage);
+          fromInstance = setByInstance != [ ];
+          set = if fromInstance then setByInstance else setByPackage;
+          keys = lib.concatMapStringsSep " and " (k: "`${k}`") set;
+          several = builtins.length set > 1;
+          skipped = if info.via == "ingress" then "HTTPRoute" else "Ingress";
         in
         if writesBoth && setByInstance ++ setByPackage != [ ] then
-          scope.fail {
-            option = if setByInstance != [ ] then "${optionPath}.annotations" else "${optionPath}.primary";
-            message = "${
-              if setByInstance != [ ] then "`${optionPath}.annotations`" else "This package"
-            } sets the annotation `${key}`, and `${optionPath}.primary` is set. Kix sets this annotation itself on the ${
-              if info.via == "ingress" then "HTTPRoute" else "Ingress"
-            }, so that external-dns publishes only the address of the ${
-              if info.via == "ingress" then "Ingress" else "HTTPRoute"
-            }.";
-            fix =
-              if setByInstance != [ ] then
-                "Remove `${key}` from `${optionPath}.annotations` while `${optionPath}.primary` is set."
-              else
-                "Remove `${key}` from `defaultAnnotations` in the package's `kix.expose` call, or remove `${optionPath}.primary` and wire only one of `deps.gateway` and `deps.ingressNginx`.";
-          }
+          scope.fail (
+            {
+              message = "${
+                if fromInstance then "`${optionPath}.annotations`" else "This package"
+              } sets the annotation${lib.optionalString several "s"} ${keys}. While `${optionPath}.primary` is set, Kix sets ${
+                if several then "them" else "it"
+              } to \"none\" on the ${skipped}, so that external-dns skips the ${skipped}.";
+              fix =
+                if fromInstance then
+                  "Remove ${keys} from `${optionPath}.annotations` while `${optionPath}.primary` is set."
+                else
+                  "Remove ${keys} from `defaultAnnotations` in the package's `kix.expose` call. Without that change, this route cannot have an Ingress and an HTTPRoute at the same time.";
+            }
+            // lib.optionalAttrs fromInstance { option = "${optionPath}.annotations"; }
+          )
         else
           null;
 
@@ -826,7 +839,7 @@ rec {
       methodsFix = "Set `methods` to a list of some of ${lib.concatStringsSep ", " httpMethods}, in capitals, or remove `methods` to match every method.";
       gatewayOnlyFix =
         if writesBoth then
-          "This route cannot use an Ingress and an HTTPRoute at the same time. Remove `${optionPath}.primary`, and wire `deps.gateway` without `deps.ingressNginx`."
+          "This route cannot use an Ingress and an HTTPRoute at the same time. Remove `${optionPath}.primary`, and wire `deps.gateway` without `deps.ingressNginx`. ${aliasNote}"
         else
           "Route this instance through a Gateway API package (such as `envoy-gateway` or `traefik`) instead of `ingress-nginx`, or wire `deps.gateway` in place of `deps.ingressNginx`.";
       _methodsCheck =

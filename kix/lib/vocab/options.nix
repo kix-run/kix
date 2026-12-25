@@ -295,7 +295,7 @@ in
         ]
       );
       default = null;
-      description = "For the time an instance moves between an ingress controller and a Gateway. When set, Kix creates both an Ingress and an HTTPRoute for the same hostnames, and this names the one that gives the instance its public URL and that external-dns publishes. Both `deps.ingressNginx` and `deps.gateway` must be wired. Null creates one object, for the one dependency that is wired.";
+      description = "For the time a route moves between an ingress controller and a Gateway. With both dependencies, `ingressNginx` and `gateway`, Kix then creates an Ingress and an HTTPRoute for the same hostnames, and this names the one that gives the route its public URL and its external-dns record. Evaluation fails when it is set and one of the two dependencies is missing. When null, Kix creates only one of the two objects, and evaluation fails when a route with a hostname has both dependencies.";
     };
     annotations = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
