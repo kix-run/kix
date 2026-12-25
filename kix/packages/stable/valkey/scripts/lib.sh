@@ -23,6 +23,15 @@ conf_quote() {
     printf '"%s"' "$(printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n' | sed 's/../\\x&/g')"
 }
 
+# The password rules of an ACL user that accepts password $1, and the second one
+# while the password changes. They hold hashes, so no character needs quoting.
+password_rules() {
+    for accepted in "$1" "${SECOND_PASSWORD:-}"; do
+        [ -z "$accepted" ] ||
+            printf '#%s ' "$(printf '%s' "$accepted" | sha256sum | cut -d ' ' -f 1)"
+    done
+}
+
 # What this pod's Sentinel last knew of the primary and the epochs, kept on
 # the data volume so that a replaced pod still knows it. It holds no password.
 STATE=/data/sentinel.state

@@ -6,8 +6,8 @@
 # primary and two replicas, each with a Sentinel sidecar. A rolling update
 # of `sentinel` moves the primary between pods of two versions. Both have a
 # volume from kind's `standard` StorageClass and the redis_exporter sidecar,
-# which the prometheus-operator instance turns on. `probe` writes to
-# `sentinel` without a pause.
+# which the prometheus-operator instance turns on. `probe`, in the namespace
+# `apps`, writes to `sentinel` without a pause.
 #
 # In `automation`, n8n in queue mode is the dependent. It reads its own
 # standalone valkey, `redis`, and a PostgreSQL database on a one-instance
@@ -60,6 +60,16 @@ kix.buildCluster {
               storage.size = "1Gi";
             };
           };
+          valkey-password = {
+            package = packages.secret;
+            aliases = [ "valkeyPassword" ];
+            config.stringData.password = "test-valkey-password";
+          };
+        };
+
+        # The same password again, because a pod reads only the Secrets of its
+        # own namespace.
+        instances.apps = {
           probe = {
             package = import ./valkey-probe.nix;
             deps.redis = ref.cache.sentinel;

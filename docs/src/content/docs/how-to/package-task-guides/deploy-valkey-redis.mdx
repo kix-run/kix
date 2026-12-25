@@ -22,12 +22,17 @@ the applications that use it run:
 <Snippet {...valkeyInstance} />
 
 The `valkeyPassword` dependency is required and auth is always on. It
-resolves to a `secret` or `secret-ref` instance in Valkey's namespace that
-declares the key `password`. The inline password in the example is for local
-development. For a deployed environment, give the secret a SOPS `source` with
-`keys = [ "password" ]`, or point a `secret-ref` instance at a Secret managed
-outside Kix. When the password of a `secret-ref` changes, the pods do not
-restart on their own; use reloader's `withReloadOn` to roll them. The password
+resolves to a secret instance in Valkey's namespace that declares the key
+`password`. The inline password in the example is for local development. For a
+deployed environment, use the source your cluster already has:
+
+- a `secret` with a SOPS `source` and `keys = [ "password" ]`
+- an `external-secret`, which reads the password from a secret store such as
+  Vault
+- a `secret-ref`, for a Secret that something outside Kix creates
+
+When the password of an `external-secret` or a `secret-ref` changes, the pods do
+not restart on their own; use reloader's `withReloadOn` to roll them. The password
 is used byte for byte, so a trailing newline in the Secret is part of it, and
 clients must send it too. An empty password stops the pod from starting.
 
@@ -145,10 +150,8 @@ Applications take it as their `redis` dependency and read these fields:
 A package checks the dependency with
 `deps.redis.assertions = dep: kix.contracts.redis.assertions who dep;`.
 
-A consumer must run in Valkey's namespace, because Kubernetes resolves a
-`secretKeyRef` only in the pod's own namespace. Dependency injection does not
-offer a Valkey instance to a consumer in another namespace, and an explicit
-`ref` to one fails evaluation.
+An application in Valkey's namespace gets the instance by itself. An
+application in another namespace names it, see the next section.
 
 With Sentinel on, the Service also routes to replicas, which refuse writes. A
 client that writes asks Sentinel at `out.host` and `out.sentinel.port` for the
@@ -174,6 +177,91 @@ deps.redis = {
     };
 };
 ```
+
+## Connect an application in another namespace
+
+One Valkey can serve applications in several namespaces. Each of them names the
+instance with a `ref`, and has the password in a secret in its own namespace,
+because Kubernetes lets a pod read only the Secrets of its own namespace:
+
+```nix title="cluster definition"
+{ ref, ... }:
+{
+  instances.cache = {
+    valkey.package = packages.valkey;
+    valkey-password = {
+      package = packages.secret;
+      aliases = [ "valkeyPassword" ];
+      config.source = ./secrets/valkey.sops.yaml;
+      config.keys = [ "password" ];
+    };
+  };
+  instances.shop = {
+    worker = {
+      package = import ./packages/worker.nix;
+      deps.redis = ref.cache.valkey;
+    };
+    valkey-password = {
+      package = packages.secret;
+      aliases = [ "valkeyPassword" ];
+      config.source = ./secrets/valkey.sops.yaml;
+      config.keys = [ "password" ];
+    };
+  };
+}
+```
+
+The two secrets hold the same password. They can come from any source, also from
+two different ones: a SOPS file as here, an `external-secret` in each namespace
+that reads the same entry of your secret store, or a `secret-ref`.
+
+The package takes the address from `redis` and the password from its own
+`valkeyPassword` dependency:
+
+```nix title="packages/worker.nix"
+env = kix.mkEnvVars {
+  REDIS_HOST = redis.out.host;
+  REDIS_PORT = redis.out.port;
+  SENTINEL_PORT = redis.out.sentinel.port;
+  SENTINEL_PRIMARY = redis.out.sentinel.primarySet;
+  REDIS_PASSWORD = valkeyPassword.out.keyRef "password";
+};
+```
+
+- **Network policies:** Kix writes the rules on both sides, for Valkey and for
+  Sentinel, as for any other dependency.
+- **`redis.out.credentials`:** a package that reads the password from there works
+  only in Valkey's namespace, and the build stops when it is wired from another
+  one. `betterdb`, `harbor`, `immich`, and `n8n` do this. Give each of them a
+  Valkey in its own namespace.
+- **Access:** all applications share one password, and each can read and delete
+  the data of the others. Give an application its own Valkey when that matters.
+
+## Change the password
+
+Every client and every pod of Valkey needs the new password. Without
+preparation, clients fail from the moment the first side changes until the last
+one has. To avoid that, let Valkey accept two passwords for a while. Add the key
+`second-password` to Valkey's own secret, and declare it in `keys`. Then deploy
+three times:
+
+| Deploy | `password` | `second-password` | What to do |
+|---|---|---|---|
+| 1 | old | new | Change only Valkey's secret |
+| 2 | new | old | Change Valkey's secret, and the secret of every application in another namespace |
+| 3 | new | remove the key | Change only Valkey's secret |
+
+Wait after each deploy until all Valkey pods are Ready. Do not leave out the
+first deploy: the pods restart one at a time, and a pod that already uses the new
+password can copy data only from a primary that accepts it.
+
+An application that reads `redis.out.credentials` uses the key `password` of
+Valkey's secret, so it changes with deploy 2 as well. Before deploy 3, check that
+the pods of every application have restarted since the password changed. A pod
+that still has the old password is refused from then on.
+
+With Sentinel on, each deploy restarts the pods one at a time, as described above.
+A standalone Valkey is down for a moment at each of the three.
 
 ## Use a Redis server outside the cluster
 
