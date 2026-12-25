@@ -19,10 +19,6 @@ log() {
     echo "prestop: $*" 2>/dev/null >/proc/1/fd/2
 }
 
-is_primary() {
-    [ "$(timeout 3 valkey-cli -p "$VALKEY_PORT" ROLE 2>/dev/null | head -n 1)" = master ]
-}
-
 # Asks Sentinel for a failover and prints its answer. In a coordinated failover
 # the primary stops taking writes, waits until the replica has them all, and
 # swaps roles with it, so no confirmed write is lost. Valkey 8 has only the

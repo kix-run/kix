@@ -13,8 +13,20 @@
 set -eu
 . /opt/valkey/lib.sh
 
-# shellcheck disable=SC2046 # split "epoch host port"
-set -- $(find_primary)
+# The shell is process 1, which ignores a signal it sets no trap for.
+trap 'exit 143' TERM
+# When this pod was the primary, the other Sentinels may be promoting another
+# one. Started before they are done, this Sentinel would send the replicas back
+# to this pod. It starts at once when they need its vote.
+while ! primary=$(settled_primary); do
+    if is_primary || ! can_promote_without_this "$(ask_sentinels)"; then
+        primary=$(ask_sentinels | newest_primary)
+        break
+    fi
+    sleep 1
+done
+# shellcheck disable=SC2086 # split "epoch host port"
+set -- $primary
 primary_epoch=$1
 primary_host=$2
 primary_port=$3
@@ -52,11 +64,7 @@ umask 077
     # Sentinel would find the other pods through the primary. Naming them
     # connects it to the other Sentinels at once, also when the primary is
     # down. A Sentinel takes the news of a failover only over that connection.
-    # A Sentinel whose password the primary refuses takes the primary for down.
-    # It must find no other Sentinel, or the two would replace a primary that
-    # runs with a replica that could not sync.
     i=0
-    ! password_refused "$primary_host" "$primary_port" || i=$VALKEY_REPLICAS
     while [ "$i" -lt "$VALKEY_REPLICAS" ]; do
         [ "$(peer "$i")" = "$primary_host" ] ||
             echo "sentinel known-replica $PRIMARY_SET $(peer "$i") $VALKEY_PORT"

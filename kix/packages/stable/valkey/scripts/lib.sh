@@ -27,6 +27,10 @@ conf_quote() {
 # the data volume so that a replaced pod still knows it. It holds no password.
 STATE=/data/sentinel.state
 
+# Exists while start-valkey.sh waits for the Sentinels. The liveness probe
+# passes then, because there is no valkey-server yet.
+WAITING=/run/valkey/waiting
+
 # Runs valkey-cli with "$@" against a Sentinel. Sentinel's default user takes
 # no password, and an AUTH with one is an error, so the password variable is
 # dropped.
@@ -76,17 +80,109 @@ only_pods() {
     done
 }
 
-# Prints "epoch host port" of the primary: the newest of what the running
-# Sentinels and this pod's saved state say. Without either this is a first
-# start, and pod 0 is the primary.
-find_primary() {
-    for _ in 1 2 3; do
-        answers=$(ask_sentinels)
-        [ -z "$answers" ] || break
-        sleep 2
-    done
-    newest=$( (echo "$answers"; primary_saved) | only_pods | sort -n | tail -n 1)
+# Prints "epoch host port" of the primary: the newest of the answers on stdin
+# and this pod's saved state. Without either this is a first start, and pod 0
+# is the primary.
+newest_primary() {
+    newest=$( (cat; primary_saved) | only_pods | sort -n | tail -n 1)
     echo "${newest:-0 $(peer 0) $VALKEY_PORT}"
+}
+
+# Whether $1 holds the answers of more than half of the pods' Sentinels. A
+# failover needs the votes of more than half, so one of these answers then names
+# the latest primary. With fewer, a pod that was away during the last failover
+# could start as the primary with old data, when all pods stopped.
+is_majority() {
+    [ "$(echo "$1" | grep -c .)" -gt $((VALKEY_REPLICAS / 2)) ]
+}
+
+# The replica-priority of the rendered configuration, or Valkey's default.
+CONF=/opt/valkey/valkey.conf
+replica_priority() {
+    awk '$1 == "replica-priority" || $1 == "slave-priority" { priority = $2 }
+         END { print priority == "" ? 100 : priority }' "$CONF"
+}
+
+# Prints the replicas that a Sentinel would promote while the primary is down,
+# from the view of every Sentinel that answers. The conditions are Sentinel's
+# own. The two replies are lists of entries, each a run of lines that alternate
+# field name and value and start with the field `name`.
+candidates() {
+    i=0
+    while [ "$i" -lt "$VALKEY_REPLICAS" ]; do
+        printf 'SENTINEL PRIMARY %s\nSENTINEL REPLICAS %s\n' "$PRIMARY_SET" "$PRIMARY_SET" |
+            sentinel_cli -h "$(peer "$i")" | awk '
+            function entry_ends() {
+                if (field["flags"] ~ /(^|,)master(,|$)/)
+                    longest = field["s-down-time"] + 10 * field["down-after-milliseconds"]
+                else if (field["flags"] !~ /_down|disconnected/ && field["slave-priority"] > 0 &&
+                    field["master-link-down-time"] <= longest)
+                    print field["name"]
+                split("", field)
+            }
+            NR % 2 { key = $0; next }
+            key == "name" && "name" in field { entry_ends() }
+            { field[key] = $0 }
+            END { if ("name" in field) entry_ends() }'
+        i=$((i + 1))
+    done
+}
+
+# Prints "epoch host port" of the primary this pod has to start with, or fails
+# while that is open: too few Sentinels answer, or this pod was the primary
+# and the Sentinels can still promote another one. It must not start as the
+# primary then, because both would take writes.
+#
+# While this pod is down, no replica can become a candidate, because a replica
+# has to be in sync with the primary first. The candidates are read before the
+# addresses, so a failover that ends between the two is not missed.
+settled_primary() {
+    others=$(candidates)
+    answers=$(ask_sentinels)
+    is_majority "$answers" || return 1
+    primary=$(echo "$answers" | newest_primary)
+    case "$primary" in
+    *" $SELF "*) [ -z "$others" ] || return 1 ;;
+    esac
+    echo "$primary"
+}
+
+# Whether the Sentinels that gave the answers $1 can promote a pod without this
+# one: more than half have to vote, and $SENTINEL_QUORUM have to see the primary
+# down. This pod's own Sentinel does not run yet, so it is not among them.
+can_promote_without_this() {
+    is_majority "$1" && [ "$(echo "$1" | grep -c .)" -ge "$SENTINEL_QUORUM" ]
+}
+
+# Whether this pod's valkey-server runs as a primary. The two containers hold
+# the password in different variables.
+is_primary() {
+    [ "$(REDISCLI_AUTH=${REDISCLI_AUTH:-$VALKEY_PASSWORD} timeout 3 valkey-cli -p "$VALKEY_PORT" ROLE 2>/dev/null | head -n 1)" = master ]
+}
+
+# Whether a Sentinel counts the primary as down. After a pod is replaced, the
+# Sentinels need up to 15s to reach it at its new address.
+primary_seen_down() {
+    i=0
+    while [ "$i" -lt "$VALKEY_REPLICAS" ]; do
+        echo "SENTINEL PRIMARY $PRIMARY_SET" | sentinel_cli -h "$(peer "$i")"
+        i=$((i + 1))
+    done | awk 'previous == "flags" && /_down/ { down = 1 }
+                { previous = $0 }
+                END { exit !down }'
+}
+
+# Waits until this pod's valkey-server is in sync with the primary and no
+# Sentinel counts that primary as down, then lets Sentinel promote it. It
+# starts with replica-priority 0, which rules it out: what it loaded from its
+# own disk can be old, and Sentinel cannot tell.
+allow_promotion() {
+    until timeout 3 valkey-cli -p "$VALKEY_PORT" INFO replication 2>/dev/null | tr -d '\r' |
+        grep -qx -e role:master -e master_link_status:up &&
+        ! primary_seen_down &&
+        [ "$(timeout 3 valkey-cli -p "$VALKEY_PORT" CONFIG SET replica-priority "$(replica_priority)")" = OK ]; do
+        sleep 1
+    done
 }
 
 # Whether the primary at host $1 and port $2 refuses this pod's password. It does
@@ -100,7 +196,8 @@ password_refused() {
 }
 
 # Whether every other Sentinel that answers can reach this pod's Sentinel, and
-# sees this pod as the primary or as a replica with a working link to it.
+# sees this pod as the primary or as a replica with a working link to it that it
+# may promote.
 # While the primary is down there is nothing to copy from, and the pod passes.
 # It also passes when the primary refuses its password: waiting would stop the
 # rollout before the primary's pod gets the new one.
@@ -113,20 +210,20 @@ joined() {
         tr -d '\r' | sed -n 's/^run_id://p')
     i=0
     while [ "$i" -lt "$VALKEY_REPLICAS" ]; do
-        [ "$i" = "$ordinal" ] || seen_by "$(peer "$i")" "$run_id" || return 1
+        [ "$i" = "$ordinal" ] || seen_by "$(peer "$i")" "$run_id" "$(replica_priority)" || return 1
         i=$((i + 1))
     done
 }
 
 # Joined, from the view of the Sentinel on host $1. $2 is the run ID of this
 # pod's valkey-server, which is new at every start: for up to 10s after a
-# restart, Sentinel still reports what it read from the previous process. The
-# three replies are lists of entries, each a run of lines that alternate field
+# restart, Sentinel still reports what it read from the previous process. $3 is
+# the replica-priority of a replica that Sentinel may promote. The three replies are lists of entries, each a run of lines that alternate field
 # name and value and start with the field `name`.
 seen_by() {
     for list in PRIMARY REPLICAS SENTINELS; do
         echo "SENTINEL $list $PRIMARY_SET"
-    done | sentinel_cli -h "$1" | awk -v self="$SELF" -v run_id="$2" '
+    done | sentinel_cli -h "$1" | awk -v self="$SELF" -v run_id="$2" -v priority="$3" '
         function entry_ends() {
             if (field["flags"] ~ /(^|,)master(,|$)/) {
                 answered = 1
@@ -134,7 +231,7 @@ seen_by() {
                 down = field["flags"] ~ /[so]_down/
             } else if (field["ip"] == self && field["flags"] == "slave") {
                 replica = field["runid"] == run_id && field["master-link-status"] == "ok" &&
-                    field["master-host"] == primary
+                    field["master-host"] == primary && field["slave-priority"] == priority
             } else if (field["ip"] == self && field["flags"] == "sentinel") {
                 sentinel = 1
             }

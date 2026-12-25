@@ -88,6 +88,28 @@ was frozen or cut off from the network. It takes itself for the primary until
 Sentinel makes it a replica, about 10 seconds later. A client that kept its
 connection goes on writing to it, and all those writes are lost.
 
+A primary that crashes does not come back as the primary while another pod can
+take over. Its pod waits until Sentinel has promoted the other one, which takes
+about 5 seconds, and then starts as a replica.
+
+When every pod stopped, for example in a power cut, Valkey takes writes again
+once more than half of the pods run. The pods first tell each other which one
+was the primary last, because a pod that had been away for a while has old data.
+
+Sentinel promotes a pod only when it has copied the primary's data since it
+started. So when every pod stopped and the last primary does not come back, for
+example because its node is lost, Valkey has no primary until you choose one.
+Do that before you give the lost pod a new, empty volume: it would start as the
+primary without data, and the other pods would copy that. Look at the data of
+the pods, and allow Sentinel to promote the one to keep:
+
+```sh
+kubectl -n cache exec valkey-1 -c valkey -- valkey-cli CONFIG SET replica-priority 100
+```
+
+Sentinel tries again about every 20 seconds. Writes that this pod did not have
+are lost.
+
 A cache can live with that. When Valkey holds data you cannot fetch again,
 such as the messages of a queue, let the primary refuse writes while no
 replica is up to date:
