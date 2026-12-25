@@ -1804,7 +1804,7 @@
           "description": "Whether Pods start, pull their images, and pass their probes. No\npreview can tell, so this is always `not_checked`."
         },
         "replaces": {
-          "description": "The objects a deploy replaces because the build changes a field that\nKubernetes does not let change on a live object. A dry run checks\neach new object under a temporary name, so it does not find a clash\nwith another object of the same name. Empty when the plan compared\ntwo builds, which have no record of what is on the cluster.",
+          "description": "The objects a deploy replaces because the build changes a field that\nKubernetes does not let change on a live object. A dry run checks\neach new object under a temporary name, so it does not find a clash\nwith another object of the same name. When the plan compared two\nbuilds, the objects a deploy replaces on a cluster that runs the\nolder one.",
           "items": {
             "$ref": "#/$defs/Replaced"
           },

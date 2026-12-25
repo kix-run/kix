@@ -78,8 +78,9 @@ pub struct Plan {
     /// The objects a deploy replaces because the build changes a field that
     /// Kubernetes does not let change on a live object. A dry run checks
     /// each new object under a temporary name, so it does not find a clash
-    /// with another object of the same name. Empty when the plan compared
-    /// two builds, which have no record of what is on the cluster.
+    /// with another object of the same name. When the plan compared two
+    /// builds, the objects a deploy replaces on a cluster that runs the
+    /// older one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replaces: Vec<Replaced>,
     /// Objects of the build that are on the cluster although no Kix cluster
