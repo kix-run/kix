@@ -93,8 +93,8 @@ fn check_service_ready(data: &Value) -> bool {
 /// * `"failed"`, a list of [`FailedRule`] entries: `{"condition": {"type":
 ///   "Valid", "status": "False", "reason": "<optional>"}}`,
 ///   `{"anyCondition": {"path": "/status/ancestors", "type": "Accepted",
-///   "status": "False", "reason": "<optional>"}}`, or `{"path":
-///   "/status/phase", "equals": "Failed"}`.
+///   "status": "False", "reason": "<optional>"}, "hint": "<optional>"}`, or
+///   `{"path": "/status/phase", "equals": "Failed"}`.
 /// * `"observedGeneration"`, the JSON pointer of the status field that holds
 ///   the generation the controller has acted on, or `false` when the kind
 ///   reports none ([`GenerationField`]).
@@ -221,6 +221,8 @@ pub(super) enum ReadyRule {
 /// `anyCondition` entry matches in the same way when the `conditions` of at
 /// least one entry of the list at `path` hold the condition. A path entry
 /// matches the scalar at `path` by its text, as [`ReadyRule::Path`] does.
+/// `hint` says what to do next, written by the package. It replaces the
+/// message's generic next step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum FailedRule {
     Condition {
@@ -233,15 +235,15 @@ pub(super) enum FailedRule {
         condition_type: String,
         status: String,
         reason: Option<String>,
+        hint: Option<String>,
     },
     Path {
         path: String,
         equals: String,
         /// The state is the controller's verdict on the spec, so the message
         /// says to change the object. Otherwise it is a runtime outcome (a
-        /// failed backup, a lost claim) and the message carries `hint`.
+        /// failed backup, a lost claim).
         rejected: bool,
-        /// What to do next, written by the package.
         hint: Option<String>,
         /// JSON pointers whose values the message quotes.
         message: Vec<String>,
@@ -379,6 +381,7 @@ fn parse_failed_rule(v: &Value) -> Option<FailedRule> {
             condition_type,
             status,
             reason,
+            hint: optional_string(v, "hint")?,
         });
     }
     Some(FailedRule::Path {
@@ -493,13 +496,14 @@ pub(super) fn declared_failure(
                 status,
                 reason.as_deref(),
             )?;
-            condition_failure(obj, kind, field, c, applied_at)
+            condition_failure(obj, kind, field, c, None, applied_at)
         }
         FailedRule::AnyCondition {
             list,
             condition_type,
             status,
             reason,
+            hint,
         } => entries_at(data, list).iter().find_map(|entry| {
             let c = find_state(
                 entry.get("conditions"),
@@ -507,7 +511,7 @@ pub(super) fn declared_failure(
                 status,
                 reason.as_deref(),
             )?;
-            condition_failure(obj, kind, field, c, applied_at)
+            condition_failure(obj, kind, field, c, hint.as_deref(), applied_at)
         }),
         FailedRule::Path {
             path,
@@ -528,7 +532,7 @@ pub(super) fn declared_failure(
             let quoted = quoted_status(data, message);
             let message = if *rejected {
                 let detail = quoted.map(|q| format!(": {q}"));
-                rejected_message(kind.kind, &reported, detail.as_deref())
+                rejected_message(kind.kind, &reported, detail.as_deref(), hint.as_deref())
             } else {
                 outcome_message(&reported, quoted.as_deref(), hint.as_deref())
             };
@@ -547,6 +551,7 @@ fn condition_failure(
     kind: GroupKind<'_>,
     field: &GenerationField,
     c: &Value,
+    hint: Option<&str>,
     applied_at: Option<DateTime<Utc>>,
 ) -> Option<DeclaredFailure> {
     let generation = obj.metadata.generation;
@@ -567,7 +572,7 @@ fn condition_failure(
     let reported = reported_condition(text("type"), text("status"), condition_reason(c));
     let detail = condition_message(c).map(|m| format!(": {m}"));
     Some(DeclaredFailure {
-        message: rejected_message(kind.kind, &reported, detail.as_deref()),
+        message: rejected_message(kind.kind, &reported, detail.as_deref(), hint),
         confirmed,
     })
 }
@@ -671,12 +676,25 @@ fn transition_time(condition: &Value) -> Option<DateTime<Utc>> {
 }
 
 /// Build the message for a state that is the controller's verdict on the
-/// spec: what it reported, that it will not fix itself, and that the object
-/// has to change.
-fn rejected_message(kind: &str, reported: &str, detail: Option<&str>) -> String {
+/// spec: what it reported, that it will not fix itself, and the package's
+/// hint, or else that the object has to change.
+fn rejected_message(
+    kind: &str,
+    reported: &str,
+    detail: Option<&str>,
+    hint: Option<&str>,
+) -> String {
+    let detail = detail.unwrap_or_default();
+    let next = hint.map_or_else(
+        || {
+            format!(
+                "Change this {kind} in the package or cluster definition that creates it, then deploy again."
+            )
+        },
+        str::to_string,
+    );
     format!(
-        "its controller rejected it with {reported}{}. This will not fix itself, so Kix stopped waiting. Change this {kind} in the package or cluster definition that creates it, then deploy again.",
-        detail.unwrap_or_default()
+        "its controller rejected it with {reported}{detail}. This will not fix itself, so Kix stopped waiting. {next}"
     )
 }
 
