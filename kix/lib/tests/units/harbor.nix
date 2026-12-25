@@ -264,6 +264,61 @@ in
     )
     || throw "harbor s3 storage: ${builtins.toJSON { inherit (onBucket) config env volumes; }}";
 
+  # `out.bucketEndpoint` is the host and port of the bucket's URL, whatever
+  # its `pathStyle` says, because the registry supports path style only. It
+  # is null on the claim. A bucket inside the cluster keeps the URL's string
+  # context, so a reader still depends on it.
+  harbor-bucket-endpoint =
+    let
+      instanceOf = args: (harborCluster args).instances.registry.harbor;
+      endpointOf = args: (instanceOf args).out.bucketEndpoint;
+      virtualHosted = {
+        bucket = externalBucket // {
+          pathStyle = false;
+        };
+      };
+      withPort = endpointOf {
+        bucket = externalBucket // {
+          url = "http://s3.example.net:9000";
+          pathStyle = true;
+        };
+      };
+      store = builtins.toFile "store" "";
+      inCluster = endpointOf {
+        bucket = externalBucket // {
+          url = builtins.appendContext "http://s3.store.svc.cluster.local:3900" (builtins.getContext store);
+        };
+      };
+      got = {
+        unset = endpointOf { bucket = externalBucket; };
+        virtualHosted = endpointOf virtualHosted;
+        inherit withPort;
+        claim = endpointOf { };
+      };
+    in
+    (
+      got == {
+        unset = {
+          host = "s3.example.net";
+          port = 443;
+        };
+        virtualHosted = {
+          host = "s3.example.net";
+          port = 443;
+        };
+        withPort = {
+          host = "s3.example.net";
+          port = 9000;
+        };
+        claim = null;
+      }
+      # The registry's own address is the same host.
+      && (registryOf virtualHosted).config.storage.s3.regionendpoint == "https://s3.example.net"
+      && inCluster.port == 3900
+      && builtins.hasContext inCluster.host
+    )
+    || throw "harbor bucket endpoint: ${builtins.toJSON got}";
+
   # The build refuses a bucket that expires objects, a key that cannot read
   # or write, a bucket beside the claim, neither, several pods on the claim,
   # the driver's connection settings in registry.settings, and, under

@@ -128,8 +128,10 @@ let
   );
   # The bucket's address and name come from deps.s3Bucket, and the key
   # arrives as REGISTRY_STORAGE_S3_ACCESSKEY and _SECRETKEY, which
-  # distribution reads over the file. A regionendpoint makes distribution
-  # use path-style addresses (<url>/<bucket>).
+  # distribution reads over the file. With a regionendpoint, distribution
+  # always uses path-style addresses (<url>/<bucket>) and has no setting for
+  # the other style, so the bucket's `pathStyle` is not read here.
+  # `out.bucketEndpoint` (default.nix) relies on this.
   driverLocked =
     if onBucket then
       map
