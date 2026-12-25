@@ -1287,6 +1287,51 @@ in
     )
     || throw "envoy-gateway policies: ${builtins.toJSON { inherit ctp btp sp; }}";
 
+  # A deploy waits until the controller accepts each policy, and stops at
+  # once only when another policy has the target. The Gateway waits for no
+  # more than the existence of its policies, because they get no status
+  # before it exists. The EnvoyProxy declares nothing: its status depends on
+  # what names it.
+  envoy-gateway-policies-declare-readiness =
+    let
+      ms = msWith {
+        config = {
+          clientTrafficPolicy.tls.minVersion = "1.3";
+          backendTrafficPolicy.timeout.http.requestTimeout = "0s";
+          securityPolicy.authorization.defaultAction = "Deny";
+        };
+      };
+      readinessOf = kind: map (m: m.metadata.annotations.${kixKeys.readiness} or null) (ofKind kind ms);
+      accepted = status: {
+        path = "/status/ancestors";
+        type = "Accepted";
+        inherit status;
+      };
+      expected = [
+        (builtins.toJSON {
+          dependentsWaitFor = "existence";
+          everyCondition = accepted "True";
+          failed = [
+            {
+              anyCondition = accepted "False" // {
+                reason = "Conflicted";
+              };
+            }
+          ];
+        })
+      ];
+      found = lib.genAttrs [
+        "BackendTrafficPolicy"
+        "ClientTrafficPolicy"
+        "SecurityPolicy"
+      ] readinessOf;
+    in
+    (
+      lib.all (v: v == expected) (lib.attrValues found)
+      && lib.all (v: v == null) (readinessOf "EnvoyProxy")
+    )
+    || throw "envoy-gateway policy readiness: ${builtins.toJSON found}";
+
   # httpsClientTrafficPolicy renders a second ClientTrafficPolicy for the
   # active HTTPS listeners, by name, and the Gateway waits for it. It holds
   # the Gateway's settings with the differences on top. Header changes are
