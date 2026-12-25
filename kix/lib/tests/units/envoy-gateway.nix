@@ -1438,6 +1438,94 @@ in
     )
     || throw "envoy-gateway redirect: ${builtins.toJSON route}";
 
+  # httpsRedirectExcept leaves an HTTP listener out of the redirect: it
+  # keeps its allowedRoutes, and the redirect route does not name it. Two
+  # HTTP listeners then share port 80. Envoy Gateway refuses a
+  # ClientTrafficPolicy with a sectionName for such a listener, so every
+  # sectionName is an HTTPS listener's. A name that is no HTTP listener, the
+  # option without httpsRedirect, and a list that leaves nothing to redirect
+  # are refused.
+  envoy-gateway-https-redirect-except =
+    let
+      listeners = [
+        {
+          name = "http";
+          port = 80;
+          protocol = "HTTP";
+          allowedRoutes.namespaces.from = "All";
+        }
+        {
+          name = "devices";
+          port = 80;
+          protocol = "HTTP";
+          hostname = "*.devices.example.com";
+          allowedRoutes.namespaces = {
+            from = "Selector";
+            selector.matchLabels."kubernetes.io/metadata.name" = "devices";
+          };
+        }
+        {
+          name = "https";
+          port = 443;
+          protocol = "HTTPS";
+          hostname = "*.example.com";
+          tls.certificateRefs = [ { name = "wildcard"; } ];
+          allowedRoutes.namespaces.from = "All";
+        }
+      ];
+      with' =
+        config:
+        clusterWith {
+          config = {
+            inherit listeners;
+            httpsRedirect = true;
+          }
+          // config;
+        };
+      ms = manifests (with' {
+        httpsRedirectExcept = [ "devices" ];
+        clientTrafficPolicy.headers.withUnderscoresAction = "DropHeader";
+        httpsClientTrafficPolicy.tls.minVersion = "1.3";
+      });
+      gateway = byName "gw" (ofKind "Gateway" ms);
+      listener = n: lib.findFirst (l: l.name == n) null gateway.spec.listeners;
+      protocolOf = n: (listener n).protocol;
+      redirected =
+        ms: map (p: p.sectionName) (byName "gw-https-redirect" (ofKind "HTTPRoute" ms)).spec.parentRefs;
+      sectionNames = lib.concatMap (
+        p: lib.concatMap (t: lib.optional (t ? sectionName) t.sectionName) p.spec.targetRefs
+      ) (ofKind "ClientTrafficPolicy" ms);
+    in
+    (
+      redirected ms == [ "http" ]
+      && (listener "http").allowedRoutes.namespaces.from == "Same"
+      && (listener "devices").allowedRoutes == (builtins.elemAt listeners 1).allowedRoutes
+      && sectionNames == [ "https" ]
+      && lib.all (n: protocolOf n == "HTTPS") sectionNames
+      &&
+        redirected (manifests (with' { })) == [
+          "http"
+          "devices"
+        ]
+      && evalFails (with' {
+        httpsRedirectExcept = [ "printers" ];
+      })
+      && evalFails (with' {
+        httpsRedirectExcept = [ "https" ];
+      })
+      && evalFails (with' {
+        httpsRedirectExcept = [
+          "http"
+          "devices"
+        ];
+      })
+      && evalFails (with' {
+        httpsRedirect = false;
+        httpsRedirectExcept = [ "devices" ];
+      })
+    )
+    || throw "envoy-gateway redirect except: ${builtins.toJSON { inherit sectionNames gateway; }}";
+
   # clientSources chooses who the policy admits to the listener ports: a
   # private Gateway leaves the world out. "all-pods" admits the `cluster`
   # entity, which includes the nodes. out.public follows the Service type,
