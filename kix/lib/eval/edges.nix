@@ -51,6 +51,11 @@ rec {
     && (r.rawManifest.metadata.annotations.${kixKeys.mode} or "") == "import"
     && (r.rawManifest.metadata.annotations.${kixKeys.importKind} or "") == "Service";
 
+  # Return the namespace of the Service an import marker stands for, which can
+  # differ from the marker's own.
+  importedNamespace =
+    r: r.rawManifest.metadata.annotations.${kixKeys.importNamespace} or (k8s.nsOf r);
+
   # Map each Service store path to its resource.
   mkServiceRegistry =
     resources:
@@ -77,7 +82,7 @@ rec {
           # key matches the endpoint fact payload.
           name = annotations.${kixKeys.importName} or r.name;
           targetSelector = builtins.fromJSON (annotations.${kixKeys.serviceSelector} or "{}");
-          targetNamespace = k8s.nsOf r;
+          targetNamespace = importedNamespace r;
           ports = builtins.fromJSON (annotations.${kixKeys.servicePorts} or "[]");
         };
       }
@@ -92,7 +97,7 @@ rec {
       acc: r:
       acc
       // {
-        "${k8s.nsOf r}/${r.rawManifest.metadata.annotations.${kixKeys.importName} or r.name}" = r;
+        "${importedNamespace r}/${r.rawManifest.metadata.annotations.${kixKeys.importName} or r.name}" = r;
       }
     ) { } (builtins.filter isServiceRef resources)
     // builtins.foldl' (
