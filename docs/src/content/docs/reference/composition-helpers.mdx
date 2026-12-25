@@ -189,7 +189,7 @@ build = [
 
 `kix.expose` reads the route's option set, which `kix.options.ingress` defines. That set is `config.ingress`, or `config.<route>.ingress` when `route` is set. `host`, `extraHosts`, and `annotations` apply in both Gateway and Ingress modes, while `timeouts` applies only in Gateway mode. `primary` lets one instance have [an Ingress and an HTTPRoute](#an-ingress-and-an-httproute-for-one-instance). When the package declares no `ingress` options, a call without `route` uses the defaults.
 
-In Gateway mode, `kix.expose` checks during evaluation that at least one Gateway listener accepts each hostname (`host` and every entry in `extraHosts`) from the instance's namespace, and fails evaluation if none does. When a listener sets `allowedRoutes.namespaces.from = "Selector"`, Kix checks selectors that match only the `kubernetes.io/metadata.name` label; selectors on other labels cannot be checked during evaluation and emit a warning.
+In Gateway mode, `kix.expose` checks during evaluation that at least one Gateway listener accepts each hostname (`host` and every entry in `extraHosts`) from the instance's namespace, and fails evaluation if none does. When a listener sets `allowedRoutes.namespaces.from = "Selector"`, Kix checks selectors that match only the `kubernetes.io/metadata.name` label; selectors on other labels cannot be checked during evaluation and emit a warning. When the Gateway instance limits its proxies to certain namespaces (`backendNamespaces` on `envoy-gateway`), evaluation also fails for an instance in any other namespace.
 
 ### `self.exposure` metadata
 

@@ -952,6 +952,21 @@ rec {
         else
           null;
 
+      # Refuse a route whose backends the Gateway's proxies cannot reach. The
+      # backends are Services of this instance, in its own namespace.
+      _reachCheck =
+        let
+          reachable = gateway.out.backendNamespaces or null;
+          gw = gateway.out.gatewayRef;
+        in
+        if reachable != null && !(builtins.elem scope.namespaceName reachable) then
+          scope.fail {
+            message = "This instance is in namespace \"${scope.namespaceName}\", which the proxies of Gateway ${gw.namespace}/${gw.name} cannot reach (its `backendNamespaces` is ${builtins.toJSON reachable}). Every request through the instance's HTTPRoute would fail with status 503.";
+            fix = "Add \"${scope.namespaceName}\" to `backendNamespaces` on the Gateway instance, or route this instance through another Gateway with `deps.gateway = ref.<namespace>.<instance>;`.";
+          }
+        else
+          null;
+
       # Return the Service port a `paths` entry routes to.
       pathPort =
         p:
@@ -1278,7 +1293,7 @@ rec {
                 extraRules
                 ;
               host = effectiveHost;
-              parentRef = gateway.out.gatewayRef;
+              parentRef = builtins.seq _reachCheck gateway.out.gatewayRef;
               timeouts = if effectiveTimeouts == { } then null else effectiveTimeouts;
               rules = gatewayRules;
             }

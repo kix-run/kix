@@ -93,7 +93,9 @@
 # outside the cluster and every pod, reach the proxies on their listener
 # ports. The proxies reach every pod in
 # the cluster, because HTTPRoutes name their backends at runtime, which
-# includes the controller's xDS and Wasm ports. kix.expose admits the
+# includes the controller's xDS and Wasm ports. With `backendNamespaces`,
+# they reach only the cluster's DNS, those two ports of the controller, and
+# the pods in the listed namespaces. kix.expose admits the
 # proxies to each exposed backend through `out.podSelector`.
 #
 # `out` (the gateway contract, kix.contracts.gateway):
@@ -107,6 +109,10 @@
 #   out.public        false when the proxy Service is a ClusterIP, so the
 #                     Gateway cannot be reached from outside the cluster,
 #                     and true otherwise.
+#   out.backendNamespaces
+#                     the namespaces whose pods the proxies can reach, from
+#                     which kix.expose refuses a route the proxies cannot
+#                     serve, or null when no policy limits them.
 #   out.version       the Envoy Gateway version the controller runs.
 #   out.crds.<Kind>   the envoy-gateway-controller instance's CRD handles for Envoy
 #                     Gateway's policy kinds.
@@ -448,6 +454,12 @@ in
         two have different `hostname` values: Envoy uses the listener with
         the most specific hostname that matches the request.
 
+        Give each of these listeners a `hostname` that no HTTPS listener
+        matches. A route from `kix.expose` attaches to every listener that
+        accepts its host. A listener without a `hostname`, also one on
+        another port, therefore serves every application on the Gateway over
+        plain HTTP, as far as its `allowedRoutes` admits them.
+
         Requests on these listeners are not encrypted, and
         `clientTrafficPolicy.tls.clientValidation` does not check them for a
         client certificate. `securityPolicy` and the header settings of
@@ -483,6 +495,32 @@ in
         Clients need `"world"` when they reach the Gateway through a router
         that rewrites their source to an address other than a pod or node
         IP, as some VPN subnet routers do.
+      '';
+    };
+
+    backendNamespaces = lib.mkOption {
+      type = lib.types.nullOr (lib.types.listOf lib.types.str);
+      default = null;
+      example = [
+        "shop"
+        "blog"
+      ];
+      description = ''
+        Namespaces whose pods the network policy allows the proxies to reach.
+        With a list, the proxies reach only those pods, the cluster's DNS, and
+        the Envoy Gateway controller. When `null`, they reach every pod in the
+        cluster.
+
+        List the namespace of every Service that a route on this Gateway
+        names, and of every other in-cluster Service the proxies call, such as
+        an external authorization server, a rate limit service, or a telemetry
+        collector. The Gateway's own namespace is not included unless you
+        list it. `kix.expose` fails evaluation for an application in a
+        namespace that is not listed. Kix does not check other routes: Envoy
+        answers their requests with status 503.
+
+        This option has no effect when the cluster does not enforce egress
+        network policy.
       '';
     };
 
@@ -533,6 +571,7 @@ in
             && out ? namespace
             && out ? proxyImage
             && out ? proxyLabels
+            && out ? controlPlane
             && out ? serviceAccount
             && out ? infraManagerRules
             && out ? version
@@ -1033,7 +1072,9 @@ in
         # HTTPRoutes name their backends at runtime, on any port, so the
         # graph cannot see the proxies' upstream connections. The `pods`
         # target reaches every pod, including the controller's xDS and Wasm
-        # ports, and leaves out the nodes and the API server.
+        # ports, and leaves out the nodes and the API server. A list of
+        # namespaces needs a rule for the controller, which can run in
+        # another namespace.
         proxyEgress = kix.operandPolicy {
           inherit scope;
           name = "${name}-proxy-egress";
@@ -1042,9 +1083,30 @@ in
           egress = [
             netpol.dnsEgressRule
           ]
-          ++ (netpol.translateIntentRules {
-            intents.backends.egress = [ { to = "pods"; } ];
-          }).egressRules;
+          ++ (
+            if config.backendNamespaces == null then
+              (netpol.translateIntentRules {
+                intents.backends.egress = [ { to = "pods"; } ];
+              }).egressRules
+            else
+              [
+                (netpol.mkServiceEgressRule {
+                  selector = controller.controlPlane.podSelector;
+                  inherit (controller) namespace;
+                  sourceNamespace = ns;
+                  inherit (controller.controlPlane) ports;
+                })
+              ]
+              ++ map (
+                namespace:
+                netpol.mkServiceEgressRule {
+                  selector = { };
+                  inherit namespace;
+                  sourceNamespace = ns;
+                  ports = [ ];
+                }
+              ) (lib.unique config.backendNamespaces)
+          );
         };
 
         # One Certificate per HTTPS listener that names no Secret of its own.
@@ -1244,6 +1306,15 @@ in
             # only. Any other type may be reachable from the internet,
             # whatever allow-list the Gateway carries.
             public = proxyServiceType != "ClusterIP";
+            backendNamespaces =
+              if
+                config.backendNamespaces != null
+                && scope.networkPolicyEnforcer != null
+                && scope.networkPolicyEnforced.egress
+              then
+                config.backendNamespaces
+              else
+                null;
             inherit (controller) version crds;
           };
         };

@@ -897,6 +897,80 @@ in
     )
     || throw "proxy egress: ${builtins.toJSON { inherit rendered proxyOut; }}";
 
+  # With `backendNamespaces`, the proxies reach the cluster's DNS, the
+  # controller's xDS and Wasm ports, and the pods in the listed namespaces,
+  # and the Gateway's own namespace only when it is listed. Without the
+  # option the policy is the one above.
+  envoy-gateway-backend-namespaces =
+    let
+      egressOf =
+        config:
+        (byName "gw-proxy-egress" (
+          ofKind "CiliumNetworkPolicy" (msWith {
+            extra = netpolOn;
+            inherit config;
+          })
+        )).spec.egress;
+      unlimited = egressOf { };
+      limited = egressOf {
+        backendNamespaces = [
+          "shop"
+          ns
+          "shop"
+        ];
+      };
+      podsIn = namespace: {
+        stubRule = "service-egress";
+        selector = { };
+        inherit namespace;
+        ports = [ ];
+      };
+      tcp = port: {
+        inherit port;
+        protocol = "TCP";
+      };
+      # Cilium's rendering of a rule for every pod in one namespace.
+      cilium = import ../../../packages/experimental/cilium/netpol-rules.nix { inherit lib; };
+      outOf =
+        extra: backendNamespaces:
+        (clusterWith {
+          inherit extra;
+          config = { inherit backendNamespaces; };
+        }).instances.${ns}.gw.out.backendNamespaces;
+    in
+    (
+      limited == [
+        (builtins.head unlimited)
+        {
+          stubRule = "service-egress";
+          selector = {
+            "app.kubernetes.io/component" = "controller";
+            "app.kubernetes.io/instance" = "eg";
+            "app.kubernetes.io/name" = "envoy-gateway";
+          };
+          namespace = ns;
+          ports = [
+            (tcp 18000)
+            (tcp 18002)
+          ];
+        }
+        (podsIn "shop")
+        (podsIn ns)
+      ]
+      &&
+        cilium.mkServiceEgressRule {
+          inherit (podsIn "shop") selector namespace ports;
+          sourceNamespace = ns;
+        } == {
+          toEndpoints = [ { matchLabels."k8s:io.kubernetes.pod.namespace" = "shop"; } ];
+        }
+      && egressOf { backendNamespaces = null; } == unlimited
+      && outOf netpolOn [ "shop" ] == [ "shop" ]
+      && outOf { } [ "shop" ] == null
+      && outOf netpolOn null == null
+    )
+    || throw "envoy-gateway backend namespaces: ${builtins.toJSON limited}";
+
   # A PodDisruptionBudget set in proxySpec replaces the package's, so the
   # EnvoyProxy never carries both minAvailable and maxUnavailable.
   envoy-gateway-proxy-pdb-replaced =

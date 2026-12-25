@@ -131,7 +131,12 @@ replica count, or pod settings.
 
 When `networkPolicy.enable = true`, the package allows incoming traffic to
 the proxy pods on the listener ports, and `kix.expose` allows the proxy pods
-to reach each backend Service they route to.
+to reach each backend Service they route to. The proxies' own policy lets them
+reach every pod in the cluster. To limit it, set `config.backendNamespaces` to
+the namespaces that hold a backend of this Gateway, or another Service the
+proxies call, such as a telemetry collector. `kix.expose` then fails evaluation
+for an application in any other namespace. Kix does not check routes that you
+add outside `kix.expose`: Envoy answers their requests with status 503.
 
 Deploy the Kix cluster:
 

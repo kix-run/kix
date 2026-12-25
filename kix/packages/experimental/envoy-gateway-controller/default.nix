@@ -96,6 +96,9 @@
 #   out.proxyImage        the Envoy image, for a Gateway's EnvoyProxy.
 #   out.proxyLabels       the labels of every proxy pod the controller
 #                         creates.
+#   out.controlPlane      the labels of the controller's pods
+#                         (`podSelector`) and the ports a Gateway's proxies
+#                         reach there (`ports`): xDS and Wasm modules.
 #   out.version           the Envoy Gateway version `image.tag` names.
 #   out.crds.<Kind>       CRD handles for Envoy Gateway's policy kinds:
 #                         Backend, BackendTrafficPolicy, ClientTrafficPolicy,
@@ -572,6 +575,12 @@ in
           protocol = "TCP";
         };
 
+        # The controller's ports that a Gateway's proxies reach.
+        proxyPorts = map tcp [
+          ports.xds
+          ports.wasm
+        ];
+
         gatewayCrds = kix.contracts.experimental.gatewayApi.helpers.crdsFor {
           inherit scope;
           inherit gatewayApi;
@@ -930,10 +939,7 @@ in
             (netpol.mkCallerIngressRule {
               callerSelector = proxyLabels;
               callerNamespace = null;
-              ports = map tcp [
-                ports.xds
-                ports.wasm
-              ];
+              ports = proxyPorts;
             })
             (netpol.mkCallerIngressRule {
               callerSelector = rateLimitLabels;
@@ -1015,6 +1021,10 @@ in
             # the pinned Envoy image and the labels of every proxy pod.
             proxyImage = kix.image.ref config.operandImages.envoy;
             inherit proxyLabels;
+            controlPlane = {
+              podSelector = controllerLabels;
+              ports = proxyPorts;
+            };
             version = kix.image.version config.image;
             crds = {
               Backend = self.crds.backends;
