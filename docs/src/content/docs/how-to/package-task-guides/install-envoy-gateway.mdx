@@ -166,6 +166,102 @@ logs:
   ]}
 />
 
+## Trust a proxy in front of the Gateway
+
+When a CDN or another proxy forwards requests to the Gateway, list its
+address ranges in `trustedCIDRs`. Envoy then takes the client address from
+the `X-Forwarded-For` header of those senders only.
+
+`X-Forwarded-Proto` does not follow that rule. Once `trustedCIDRs` is set,
+Envoy passes on an `X-Forwarded-Proto` header from every sender, also from an
+address outside the ranges. A client can then send
+`X-Forwarded-Proto: https` over plain HTTP, and an application that reads the
+header treats the connection as encrypted. To prevent this, set the header
+yourself, to `http` on the Gateway and to `https` on its HTTPS listeners:
+
+```nix
+config = {
+  clientTrafficPolicy = {
+    clientIPDetection.xForwardedFor.trustedCIDRs = [ "192.0.2.0/24" ];
+    headers.earlyRequestHeaders.set = [
+      { name = "X-Forwarded-Proto"; value = "http"; }
+    ];
+  };
+  httpsClientTrafficPolicy.headers.earlyRequestHeaders.set = [
+    { name = "X-Forwarded-Proto"; value = "https"; }
+  ];
+};
+```
+
+`httpsClientTrafficPolicy` holds only what differs on the HTTPS listeners.
+Kix adds the settings of `clientTrafficPolicy` to it, because Envoy Gateway
+applies one policy to a listener and ignores the other.
+
+If the proxy in front receives HTTPS and connects to the Gateway over plain
+HTTP, these settings tell the application `http`. Have the proxy connect to
+an HTTPS listener instead.
+
+## Match the behavior of ingress-nginx
+
+Envoy Gateway treats some requests differently from ingress-nginx. If your
+applications relied on ingress-nginx, add the settings they need to the
+`envoy-gateway` instance:
+
+```nix
+config = {
+  clientTrafficPolicy = {
+    headers.withUnderscoresAction = "DropHeader";
+    headers.earlyRequestHeaders.set = [
+      { name = "X-Forwarded-Host"; value = "%REQ(:AUTHORITY)%"; }
+    ];
+    http1.http10 = { };
+  };
+  backendTrafficPolicy.timeout.http = {
+    requestTimeout = "0s";
+    streamIdleTimeout = "60s";
+  };
+};
+```
+
+- **Long answers** (`timeout.http`): by default, Envoy ends a request after 15
+  seconds, even while the application is still sending its answer. These
+  values remove that limit and end a request after 60 seconds without data in
+  either direction.
+- **Headers with an underscore** (`withUnderscoresAction`): by default, Envoy
+  answers the whole request with status 400. `DropHeader` removes the header
+  and passes the request on.
+- **HTTP/1.0** (`http10`): by default, Envoy answers with status 426. With this
+  setting, it accepts an HTTP/1.0 request that has a `Host` header.
+- **`X-Forwarded-Host`** (`earlyRequestHeaders`): by default, the application
+  receives the value the client sent, which can be forged. This setting
+  replaces it with the host of the request.
+
+### Keep `%2F` and `//` in a path
+
+By default, Envoy decodes `%2F` in a path and redirects the client to the new
+path, and it merges `//` into `/`. Some applications need the path as the client
+wrote it, for example when an identifier in the path contains a slash:
+
+```nix
+config.clientTrafficPolicy.path = {
+  escapedSlashesAction = "KeepUnchanged";
+  disableMergeSlashes = true;
+};
+```
+
+:::caution
+With either setting, a rule for one path no longer covers its other spellings.
+Envoy compares `//metrics` or `/%2Fmetrics` as written, so a route that closes
+`/metrics` does not match it, and many applications then serve `/metrics` all
+the same. ingress-nginx compares the decoded and merged path, so the same rule
+was safe there.
+
+Use these settings only on a Gateway where no route or policy closes or
+protects a path. Two packages close paths: `glitchtip` with `metrics.enabled`,
+and the pull-only address of `harbor`. Give such an application a Gateway of its
+own.
+:::
+
 ## Migrate from a Helm installation
 
 Earlier versions of `envoy-gateway` created the `GatewayClass` and `Gateway`

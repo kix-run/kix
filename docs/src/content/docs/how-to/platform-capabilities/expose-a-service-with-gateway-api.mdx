@@ -165,8 +165,10 @@ application's namespace that targets its HTTPRoute.
 - If you created a `ClientTrafficPolicy` for the whole Gateway yourself, move
   its settings into `config.clientTrafficPolicy` and delete it first. Of two
   policies for the whole Gateway, Envoy Gateway applies only the older one.
-- A `ClientTrafficPolicy` for a single listener replaces this one on that
-  listener, so set `tls.clientValidation` there too.
+- A `ClientTrafficPolicy` that you create for a single listener replaces this
+  one on that listener, so set `tls.clientValidation` there too. For settings
+  that differ on all HTTPS listeners, use `config.httpsClientTrafficPolicy`,
+  which keeps those of `config.clientTrafficPolicy`.
 
 **With the `traefik` package:** leave the application on ingress-nginx. The
 package does not install Traefik's `Middleware` resources, so it has no login or

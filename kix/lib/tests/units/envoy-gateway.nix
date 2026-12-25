@@ -1141,9 +1141,9 @@ in
     )
     || throw "envoy-gateway listener certificates: ${builtins.toJSON (map (m: m.spec) certs)}";
 
-  # clientTrafficPolicy and securityPolicy each render a policy that
-  # targets the Gateway, which waits for them. Neither renders when unset,
-  # and a target of the user's own is refused.
+  # clientTrafficPolicy, backendTrafficPolicy, and securityPolicy each
+  # render a policy that targets the Gateway, which waits for them. None
+  # renders when unset, and a target of the user's own is refused.
   envoy-gateway-policies-target-the-gateway =
     let
       cluster = clusterWith {
@@ -1151,6 +1151,10 @@ in
           clientTrafficPolicy = {
             clientIPDetection.xForwardedFor.trustedCIDRs = [ "192.0.2.0/24" ];
             tls.minVersion = "1.3";
+          };
+          backendTrafficPolicy.timeout.http = {
+            requestTimeout = "0s";
+            streamIdleTimeout = "60s";
           };
           securityPolicy.authorization = {
             defaultAction = "Deny";
@@ -1165,6 +1169,7 @@ in
       };
       ms = manifests cluster;
       ctp = byName "gw" (ofKind "ClientTrafficPolicy" ms);
+      btp = byName "gw" (ofKind "BackendTrafficPolicy" ms);
       sp = byName "gw" (ofKind "SecurityPolicy" ms);
       target = [
         {
@@ -1179,11 +1184,22 @@ in
       ctp.spec.targetRefs == target
       && ctp.spec.tls.minVersion == "1.3"
       && ctp.spec.clientIPDetection.xForwardedFor.trustedCIDRs == [ "192.0.2.0/24" ]
+      &&
+        btp.spec == {
+          targetRefs = target;
+          timeout.http = {
+            requestTimeout = "0s";
+            streamIdleTimeout = "60s";
+          };
+        }
       && sp.spec.targetRefs == target
       && sp.spec.authorization.defaultAction == "Deny"
       && lib.hasInfix (gatewayHashOf cluster "securityPolicy") (dependsOn gateway)
       && lib.hasInfix (gatewayHashOf cluster "clientTrafficPolicy") (dependsOn gateway)
+      && lib.hasInfix (gatewayHashOf cluster "backendTrafficPolicy") (dependsOn gateway)
+      && builtins.length (ofKind "ClientTrafficPolicy" ms) == 1
       && ofKind "ClientTrafficPolicy" plain == [ ]
+      && ofKind "BackendTrafficPolicy" plain == [ ]
       && ofKind "SecurityPolicy" plain == [ ]
       && evalFails (clusterWith {
         config.securityPolicy.targetRefs = [ ];
@@ -1191,8 +1207,184 @@ in
       && evalFails (clusterWith {
         config.clientTrafficPolicy.targetSelectors = [ ];
       })
+      && evalFails (clusterWith {
+        config.backendTrafficPolicy.targetRef = { };
+      })
     )
-    || throw "envoy-gateway policies: ${builtins.toJSON { inherit ctp sp; }}";
+    || throw "envoy-gateway policies: ${builtins.toJSON { inherit ctp btp sp; }}";
+
+  # httpsClientTrafficPolicy renders a second ClientTrafficPolicy for the
+  # active HTTPS listeners, by name, and the Gateway waits for it. It holds
+  # the Gateway's settings with the differences on top. Header changes are
+  # combined, and a header named in both, in any case and any list, keeps
+  # only the HTTPS listeners' change, because Envoy Gateway takes the first
+  # change it finds for a header. Any other list is replaced.
+  envoy-gateway-https-client-traffic-policy =
+    let
+      httpsListener = name: hostname: {
+        inherit name hostname;
+        port = 443;
+        protocol = "HTTPS";
+        tls.certificateRefs = [ { name = "${name}-tls"; } ];
+      };
+      listeners = [
+        {
+          name = "http";
+          port = 80;
+          protocol = "HTTP";
+        }
+        (httpsListener "https" "*.example.com")
+        (httpsListener "tenant" "*.example.org")
+        {
+          name = "placeholder";
+          port = 443;
+          protocol = "HTTPS";
+          hostname = "*.example.net";
+        }
+      ];
+      host = {
+        name = "X-Forwarded-Host";
+        value = "%REQ(:AUTHORITY)%";
+      };
+      hsts = {
+        name = "Strict-Transport-Security";
+        value = "max-age=31536000";
+      };
+      proto = value: {
+        name = "X-Forwarded-Proto";
+        inherit value;
+      };
+      gatewayPolicy = {
+        clientIPDetection.xForwardedFor.trustedCIDRs = [ "192.0.2.0/24" ];
+        tls.alpnProtocols = [
+          "h2"
+          "http/1.1"
+        ];
+        headers = {
+          withUnderscoresAction = "DropHeader";
+          earlyRequestHeaders = {
+            mutations = [
+              {
+                write = {
+                  header = {
+                    name = "X-Via";
+                    value = "gateway";
+                  };
+                };
+              }
+              { remove = "X-Debug"; }
+            ];
+            set = [
+              (proto "http")
+              host
+            ];
+            remove = [
+              "X-Internal"
+              "X-Real-IP"
+            ];
+          };
+          lateResponseHeaders.set = [ hsts ];
+        };
+      };
+      clusterOf =
+        config:
+        clusterWith {
+          config = {
+            inherit listeners;
+          }
+          // config;
+        };
+      policyOf = name: config: byName name (ofKind "ClientTrafficPolicy" (manifests (clusterOf config)));
+      differing = {
+        clientTrafficPolicy = gatewayPolicy;
+        httpsClientTrafficPolicy = {
+          tls.alpnProtocols = [ "http/1.1" ];
+          headers.earlyRequestHeaders = {
+            set = [
+              {
+                name = "x-forwarded-proto";
+                value = "https";
+              }
+              {
+                name = "x-via";
+                value = "https";
+              }
+            ];
+            addIfAbsent = [
+              {
+                name = "X-Real-IP";
+                value = "unknown";
+              }
+            ];
+          };
+        };
+      };
+      https = (policyOf "gw-https" differing).spec;
+      http = (policyOf "gw" differing).spec;
+      gateway = byName "gw" (ofKind "Gateway" (manifests (clusterOf differing)));
+      sectionNamesOf = spec: map (t: t.sectionName or null) spec.targetRefs;
+    in
+    (
+      sectionNamesOf https == [
+        "https"
+        "tenant"
+      ]
+      && lib.all (t: t.kind == "Gateway" && t.name == "gw") https.targetRefs
+      && sectionNamesOf http == [ null ]
+      && removeAttrs http [ "targetRefs" ] == gatewayPolicy
+      &&
+        https.headers == {
+          withUnderscoresAction = "DropHeader";
+          earlyRequestHeaders = {
+            mutations = [ { remove = "X-Debug"; } ];
+            set = [
+              host
+              {
+                name = "x-forwarded-proto";
+                value = "https";
+              }
+              {
+                name = "x-via";
+                value = "https";
+              }
+            ];
+            addIfAbsent = [
+              {
+                name = "X-Real-IP";
+                value = "unknown";
+              }
+            ];
+            remove = [ "X-Internal" ];
+          };
+          lateResponseHeaders.set = [ hsts ];
+        }
+      && https.clientIPDetection == gatewayPolicy.clientIPDetection
+      && https.tls.alpnProtocols == [ "http/1.1" ]
+      && lib.hasInfix (gatewayHashOf (clusterOf differing) "httpsClientTrafficPolicy") (dependsOn gateway)
+      # A difference that sets no headers keeps the Gateway's, and the
+      # option works without clientTrafficPolicy.
+      &&
+        (policyOf "gw-https" {
+          clientTrafficPolicy = gatewayPolicy;
+          httpsClientTrafficPolicy.tls.minVersion = "1.3";
+        }).spec.headers == gatewayPolicy.headers
+      &&
+        removeAttrs (policyOf "gw-https" { httpsClientTrafficPolicy.tls.minVersion = "1.3"; }).spec [
+          "targetRefs"
+        ] == {
+          tls.minVersion = "1.3";
+        }
+      && policyOf "gw" { httpsClientTrafficPolicy.tls.minVersion = "1.3"; } == null
+      && policyOf "gw-https" { clientTrafficPolicy = gatewayPolicy; } == null
+      && evalFails (clusterOf {
+        httpsClientTrafficPolicy.targetRefs = [ ];
+      })
+      && evalFails (clusterOf {
+        listeners = [ (builtins.head listeners) ];
+        httpsClientTrafficPolicy.tls.minVersion = "1.3";
+      })
+    )
+    || throw "envoy-gateway HTTPS policy: ${builtins.toJSON { inherit https http; }}";
 
   # httpsRedirect attaches a redirect route to the HTTP listener by name
   # and closes that listener to routes of other namespaces. It is refused
