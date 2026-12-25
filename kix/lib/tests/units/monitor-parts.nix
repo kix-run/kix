@@ -19,10 +19,15 @@ let
   kinds = {
     ServiceMonitor = crd "monitoring.coreos.com" "v1" "ServiceMonitor" "servicemonitors";
     PodMonitor = crd "monitoring.coreos.com" "v1" "PodMonitor" "podmonitors";
+    Probe = crd "monitoring.coreos.com" "v1" "Probe" "probes";
+    ScrapeConfig = crd "monitoring.coreos.com" "v1alpha1" "ScrapeConfig" "scrapeconfigs";
     PrometheusRule = crd "monitoring.coreos.com" "v1" "PrometheusRule" "prometheusrules";
     VMServiceScrape = crd "operator.victoriametrics.com" "v1beta1" "VMServiceScrape" "vmservicescrapes";
     VMPodScrape = crd "operator.victoriametrics.com" "v1beta1" "VMPodScrape" "vmpodscrapes";
     VMProbe = crd "operator.victoriametrics.com" "v1beta1" "VMProbe" "vmprobes";
+    VMStaticScrape = crd "operator.victoriametrics.com" "v1beta1" "VMStaticScrape" "vmstaticscrapes";
+    VMNodeScrape = crd "operator.victoriametrics.com" "v1beta1" "VMNodeScrape" "vmnodescrapes";
+    VMScrapeConfig = crd "operator.victoriametrics.com" "v1beta1" "VMScrapeConfig" "vmscrapeconfigs";
     VMRule = crd "operator.victoriametrics.com" "v1beta1" "VMRule" "vmrules";
   };
 
