@@ -81,6 +81,9 @@ in
     description = "Valkey, a Redis-compatible data store: one primary, or a primary with replicas and Sentinel failover";
     owner = "platform";
     lifecycle = "stateful";
+    # Consumers read `out.credentials` through a secretKeyRef, which
+    # Kubernetes resolves only in the pod's own namespace.
+    scope = "namespace";
     defaultAliases = [ "redis" ];
     k8s.minVersion = "1.25";
   };
