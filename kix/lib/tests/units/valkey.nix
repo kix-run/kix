@@ -324,6 +324,76 @@ in
     ]
     || throw "valkey sentinel state: ${builtins.toJSON got}";
 
+  # With Sentinel, the valkey and sentinel containers find the other pods in an
+  # /etc/hosts of their own, which an init container creates. One standalone pod
+  # has none of it.
+  valkey-sentinel-hosts-file =
+    let
+      shape =
+        enabled:
+        let
+          pod =
+            (byName "valkey" (
+              ofKind "StatefulSet" (
+                manifests (valkeyCluster {
+                  config.sentinel = { inherit enabled; };
+                })
+              )
+            )).spec.template.spec;
+          hostsMounts = map (c: {
+            inherit (c) name;
+            mounts = builtins.filter (m: m.name == "hosts") c.volumeMounts;
+          }) (builtins.filter (c: c ? volumeMounts) ((pod.initContainers or [ ]) ++ pod.containers));
+        in
+        {
+          volumes = builtins.filter (v: v.name == "hosts") pod.volumes;
+          mounts = builtins.filter (c: c.mounts != [ ]) hostsMounts;
+        };
+      etcHosts = {
+        name = "hosts";
+        mountPath = "/etc/hosts";
+        subPath = "hosts";
+      };
+      got = map shape [
+        true
+        false
+      ];
+    in
+    got == [
+      {
+        volumes = [
+          {
+            name = "hosts";
+            emptyDir.sizeLimit = "1Mi";
+          }
+        ];
+        mounts = [
+          {
+            name = "hosts";
+            mounts = [
+              {
+                name = "hosts";
+                mountPath = "/hosts";
+              }
+            ];
+          }
+          {
+            name = "valkey";
+            mounts = [ (etcHosts // { readOnly = true; }) ];
+          }
+          {
+            name = "sentinel";
+            mounts = [ etcHosts ];
+          }
+        ];
+      }
+      {
+        volumes = [ ];
+        mounts = [ ];
+      }
+    ]
+    || throw "valkey hosts file: ${builtins.toJSON got}";
+
   # A consumer in another namespace is wired only by a `ref`. The network rules
   # cover both directions, and reading Valkey's own secret from there fails.
   valkey-serves-other-namespaces =

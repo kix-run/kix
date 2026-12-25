@@ -357,5 +357,79 @@ class HandedOver(Scripts):
         self.assertTrue(self.handed_over())
 
 
+class PeerHosts(Scripts):
+    """The /etc/hosts that gives Sentinel the addresses of the other pods."""
+
+    def setUp(self):
+        super().setUp()
+        (self.tmp / "dns").mkdir()
+        self.hosts = self.tmp / "hosts"
+        self.hosts.touch()
+        getent = self.tmp / "bin" / "getent"
+        getent.write_text(
+            '#!/bin/sh\n[ "$1 $2 $3" = "-s hosts:dns ahosts" ] || exit 1\n'
+            f'cat "{self.tmp}/dns/$4" 2>/dev/null\n'
+        )
+        getent.chmod(0o755)
+
+    def dns(self, n, *addresses):
+        (self.tmp / "dns" / pod(n)).write_text(
+            "".join(f"{a}  STREAM {pod(n)}\n{a}  DGRAM\n" for a in addresses)
+        )
+
+    def write(self):
+        result = self.run_lib(
+            f'HOSTS={self.hosts}\nPOD_IP=10.0.0.2\nwrite_hosts "$(peer_hosts)"'
+        )
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        return {
+            line.split()[1]: line.split()[0]
+            for line in self.hosts.read_text().splitlines()
+            if line.split()[1:]
+        }
+
+    def test_every_pod_has_its_address(self):
+        self.dns(0, "10.0.0.10")
+        self.dns(1, "10.0.0.11", "10.0.0.99")
+        self.dns(2, "10.0.0.77")
+        names = self.write()
+        self.assertEqual(names[pod(0)], "10.0.0.10")
+        self.assertEqual(names[pod(1)], "10.0.0.11")
+        self.assertEqual(names[pod(2)], "10.0.0.2")
+
+    def test_a_replaced_pod_has_its_new_address(self):
+        self.dns(0, "10.0.0.10")
+        self.write()
+        self.dns(0, "10.0.0.20")
+        self.assertEqual(self.write()[pod(0)], "10.0.0.20")
+
+    def test_a_failed_lookup_keeps_the_address(self):
+        self.dns(0, "10.0.0.10")
+        self.write()
+        (self.tmp / "dns" / pod(0)).unlink()
+        self.assertEqual(self.write()[pod(0)], "10.0.0.10")
+
+    def test_a_pod_never_seen_is_left_to_dns(self):
+        self.assertNotIn(pod(0), self.write())
+
+    def test_a_shorter_text_leaves_nothing_of_the_longer_one(self):
+        self.run_lib(f'HOSTS={self.hosts}; write_hosts "$(printf "1 a\\n2 b\\n3 c")"')
+        size = self.hosts.stat().st_size
+        self.run_lib(f'HOSTS={self.hosts}; write_hosts "1 a"')
+        self.assertEqual(self.hosts.read_text().split("#")[0], "1 a\n")
+        self.assertEqual(self.hosts.read_text().split("#")[1].strip(), "")
+        self.assertEqual(self.hosts.stat().st_size, size)
+
+    def test_the_probe_sees_that_the_rounds_stopped(self):
+        followed = self.tmp / "followed"
+        check = f"FOLLOWED={followed}; peers_followed"
+        self.assertNotEqual(self.run_lib(check).returncode, 0)
+        followed.touch()
+        self.assertEqual(self.run_lib(check).returncode, 0)
+        old = followed.stat().st_mtime - 61
+        os.utime(followed, (old, old))
+        self.assertNotEqual(self.run_lib(check).returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

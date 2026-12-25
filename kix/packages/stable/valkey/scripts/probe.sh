@@ -4,7 +4,8 @@
 #              (LOADING) or is a replica without a primary (MASTERDOWN), or
 #              the start script still waits for the Sentinels
 #   readiness  valkey-server answers PONG
-#   sentinel   Sentinel answers PONG
+#   sentinel   Sentinel answers PONG, and the addresses of the other pods are
+#              kept up to date
 #   joined     Sentinel answers PONG, and since it started the other
 #              Sentinels have once seen this pod in sync. A rolling restart
 #              stops the next pod when this one is Ready, and the next pod can
@@ -30,6 +31,11 @@ joined:PONG)
         exit 0
     fi
     reply="another Sentinel does not see this pod in sync with the primary yet"
+    ;;
+sentinel:PONG)
+    . /opt/valkey/lib.sh
+    ! peers_followed || exit 0
+    reply="follow_peers has not updated the addresses of the other pods for a minute"
     ;;
 *:PONG) exit 0 ;;
 liveness:*LOADING* | liveness:*MASTERDOWN*) exit 0 ;;

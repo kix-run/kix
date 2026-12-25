@@ -341,6 +341,7 @@ in
           HEADLESS_FQDN = self.headlessService.out.fqdn;
           VALKEY_REPLICAS = toString config.replicas;
           PRIMARY_SET = primarySet;
+          POD_IP.valueFrom.fieldRef.fieldPath = "status.podIP";
         };
 
         portEnv = {
@@ -398,6 +399,48 @@ in
             "/opt/valkey/prestop.sh"
             "valkey"
           ];
+        };
+
+        # Creates the /etc/hosts that the other two containers mount. The mount
+        # is one file, so the file has to exist before they start.
+        hostsContainer = {
+          name = "hosts";
+          image = kix.image.ref config.image;
+          imagePullPolicy = config.image.pullPolicy;
+          command = [ "/opt/valkey/write-hosts.sh" ];
+          env = kix.mkEnvVars (
+            portEnv
+            // topologyEnv
+            // {
+              POD_NAME = podName;
+              HOSTS = "/hosts/hosts";
+            }
+          );
+          inherit (config.sentinel) resources;
+          securityContext = hardening;
+          volumeMounts = [
+            {
+              name = configMount.name;
+              mountPath = configMount.mountPath;
+              readOnly = true;
+            }
+          ];
+        };
+
+        hostsVolume =
+          mount:
+          kix.mount.emptyDir (
+            {
+              name = "hosts";
+              sizeLimit = "1Mi";
+            }
+            // mount
+          );
+        # The kubelet writes no /etc/hosts of its own into a container that
+        # mounts one.
+        etcHosts = {
+          mountPath = "/etc/hosts";
+          subPath = "hosts";
         };
 
         sentinelContainer = {
@@ -534,6 +577,7 @@ in
             "start-sentinel.sh" = builtins.readFile ./scripts/start-sentinel.sh;
             "prestop.sh" = builtins.readFile ./scripts/prestop.sh;
             "remember.sh" = builtins.readFile ./scripts/remember.sh;
+            "write-hosts.sh" = builtins.readFile ./scripts/write-hosts.sh;
           };
         };
 
@@ -582,7 +626,8 @@ in
                   ]
                   ++ lib.optional sentinel sentinelContainer
                   ++ lib.optional scrape metricsContainer;
-                };
+                }
+                // lib.optionalAttrs sentinel { initContainers = [ hostsContainer ]; };
               };
               volumeClaimTemplates = [
                 {
@@ -614,7 +659,12 @@ in
           ]
           |> (
             if sentinel then
-              kix.withMountsOn "sentinel" [
+              workload:
+              workload
+              |> kix.withMountsOn "hosts" [ (hostsVolume { mountPath = "/hosts"; }) ]
+              |> kix.withMountsOn "valkey" [ (hostsVolume (etcHosts // { readOnly = true; })) ]
+              |> kix.withMountsOn "sentinel" [
+                (hostsVolume etcHosts)
                 # sentinel.conf, which Sentinel rewrites as its state changes
                 # and which holds the password.
                 (kix.mount.emptyDir {
