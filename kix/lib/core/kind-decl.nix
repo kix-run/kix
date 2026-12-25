@@ -19,7 +19,7 @@ rec {
   # rule is { path; equals; }, { path; notEquals; }, { path; present = true; },
   # { condition; }, or { everyCondition; }. The last is for a status that holds
   # a list whose entries each have `conditions` of their own, such as the
-  # `status.ancestors` of a Gateway API policy. Three optional keys sit beside
+  # `status.ancestors` of a Gateway API policy. Four optional keys sit beside
   # the rule:
   # - `failed` lists the states that mean the custom resource will not become
   #   ready until its spec changes, so `kix deploy` stops waiting as soon as
@@ -31,10 +31,17 @@ rec {
   # - `pendingRestart` names the state in which the controller has accepted
   #   the spec and the running workload still runs the previous one. The
   #   deploy then reports the resource as ready with a restart pending.
+  # - `dependentsWaitFor = "existence"` lets the objects that require the
+  #   custom resource deploy once it is applied. It is for a kind whose
+  #   controller judges a resource only once such an object exists, as a
+  #   Gateway API policy is judged only once its Gateway exists. Waiting for
+  #   readiness would then never end. The deploy waits for the readiness
+  #   once those objects are deployed.
   validateReadiness =
     fail: context: groupKind: readiness:
     let
       extraKeys = [
+        "dependentsWaitFor"
         "failed"
         "observedGeneration"
         "pendingRestart"
@@ -44,6 +51,8 @@ rec {
       observedGeneration =
         if builtins.isAttrs readiness then readiness.observedGeneration or null else null;
       pendingRestart = if builtins.isAttrs readiness then readiness.pendingRestart or null else null;
+      dependentsWaitFor =
+        if builtins.isAttrs readiness then readiness.dependentsWaitFor or null else null;
       isPointer = p: builtins.isString p && lib.hasPrefix "/" p;
       isPathForm =
         builtins.isAttrs ready
@@ -211,8 +220,8 @@ rec {
         present is ready once the path holds a value that is not null or empty;
         everyCondition is ready once the list at the path is not empty and every
         item in it has the condition in its own `conditions`;
-        no other keys except the optional `failed`, `observedGeneration`, and
-        `pendingRestart`)
+        no other keys except the optional `failed`, `observedGeneration`,
+        `pendingRestart`, and `dependentsWaitFor`)
       ''
     else if !failedOk then
       fail ''
@@ -250,11 +259,20 @@ rec {
         previous one.
         Got: ${builtins.toJSON pendingRestart}
       ''
+    else if dependentsWaitFor != null && dependentsWaitFor != "existence" then
+      fail ''
+        ${context}: readiness.dependentsWaitFor for ${groupKind} takes only
+        "existence", which lets the objects that require the resource deploy once
+        Kix has applied it. To make them wait until the resource is ready, remove
+        dependentsWaitFor.
+        Got: ${builtins.toJSON dependentsWaitFor}
+      ''
     else
       ready
       // lib.optionalAttrs (failed != null && failed != [ ]) { failed = normalizedFailed; }
       // lib.optionalAttrs (observedGeneration != null) { inherit observedGeneration; }
-      // lib.optionalAttrs (pendingRestart != null) { pendingRestart = normalizedPendingRestart; };
+      // lib.optionalAttrs (pendingRestart != null) { pendingRestart = normalizedPendingRestart; }
+      // lib.optionalAttrs (dependentsWaitFor != null) { inherit dependentsWaitFor; };
 
   # Return `crRequires` when it is a list, and stop the build otherwise.
   validateCrRequires =

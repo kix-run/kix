@@ -46,6 +46,7 @@ let
       null
     else
       removeAttrs (builtins.fromJSON (plain declared)) [
+        "dependentsWaitFor"
         "failed"
         "observedGeneration"
         "pendingRestart"

@@ -39,8 +39,8 @@ use crate::text::printable;
 
 pub(crate) use declared::served_crd_versions;
 pub use declared::{
-    check_readiness, declared_rule, has_declared_readiness, is_immediate, is_immediate_kind,
-    manifest_declares_readiness, not_ready_reason,
+    check_readiness, declared_rule, dependents_wait_for_existence, has_declared_readiness,
+    is_immediate, is_immediate_kind, manifest_declares_readiness, not_ready_reason,
 };
 pub use deletion::{
     Controller, ControllerState, DeletePath, Deletion, Runner, STUCK_DELETE_ID, Stuck,

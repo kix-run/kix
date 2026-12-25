@@ -142,6 +142,11 @@ moves, and drives pod restarts. `core/resource.nix` explains both.
   `factBehavior` (terminate or conduct), `readiness`, `holdsData`,
   `controller`, `usesAtLeast`, and `replaceOnChange`, and
   `cluster.factBehavior` may override the first per kind.
+- `readiness` is one ready rule (`path` with `equals`, `notEquals`, or
+  `present`, a `condition`, or `everyCondition` for a list of entries with
+  their own conditions) and the optional keys `failed`, `observedGeneration`,
+  `pendingRestart`, and `dependentsWaitFor` (`validateReadiness`). The CLI
+  reads them from the `kix.run/readiness` annotation and names no kind.
 - A package does not grant itself risk. The cluster approves each Pod
   Security control above its floor in `instances.<ns>.<name>.approve`
   (`eval/approvals.nix`), and a package builds a PersistentVolumeClaim only as

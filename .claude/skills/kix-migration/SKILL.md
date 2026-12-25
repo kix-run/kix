@@ -445,9 +445,10 @@ edge but NO netpol hole. Consequences when authoring:
   or empty. When the status holds a list whose entries each have their own
   `conditions`, such as `status.ancestors`, `readiness = { everyCondition =
   { path = "/status/ancestors"; type = "Accepted"; status = "True"; }; }`
-  asks for the condition in every entry, and waits while the list is empty,
-  so check that the controller writes an entry before anything that depends
-  on the resource. `kix.expose` puts such a `present` rule on an Ingress when the controller's
+  asks for the condition in every entry, and waits while the list is empty.
+  When the controller writes an entry only once an object that requires the
+  resource exists (a policy that its Gateway requires), add
+  `dependentsWaitFor = "existence"`, or the two wait for each other. `kix.expose` puts such a `present` rule on an Ingress when the controller's
   `out.externalRouter` is set. Any other Ingress is ready as soon as it
   exists. No form trusts a
   status older than the spec: a path rule also waits for

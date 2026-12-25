@@ -48,7 +48,14 @@ own `conditions`. A Gateway API policy, for example, reports `Accepted` in
 `everyCondition`: with `readiness = { everyCondition = { path = "/status/ancestors"; type = "Accepted"; status = "True"; }; };`,
 Kix waits until the list has an item and every item has the condition. If the
 controller writes no item, the deploy waits until its time limit. This happens,
-for example, when a policy names a Gateway that does not exist yet.
+for example, when a policy names a Gateway that does not exist.
+
+When the Gateway itself requires the policy, the two would wait for each other.
+Add `dependentsWaitFor = "existence";` beside the rule. Kix then deploys the
+Gateway once it has applied the policy, waits for the policy's readiness
+afterwards, and fails the deploy when the policy is rejected. See
+[`kix.run/readiness`](/docs/reference/annotations-crds-and-receipts/#kixrunreadiness)
+for what a rejected policy leaves in place.
 
 Keep this declaration in the package that owns or imports the CRD. Every custom
 resource created through `widgetCrd.out.mkCR` then receives the same readiness

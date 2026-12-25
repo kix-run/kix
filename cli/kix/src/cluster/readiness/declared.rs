@@ -88,7 +88,7 @@ fn check_service_ready(data: &Value) -> bool {
 /// changes.
 ///
 /// The JSON carries the ready rule at the top level, in one of the
-/// [`ReadyRule`] shapes, and three optional keys:
+/// [`ReadyRule`] shapes, and four optional keys:
 ///
 /// * `"failed"`, a list of [`FailedRule`] entries: `{"condition": {"type":
 ///   "Valid", "status": "False", "reason": "<optional>"}}`,
@@ -99,6 +99,9 @@ fn check_service_ready(data: &Value) -> bool {
 ///   the generation the controller has acted on, or `false` when the kind
 ///   reports none ([`GenerationField`]).
 /// * `"pendingRestart"`, one [`PendingRestartRule`].
+/// * `"dependentsWaitFor": "existence"`, for a kind whose controller judges a
+///   resource only once an object that depends on it exists
+///   ([`dependents_wait_for_existence`]).
 ///
 /// Annotations written before these keys existed parse with the defaults, and
 /// an older CLI reads only the keys it knows.
@@ -288,6 +291,21 @@ pub fn manifest_declares_readiness(manifest: &Value) -> bool {
     keys::get(manifest, keys::READINESS)
         .and_then(parse_readiness)
         .is_some()
+}
+
+/// Return true when what depends on the object of `manifest` waits only until
+/// the object is applied. A Gateway API policy is such an object: its
+/// controller writes no status until the Gateway it targets exists, and the
+/// Gateway depends on the policy so that it never serves without it. Any other
+/// value of the key counts as absent, so the dependents wait until the object
+/// is ready.
+pub fn dependents_wait_for_existence(manifest: &Value) -> bool {
+    let Some(rule) = keys::get(manifest, keys::READINESS) else {
+        return false;
+    };
+    parse_readiness(rule).is_some()
+        && serde_json::from_str::<Value>(rule)
+            .is_ok_and(|v| v["dependentsWaitFor"].as_str() == Some("existence"))
 }
 
 fn parse_readiness(raw: &str) -> Option<DeclaredReadiness> {

@@ -366,6 +366,24 @@ in
     (builtins.all lib.id results && !(refused policyForm))
     || throw "listed condition shapes refused: ${builtins.toJSON results} (expected every entry true)";
 
+  # `dependentsWaitFor` takes one value, and only beside a ready rule.
+  lib-readiness-dependents-wait-for =
+    let
+      written = annotationOf (policyForm // { dependentsWaitFor = "existence"; });
+      results = map refused [
+        (policyForm // { dependentsWaitFor = "readiness"; })
+        (policyForm // { dependentsWaitFor = true; })
+        { dependentsWaitFor = "existence"; }
+      ];
+    in
+    (
+      builtins.all lib.id results
+      &&
+        written
+        == ''{"dependentsWaitFor":"existence","everyCondition":{"path":"/status/ancestors","status":"True","type":"Accepted"}}''
+    )
+    || throw "refused ${builtins.toJSON results} (expected every entry true), annotation ${toString written}";
+
   # A `failed` key beside a ready rule of a shape Kix does not know fails
   # like any other malformed declaration.
   lib-readiness-failed-needs-a-ready-rule =
