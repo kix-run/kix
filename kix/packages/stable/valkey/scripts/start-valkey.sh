@@ -20,13 +20,13 @@ umask 077
     if [ "$SENTINEL_ENABLED" = yes ]; then
         echo "replica-announce-ip $SELF"
         echo "replica-announce-port $VALKEY_PORT"
-        # shellcheck disable=SC2046 # split "host port"
+        # shellcheck disable=SC2046 # split "epoch host port"
         set -- $(find_primary)
-        if [ "$1" = "$SELF" ]; then
+        if [ "$2" = "$SELF" ]; then
             echo "valkey: starting as the primary" >&2
         else
-            echo "valkey: starting as a replica of $1:$2" >&2
-            echo "replicaof $1 $2"
+            echo "valkey: starting as a replica of $2:$3" >&2
+            echo "replicaof $2 $3"
         fi
     fi
 } >"$conf.tmp"
