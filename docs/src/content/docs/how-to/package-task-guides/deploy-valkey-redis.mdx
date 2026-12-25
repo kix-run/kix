@@ -68,6 +68,46 @@ redis_exporter sidecar, and the instance gets a ServiceMonitor and alerts.
 The sidecar is part of the pod template, so adding the first provider, or
 setting `metrics.enabled = false`, restarts every pod.
 
+## Know what a restart or a lost pod costs
+
+A deploy that changes the pods, such as a new Valkey version, restarts them.
+A standalone Valkey is down while its one pod restarts.
+
+With Sentinel on, the pods restart one at a time. Before the primary's pod
+stops, it hands its role to a replica that has all the data, and the next pod
+restarts only once this one is in sync. No confirmed write is lost. Clients
+lose their connection or get an error for about a second, and must then ask
+Sentinel for the primary again. Three pods with little data take about a
+minute to restart. Valkey 8 has no such handover, so on a Valkey 8 image a
+restart can lose the last writes.
+
+Losing the primary without a warning is different. Valkey confirms a write
+before the replicas have it, so when a node fails, the last writes can be
+lost. More can be lost when the primary comes back, for example after its node
+was frozen or cut off from the network. It takes itself for the primary until
+Sentinel makes it a replica, about 10 seconds later. A client that kept its
+connection goes on writing to it, and all those writes are lost.
+
+A cache can live with that. When Valkey holds data you cannot fetch again,
+such as the messages of a queue, let the primary refuse writes while no
+replica is up to date:
+
+```nix title="cluster.nix"
+instances.queue.valkey.config = {
+  sentinel.enabled = true;
+  settings = {
+    min-replicas-to-write = 1;
+    min-replicas-max-lag = 5;
+  };
+};
+```
+
+A returning primary then has no replica and refuses writes, so at most the
+last seconds before the failure are lost. The price is that every write fails
+with `NOREPLICAS` while no replica is up to date, for example when only one
+pod runs. That is why the package leaves both settings off. Check that your
+clients try a refused write again before you set them.
+
 ## Connect an application
 
 Valkey's `out` follows the Redis contract, `kix.contracts.redis`.

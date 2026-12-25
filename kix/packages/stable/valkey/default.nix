@@ -1,8 +1,9 @@
 # valkey: Valkey, a Redis-compatible data store, as one StatefulSet on the
 # official image. Below availability level "node" it runs one standalone
 # pod; from "node" up, three pods, each with a Sentinel sidecar, fail over
-# automatically. Pod 0 is the primary on a first start and after every pod
-# has stopped, because Sentinel state lives in an emptyDir.
+# automatically. Pod 0 is the primary on a first start. Each Sentinel then
+# saves the current primary on its pod's data volume, so a restarted pod does
+# not go back to an earlier one.
 #
 # Required dependency `valkeyPassword`: a `secret` or `secret-ref` in this
 # namespace, aliased `valkeyPassword`, with key `password`. Auth is always
@@ -18,8 +19,11 @@
 #
 # Upgrades: Valkey 9.2 reads the data files of 9.1, 9.0, and 8.1, so a
 # deploy from any of them restarts the pods and keeps the data. With
-# Sentinel the pods restart from the highest ordinal down, and the preStop
-# hook moves the primary to a pod that has already restarted. A Valkey 9.2
+# Sentinel the pods restart one at a time, from the highest ordinal down.
+# The preStop hook hands the primary role to a replica, and a pod is Ready
+# only when it is in sync, so the next restart always has a replica with all
+# the data. Valkey 9.0 and later hand over without losing a confirmed write
+# (`SENTINEL FAILOVER ... COORDINATED`). A Valkey 9.2
 # primary sends each replica the data format of the replica's own version,
 # so pods of the two versions replicate during the restart. Valkey 9.2
 # writes its RDB and AOF files in format version 81, which Valkey 9.1
@@ -77,9 +81,6 @@ in
     description = "Valkey, a Redis-compatible data store: one primary, or a primary with replicas and Sentinel failover";
     owner = "platform";
     lifecycle = "stateful";
-    # Consumers read `out.credentials` through a secretKeyRef, which
-    # Kubernetes resolves only in the pod's own namespace.
-    scope = "namespace";
     defaultAliases = [ "redis" ];
     k8s.minVersion = "1.25";
   };
@@ -116,7 +117,7 @@ in
     replicas = lib.mkOption {
       type = lib.types.ints.positive;
       defaultText = lib.literalMD "3 with Sentinel, else 1";
-      description = "Pods of the StatefulSet. Standalone Valkey runs one; with Sentinel, one is the primary and the others replicate it. After a scale-down, Sentinel lists the removed replicas until `SENTINEL RESET primary` runs on each Sentinel.";
+      description = "Pods of the StatefulSet. Standalone Valkey runs one; with Sentinel, one is the primary and the others replicate it.";
     };
 
     sentinel = {
@@ -304,6 +305,7 @@ in
         ) config.settings;
 
         primaryDirectives = conf.overlay {
+          client-reconfig-script = "/opt/valkey/remember.sh";
           down-after-milliseconds = 3000;
           failover-timeout = 10000;
           parallel-syncs = 1;
@@ -405,9 +407,10 @@ in
             timeoutSeconds = 5;
             failureThreshold = 6;
           };
-          readinessProbe = execProbe "sentinel" // {
+          readinessProbe = execProbe "joined" // {
             periodSeconds = 5;
-            timeoutSeconds = 3;
+            # The probe asks every pod's Sentinel in turn, up to 3s each.
+            timeoutSeconds = 3 * config.replicas + 1;
             failureThreshold = 3;
           };
           lifecycle.preStop.exec.command = [
@@ -421,6 +424,10 @@ in
               name = configMount.name;
               mountPath = configMount.mountPath;
               readOnly = true;
+            }
+            {
+              name = "data";
+              mountPath = "/data";
             }
           ];
         };
@@ -507,6 +514,7 @@ in
             "sentinel.conf" = sentinelConf;
             "start-sentinel.sh" = builtins.readFile ./scripts/start-sentinel.sh;
             "prestop.sh" = builtins.readFile ./scripts/prestop.sh;
+            "remember.sh" = builtins.readFile ./scripts/remember.sh;
           };
         };
 
