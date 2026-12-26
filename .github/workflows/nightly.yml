@@ -1,8 +1,10 @@
 name: Nightly
 
 # Publishes a nightly build of Kix from the head of main once a day, when main
-# has changed since the last nightly and its checks have passed. For a build
-# during the day, start it by hand: `gh workflow run nightly.yml`.
+# has changed since the last nightly. It does not wait for main's checks, so a
+# commit that must not reach a nightly has to be reverted on main. GitHub can
+# start the scheduled run hours after the time below. For a build during the
+# day, start it by hand: `gh workflow run nightly.yml`.
 # scripts/nightly.py decides and says in the log why a run publishes nothing.
 #
 # A nightly is a prerelease, such as 0.14.0-nightly.202612190317, with its version
