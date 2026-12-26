@@ -688,6 +688,10 @@ in
       (entry // { ports = [ 9090 ]; })
       "appns"
     ]
+    && accepted [
+      (entry // { ports = [ 9090 ]; })
+      entry
+    ]
     && evalFails (via [ (entry // { ports = [ 80 ]; }) ])
     && evalFails (via [ (entry // { podSelector.app = "other"; }) ])
     && evalFails (via [ (entry // { namespace = "other"; }) ]);

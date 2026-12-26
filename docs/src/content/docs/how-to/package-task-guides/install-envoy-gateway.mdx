@@ -150,8 +150,8 @@ config.backendNamespaces = [
 
 `ports` are the ports of the pods, which can differ from those of their Service.
 `kix.expose` then fails evaluation for an application that no entry covers. Kix
-does not check routes that you add outside `kix.expose`: Envoy answers their
-requests with status 503.
+does not check routes that you add outside `kix.expose`. A request to a backend
+that no entry covers fails.
 
 Deploy the Kix cluster:
 

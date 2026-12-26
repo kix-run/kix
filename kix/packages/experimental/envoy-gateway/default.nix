@@ -547,8 +547,8 @@ in
         an external authorization server, a rate limit service, or a telemetry
         collector. The Gateway's own namespace is not included unless you
         list it. `kix.expose` fails evaluation for an application that no
-        entry covers. Kix does not check other routes: Envoy answers their
-        requests with status 503.
+        entry covers. Kix does not check other routes, and a request to a
+        backend that no entry covers fails.
 
         This option has no effect when the cluster does not enforce egress
         network policy.
