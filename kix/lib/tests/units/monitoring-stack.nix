@@ -712,6 +712,46 @@ in
     ]
     || throw "the datasource's scrape interval: ${show found}";
 
+  # Grafana's pod gets the class of deps.priorityClass, and none without it.
+  monitoring-stack-grafana-priority-class =
+    let
+      podClass =
+        deps:
+        let
+          cluster = clusterWith {
+            instances =
+              one "grafana" { }
+              // {
+                shown-first = {
+                  package = pkg "priority-class";
+                  config.value = 1000;
+                };
+              }
+              // grafanaAdmin [
+                "admin-user"
+                "admin-password"
+              ];
+            extra =
+              { ref, ... }:
+              {
+                instances.monitoring.grafana.deps = deps ref;
+              };
+          };
+        in
+        (byName "grafana" (kindIn "Deployment" cluster)).spec.template.spec.priorityClassName or null;
+      found = [
+        (podClass (_: { }))
+        (podClass (ref: {
+          priorityClass = ref.monitoring.shown-first;
+        }))
+      ];
+    in
+    found == [
+      null
+      "shown-first"
+    ]
+    || throw "Grafana's priority class: ${show found}";
+
   # The Loki datasource sends lokiDatasource.tenants as X-Scope-OrgID, one
   # tenant or several joined with `|`. It is required when the provider has
   # tenants on, refused when it has them off, and refused for several when
