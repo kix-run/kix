@@ -48,6 +48,7 @@ use kix::cluster::cancel::CancelToken;
 use kix::cluster::graph::DeleteOrder;
 use kix::cluster::head::{self, Holder, Lock, Purpose, TakeError, WritesStopped};
 use kix::cluster::kubernetes_version;
+use kix::cluster::platform_grant::{self, ConsumerBuild};
 use kix::cluster::prune_guard::{self, Pruned, Removal, Step};
 use kix::cluster::readiness::{self, DeletePath};
 use kix::cluster::revision::RevisionSet;
@@ -676,6 +677,44 @@ async fn start_queued(
         return Ok(Action::requeue(QUEUED_REQUEUE_INTERVAL));
     }
 
+    // The platform may have narrowed the grant of a consumer since the
+    // command that queued the build checked it, or an older Kix that does not
+    // check queued it.
+    let path = source_path(activation).ok_or(OperatorError::MissingSourcePath)?;
+    let consumer = match load_build(&path).map(|build| ConsumerBuild::of(build.graph())) {
+        Ok(consumer) => consumer,
+        Err(e) => {
+            let action =
+                after_failed_attempt(activation, ctx, &ctx.records, name, &e.to_string()).await?;
+            finish_request(ctx, name, record.request.as_deref()).await?;
+            return Ok(action);
+        }
+    };
+    match platform_grant::check(ctx.session.client(), cluster, consumer.as_ref()).await {
+        Ok(None) => {}
+        Ok(Some(unchecked)) => {
+            let reason = unchecked.to_string();
+            tracing::warn!(name, %reason, "Deploying a consumer without a check of its grant");
+            events().warn_now("PlatformGrantUnchecked", &reason).await;
+        }
+        Err(e) if e.is_unread() => {
+            let reason = e.to_string();
+            tracing::warn!(name, %reason, "Cannot check the Queued activation's platform grant yet");
+            events().warn_now("PlatformGrantUnchecked", &reason).await;
+            return Err(OperatorError::DiscoveryError(reason));
+        }
+        Err(e) => {
+            let reason = e.to_string();
+            tracing::warn!(name, %reason, "Refusing the Queued activation");
+            ctx.records
+                .fail_queued(name, &reason)
+                .await
+                .map_err(|e| OperatorError::LifecycleError(e.to_string()))?;
+            events().warn_now("PlatformGrantRefused", &reason).await;
+            return Ok(Action::await_change());
+        }
+    }
+
     // Supersede any older Queued activations.
     for q in &queued {
         if q.name != name {
@@ -965,7 +1004,9 @@ async fn after_run(
         Ok(r) if reconcile == Reconcile::Repair && r.failed > 0 => {
             tracing::error!(
                 name,
+                created = r.created,
                 configured = r.configured,
+                unchanged = r.unchanged,
                 pruned = r.pruned,
                 failed = r.failed,
                 "Repair finished, but some objects could not be repaired"
@@ -1114,7 +1155,7 @@ fn first_failure(result: &DeployResult) -> Option<String> {
 fn gave_up_reason(attempts: u32, retries: u32, current: Option<&str>, cause: &str) -> String {
     let restore = match current {
         Some(current) => format!(
-            "Activation '{current}' remains the current deployment, and the operator will restore the cluster to match it. "
+            "Activation '{current}' remains the current deployment. If it was deployed with `--operator`, the operator will restore the cluster to match it, unless that would delete stored data or take data back to an older version. "
         ),
         None => String::new(),
     };
@@ -1396,6 +1437,7 @@ pub fn error_policy(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::observer::tests::CapturedLog;
     use kix::cluster::binding::Connection;
     use kix::cluster::discovery;
 
@@ -2508,6 +2550,44 @@ mod tests {
         assert_eq!(status["failedAttempts"], 0);
     }
 
+    /// The log line that closes a run counts the objects the run left
+    /// unchanged, also when a repair could not repair an object.
+    #[tokio::test]
+    async fn the_summary_of_a_run_counts_the_unchanged_objects() {
+        let api = FakeApi::new([deploying(0)]);
+        let ctx = operator(&api, 0).await;
+        let DeployError::NodesFailed { partial, .. } = stopped() else {
+            unreachable!()
+        };
+        for (reconcile, failed, line) in [
+            (
+                Reconcile::Start,
+                DeployResult::default(),
+                "Reconciliation complete",
+            ),
+            (
+                Reconcile::Repair,
+                DeployResult::default(),
+                "Reconciliation complete",
+            ),
+            (Reconcile::Repair, partial, "Repair finished"),
+        ] {
+            let result = DeployResult {
+                configured: 1,
+                unchanged: 41,
+                ..failed
+            };
+            let log = CapturedLog::at(tracing::Level::INFO);
+            let _ = after_a_run(&api, &ctx, reconcile, Ok(result)).await;
+            let text = log.text();
+            assert!(
+                text.lines()
+                    .any(|l| l.contains(line) && l.contains("unchanged=41")),
+                "{text}"
+            );
+        }
+    }
+
     /// A new request starts the count again: a Queued record submitted
     /// for a new request, and a Failed record that someone deploys again.
     /// The attempt in each case then fails, because the build in the
@@ -2685,7 +2765,7 @@ mod tests {
         let reason = status["failure"]["reason"].as_str().unwrap();
         assert!(
             reason.contains(
-                "Activation 'a-old' remains the current deployment, and the operator will restore the cluster to match it."
+                "Activation 'a-old' remains the current deployment. If it was deployed with `--operator`, the operator will restore the cluster to match it, unless that would delete stored data or take data back to an older version."
             ),
             "{reason}"
         );

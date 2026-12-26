@@ -151,6 +151,48 @@
     '';
   };
 
+  restore = lib.mkOption {
+    type = lib.types.nullOr (
+      lib.types.submodule {
+        options = {
+          serverName = lib.mkOption {
+            type = lib.types.strMatching "[A-Za-z0-9][-A-Za-z0-9._]*";
+            example = "data-postgres";
+            description = ''
+              Folder under `backup.destinationPath` that holds the backups to
+              restore: the `backup.serverName` of the Cluster that wrote
+              them, `<namespace>-<instance>` by default. It must differ
+              from this Cluster's own `backup.serverName`, because
+              CloudNativePG archives only into an empty folder.
+            '';
+          };
+          targetTime = lib.mkOption {
+            type = lib.types.nullOr lib.types.nonEmptyStr;
+            default = null;
+            example = "2026-12-23T10:00:00Z";
+            description = ''
+              Point in time to restore to (`recoveryTarget.targetTime`), as
+              an RFC 3339 timestamp with its time zone. CloudNativePG
+              starts from the last base backup before it and replays the
+              archived WAL up to it. Null replays all archived WAL.
+            '';
+          };
+        };
+      }
+    );
+    default = null;
+    description = ''
+      Create the Cluster from the backups in the `backup` store
+      (`bootstrap.recovery` through the Barman Cloud plugin), instead of an
+      empty database. CloudNativePG restores only when it creates the
+      Cluster, so to restore over a Cluster that exists, delete the Cluster
+      and deploy again. Each restore needs a new, empty
+      `backup.serverName`. Once the Cluster runs, setting `restore` back to
+      null keeps its data. Requires `backup`, and cannot be combined with
+      `import`.
+    '';
+  };
+
   import = lib.mkOption {
     type = lib.types.nullOr (
       lib.types.submodule {

@@ -103,6 +103,160 @@ Kix renders one HTTPRoute with a rule per entry. In a cluster that routes
 through ingress-nginx, the same `paths` list renders one Ingress with a path
 entry per element.
 
+## Move a running application from ingress-nginx to the Gateway
+
+One instance can have an Ingress and an HTTPRoute at the same time, so you can
+test the Gateway before clients use it, and go back if something is wrong.
+`config.ingress.primary` chooses which of the two gives the application its
+URL (`self.exposure.url`) and its DNS record. The move takes three deploys.
+
+### Prepare the move
+
+- **Choose which applications move.** Set `aliases = [ ]` on the ingress-nginx
+  instance and on the Gateway instance, and name neither of them `gateway` or
+  `ingressNginx`. Each application then uses only the ones named in its `deps`.
+  Set `deps.ingressNginx` on every application that stays on ingress-nginx.
+- **Let external-dns read both kinds of object.** If external-dns manages the
+  DNS record, one external-dns instance needs both `"ingress"` and
+  `"gateway-httproute"` in `config.sources`.
+- **Lower the lifetime of the DNS record.** Clients keep the old address until
+  the record's lifetime (TTL) ends. With external-dns, set the annotation
+  `external-dns.kubernetes.io/ttl` in `config.ingress.annotations`, and deploy
+  that change at least one old lifetime before the move.
+- **Give the Gateway a certificate for the hostname** if clients use HTTPS. An
+  HTTPS listener takes its certificate from the Gateway instance, and the
+  Ingress keeps its own.
+
+- **Set every access limit for the Gateway.** From step 1 onwards, anyone who
+  sends the application's hostname to the Gateway's address reaches the
+  application. `controller: none` only keeps that address out of DNS. If a
+  login, an IP limit, or a client certificate protects the application, do
+  [Set the access limits for the Gateway](#set-the-access-limits-for-the-gateway)
+  first.
+
+### Set the access limits for the Gateway
+
+A Gateway ignores the annotations of ingress-nginx. Do this section before
+step 1 if the application has one of `nginx.ingress.kubernetes.io/auth-url`,
+`auth-type`, `auth-tls-secret`, `whitelist-source-range`,
+`allowlist-source-range`, or `denylist-source-range`.
+
+Kix warns about these annotations (`library.accessLimitIngressOnly`) when they
+are in `config.ingress.annotations` or in the package's `defaultAnnotations`.
+It does not check nginx snippets, ModSecurity rules, annotations added with
+`partsOverlays`, or the settings of the ingress controller.
+
+**A login or an IP limit, with Envoy Gateway:** create a `SecurityPolicy` in the
+application's namespace that targets its HTTPRoute.
+
+- It replaces the Gateway's own `securityPolicy` for this route, so repeat the
+  limits of that one.
+- If a proxy or CDN is in front of the Gateway, also set `clientIPDetection` in
+  `config.clientTrafficPolicy` of the `envoy-gateway` instance. Without it, an
+  IP limit sees the address of the proxy.
+
+**Client certificates, with Envoy Gateway:** set `tls.clientValidation` in
+`config.clientTrafficPolicy` of the `envoy-gateway` instance.
+
+- It applies to every hostname on the Gateway's HTTPS listeners, and does not
+  protect its HTTP listeners. Also set `httpsRedirect = true`, or the
+  application stays open on port 80. The redirect does not close port 80 for an
+  application in the Gateway's own namespace.
+- If you created a `ClientTrafficPolicy` for the whole Gateway yourself, move
+  its settings into `config.clientTrafficPolicy` and delete it first. Of two
+  policies for the whole Gateway, Envoy Gateway applies only the older one.
+- A `ClientTrafficPolicy` that you create for a single listener replaces this
+  one on that listener, so set `tls.clientValidation` there too. For settings
+  that differ on all HTTPS listeners, use `config.httpsClientTrafficPolicy`,
+  which keeps those of `config.clientTrafficPolicy`.
+
+**With the `traefik` package:** leave the application on ingress-nginx. The
+package does not install Traefik's `Middleware` resources, so it has no login or
+IP limit for one route.
+
+### 1. Create the HTTPRoute beside the Ingress
+
+Wire both dependencies, and keep the Ingress as the primary object:
+
+```nix
+instances.web.web = {
+  config.ingress = {
+    host = "web.example.test";
+    primary = "ingress";
+  };
+  deps.ingressNginx = ref.ingress-system.ingress-nginx;
+  deps.gateway = ref.gateway-system.edge;
+};
+```
+
+After this deploy, the application's URL and DNS record are the same as before.
+The HTTPRoute has the annotation `controller: none` for external-dns, so
+external-dns does not publish the Gateway's address yet. When network policy is
+enabled, both controllers can reach the application.
+
+Send a request to the Gateway by its address, here `192.0.2.10`:
+
+<Command commands={["curl --resolve web.example.test:443:192.0.2.10 https://web.example.test/"]} />
+
+### 2. Make the HTTPRoute the primary object
+
+```nix
+config.ingress.primary = "gateway";
+```
+
+Kix first removes the annotation from the HTTPRoute, and then adds it to the
+Ingress. external-dns therefore always finds the hostname on at least one of
+them, and changes the record to the Gateway's address. The Ingress still
+answers clients that have the old address.
+
+If one of the two addresses is a hostname and the other an IP address,
+external-dns deletes the old record and creates one of the other type, CNAME
+or A. Some DNS providers do this in two steps, so the hostname can stop
+resolving for a moment.
+
+To go back, set `primary = "ingress"` and deploy. Kix uses the same order in
+that direction.
+
+If cert-manager proves the Ingress's certificate with an HTTP-01 challenge, it
+cannot renew that certificate once the hostname points at the Gateway. Go to
+the next step before the certificate expires, or use an issuer with a DNS-01
+challenge.
+
+### 3. Remove the Ingress
+
+When the old lifetime of the DNS record has passed, remove
+`deps.ingressNginx` and `config.ingress.primary` in the same change:
+
+```nix
+instances.web.web = {
+  config.ingress.host = "web.example.test";
+  deps.gateway = ref.gateway-system.edge;
+};
+```
+
+Deploy with `--prune` to delete the Ingress. Without that flag, Kix keeps it as
+an orphaned object, with its annotation, until a later `kix deploy --prune` or
+`kix gc`.
+
+To go back after this step, deploy step 2 again, with `primary = "gateway"`.
+Wait until the new Ingress has an address, which can take a minute:
+
+<Command commands={["kubectl get ingress web -n web"]} />
+
+Then set `primary = "ingress"` and deploy.
+
+:::caution[Start with the object that already exists]
+The deploy that adds the second object must keep the existing one as the
+primary: `"ingress"` in step 1, and `"gateway"` on the way back. Kix does not
+wait for the address of a new Ingress or for the Gateway to accept a new
+HTTPRoute. If the new object is the primary from its first deploy, external-dns
+can delete the DNS record until the new object is ready.
+:::
+
+An application whose package gives `kix.expose` the arguments `filters` or
+`extraRules`, or limits a path with `methods`, cannot have both objects,
+because an Ingress cannot do the same. Move it in one deploy.
+
 ## Route TLS connections by hostname
 
 To forward encrypted TLS connections to backends by SNI hostname without

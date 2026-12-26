@@ -1164,11 +1164,22 @@
     },
     "Migration": {
       "properties": {
+        "older_data": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OlderDataVersion"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The two versions when the build sets an older data version on an\nobject (its `data-version` annotation) than it has now. `source` and `target` are then the\nsame object, which keeps its data. The older version of the software\nmay fail to open that data, or damage it."
+        },
         "reason": {
           "type": "string"
         },
         "replaced": {
-          "description": "The fields whose change makes the deploy delete the object and\ncreate it again under the same name, which deletes the data it\nholds. `source` and `target` are then the same object. Left out for\na workload that the build gives another name.",
+          "description": "The fields whose change makes the deploy delete the object and\ncreate it again under the same name, which deletes the data it\nholds. `source` and `target` are then the same object. Left out for\na workload that the build gives another name, and with `older_data`.",
           "items": {
             "type": "string"
           },
@@ -1363,6 +1374,24 @@
       "required": [
         "writes",
         "deletes"
+      ],
+      "type": "object"
+    },
+    "OlderDataVersion": {
+      "description": "The two versions of an object that a build takes back to an older one.",
+      "properties": {
+        "build": {
+          "description": "The older data version the build gives the object.",
+          "type": "string"
+        },
+        "current": {
+          "description": "The data version of the object before the deploy.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "current",
+        "build"
       ],
       "type": "object"
     },
@@ -2289,7 +2318,7 @@
     },
     "migrations": {
       "$ref": "#/$defs/Checked2",
-      "description": "Stateful resources the change removes and adds in the same slot, and\nobjects the deploy replaces under their own name with the data they\nhold. A deploy stops on them unless run with `--accept-migrations`."
+      "description": "Stateful resources the change removes and adds in the same slot,\nobjects the deploy replaces under their own name with the data they\nhold, and objects whose data the deploy takes back to an older\nversion. A deploy stops on them unless run with\n`--accept-migrations`."
     },
     "not_checked": {
       "description": "Objects the dry run could not check, and why. Their entries in\n`packages` come from comparing builds. Empty unless `made_by` is\n`dry_run`.",
@@ -2353,7 +2382,7 @@
       "description": "Whether Pods start, pull their images, and pass their probes. No\npreview can tell, so this is always `not_checked`."
     },
     "replaces": {
-      "description": "The objects a deploy replaces because the build changes a field that\nKubernetes does not let change on a live object. A dry run checks\neach new object under a temporary name, so it does not find a clash\nwith another object of the same name. Empty when the plan compared\ntwo builds, which have no record of what is on the cluster.",
+      "description": "The objects a deploy replaces because the build changes a field that\nKubernetes does not let change on a live object. A dry run checks\neach new object under a temporary name, so it does not find a clash\nwith another object of the same name. When the plan compared two\nbuilds, the objects a deploy replaces on a cluster that runs the\nolder one.",
       "items": {
         "$ref": "#/$defs/Replaced"
       },

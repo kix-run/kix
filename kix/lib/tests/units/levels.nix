@@ -79,6 +79,31 @@ in
   levels-graduated-name-is-refused =
     fails merged.experimental.a || throw "levels: experimental.a evaluated";
 
+  # The experimental spelling of a graduated entry fails with the id of its
+  # change record, and the experimental spelling of `kix.contracts.s3Bucket`
+  # names K7486.
+  levels-graduated-name-prints-its-id =
+    let
+      caught = import ../caught.nix { inherit lib; };
+      caughtLevels = caught.loadCaughtFull ../../core/levels.nix { inherit lib; };
+      thrown =
+        (caughtLevels.merge {
+          prefix = "things";
+          noun = "thing";
+          stable.a = 1;
+          experimental = { };
+          graduatedErrors.a.id = "K0000";
+        }).experimental.a.thrown;
+      record = builtins.head (caught.records thrown);
+    in
+    (
+      record.id == "K0000"
+      && record.message == "`things.experimental.a` is stable now."
+      && fails contracts.experimental.s3Bucket
+      && contracts.s3Bucket.alias == "s3Bucket"
+    )
+    || throw "levels: graduated error ${builtins.toJSON record}";
+
   # A name with only an experimental entry is refused at the top, and a name
   # at both levels reads the stable entry there.
   levels-experimental-name-is-refused =

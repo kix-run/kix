@@ -20,7 +20,7 @@
 #   prometheus (optional)       a metrics exporter, its ServiceMonitor, and
 #                               alerts while `metrics.enabled`.
 #   s3Bucket (optional)         the bucket for backups
-#                               (kix.contracts.experimental.s3Bucket). With
+#                               (kix.contracts.s3Bucket). With
 #                               it, backups run on `backup.schedule`, and a
 #                               replica that cannot continue is filled again.
 #                               Its Secret must be in this namespace.
@@ -174,8 +174,8 @@
 #
 # When archiving stops, the MariaDB is no longer ready (reason
 # ArchiveBinlogsError), and the operator then also stops applying a changed root
-# password and renewing certificates before they expire. No alert reports this
-# yet. To check:
+# password and renewing certificates before they expire. The alert
+# MariaDBNotReady reports this after 30 minutes. To check:
 #   kubectl get mariadb -A
 #
 # More or fewer servers: from several to more, the operator fills each new
@@ -219,7 +219,8 @@
 # runs on the first start with a new version
 # (updateStrategy.mariadbAutoUpgradeEnabled). MariaDB does not start with an
 # older major.minor version on data a newer one has used, so take a backup
-# before the change. The way back is a restore into a new instance. When a
+# before the change. A deploy with an older one stops with `[K3398]`. The way
+# back is a restore into a new instance. When a
 # server needs more than a few minutes to start, pass a longer timeout, such as
 # `kix deploy --timeout 20m`. When a deploy runs out of time, the operator
 # carries on, and the next deploy waits for it again.
@@ -244,6 +245,10 @@
 #   MariaDBDown (critical)                 no server answers.
 #   MariaDBExporterDown (warning)          the metrics are missing.
 #   MariaDBConnectionsHigh (warning)       a server is near max_connections.
+#   MariaDBNotReady (warning)              the operator reports the MariaDB as
+#                                          not ready, such as when the upload of
+#                                          binary logs has stopped. Needs
+#                                          kube-state-metrics.
 # With several servers:
 #   MariaDBNoWritablePrimary (critical)    every server is read-only.
 #   MariaDBServerDown (warning)            one server does not answer.
@@ -260,8 +265,7 @@
 #                                          backup started, with an archive of
 #                                          binary logs.
 # KubePersistentVolumeFillingUp and KubeJobFailed in prometheus-default-rules
-# cover a full volume and a failed backup Job. No metric shows that the upload
-# of binary logs has stopped.
+# cover a full volume and a failed backup Job.
 #
 # Escape hatches: `settings`, server variables. `extraSpec`, merged over the
 # MariaDB spec. `backup.extraStorage` and `restore.extraStorage`, merged over
@@ -487,8 +491,8 @@ in
 
   options = import ./options.nix { inherit lib kix availability; };
 
-  deps.s3Bucket.assertions = kix.contracts.experimental.s3Bucket.assertions;
-  deps.restoreBucket.assertions = kix.contracts.experimental.s3Bucket.assertions;
+  deps.s3Bucket.assertions = kix.contracts.s3Bucket.assertions;
+  deps.restoreBucket.assertions = kix.contracts.s3Bucket.assertions;
 
   build = [
     (
@@ -718,17 +722,11 @@ in
           {
             # The port of a store outside the cluster. Null for one inside,
             # whose policies Kix derives from the address in the objects.
-            worldPort =
-              if !kix.endpoints.isClusterHost clusterConfig.clusterDomain parsed.host then
-                parsed.port
-              else if builtins.hasContext url || !kix.endpoints.egressEnforced scope then
-                null
-              else
-                scope.fail {
-                  dependency = arg;
-                  message = "deps.${arg} has url \"${url}\", a host inside the cluster that no Kix instance provides. This cluster blocks outgoing traffic that no network policy allows, and Kix cannot write a policy for a host it does not run.";
-                  fix = "Set deps.${arg} to a bucket instance that Kix manages, such as a packages.experimental.garage-bucket instance. For a store outside the cluster, set out.url of the kix.mkImport to its address there.";
-                };
+            worldPort = kix.contracts.s3Bucket.helpers.worldPort {
+              inherit scope dep;
+              inherit (clusterConfig) clusterDomain;
+              dependency = arg;
+            };
             # Return "storage.s3" for the objects below "path".
             s3 =
               path:
@@ -1292,6 +1290,9 @@ in
             else
               scope.mkCR operator.crds.MariaDB {
                 inherit name spec;
+                # MariaDB may change its data files and system tables in a new
+                # major or minor version ("Downgrading MariaDB" in its docs).
+                dataVersion = minor;
                 factBehavior = {
                   endpoint = "terminate";
                   podSelector = dataLabels;

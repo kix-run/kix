@@ -156,6 +156,51 @@ fn declared_readiness_gates_check_readiness() {
     assert!(!check_readiness(&fresh, gk("VMCluster")));
 }
 
+// The rule the experimental/mayastor package declares on a DiskPool. The
+// operator writes PoolReady=False when it loses the pool's node and does not
+// write it back once the pool is Online again, so the rule reads pool_status.
+const DISKPOOL_RULE: &str =
+    r#"{"path":"/status/pool_status","equals":"Online","observedGeneration":false}"#;
+
+#[test]
+fn diskpool_readiness_follows_pool_status_not_the_stale_condition() {
+    let stale_condition = json!([{
+        "type": "PoolReady",
+        "status": "False",
+        "reason": "NodeIsOffline",
+        "observedGeneration": 1,
+    }]);
+    let online = with_generation(
+        make_annotated_obj(
+            DISKPOOL_RULE,
+            json!({"status": {
+                "cr_state": "Created",
+                "pool_status": "Online",
+                "conditions": stale_condition,
+            }}),
+        ),
+        2,
+    );
+    assert!(check_readiness(&online, gk("DiskPool")));
+
+    for status in ["Offline", "Degraded", "Faulted", "Unknown"] {
+        let pool = make_annotated_obj(
+            DISKPOOL_RULE,
+            json!({"status": {"cr_state": "Created", "pool_status": status}}),
+        );
+        assert!(
+            !check_readiness(&pool, gk("DiskPool")),
+            "{status} pool is ready"
+        );
+    }
+
+    let creating = make_annotated_obj(DISKPOOL_RULE, json!({"status": {"cr_state": "Creating"}}));
+    assert!(!check_readiness(&creating, gk("DiskPool")));
+
+    let fresh = make_annotated_obj(DISKPOOL_RULE, json!({}));
+    assert!(!check_readiness(&fresh, gk("DiskPool")));
+}
+
 const CONDITION_RULE: &str = r#"{"condition":{"type":"Bootstrapped","status":"True"}}"#;
 
 #[test]
@@ -232,18 +277,15 @@ fn declared_condition_message_shapes() {
 #[test]
 fn malformed_annotation_falls_through_to_kind_rules() {
     // Malformed annotations fall through for version compatibility. The CR
-    // then uses check_generic_ready, which treats an empty status as ready.
+    // then uses check_generic_ready, which reads only Ready and Available.
     let no_status = make_annotated_obj("not json", json!({}));
     assert!(check_readiness(&no_status, gk("VMCluster")));
 
-    // ...and unrecognized condition vocabulary as not-ready.
-    let stamped = make_annotated_obj(
+    let pending = make_annotated_obj(
         "not json",
-        json!({"status": {"conditions": [
-            {"type": "x.example.com/Applied", "status": "True"}
-        ]}}),
+        json!({"status": {"conditions": [{"type": "Ready", "status": "False"}]}}),
     );
-    assert!(!check_readiness(&stamped, gk("VMCluster")));
+    assert!(!check_readiness(&pending, gk("VMCluster")));
 }
 
 // A boolean or number at the path matches by its JSON text, as
@@ -981,19 +1023,42 @@ fn a_rule_an_operator_copied_does_not_judge_the_copy() {
     assert!(!check_readiness(&applied, gk("StatefulSet")));
 }
 
+/// Without a declared rule, Kix reads only `Ready` and `Available`. A status
+/// with neither says nothing Kix can read, so it counts as ready, whichever
+/// other conditions the controller has written by then.
 #[test]
 fn undeclared_custom_kind_uses_generic_conditions() {
-    // Without a declaration the CLI knows nothing about an operator's
-    // vocabulary: Valid=True is not readiness, Ready=True is.
-    let valid_only = make_obj(json!({
-        "status": {"conditions": [{"type": "Valid", "status": "True"}]}
-    }));
-    assert!(!check_readiness(&valid_only, gk("CiliumNetworkPolicy")));
+    let with = |conditions: &[(&str, &str)]| {
+        let conditions: Vec<Value> = conditions
+            .iter()
+            .map(|(kind, status)| json!({"type": kind, "status": status}))
+            .collect();
+        let obj = make_obj(json!({"status": {"conditions": conditions}}));
+        check_readiness(&obj, gk("SomeCustomResource"))
+    };
+    assert!(with(&[]));
+    assert!(with(&[("Accepted", "True")]));
+    assert!(with(&[("Accepted", "False")]));
+    assert!(with(&[("Accepted", "True"), ("Ready", "True")]));
+    assert!(with(&[("Available", "True"), ("Ready", "False")]));
+    for status in ["False", "Unknown"] {
+        assert!(!with(&[("Accepted", "True"), ("Ready", status)]));
+        assert!(!with(&[("Available", status)]));
+    }
+}
 
-    let ready = make_obj(json!({
-        "status": {"conditions": [{"type": "Ready", "status": "True"}]}
-    }));
-    assert!(check_readiness(&ready, gk("CiliumNetworkPolicy")));
+/// While Kix waits for a kind without a rule, it says what the conditions it
+/// reads report.
+#[test]
+fn undeclared_custom_kind_reports_the_conditions_kix_reads() {
+    let obj = make_obj(json!({"status": {"conditions": [
+        {"type": "Accepted", "status": "True"},
+        {"type": "Ready", "status": "False", "message": "no endpoint yet"},
+    ]}}));
+    assert_eq!(
+        not_ready_reason(&obj, gk("SomeCustomResource")),
+        "currently Ready=False (no endpoint yet)"
+    );
 }
 
 #[test]
@@ -4442,4 +4507,171 @@ mod restart_waits {
             "{message}"
         );
     }
+}
+
+/// A rule for a policy with one status entry for each Gateway or listener.
+const POLICY_RULE: &str = r#"{"everyCondition":{"path":"/status/ancestors","status":"True","type":"Accepted"},"failed":[{"anyCondition":{"path":"/status/ancestors","status":"False","type":"Accepted"}}]}"#;
+
+/// Build a policy at generation 2 whose `status.ancestors` has one entry for
+/// each list of conditions.
+fn policy(entries: &[Value]) -> DynamicObject {
+    let ancestors: Vec<Value> = entries
+        .iter()
+        .map(|conditions| json!({"ancestorRef": {"name": "web"}, "conditions": conditions}))
+        .collect();
+    with_generation(
+        make_annotated_obj(POLICY_RULE, json!({"status": {"ancestors": ancestors}})),
+        2,
+    )
+}
+
+fn accepted(status: &str, generation: i64) -> Value {
+    json!({"type": "Accepted", "status": status, "observedGeneration": generation})
+}
+
+#[test]
+fn every_condition_parses_with_its_failed_form() {
+    let parsed = declared_readiness(&make_annotated_obj(POLICY_RULE, json!({}))).expect("parses");
+    assert!(matches!(
+        parsed.ready,
+        ReadyRule::EveryCondition { list, condition_type, status }
+            if list == "/status/ancestors" && condition_type == "Accepted" && status == "True"
+    ));
+    assert_eq!(
+        parsed.failed,
+        vec![FailedRule::AnyCondition {
+            list: "/status/ancestors".into(),
+            condition_type: "Accepted".into(),
+            status: "False".into(),
+            reason: None,
+            hint: None,
+        }]
+    );
+    for bad in [
+        r#"{"everyCondition":{"type":"Accepted","status":"True"}}"#,
+        r#"{"everyCondition":{"path":"status.ancestors","type":"Accepted","status":"True"}}"#,
+        r#"{"everyCondition":{"path":"/status/ancestors","type":"Accepted"}}"#,
+        r#"{"everyCondition":{"path":"/status/ancestors","status":"True"}}"#,
+    ] {
+        let obj = make_annotated_obj(bad, json!({}));
+        assert!(declared_readiness(&obj).is_none(), "should reject: {bad}");
+    }
+}
+
+// Every entry must have the condition for the current spec, wherever it stands
+// among the entry's conditions. A policy with no entry waits.
+#[test]
+fn every_condition_waits_for_all_entries() {
+    let overridden = json!({"type": "Overridden", "status": "True", "observedGeneration": 2});
+    let first = json!([overridden, accepted("True", 2)]);
+    let second = json!([accepted("True", 2)]);
+    let kind = gk("ClientTrafficPolicy");
+    assert!(check_readiness(&policy(&[first.clone(), second]), kind));
+
+    let reason = |obj: &DynamicObject| {
+        assert!(!check_readiness(obj, kind));
+        not_ready_reason(obj, kind)
+    };
+    let rule =
+        "declared readiness condition Accepted=True in every entry of status.ancestors, currently";
+    let no_status = with_generation(make_annotated_obj(POLICY_RULE, json!({})), 2);
+    for empty in [no_status, policy(&[])] {
+        assert_eq!(
+            reason(&empty),
+            format!("{rule} status.ancestors has no entries yet")
+        );
+    }
+    assert_eq!(
+        reason(&policy(&[first.clone(), json!([overridden])])),
+        format!("{rule} entry 2 of 2 has no Accepted condition yet")
+    );
+    assert_eq!(
+        reason(&policy(&[first.clone(), json!([accepted("True", 1)])])),
+        format!("{rule} entry 2 of 2 has Accepted=True, observed generation 1 of 2")
+    );
+    assert_eq!(
+        reason(&policy(&[first, json!([accepted("Unknown", 2)])])),
+        format!("{rule} entry 2 of 2 has Accepted=Unknown")
+    );
+}
+
+// One refused entry ends the wait at once with the controller's own reason and
+// message, although another entry is accepted. A verdict on an older spec does
+// not.
+#[test]
+fn any_condition_fails_on_one_refused_entry() {
+    let refused = |generation: i64| {
+        json!([
+            {"type": "Overridden", "status": "True", "observedGeneration": generation},
+            {
+                "type": "Accepted",
+                "status": "False",
+                "reason": "Conflicted",
+                "message": "Unable to target Gateway web, another ClientTrafficPolicy has already attached to it",
+                "observedGeneration": generation,
+            },
+        ])
+    };
+    let kind = gk("ClientTrafficPolicy");
+    let failure = declared_failure(
+        &policy(&[json!([accepted("True", 2)]), refused(2)]),
+        kind,
+        None,
+    )
+    .expect("matches");
+    assert!(failure.confirmed);
+    assert_eq!(
+        failure.message,
+        "its controller rejected it with Accepted=False (Conflicted): Unable to target Gateway web, another ClientTrafficPolicy has already attached to it. This will not fix itself, so Kix stopped waiting. Change this ClientTrafficPolicy in the package or cluster definition that creates it, then deploy again."
+    );
+
+    let stale = policy(&[json!([accepted("True", 2)]), refused(1)]);
+    assert!(declared_failure(&stale, kind, None).is_none());
+    assert!(!check_readiness(&stale, kind));
+
+    // An old verdict in one entry does not hide a current one in another.
+    assert!(declared_failure(&policy(&[refused(1), refused(2)]), kind, None).is_some());
+    assert!(declared_failure(&policy(&[]), kind, None).is_none());
+}
+
+/// A package's hint replaces the generic next step of a rejection.
+#[test]
+fn a_hint_replaces_the_next_step_of_a_rejection() {
+    let any = r#"{"everyCondition":{"path":"/status/ancestors","status":"True","type":"Accepted"},"failed":[{"anyCondition":{"path":"/status/ancestors","status":"False","type":"Accepted"},"hint":"Do this."}]}"#;
+    let path = r#"{"path":"/status/phase","equals":"Ready","failed":[{"path":"/status/phase","equals":"Bad","rejected":true,"hint":"Do this."}]}"#;
+    let condition = json!({"type": "Accepted", "status": "False", "reason": "Taken"});
+    for (rule, status, reported) in [
+        (
+            any,
+            json!({"ancestors": [{"conditions": [condition]}]}),
+            "Accepted=False (Taken)",
+        ),
+        (path, json!({"phase": "Bad"}), "status.phase=Bad"),
+    ] {
+        let obj = make_annotated_obj(rule, json!({ "status": status }));
+        assert_eq!(
+            declared_failure(&obj, gk("Widget"), None)
+                .expect("matches")
+                .message,
+            format!(
+                "its controller rejected it with {reported}. This will not fix itself, so Kix stopped waiting. Do this."
+            )
+        );
+    }
+}
+
+#[test]
+fn any_condition_compares_a_declared_reason() {
+    let rule = r#"{"everyCondition":{"path":"/status/ancestors","status":"True","type":"Accepted"},"failed":[{"anyCondition":{"path":"/status/ancestors","reason":"Conflicted","status":"False","type":"Accepted"}}]}"#;
+    let refused = |reason: &str| {
+        make_annotated_obj(
+            rule,
+            json!({"status": {"ancestors": [{"conditions": [
+                {"type": "Accepted", "status": "False", "reason": reason}
+            ]}]}}),
+        )
+    };
+    let kind = gk("ClientTrafficPolicy");
+    assert!(declared_failure(&refused("Conflicted"), kind, None).is_some());
+    assert!(declared_failure(&refused("TargetNotFound"), kind, None).is_none());
 }

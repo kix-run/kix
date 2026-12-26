@@ -361,6 +361,63 @@ in
     }
     || throw "loadBalancerClass and its provider: ${builtins.toJSON got}";
 
+  # A Service that reads the class from the provider, or lists the provider in
+  # `requires`, gets no warning about an entry in `requires`.
+  load-balancer-class-reference-has-no-warning =
+    let
+      requiresWarnings =
+        package:
+        builtins.filter (lib.hasSuffix "Requires") (
+          map (w: w.rule)
+            (clusterWith { extra.instances.appns.web = { inherit package; }; })
+            .instances.appns.web._diagnostics.warnings
+        );
+      reading = {
+        meta.version = "test";
+        build =
+          {
+            self,
+            scope,
+            awsLoadBalancerController,
+            ...
+          }@args:
+          (servicePackage awsLoadBalancerController.out.loadBalancerClass).build args;
+      };
+      requiring = {
+        meta.version = "test";
+        build =
+          {
+            self,
+            scope,
+            awsLoadBalancerController,
+            ...
+          }:
+          {
+            root = self.service;
+            service = scope.mkResource {
+              apiVersion = "v1";
+              kind = "Service";
+              name = "web";
+              requires = [ awsLoadBalancerController ];
+              spec = {
+                type = "LoadBalancer";
+                loadBalancerClass = "service.k8s.aws/nlb";
+                ports = [ { port = 80; } ];
+              };
+            };
+          };
+      };
+      got = map requiresWarnings [
+        reading
+        requiring
+      ];
+    in
+    got == [
+      [ ]
+      [ ]
+    ]
+    || throw "warnings about requires: ${builtins.toJSON got}";
+
   # A load balancer provider can depend on an instance that has a LoadBalancer
   # Service itself, and can have one of its own. The warning about a missing
   # class reads the class without evaluating the provider.

@@ -16,6 +16,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::cluster::apply::ChangeAction;
+use crate::cluster::data_version::OlderDataVersion;
 pub use crate::cluster::kept::NotKept;
 use crate::cluster::migrate::{DataFate, DataHeld, DataOutcome, Judged, MigrationPair};
 use crate::cluster::scheduler::PrunePolicy;
@@ -77,8 +78,9 @@ pub struct Plan {
     /// The objects a deploy replaces because the build changes a field that
     /// Kubernetes does not let change on a live object. A dry run checks
     /// each new object under a temporary name, so it does not find a clash
-    /// with another object of the same name. Empty when the plan compared
-    /// two builds, which have no record of what is on the cluster.
+    /// with another object of the same name. When the plan compared two
+    /// builds, the objects a deploy replaces on a cluster that runs the
+    /// older one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replaces: Vec<Replaced>,
     /// Objects of the build that are on the cluster although no Kix cluster
@@ -89,9 +91,11 @@ pub struct Plan {
     /// Kix, which does not list adoptions, made it.
     #[serde(default = "Checked::<Adoption>::by_older_kix")]
     pub adopts: Checked<Adoption>,
-    /// Stateful resources the change removes and adds in the same slot, and
+    /// Stateful resources the change removes and adds in the same slot,
     /// objects the deploy replaces under their own name with the data they
-    /// hold. A deploy stops on them unless run with `--accept-migrations`.
+    /// hold, and objects whose data the deploy takes back to an older
+    /// version. A deploy stops on them unless run with
+    /// `--accept-migrations`.
     pub migrations: Checked<Migration>,
     /// Fields another field manager owns that the apply would set.
     pub conflicts: Checked<Conflict>,
@@ -931,9 +935,15 @@ pub struct Migration {
     /// The fields whose change makes the deploy delete the object and
     /// create it again under the same name, which deletes the data it
     /// holds. `source` and `target` are then the same object. Left out for
-    /// a workload that the build gives another name.
+    /// a workload that the build gives another name, and with `older_data`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replaced: Vec<String>,
+    /// The two versions when the build sets an older data version on an
+    /// object (its `data-version` annotation) than it has now. `source` and `target` are then the
+    /// same object, which keeps its data. The older version of the software
+    /// may fail to open that data, or damage it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub older_data: Option<OlderDataVersion>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -1439,6 +1449,7 @@ impl From<&MigrationPair> for Migration {
             target: p.target.display_id(),
             reason: p.reason.clone(),
             replaced: p.replaced.clone(),
+            older_data: p.older_data.clone(),
         }
     }
 }

@@ -20,6 +20,7 @@ use kube::api::DynamicObject;
 use serde_json::{Value, json};
 
 use crate::cluster::activation::{self, Record};
+use crate::cluster::data_version::data_version;
 use crate::cluster::drift::{self, DriftVerdict};
 use crate::cluster::head::{self, HeadStatus};
 use crate::cluster::revision::{self, AppliedHashes, Revision};
@@ -222,6 +223,11 @@ fn record_view(r: &Record) -> Value {
         }))).collect::<BTreeMap<_, _>>(),
         "publishedInterfaces": r.published_interfaces,
     });
+    // Only a platform's records from 0.15.0 on hold what each consumer is
+    // granted.
+    if !r.grants.is_empty() {
+        view["grants"] = json!(r.grants);
+    }
     // Records written before revisions have no map, and their recorded
     // view has no `revisions` key.
     if let Some(map) = &r.revisions {
@@ -320,6 +326,9 @@ fn read_back(folder: &Path) -> Value {
                 "owners": tenancy.owners_of(o),
                 "drift": verdict_name(&drift::check_object(o, applied.for_live(o, &manager, prefer.as_deref()), &manager).verdict),
             });
+            if let Some(version) = data_version(&manifest) {
+                view["dataVersion"] = json!(version);
+            }
             if has_new_state {
                 view["namedByOwn"] = json!(tenancy.named_by_own(o));
                 view["appliedHash"] = json!(applied.for_live(o, &manager, prefer.as_deref()));

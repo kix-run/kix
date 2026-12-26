@@ -1098,6 +1098,14 @@ in
       refused = [ "K3184" ];
       hpaProblem = builtins.head (problemsOf { } (hpa 4));
       kedaProblem = builtins.head (problemsOf { } (scaler "ScaledObject" { }));
+      minProblem = builtins.head (
+        problemsOf { } (
+          scaler "HorizontalPodAutoscaler" {
+            minReplicas = 4;
+            maxReplicas = 6;
+          }
+        )
+      );
       multiZoneWith =
         max: level:
         clusterOf [
@@ -1147,6 +1155,7 @@ in
       && lib.hasInfix "'web-scaler' can scale Deployment 'web' to 4 replicas, but" hpaProblem.message
       && lib.hasInfix "Set `spec.maxReplicas` of HorizontalPodAutoscaler 'web-scaler' to 3 or fewer" hpaProblem.fix
       && lib.hasInfix "`instances.appns.web.availability = \"node\";`" hpaProblem.fix
+      && lib.hasInfix "Set `spec.minReplicas` and `spec.maxReplicas` of HorizontalPodAutoscaler 'web-scaler' to 3 or fewer" minProblem.fix
       && lib.hasInfix "100 replicas (KEDA's default, because spec.maxReplicaCount is unset)" kedaProblem.message
       && evalFails (multiZoneWith 4 "zone")
       && builds (multiZoneWith 3 "zone")
@@ -1156,6 +1165,7 @@ in
       builtins.toJSON [
         hpaProblem
         kedaProblem
+        minProblem
       ]
     }";
 }

@@ -1292,6 +1292,26 @@ let
   namesOf = ms: map (m: m.metadata.name or "?") ms;
   hasName = name: ms: builtins.any (m: (m.metadata.name or "") == name) ms;
   byName = name: ms: lib.findFirst (m: (m.metadata.name or "") == name) null ms;
+
+  # Return the data version of each object of `ms` that has one, by
+  # `<kind>/<name>`. Throw when the key is also inside a spec, such as on a
+  # pod template, where a new version would restart the pods.
+  dataVersionsOf =
+    ms:
+    let
+      key = kixKeys.dataVersion;
+      # `lib.hasInfix` overflows the stack on the text of a large spec.
+      mentions = text: builtins.replaceStrings [ key ] [ "" ] text != text;
+      inSpec = builtins.filter (m: mentions (builtins.toJSON (m.spec or { }))) ms;
+    in
+    if inSpec != [ ] then
+      throw "data version inside the spec of ${toString (map (m: "${m.kind}/${m.metadata.name}") inSpec)}"
+    else
+      lib.listToAttrs (
+        map (m: lib.nameValuePair "${m.kind}/${m.metadata.name}" m.metadata.annotations.${key}) (
+          builtins.filter (m: (m.metadata.annotations or { }) ? ${key}) ms
+        )
+      );
   indexOfName =
     name: ms:
     lib.lists.findFirstIndex (
@@ -1376,6 +1396,7 @@ let
       namesOf
       hasName
       byName
+      dataVersionsOf
       evalFails
       alertRulesOf
       allSelect

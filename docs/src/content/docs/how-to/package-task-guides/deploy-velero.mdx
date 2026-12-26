@@ -102,6 +102,24 @@ recovery policy. A schedule accepts five cron fields, a descriptor such as
 `@every 6h`, and an optional `CRON_TZ=<zone>` or `TZ=<zone>` prefix; anything
 else fails evaluation.
 
+### Back up cluster-wide objects
+
+A backup of all namespaces does not contain every object. Velero adds a
+cluster-wide object only when something in a backed-up namespace uses it, such
+as a ClusterRole bound to a ServiceAccount there. It leaves out the others, and
+the backup still ends as `Completed`. These are, for example, StorageClasses,
+PriorityClasses, ClusterRoles that are bound only to users or groups,
+cluster-wide network policies, and custom resource definitions that no object
+uses.
+
+To back up all of them, set `template.includeClusterResources = true` in the
+schedule, or `spec.includeClusterResources = true` on a Backup that you declare
+with `velero.out.mkBackup`.
+
+`kix deploy` creates the cluster-wide objects in your cluster definition again,
+so you need this for the objects that Kix does not deploy. A restore leaves
+objects that already exist as they are.
+
 ### Volume policies
 
 `volumePolicies` decides per volume whether a backup skips it, snapshots it,

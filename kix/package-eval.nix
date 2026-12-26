@@ -199,6 +199,57 @@ let
     };
   };
 
+  # The certificate every percona-mongodb-cluster instance needs.
+  perconaMongodbCa = "-----BEGIN CERTIFICATE-----\neval-only\n-----END CERTIFICATE-----\n";
+
+  # The three secrets every percona-mongodb-cluster instance takes, in its
+  # namespace, for an instance named `percona-mongodb-cluster`.
+  perconaMongodbSecrets = {
+    mongodb-system-users = {
+      package = packages.secret;
+      aliases = [ "systemUsers" ];
+      config.stringData = lib.genAttrs (lib.concatMap
+        (role: [
+          "MONGODB_${role}_USER"
+          "MONGODB_${role}_PASSWORD"
+        ])
+        [
+          "BACKUP"
+          "CLUSTER_ADMIN"
+          "CLUSTER_MONITOR"
+          "DATABASE_ADMIN"
+          "USER_ADMIN"
+        ]
+      ) (_: "eval-only");
+    };
+    mongodb-encryption-key = {
+      package = packages.secret;
+      aliases = [ "encryptionKey" ];
+      config.stringData.encryption-key = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+    };
+    mongodb-member-key = {
+      package = packages.secret;
+      aliases = [ "memberKey" ];
+      config.stringData.mongodb-key = "eval-only";
+    };
+    percona-mongodb-cluster-ca-cert = {
+      package = packages.secret;
+      aliases = [ "certificateAuthority" ];
+      config.stringData = {
+        "ca.crt" = perconaMongodbCa;
+        "ca.key" = "eval-only";
+      };
+    };
+  };
+
+  # A replica set for a package that uses MongoDB, with its secrets.
+  perconaMongodb = perconaMongodbSecrets // {
+    percona-mongodb-cluster = {
+      package = packages.percona-mongodb-cluster;
+      config.caCertificate = perconaMongodbCa;
+    };
+  };
+
   # The options every kafka-cluster instance must set. Evaluation reads the
   # certificate only as text.
   kafkaClusterConfig = {
@@ -593,6 +644,21 @@ let
       };
       prometheus-operator.package = packages.prometheus-operator;
     };
+    # GLITCHTIP_URL from env, since the synthetic cluster routes nothing.
+    glitchtip = {
+      config.env.GLITCHTIP_URL = "https://errors.example.org";
+      instances = {
+        inherit storage;
+        database.package = packages.stackgres-database;
+        database-password = dbPassword;
+        glitchtip-key = {
+          package = packages.secret;
+          aliases = [ "secretKey" ];
+          config.stringData.key = "eval-only";
+        };
+        prometheus-operator.package = packages.prometheus-operator;
+      };
+    };
     harbor = {
       instances = {
         inherit storage;
@@ -892,6 +958,33 @@ let
     };
     persistent-volume-claim.config.size = "1Gi";
     priority-class.config.value = 1000;
+    # Backups on, and a Prometheus provider, so the backup settings, the
+    # exporter, and its ServiceMonitor are built.
+    percona-mongodb-cluster = {
+      config = {
+        caCertificate = perconaMongodbCa;
+        backup = {
+          destinationPath = "s3://backups/mongodb";
+          endpointUrl = "https://s3.example.org";
+        };
+      };
+      instances = perconaMongodbSecrets // {
+        backup-login = {
+          package = packages.secret;
+          aliases = [ "storageCredentials" ];
+          config.stringData = {
+            AWS_ACCESS_KEY_ID = "eval-only";
+            AWS_SECRET_ACCESS_KEY = "eval-only";
+          };
+        };
+        prometheus-operator.package = packages.prometheus-operator;
+      };
+    };
+    percona-mongodb-database.instances = perconaMongodb // {
+      database-password = dbPassword;
+    };
+    # A Prometheus provider, so the ServiceMonitor is built.
+    percona-mongodb-operator.instances.prometheus-operator.package = packages.prometheus-operator;
     # A Prometheus provider, so the PodMonitor is built, and a settings
     # entry, so additionalConfig is rendered.
     rabbitmq-cluster = {
@@ -901,6 +994,22 @@ let
     # A Prometheus provider, so the metrics Service and the ServiceMonitor
     # are built.
     rabbitmq-operator.instances.prometheus-operator.package = packages.prometheus-operator;
+    # ROOT_URL from env, since the synthetic cluster routes nothing.
+    rocketchat = {
+      config.env.ROOT_URL = "https://chat.example.org";
+      instances = perconaMongodb // {
+        database-password = dbPassword;
+        rocketchat-admin = {
+          package = packages.secret;
+          aliases = [ "adminCredentials" ];
+          config.stringData = {
+            username = "admin";
+            password = "eval-only";
+          };
+        };
+        prometheus-operator.package = packages.prometheus-operator;
+      };
+    };
     secret.config.stringData.password = "password";
     secret-ref.config.keys = [ "password" ];
     service-ref.config = {

@@ -178,18 +178,18 @@ build = [
 | Argument | Type | Default | Description |
 | --- | --- | --- | --- |
 | `service` | string or `null` | `null` | Part name in `self` (looked up as `self.${service}`) identifying a single target `Service`. Exactly one of `service` or `paths` must be set; setting both or neither throws an evaluation error. |
-| `paths` | list of `{ path; pathType ? "Prefix"; service; port?; }` or `null` | `null` | Path routing table for multi-service packages, where each entry's `service` is a part name in `self`. Cannot be combined with `service`. |
+| `paths` | list of `{ path; pathType ? "Prefix"; service; port?; methods?; }` or `null` | `null` | Path routing table for multi-service packages, where each entry's `service` is a part name in `self`. Cannot be combined with `service`. An entry's `methods`, such as `[ "GET" "HEAD" ]`, limits it to those HTTP methods, written in capitals; a request with another method does not match the entry. `GET` does not include `HEAD`, so list both for reads. Left out or `null`, the entry matches every method; an empty list fails evaluation. Supported only in Gateway mode, where it becomes one `HTTPRoute` match per method; fails evaluation when Kix writes an `Ingress`, because an `Ingress` cannot match a method. |
 | `port` | int, string, or `null` | `null` | Explicit Service port name or number used when `service` is set (defaults to `service.out.port`). |
 | `route` | string or `null` | `null` | Route id for a [second route](#publishing-a-second-route), such as `"admin"`. It must start with a lowercase letter and contain only lowercase letters and digits. When set, the route is named `<instance>-<route>`, reads its settings from `config.<route>.ingress` (the package must declare these options), and builds the parts `<route>Route` and `<route>Exposure`. When `null`, the route is named after the instance, reads `config.ingress`, and builds the parts `route` and `exposure`. In Gateway mode, the part `routeCrd` (or `<route>RouteCrd`) holds the `HTTPRoute` CRD reference (`scope.mkCRDRef` for `gateway.networking.k8s.io/v1` `HTTPRoute`). |
 | `defaultAnnotations` | attrset | `{ }` | Default annotations for the generated `Ingress` or `HTTPRoute`. Keys in the `annotations` of the route's option set override them. |
 | `timeouts` | `{ request?; backendRequest?; }` or `null` | `null` | Optional Gateway API `HTTPRoute` rule timeouts (for example, `{ request = "60s"; }`). Overridden when the instance sets `timeouts` in the route's option set. Ignored in Ingress mode. |
-| `filters` | list of Gateway API `HTTPRouteFilter` | `[ ]` | Gateway API `HTTPRouteFilter` entries (such as `ResponseHeaderModifier`) added to every generated backend rule. Supported only in Gateway mode; fails evaluation in Ingress mode. |
-| `extraRules` | list of Gateway API `HTTPRouteRule` | `[ ]` | Complete `HTTPRouteRule` entries prepended before the generated backend rules (for example, a `RequestRedirect` on an exact path). Supported only in Gateway mode; fails evaluation in Ingress mode. |
+| `filters` | list of Gateway API `HTTPRouteFilter` | `[ ]` | Gateway API `HTTPRouteFilter` entries (such as `ResponseHeaderModifier`) added to every generated backend rule. Supported only in Gateway mode; fails evaluation when Kix writes an `Ingress`. |
+| `extraRules` | list of Gateway API `HTTPRouteRule` | `[ ]` | Complete `HTTPRouteRule` entries prepended before the generated backend rules (for example, a `RequestRedirect` on an exact path). Supported only in Gateway mode; fails evaluation when Kix writes an `Ingress`. |
 | `deriveHost` | bool | `true` | When `true`, falls back to `"<name>.${clusterConfig.cluster.domain}"` if `host` in the route's option set is `null`. `<name>` is the instance name, or `<instance>-<route>` when `route` is set. When `false`, Kix builds the route only when that `host` is set. |
 
-`kix.expose` reads the route's option set, which `kix.options.ingress` defines. That set is `config.ingress`, or `config.<route>.ingress` when `route` is set. `host`, `extraHosts`, and `annotations` apply in both Gateway and Ingress modes, while `timeouts` applies only in Gateway mode. When the package declares no `ingress` options, a call without `route` uses the defaults.
+`kix.expose` reads the route's option set, which `kix.options.ingress` defines. That set is `config.ingress`, or `config.<route>.ingress` when `route` is set. `host`, `extraHosts`, and `annotations` apply in both Gateway and Ingress modes, while `timeouts` applies only in Gateway mode. `primary` lets one instance have [an Ingress and an HTTPRoute](#an-ingress-and-an-httproute-for-one-instance). When the package declares no `ingress` options, a call without `route` uses the defaults.
 
-In Gateway mode, `kix.expose` checks during evaluation that at least one Gateway listener accepts each hostname (`host` and every entry in `extraHosts`) from the instance's namespace, and fails evaluation if none does. When a listener sets `allowedRoutes.namespaces.from = "Selector"`, Kix checks selectors that match only the `kubernetes.io/metadata.name` label; selectors on other labels cannot be checked during evaluation and emit a warning.
+In Gateway mode, `kix.expose` checks during evaluation that at least one Gateway listener accepts each hostname (`host` and every entry in `extraHosts`) from the instance's namespace, and fails evaluation if none does. When a listener sets `allowedRoutes.namespaces.from = "Selector"`, Kix checks selectors that match only the `kubernetes.io/metadata.name` label; selectors on other labels cannot be checked during evaluation and emit a warning. When the Gateway instance limits its proxies to certain namespaces (`backendNamespaces` on `envoy-gateway`), evaluation also fails for an instance in any other namespace.
 
 ### `self.exposure` metadata
 
@@ -197,11 +197,15 @@ Even before the route resource is built, `kix.expose` populates `self.exposure` 
 
 | `self.exposure` field | Type | Description |
 | --- | --- | --- |
-| `via` | `"gateway"` \| `"ingress"` \| `null` | Active exposure mechanism when either `gateway` (claiming the gateway contract) or `ingressNginx` is wired and a hostname is resolved, or `null` otherwise. Having both `gateway` and `ingressNginx` present throws an evaluation error. |
+| `via` | `"gateway"` \| `"ingress"` \| `null` | Active exposure mechanism when either `gateway` (claiming the gateway contract) or `ingressNginx` is wired and a hostname is resolved, or `null` otherwise. With both `gateway` and `ingressNginx` present, it is the value of `primary` in the route's option set, and evaluation fails when `primary` is `null`. |
 | `host` | string or `null` | Resolved external hostname (for example, `"grafana.example.com"`), or `null` when no hostname is configured or derived. |
 | `scheme` | `"https"` \| `"http"` \| `null` | In `"ingress"` mode, `ingressNginx.out.externalRouter.scheme` when the controller sets it, else `"https"` when `clusterIssuer` is present and `"http"` otherwise. In `"gateway"` mode, derived from the matched listener on `gateway.out.listeners` (`"https"` for `HTTPS`, `"http"` for `HTTP`), or `null` when the gateway publishes no `out.listeners`. `null` when `via == null`. |
 | `url` | string | Full external URL (`"${scheme}://${host}"`, with `:<port>` appended when a Gateway listener uses a non-default port). Throws an evaluation error when `urlOrNull == null`. |
 | `urlOrNull` | string or `null` | Full external URL when `scheme != null` and `host != null`, or `null` when unexposed or when the gateway publishes no `out.listeners`. |
+| `writesIngress` | bool | Whether Kix writes an `Ingress` for this route. |
+| `writesHTTPRoute` | bool | Whether Kix writes an `HTTPRoute` for this route. |
+
+Build the application's own URL from `url`. To protect or close a path, read `writesIngress` and `writesHTTPRoute`: while an instance has both objects, `via` names only the primary one, and clients can still use the other.
 
 In `"ingress"` mode, when a `clusterIssuer` dependency is bound, `kix.expose` applies `clusterIssuer.out.withCert` to annotate the `Ingress` and populate `spec.tls` (`secretName = "<name>-tls"`, where `<name>` is the route's name: the instance name, or `<instance>-<route>`). In `"gateway"` mode, TLS termination is owned by the Gateway listener and no `Certificate` resource is created by `kix.expose`.
 
@@ -214,6 +218,27 @@ Some Ingress controllers route through a load balancer outside the cluster, such
 | `httpsFix` | Optional. A sentence that says how to give the load balancer a certificate. |
 
 `kix.expose` then adds no `tls` to the `Ingress`, because the load balancer does not use certificates from cert-manager. If the instance has a `clusterIssuer` and `scheme` is `"http"`, Kix warns (`library.clusterIssuerUnused`). The generated network policy allows traffic from outside the cluster to the exposed port. The deploy waits until `status.loadBalancer.ingress` of the `Ingress` holds an address, so the controller must write it there. `experimental/aws-load-balancer-controller` sets this field.
+
+### An Ingress and an HTTPRoute for one instance
+
+When both `gateway` and `ingressNginx` are wired, `primary` in the route's option set makes `kix.expose` write both objects for the same hostnames. Use it to [move a running application to a Gateway](/docs/how-to/platform-capabilities/expose-a-service-with-gateway-api/#move-a-running-application-from-ingress-nginx-to-the-gateway).
+
+| `primary` | Result |
+| --- | --- |
+| `null` | Kix writes the one object whose dependency is wired. With both wired and a hostname, evaluation fails. |
+| `"ingress"` | Kix writes both. `self.exposure` describes the `Ingress`. |
+| `"gateway"` | Kix writes both. `self.exposure` describes the `HTTPRoute`. |
+
+Evaluation fails when `primary` is set and one of the two dependencies is missing.
+
+While `primary` is set:
+
+- `self.route` is the primary object, and `self.routeSecondary` is the other one (`self.adminRoute` and `self.adminRouteSecondary` for the route `admin`). An entry for `route` in `partsOverlays` therefore changes whichever object is the primary one.
+- The secondary object gets the annotations `external-dns.kubernetes.io/controller` and `external-dns.alpha.kubernetes.io/controller` with the value `none`, so external-dns skips it. All other annotations are on both objects. Evaluation fails when the instance or the package sets one of these two annotations itself. An external-dns that runs with another `--annotation-prefix` reads neither annotation, and publishes the addresses of both objects.
+- The secondary object depends on the primary one, so a deploy applies the primary object first. When `primary` changes, the new primary object loses the `none` annotation before the other object gets it. The deploy does not wait until the new primary object has an address, so change `primary` only to an object that already works.
+- external-dns publishes the primary object only if it reads that kind of object. Its `sources` need both `ingress` and `gateway-httproute`.
+- With network policy enabled, each backend Service gets one policy for each controller.
+- The listener check runs for the `HTTPRoute`, and the `Ingress` takes its certificate from `clusterIssuer`, whichever object is the primary one.
 
 ### Publishing a second route
 
@@ -752,7 +777,7 @@ served = k8sVersion == null || kix.versionAtLeast k8sVersion "1.36" != false;
 
 ## Image and pin helpers
 
-### `kix.image.ref`, `kix.image.version`, `kix.image.isPinned`, and `kix.image.checkRelease`
+### `kix.image.ref`, `kix.image.version`, `kix.image.minorVersion`, `kix.image.isPinned`, and `kix.image.checkRelease`
 
 Pair `kix.options.image` in `options` with `kix.image.ref` in container specs:
 
@@ -765,6 +790,7 @@ imagePullPolicy = config.image.pullPolicy;
 | --- | --- | --- |
 | `kix.image.ref` | `{ repository, tag, digest ? null, ... } -> string` | Formats a container image reference from an image attribute set. Both `repository` and `tag` are required and must be non-empty strings (throws an evaluation error if either is missing or `""`). Renders `"${repository}:${tag}@${digest}"` when `digest` is non-null, or `"${repository}:${tag}"` when `digest` is `null`. |
 | `kix.image.version` | `{ tag ? null, ... } -> string or null` | Returns the version the image's tag names, without a leading `v`, a digest, or a vendor suffix: `"v1.37.1-alpine"` gives `"1.37.1"`. A pre-release suffix stays: `"2.0.0-rc1"` gives `"2.0.0-rc1"`. Returns `null` when the tag names no version, such as `"latest"`. A package publishes the result as `out.version` so that an instance reports the version it runs. |
+| `kix.image.minorVersion` | `{ tag ? null, ... } -> string or null` | Returns the major.minor version the image's tag names: `"9.2.2-alpine"` gives `"9.2"`. Returns `null` when the tag names none. A package passes the result as [`dataVersion`](/docs/reference/resources-and-out/#dataversion) when patch releases share a data format. |
 | `kix.image.isPinned` | `{ digest ? null, ... } -> bool` | Takes an image attribute set and returns `true` when `image.digest` is non-null (`(image.digest or null) != null`). |
 | `kix.image.checkRelease` | `{ image, release, reason, option ? "image", also ? [ ], fix ? null } -> assertion` | Builds an entry for the package's `assertions` list that checks `image.tag` against `release`. The check passes when `image.tag` starts with the same major.minor version as `release`, or with any major.minor listed in `also`, such as `"1.9"`. It ignores any leading `v` and anything after the minor version, so a custom rebuild tagged `"1.21.3"` or `"v1.21.3-internal"` still passes when `release` is `"v1.21.3"`. `option` sets the option path reported on failure (`"${option}.tag"`). `reason` explains why the package requires that release (rendered after `"because"`, for example `"the CRDs in kix/packages/experimental/velero/crds come from ${release}"`). On failure, Kix suggests setting a tag from the accepted release series or removing the override to use the default, and appends `fix` when set (for example, instructions for updating the package to another version). |
 
@@ -827,7 +853,7 @@ args = [
 
 ### `kix.untrackedRef`
 
-Kix validates that every cross-resource reference in a manifest (`serviceAccountName`, volume `claimName`, `secretName`, `configMap.name`, ingress backend, etc.) points to a Kix-managed resource via `.out`. When a field intentionally references a resource created outside Kix or dynamically at runtime by a controller, wrap the reference in `kix.untrackedRef`:
+Kix validates that every cross-resource reference in a manifest (`serviceAccountName`, volume `claimName`, `secretName`, `configMap.name`, ingress backend, etc.) points to a Kix-managed resource via `.out`. When a field intentionally references a resource created outside Kix or dynamically at runtime by a controller, wrap the reference in `kix.untrackedRef`. Packages, cluster definitions, and cluster modules can use it:
 
 ```nix
 # Referencing a Secret created dynamically at runtime by this workload itself

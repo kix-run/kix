@@ -35,7 +35,7 @@ use kix::cluster::scheduler::{self, OnErrorPolicy, PrunePolicy, SchedulerConfig}
 use kix::cluster::stops::LastWrite;
 use kix::cluster::stream::{DeployObserver, DeployResult, NodeId};
 use kix::plan::document::{AdmissionRefusal, Plan, PlanFlags, RefusalReason};
-use kix::plan::{CheckedPlan, Connected, LastRuns, Planned, Start, Target, Work};
+use kix::plan::{CheckedPlan, Connected, LastRuns, Planned, Start, Target, Unproven, Work};
 
 use super::CommandContext;
 use super::operator::Reconciled;
@@ -471,20 +471,27 @@ fn log_declined(p: &Planned, log_format: LogFormat) {
 
 /// Decide what a deploy or rollback of `checked` does
 /// ([`CheckedPlan::start`]), before it asks to go on. Write nothing. When a
-/// run starts with no object to change, say why.
+/// run starts only to report or read Jobs, say so. The plan above it says
+/// why a run that writes no object checks them all ([`checks_line`]).
 pub(crate) fn decide(checked: &CheckedPlan, last_runs: &LastRuns) -> Start {
     let start = checked.start(last_runs);
-    if start == Start::Run {
-        match checked.work(last_runs) {
-            Work::JobsOnly => say_failed_jobs(last_runs),
-            Work::RecordOnly => crate::say!(
-                "{} No objects need to change, but this build is not yet the active deployment. This run records it as the active deployment.",
-                output::dim("="),
-            ),
-            Work::Nothing | Work::Changes => {}
-        }
+    if start == Start::Run && checked.work(last_runs) == Work::JobsOnly {
+        say_failed_jobs(last_runs);
     }
     start
+}
+
+/// Return the line that says why a run checks every object although it
+/// writes none, from [`CheckedPlan::unproven`].
+pub(crate) fn checks_line(unproven: Option<Unproven>) -> Option<&'static str> {
+    unproven.map(|why| match why {
+        Unproven::NotActive => {
+            "No objects need to be written, but this build is not yet recorded as the active deployment. Kix checks that every object is ready, then records it."
+        }
+        Unproven::Unfinished => {
+            "No objects need to be written, but the last deploy of this build did not confirm that every object is ready. Kix checks them now."
+        }
+    })
 }
 
 /// Mark Superseded the failed records the plan of `checked` folded in, for
@@ -1010,7 +1017,7 @@ async fn run_deploy_async(
             let (client, connection) = (session.client().clone(), session.connection().clone());
             checked
                 .target_checks()
-                .run(&client, &connection)
+                .run(&client, &connection, &|event| plan::progress::print(event))
                 .await
                 .map_err(|e| miette!("{e}"))?;
             // The plan is made again from the live cluster, and the run uses
@@ -1124,7 +1131,7 @@ async fn run_locked(
     command: Command,
     options: &RunOptions,
     global: &crate::cli::GlobalArgs,
-    checked: CheckedPlan,
+    mut checked: CheckedPlan,
     cluster_name: &str,
     receipt: Option<Value>,
     client: kube::Client,
@@ -1167,6 +1174,9 @@ async fn run_locked(
             cluster_name,
             &LastWrite::of(lock.status().writer.as_ref(), active.as_ref()),
         )?;
+        if let Some(active) = &active {
+            checked.note_last_deploy(active);
+        }
     }
 
     // A plan made without connecting (`--offline`) learns only now whether
@@ -1195,6 +1205,12 @@ async fn run_locked(
             succeeded: true,
             current: false,
         });
+    }
+    // The plan printed before the deploy connected could not say this.
+    if offline_runs.is_some()
+        && let Some(line) = checks_line(checked.unproven())
+    {
+        crate::say!("{} {line}", output::dim("="));
     }
 
     refuse_before_writing(&checked, records.as_ref(), discovery).await?;
@@ -1378,16 +1394,17 @@ pub(crate) enum Runner {
     Operator,
 }
 
-/// Return the objects whose replace in the plan `p` deletes their data and
-/// that the person who runs the command accepted with `--accept-migrations`.
-/// A command that hands the deploy to the operator writes this list onto
-/// the Activation record, because the operator plans again and asks no one.
-/// The operator then makes no replace that deletes data outside the list.
+/// Return the objects whose replace in the plan `p` deletes their data, or
+/// whose data goes back to an older version, and that the person who runs
+/// the command accepted with `--accept-migrations`. A command that hands the
+/// deploy to the operator writes this list onto the Activation record,
+/// because the operator plans again and asks no one. The operator then makes
+/// neither change to an object outside the list.
 pub(crate) fn accepted_replaces(
     p: &kix::plan::Planned,
 ) -> std::collections::BTreeSet<kix::manifest::types::ResourceId> {
     if p.checked.flags().accept_migrations {
-        kix::cluster::migrate::replaced_objects(&p.migration_pairs)
+        kix::cluster::migrate::objects_operator_stops_on(&p.migration_pairs)
     } else {
         Default::default()
     }
@@ -1666,7 +1683,7 @@ fn run_operator(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
         super::operator::require_features(&client).await?;
         if let Some(checks) = &target_checks {
             checks
-                .run(&client, &connection)
+                .run(&client, &connection, &|event| plan::progress::print(event))
                 .await
                 .map_err(|e| miette!("{e}"))?;
         }
@@ -1684,6 +1701,7 @@ fn run_operator(args: &DeployArgs, ctx: &mut CommandContext) -> Result<Exit> {
             &source_path,
             activation_identity_hash.as_deref(),
             kubernetes_uid.as_deref(),
+            build.graph().record(),
             Some(&receipt),
             &accepted_replaces,
         )

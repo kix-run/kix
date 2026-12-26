@@ -206,7 +206,9 @@ in
     ) ? podSelector
     && !succeeds (contract.check scope importOut)
     && !succeeds (contract.check scope (providerOut // { podNamespace = null; }))
-    && !succeeds (contract.check scope (providerOut // { podSelector = { }; }));
+    && !succeeds (contract.check scope (providerOut // { podSelector = { }; }))
+    && succeeds (contract.check scope (providerOut // { backendNamespaces = [ "appns" ]; }))
+    && !succeeds (contract.check scope (providerOut // { backendNamespaces = "appns"; }));
 
   # A consumer accepts an import with only gatewayRef and refuses one
   # without it. A present optional field is still checked.
@@ -466,6 +468,94 @@ in
     )
     || throw "expose route options: ${builtins.toJSON route}";
 
+  # A `paths` entry's `methods` becomes one HTTPRoute match per method on
+  # its path; an entry without it matches every method. An empty list, an
+  # unknown method, and `methods` through an Ingress fail the build.
+  gateway-expose-path-methods =
+    let
+      app = paths: {
+        meta.version = "test";
+        options.ingress = kixlib.options.ingress;
+        build = [
+          (builtins.head backend.build)
+          (kixlib.expose { inherit paths; })
+        ];
+      };
+      cluster =
+        router: paths:
+        mkCluster [
+          router
+          {
+            cluster.domain = "test.local";
+            instances.appns.web = {
+              package = app paths;
+              config.ingress.host = "web.test.local";
+            };
+          }
+        ];
+      gateway = {
+        instances.gatewayapi.gateway-api.package = import ../../../packages/experimental/gateway-api;
+        instances.gwns.envoy-gateway-controller.package = import ../../../packages/experimental/envoy-gateway-controller;
+        instances.gwns.gw.package = envoyGateway;
+      };
+      ingress.instances.ingressns.ingress-nginx.package =
+        import ../../../packages/experimental/ingress-nginx;
+      reads = {
+        path = "/v2/";
+        service = "service";
+        methods = [
+          "GET"
+          "HEAD"
+        ];
+      };
+      all = {
+        path = "/";
+        service = "service";
+      };
+      route = byName "web" (
+        ofKind "HTTPRoute" (
+          manifests (
+            cluster gateway [
+              reads
+              all
+            ]
+          )
+        )
+      );
+      matchesOf = i: (builtins.elemAt route.spec.rules i).matches;
+      v2 = {
+        type = "PathPrefix";
+        value = "/v2/";
+      };
+    in
+    (
+      matchesOf 0 == [
+        {
+          path = v2;
+          method = "GET";
+        }
+        {
+          path = v2;
+          method = "HEAD";
+        }
+      ]
+      &&
+        matchesOf 1 == [
+          {
+            path = {
+              type = "PathPrefix";
+              value = "/";
+            };
+          }
+        ]
+      && evalFails (cluster gateway [ (reads // { methods = [ ]; }) ])
+      && evalFails (cluster gateway [ (reads // { methods = [ "get" ]; }) ])
+      && evalFails (cluster gateway [ (reads // { methods = "GET"; }) ])
+      && evalFails (cluster ingress [ reads ])
+      && succeeds (manifests (cluster ingress [ all ]))
+    )
+    || throw "expose path methods: ${builtins.toJSON route.spec.rules}";
+
   # A listener that admits namespaces by the label every namespace carries
   # with its own name is checked at evaluation: a route from an admitted
   # namespace attaches with no warning, and one from another namespace
@@ -513,6 +603,84 @@ in
     && evalFails (via {
       matchLabels."kubernetes.io/metadata.name" = "tenant-a";
     });
+
+  # On an envoy-gateway instance that redirects HTTP, a host that only a
+  # listener in `httpsRedirectExcept` accepts gets an http URL and needs no
+  # HTTPS listener. Without the exception no listener accepts its route. A
+  # host that an HTTPS listener accepts too gets an https URL.
+  gateway-expose-on-listener-without-redirect =
+    let
+      via =
+        hostname: httpsHostname: httpsRedirectExcept:
+        exposedVia {
+          package = envoyGateway;
+          config = {
+            httpsRedirect = true;
+            inherit httpsRedirectExcept;
+            listeners = [
+              {
+                name = "http";
+                port = 80;
+                protocol = "HTTP";
+              }
+              {
+                name = "devices";
+                port = 80;
+                protocol = "HTTP";
+                inherit hostname;
+                allowedRoutes.namespaces.from = "All";
+              }
+              {
+                name = "https";
+                port = 443;
+                protocol = "HTTPS";
+                hostname = httpsHostname;
+                tls.certificateRefs = [ { name = "wildcard"; } ];
+                allowedRoutes.namespaces.from = "All";
+              }
+            ];
+          };
+        } { };
+      urlOf = cluster: cluster.instances.appns.web.raw.exposure.url;
+      plainHttp = via "web.test.local" "*.example.com" [ "devices" ];
+    in
+    urlOf plainHttp == "http://web.test.local"
+    && succeeds (manifests plainHttp)
+    && evalFails (via "web.test.local" "*.example.com" [ ])
+    && urlOf (via "web.test.local" "*.test.local" [ "devices" ]) == "https://web.test.local";
+
+  # An application in a namespace that `backendNamespaces` leaves out is
+  # refused, and one in a listed namespace is not. Without network policy
+  # nothing limits the proxies, so the list refuses nothing. An import may
+  # publish the field too.
+  gateway-expose-needs-a-reachable-namespace =
+    let
+      via =
+        backendNamespaces:
+        exposedVia {
+          package = envoyGateway;
+          config = {
+            inherit backendNamespaces;
+          };
+        };
+      imported =
+        backendNamespaces:
+        exposedVia {
+          package = eval.mkImport {
+            out = importOut // {
+              inherit backendNamespaces;
+            };
+          };
+          aliases = [ "gateway" ];
+        } netpolOn;
+    in
+    succeeds (manifests (via [ "appns" ] netpolOn))
+    && succeeds (manifests (via null netpolOn))
+    && evalFails (via [ "other" ] netpolOn)
+    && evalFails (via [ ] netpolOn)
+    && succeeds (manifests (via [ "other" ] { }))
+    && succeeds (manifests (imported [ "appns" ]))
+    && evalFails (imported [ "other" ]);
 
   # Two Gateways that both answer `gateway` are refused when a package
   # routes through the alias, so a forgotten `aliases = [ ]` cannot send a

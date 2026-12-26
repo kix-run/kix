@@ -214,6 +214,15 @@ async fn deploy_with(
     flags: crate::plan::document::PlanFlags,
 ) -> Result<crate::cluster::stream::DeployResult, DeployError> {
     let checked = plan_with(api, cluster, graph, flags).await;
+    run_plan(api, cluster, checked, test_config()).await
+}
+
+async fn run_plan(
+    api: &FakeApi,
+    cluster: &str,
+    checked: CheckedPlan,
+    config: SchedulerConfig,
+) -> Result<crate::cluster::stream::DeployResult, DeployError> {
     let client = api.client();
     let lock = crate::cluster::head::take(
         &client,
@@ -238,12 +247,29 @@ async fn deploy_with(
             target,
             lock.clone(),
             None,
-            test_config(),
+            config,
             Arc::new(crate::cluster::stream::NullObserver),
         )
         .await;
     lock.release().await.unwrap();
     result
+}
+
+/// Deploy `graph` as `kix deploy` does, which checks the objects it leaves
+/// unchanged.
+async fn deploy_and_check(
+    api: &FakeApi,
+    cluster: &str,
+    graph: &StoreGraph,
+    flags: crate::plan::document::PlanFlags,
+) -> Result<crate::cluster::stream::DeployResult, DeployError> {
+    let checked = plan_with(api, cluster, graph, flags).await;
+    let config = SchedulerConfig {
+        timeout: std::time::Duration::from_secs(1),
+        check_unchanged: true,
+        ..test_config()
+    };
+    run_plan(api, cluster, checked, config).await
 }
 
 pub(crate) fn written(checked: &CheckedPlan) -> Vec<String> {
@@ -1551,4 +1577,204 @@ async fn a_deploy_with_nothing_to_change_after_a_failed_first_deploy_leaves_an_a
 
     let third = plan(&api, "a", &graph).await;
     assert_eq!(third.work(&read), crate::plan::Work::Nothing);
+}
+
+/// Set whether the live Deployment `name` is ready.
+fn set_ready(api: &FakeApi, name: &str, ready: bool) {
+    let replicas = i32::from(ready);
+    api.patch_object("Deployment", name, |d| {
+        d["status"]["readyReplicas"] = json!(replicas);
+        d["status"]["availableReplicas"] = json!(replicas);
+        d["status"]["conditions"] = if ready {
+            json!([{ "type": "Available", "status": "True" }])
+        } else {
+            json!([])
+        };
+    });
+}
+
+/// Return a Deployment that is not ready when it is created.
+fn unready_deployment(name: &str) -> Value {
+    let mut d = deployment(name);
+    d["status"]["readyReplicas"] = json!(0);
+    d["status"]["availableReplicas"] = json!(0);
+    d["status"]["conditions"] = json!([]);
+    d
+}
+
+fn record_status(api: &FakeApi, graph: &StoreGraph) -> Value {
+    let name = record_of(graph)["metadata"]["name"].clone();
+    api.object(lifecycle::RECORD_KIND, name.as_str().unwrap())
+        .unwrap()["status"]
+        .clone()
+}
+
+fn work_of(checked: &CheckedPlan) -> crate::plan::Work {
+    checked.work(&crate::plan::LastRuns::Read { failed: Vec::new() })
+}
+
+/// Return the requests from `from` on that write.
+fn writes_since(api: &FakeApi, from: usize) -> Vec<String> {
+    let mut requests = api.requests().split_off(from);
+    requests.retain(|r| !r.starts_with("GET"));
+    requests
+}
+
+/// A build renames Deployment `old` to `new`, and `new` is never ready. Each
+/// deploy of it with `--prune` fails, so `old` stays and the earlier record
+/// stays current. `kix gc` compares with the current record's build, which
+/// has `old`, so it keeps it too. Once `new` is ready, the same deploy ends
+/// well and deletes `old`.
+#[tokio::test]
+async fn a_failed_deploy_that_runs_again_fails_again_and_keeps_the_old_object() {
+    let api = FakeApi::new([]);
+    api.track_owners();
+    let before = release("a", "a-r0", &[deployment("old")]);
+    let prune = || crate::plan::fixtures::flags(&["--prune"]);
+    deploy_and_check(&api, "a", &before, prune()).await.unwrap();
+
+    let after = release("a", "a-r1", &[unready_deployment("new")]);
+    for attempt in 1..=3 {
+        let error = deploy_and_check(&api, "a", &after, prune())
+            .await
+            .unwrap_err();
+        assert_eq!(error.partial().failed, 1, "attempt {attempt}: {error:?}");
+        assert!(api.object("Deployment", "old").is_some());
+        let current = baseline(&api.client(), "a").await.active.unwrap();
+        assert_eq!(json!(current.name), record_of(&before)["metadata"]["name"]);
+        let status = record_status(&api, &after);
+        assert_eq!(status["phase"], PHASE_FAILED);
+        assert!(status["unfinishedSince"].is_string(), "{status}");
+    }
+
+    set_ready(&api, "new", true);
+    let checked = plan(&api, "a", &after).await;
+    assert!(written(&checked).is_empty(), "nothing is left to write");
+    let result = deploy_and_check(&api, "a", &after, prune()).await.unwrap();
+    assert_eq!((result.failed, result.pruned), (0, 1), "{result:?}");
+    assert!(api.object("Deployment", "old").is_none());
+    let status = record_status(&api, &after);
+    assert_eq!(status["phase"], PHASE_ACTIVE);
+    assert!(status.get("unfinishedSince").is_none(), "{status}");
+}
+
+/// A redeploy of the current build that fails leaves its record Active. The
+/// next deploy has nothing to write, and still checks the build and fails
+/// until every object is ready. After that, a deploy has nothing to do.
+#[tokio::test]
+async fn a_failed_redeploy_of_the_current_build_is_checked_again() {
+    let api = FakeApi::new([]);
+    api.track_owners();
+    let graph = release("a", "a-r0", &[deployment("web"), config_map("cm", "1")]);
+    let flags = || crate::plan::fixtures::flags(&[]);
+    deploy_and_check(&api, "a", &graph, flags()).await.unwrap();
+    assert_eq!(
+        work_of(&plan(&api, "a", &graph).await),
+        crate::plan::Work::Nothing
+    );
+
+    // Someone changed both objects, and `web` broke. The first redeploy
+    // writes both, and the second has nothing left to write.
+    api.patch_object("ConfigMap", "cm", |o| o["data"]["k"] = json!("2"));
+    set_ready(&api, "web", false);
+    let mut reconcile = crate::plan::fixtures::flags(&["--reconcile"]);
+    for last_checks in [0, 1] {
+        let error = deploy_and_check(&api, "a", &graph, reconcile)
+            .await
+            .unwrap_err();
+        let counts = error.partial();
+        assert_eq!(
+            (counts.failed, counts.failed_last_checks),
+            (1, last_checks),
+            "{counts:?}"
+        );
+        assert_eq!(record_status(&api, &graph)["phase"], PHASE_ACTIVE);
+        let again = plan(&api, "a", &graph).await;
+        assert_eq!(work_of(&again), crate::plan::Work::RecordOnly);
+        assert_eq!(again.unproven(), Some(crate::plan::Unproven::Unfinished));
+        reconcile = flags();
+    }
+
+    set_ready(&api, "web", true);
+    deploy_and_check(&api, "a", &graph, flags()).await.unwrap();
+    assert_eq!(
+        work_of(&plan(&api, "a", &graph).await),
+        crate::plan::Work::Nothing
+    );
+}
+
+/// A deploy that dies cannot say how it ended. Its record says that it
+/// started, so the next deploy checks the build although the record is
+/// Active and nothing is left to write.
+#[tokio::test]
+async fn a_deploy_that_died_is_checked_again() {
+    let api = FakeApi::new([]);
+    api.track_owners();
+    let graph = release("a", "a-r0", &[deployment("web")]);
+    deploy(&api, "a", &graph).await.unwrap();
+    let client = api.client();
+    let discovery = discovery::discover_resources(&client).await.unwrap();
+    let records = Records::open_installed(&client, &discovery).unwrap();
+    let name = record_of(&graph)["metadata"]["name"].clone();
+    records
+        .begin_deploy(name.as_str().unwrap(), "a", 1, None)
+        .await
+        .unwrap();
+
+    assert_eq!(record_status(&api, &graph)["phase"], PHASE_ACTIVE);
+    let next = plan(&api, "a", &graph).await;
+    assert!(written(&next).is_empty());
+    assert_eq!(next.unproven(), Some(crate::plan::Unproven::Unfinished));
+}
+
+/// A deploy of the current build with nothing to write after one that ended
+/// well only reads, as often as for a record that an older Kix wrote, which
+/// has no `status.unfinishedSince`.
+#[tokio::test]
+async fn a_deploy_with_nothing_to_do_after_a_good_one_writes_nothing() {
+    let api = FakeApi::new([]);
+    api.track_owners();
+    let graph = release("a", "a-r0", &[deployment("web"), config_map("cm", "1")]);
+    let flags = || crate::plan::fixtures::flags(&[]);
+    deploy_and_check(&api, "a", &graph, flags()).await.unwrap();
+
+    let from = api.requests().len();
+    let checked = plan(&api, "a", &graph).await;
+    let read = crate::plan::LastRuns::Read { failed: Vec::new() };
+    assert!(matches!(
+        checked.start(&read),
+        crate::plan::Start::Nothing { .. }
+    ));
+    assert!(!checked.writes(&read));
+    assert_eq!(writes_since(&api, from), Vec::<String>::new());
+    assert_eq!(api.requests().len() - from, NOTHING_TO_DO_REQUESTS);
+}
+
+/// The requests a plan of an unchanged build of two objects makes. A deploy
+/// with nothing to do makes no others.
+const NOTHING_TO_DO_REQUESTS: usize = 13;
+
+/// Only an Active record can say that its last deploy ended well. A record an
+/// older Kix wrote has no `status.unfinishedSince` and counts by its phase.
+#[test]
+fn an_older_record_without_the_mark_counts_by_its_phase() {
+    let record = |status: Value| {
+        crate::cluster::activation::Record::of(
+            &serde_json::from_value(json!({
+                "apiVersion": keys::API_VERSION,
+                "kind": lifecycle::RECORD_KIND,
+                "metadata": { "name": "a-1" },
+                "status": status,
+            }))
+            .unwrap(),
+        )
+    };
+    assert!(record(json!({ "phase": PHASE_ACTIVE })).ended_well());
+    for status in [
+        json!({ "phase": "Degraded" }),
+        json!({ "phase": PHASE_FAILED }),
+        json!({ "phase": PHASE_ACTIVE, "unfinishedSince": "2026-11-25T10:00:00Z" }),
+    ] {
+        assert!(!record(status.clone()).ended_well(), "{status}");
+    }
 }

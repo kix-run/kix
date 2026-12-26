@@ -81,6 +81,11 @@ rec {
     # (`holdsDataOf`). Migration pair detection reads it.
     holdsData = key "holds-data";
 
+    # The version the data of the object belongs to, such as "9.2", from the
+    # `dataVersion` argument of the builder. A deploy stops before it applies
+    # an older version than the live object has.
+    dataVersion = key "data-version";
+
     # JSON: the value of each field of the object that Kubernetes does not
     # let change on a live object, as a hash, with what a replace does to
     # the objects it owns (`kindFacts.fixedFieldsOf`). Kix does not send it

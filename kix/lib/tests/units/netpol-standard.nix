@@ -355,6 +355,83 @@ in
     )
     || throw "EKS world: unset ${builtins.toJSON unset}, set ${builtins.toJSON set}, dedicated ${builtins.toJSON dedicated}";
 
+  # An `internet` rule names only public addresses. It leaves out the private
+  # ranges and the clouds' metadata servers without any cluster setting, and
+  # the cluster's own ranges once they are declared, also on EKS, where
+  # `world` keeps the node and pod subnets. An IPv6 range outside 2000::/3
+  # stays out of the exceptions, because Kubernetes refuses it there.
+  netpol-standard-internet-egress =
+    let
+      ports = [
+        {
+          port = 443;
+          protocol = "TCP";
+        }
+      ];
+      ruleOf =
+        np:
+        builtins.head
+          (np.translateIntentRules {
+            intents.out.egress = [
+              {
+                to = "internet";
+                inherit ports;
+              }
+            ];
+          }).egressRules;
+      blocks = r: map (p: p.ipBlock) r.to;
+      unset = ruleOf (rulesFor gkeFacts { });
+      set = ruleOf (
+        rulesFor eksFacts {
+          podCidr = "203.0.113.0/25";
+          serviceCidr = "fd12:3456::/108";
+          nodeCidrs = [
+            "203.0.113.128/25"
+            "2a05:d014::/56"
+          ];
+        }
+      );
+      cilium = ruleOf (
+        (import ../../../packages/experimental/cilium/netpol-rules.nix { inherit lib; }).mkRules [ ]
+      );
+      v4 = r: (builtins.elemAt (blocks r) 0).except;
+      v6 = r: (builtins.elemAt (blocks r) 1).except;
+      private = [
+        "10.0.0.0/8"
+        "100.64.0.0/10"
+        "168.63.129.16/32"
+        "169.254.0.0/16"
+        "172.16.0.0/12"
+        "192.168.0.0/16"
+      ];
+    in
+    (
+      map (b: b.cidr) (blocks unset) == [
+        "0.0.0.0/0"
+        "2000::/3"
+      ]
+      && lib.subtractLists (v4 unset) private == [ ]
+      && !(unset ? _widened)
+      && !(set ? _widened)
+      && unset.ports == ports
+      &&
+        lib.subtractLists (v4 unset) (v4 set) == [
+          "203.0.113.0/25"
+          "203.0.113.128/25"
+        ]
+      && lib.subtractLists (v6 unset) (v6 set) == [ "2a05:d014::/56" ]
+      && cilium.toCIDRSet == blocks unset
+      &&
+        (builtins.head cilium.toPorts).ports == [
+          {
+            port = "443";
+            protocol = "TCP";
+          }
+        ]
+      && !(cilium ? toEntities)
+    )
+    || throw "internet: unset ${builtins.toJSON unset}, set ${builtins.toJSON set}, cilium ${builtins.toJSON cilium}";
+
   # Every "set this option" in a reason's fix is safe where the reason can be
   # printed: no reason that EKS can print asks for `podCidr` or
   # `nodeCidrs` to narrow `world`.
@@ -739,6 +816,7 @@ in
           egress = map (r: r // { inherit ports; }) [
             { to = "apiserver"; }
             { to = "world"; }
+            { to = "internet"; }
             {
               to = "world";
               entities = [ "cluster" ];
@@ -764,7 +842,7 @@ in
       rules = translated.egressRules ++ translated.ingressRules;
       lacking = builtins.filter (r: (r.ports or null) != ports) rules;
     in
-    (builtins.length rules == 10 && lacking == [ ])
+    (builtins.length rules == 11 && lacking == [ ])
     || throw "intent rules without their ports: ${builtins.toJSON lacking}";
 
   # Two intents that ask for the same rule give one rule in the policy.

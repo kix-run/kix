@@ -46,7 +46,8 @@
 # messages, users, and policies stay. The operator enables no flag after an
 # upgrade, so the 4.4 flag `rabbitmq_4.4.0` stays disabled. Run
 # `rabbitmqctl enable_feature_flag all` in a pod before the next minor
-# upgrade. Going back to 4.3 does not work. Going back from 4.4.2 to 4.4.1
+# upgrade. Going back to 4.3 does not work, and a deploy with an older
+# major.minor version stops with `[K3398]`. Going back from 4.4.2 to 4.4.1
 # worked in a test on kind, with queues and users kept. Upstream supports
 # no downgrade, and says a node that holds classic queue files in the 4.4
 # format cannot go back to 4.3. Deployed over a cluster that 4.4.1 had
@@ -609,6 +610,7 @@ in
           else
             scope.mkCR operator.crds.RabbitmqCluster {
               inherit name spec;
+              dataVersion = kix.image.minorVersion config.image;
               annotations."rabbitmq.com/disable-default-topology-spread-constraints" = "true";
             };
 

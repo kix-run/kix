@@ -13,6 +13,7 @@
   prometheus ? null,
   reloader ? null,
   oidc ? null,
+  s3Bucket ? null,
   ...
 }:
 
@@ -160,7 +161,8 @@ let
     REGISTRY_CONTROLLER_URL = registryCtlUrl;
     TOKEN_SERVICE_URL = tokenServiceUrl;
     PORTAL_URL = portalUrl;
-    REGISTRY_STORAGE_PROVIDER_NAME = "filesystem";
+    # Harbor shows it on its system information page.
+    REGISTRY_STORAGE_PROVIDER_NAME = if s3Bucket == null then "filesystem" else "s3";
     WITH_TRIVY = "false";
     REGISTRY_CREDENTIAL_USERNAME = registryUser;
     PORT = "8080";
@@ -224,6 +226,10 @@ in
     {
       name = "${name}-core";
       labels = componentSelector "core";
+      # Core migrates the database when it starts, and an older core does
+      # not start on it afterwards. Some patch releases migrate too, such as
+      # 2.15.3, so the whole version counts.
+      dataVersion = kix.image.version config.core.image;
       spec = {
         replicas = config.core.replicas;
         revisionHistoryLimit = 5;
@@ -290,6 +296,9 @@ in
                   REPLICATION_ADAPTER_WHITELIST = "ali-acr,aws-ecr,azure-acr,docker-hub,docker-registry,github-ghcr,google-gcr,harbor,huawei-SWR,jfrog-artifactory,tencent-tcr,volcengine-cr";
                   POSTGRESQL_MAX_IDLE_CONNS = "100";
                   POSTGRESQL_MAX_OPEN_CONNS = "900";
+                  # Core checks a webhook's address against the policy
+                  # jobservice sends under, when the webhook is saved.
+                  HARBOR_WEBHOOK_EGRESS_POLICY = "public_only";
                 };
                 env = config.core.env;
               };

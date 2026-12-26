@@ -34,6 +34,7 @@ in
 
   reservedPrimarySettings = {
     monitor = "the start script monitors the primary it finds";
+    client-reconfig-script = "the package runs its own, which saves the current primary on the data volume";
     auth-pass = password;
     auth-user = "Sentinel authenticates as the default user with the valkeyPassword password";
     known-replica = "Sentinel discovers replicas itself";

@@ -230,6 +230,23 @@ def parse_record(path: pathlib.Path, text: str, version: str | None = None) -> R
             'such as a Kubernetes version range, or `remove-in = "<MAJOR.MINOR>"` when '
             "it refuses an old form that a later minor release stops refusing"
         )
+    # `kix upgrade` searches the project's files for each `cli` entry. A
+    # first word that is not `kix`, a flag, or a variable is searched as a
+    # plain word, and a word such as `deploy` matches every line that holds
+    # it. Records already released keep what they shipped with.
+    if version is None:
+        for entry in header.get("cli", []):
+            first = entry.split()[0] if isinstance(entry, str) and entry.split() else ""
+            if not (
+                first == "kix"
+                or first.startswith("-")
+                or re.fullmatch(r"[A-Z][A-Z0-9_]*", first)
+            ):
+                problems.append(
+                    f'`cli` entry "{entry}" is not a command, flag, or variable as a user types it. '
+                    "Write a command with `kix` first (`kix deploy`), a flag with its dashes "
+                    "(`--timeout`), or a variable in capitals (`KIX_OUTPUT`)"
+                )
     if header.get("cve") and kind != "security":
         problems.append('`cve` is only for `kind = "security"`')
     if kind == "security":

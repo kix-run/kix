@@ -100,13 +100,14 @@ min-age = "7d"
 
 ## The `[versions]` table
 
-The `[versions]` table maps flake input names from `flake.nix` to lists of cluster names, letting one project keep clusters on different versions of Kix. Each key matches an input in `flake.nix` (`kix` for the newest version, plus an input such as `kix-stable` for each older version). Version tags stay in `flake.nix` and `flake.lock`; `kix.toml` stores only which clusters use each input. Projects without `[versions]` use `kix` for every cluster.
+The `[versions]` table maps flake input names from `flake.nix` to lists of cluster names, letting one project keep clusters on different versions of Kix. Each key matches an input in `flake.nix` (`kix` for the project's default version, plus an input such as `kix-stable` or `kix-next` for each other version). Version tags stay in `flake.nix` and `flake.lock`; `kix.toml` stores only which clusters use each input. Projects without `[versions]` use `kix` for every cluster.
 
 `flake.nix` passes only `inputs.kix` to `mkFlake`; nothing in `outputs` needs to reference the other Kix inputs. When a command targets a cluster assigned to another input, Kix runs the version pinned by that input in `flake.lock` and overrides `kix` with that input during evaluation. Project-wide commands that take no cluster name (`kix list clusters`, `kix list packages` with no cluster, `kix doctor`, `kix pin`, and `kix status` with no cluster) run the version pinned by `kix`.
 
 ```nix
 # flake.nix (version numbers are examples)
 {
+  inputs.nixpkgs.url    = "github:NixOS/nixpkgs/nixpkgs-unstable";
   inputs.kix.url        = "github:kix-run/kix/v0.14.2";
   inputs.kix-stable.url = "github:kix-run/kix/v0.12.3";   # held back
 
@@ -128,7 +129,7 @@ kix-stable = ["prod"]
 ### Rules
 
 - **List every cluster.** Once `[versions]` exists, every cluster in `flake.nix` must appear in the table.
-- **`kix` pins the newest release.** No other input in `[versions]` may pin a newer release than `kix`. Inputs pointing to a local folder or branch have no release version and are skipped in this comparison.
+- **`kix` is the default.** Commands that name no cluster run its version. Another input may pin an older or a newer version. Kix 0.14 and older refuse a project in which another input pins a newer release than `kix`, so every version in the project, on every machine and in CI, must be 0.15.0 or later before you use that layout.
 - **One input per cluster.** Each cluster may appear under one input only.
 - **Distinct names.** A cluster may not share a name with any input in `[versions]`, and may not be named `kix`.
 - **Every key is a locked input.** Each key in `[versions]` must be declared in `flake.nix` and locked in `flake.lock`. Lock a new input with [`kix upgrade <input>`](/docs/reference/cli/upgrade/).
@@ -140,8 +141,7 @@ kix-stable = ["prod"]
 Every cluster in the repository shares `flake.nix`, `kix.toml`, and imported `.nix` modules:
 
 - Shared modules and helpers imported by multiple clusters must stay compatible with every Kix version in the project.
-- The Kix version pinned by `kix` validates all `kix.toml` settings and `mkFlake` arguments, failing on unknown keys or arguments.
-- Older Kix versions in `[versions]` ignore unknown `kix.toml` keys and unknown `mkFlake` arguments, while still rejecting invalid values for settings they recognize.
+- Every version of Kix in the project refuses a `kix.toml` setting or a `mkFlake` argument it does not know. Use a new setting only when every version in the project supports it.
 
 :::tip[Use it in a task]
 See [Keep clusters on different versions of Kix](/docs/how-to/start-and-inspect/hold-clusters-on-different-kix-versions/) for step-by-step instructions to upgrade staging before production.
@@ -249,7 +249,6 @@ To avoid needing builders for platforms you do not use, pass `systems` to `kix.l
 | Cluster has the same name as an input (or `kix`) | `` kix.toml [versions] lists a cluster named `<name>`, which collides with the input `<name>` (`kix upgrade <name>` would be ambiguous). Rename input `<name>` in flake.nix and kix.toml [versions], then run `kix upgrade <new-input>` to lock it. `` (When `<name>` is `kix`, asks to rename the cluster instead.) |
 | `[versions]` names an input missing from `flake.nix` | `` kix.toml [versions] names input `<input>`, which is missing from flake.nix. Add `inputs.<input>.url = "github:kix-run/kix/v<version>";` to flake.nix, then run `kix upgrade <input>` to lock it. `` |
 | Input in `flake.nix` is not in `flake.lock` yet | `` Input `<input>` is defined in flake.nix and kix.toml [versions], but is not locked in flake.lock yet. Run `kix upgrade <input>` to lock it. `` |
-| Input in `[versions]` pins a newer release than `kix` | `` Input `<input>` pins Kix <newer>, which is newer than Kix <kix> on input `kix`. Input `kix` must pin the newest version in the project, and every command that builds or deploys a cluster (along with `kix upgrade`) stops until it does. Restore flake.nix and flake.lock from a commit where `<input>` pinned Kix <kix> or older. `` |
 | Plain `nix` evaluates a cluster whose input in `[versions]` is not `kix` | `` Cluster '<name>' is assigned to input `<input>` in kix.toml [versions], which pins a different Kix library than `inputs.kix`. `` The fix line adds: `` Run `kix check <name>` or `kix build <name>` so Kix selects `<input>` automatically, or pass `--override-input kix <locked-<input>-ref>` to `nix`. `` |
 | The version of Kix that `flake.lock` names is not installed, with `KIX_AUTO_INSTALL=0` | `` This project uses Kix <version> (flake.lock), and Kix <version> is not installed. Automatic installs are off (KIX_AUTO_INSTALL=0). Run `kix self install <version>`. `` |
 | Unknown `builder` value | `<path> sets builder = "<value>", which is not a known builder (Kix <version> supports: kix, nix, remote). Check the spelling, or upgrade Kix if the project needs a newer version` |

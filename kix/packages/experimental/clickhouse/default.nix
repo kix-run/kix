@@ -33,11 +33,12 @@
 # the older one wrote. The embedded Keeper of 26.3 cannot read snapshot
 # format 8, the default of 26.8, so this package keeps 26.8 on format 6
 # (see write_snapshot_version below). To go back, deploy the older package
-# version over the same volume. If the server then fails with
-# "Unsupported snapshot version 8", the 26.8 server reloaded the older
-# config before it stopped. Move the newest file out of
-# /var/lib/clickhouse/coordination/snapshots and delete the pod. Going
-# back works only while no feature of 26.8 has been used, and 26.8 writes
+# version over the same volume. When that build sets a `dataVersion`, the
+# deploy stops with `[K3398]` until you pass `--accept-migrations`. If the
+# server then fails with "Unsupported snapshot version 8", the 26.8 server
+# reloaded the older config before it stopped. Move the newest file out of
+# /var/lib/clickhouse/coordination/snapshots and delete the pod. Going back
+# works only while no feature of 26.8 has been used, and 26.8 writes
 # lightweight UPDATE patch parts in a format 26.3 cannot read. On amd64
 # nodes, 26.6 and later need a CPU with AVX2.
 #
@@ -503,6 +504,9 @@ in
           statefulSet =
             {
               inherit name;
+              # The embedded Keeper refuses a snapshot in a newer format than
+              # its own (KeeperSnapshotManager.cpp upstream).
+              dataVersion = kix.image.minorVersion config.image;
               labels."app.kubernetes.io/name" = "clickhouse";
               spec = {
                 # By name: the headless Service is derived from this

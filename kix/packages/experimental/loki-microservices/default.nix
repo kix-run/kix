@@ -11,7 +11,7 @@
 #
 # Dependencies:
 #   s3Bucket (required)    the `s3Bucket` contract
-#                          (kix.contracts.experimental.s3Bucket), such as a
+#                          (kix.contracts.s3Bucket), such as a
 #                          garage-bucket instance. Every chunk, index
 #                          table, and delete request is in the bucket.
 #   storageClasses (optional)
@@ -534,7 +534,7 @@ in
       ;
   };
 
-  deps.s3Bucket.assertions = kix.contracts.experimental.s3Bucket.assertions;
+  deps.s3Bucket.assertions = kix.contracts.s3Bucket.assertions;
 
   # Kix puts one ingester in each zone, unless `replicasPerDomain` lets
   # more share one. The ring places a stream's three copies by token
@@ -893,21 +893,11 @@ in
           )
           |> scope.mkResource;
 
-        storeWorldPort =
-          let
-            url = bucket.out.url;
-            parsed = kix.endpoints.parseUrl url;
-          in
-          if !kix.endpoints.isClusterHost clusterConfig.clusterDomain parsed.host then
-            parsed.port
-          else if builtins.hasContext url || !kix.endpoints.egressEnforced scope then
-            null
-          else
-            scope.fail {
-              dependency = "s3Bucket";
-              message = "deps.s3Bucket has url \"${url}\", a host inside the cluster that no Kix instance provides. This cluster blocks outgoing traffic that no network policy allows, and Kix cannot write a policy for a host it does not run.";
-              fix = "Connect deps.s3Bucket to an in-cluster bucket instance managed by Kix (such as garage-bucket), or point kix.mkImport's out.url at an S3 endpoint outside the cluster.";
-            };
+        storeWorldPort = kix.contracts.s3Bucket.helpers.worldPort {
+          inherit scope;
+          inherit (clusterConfig) clusterDomain;
+          dep = bucket;
+        };
 
         netpol = scope.networkPolicyEnforcer.netpol;
         ringPorts =

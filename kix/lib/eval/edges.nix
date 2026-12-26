@@ -51,6 +51,11 @@ rec {
     && (r.rawManifest.metadata.annotations.${kixKeys.mode} or "") == "import"
     && (r.rawManifest.metadata.annotations.${kixKeys.importKind} or "") == "Service";
 
+  # Return the namespace of the Service an import marker stands for, which can
+  # differ from the marker's own.
+  importedNamespace =
+    r: r.rawManifest.metadata.annotations.${kixKeys.importNamespace} or (k8s.nsOf r);
+
   # Map each Service store path to its resource.
   mkServiceRegistry =
     resources:
@@ -77,11 +82,16 @@ rec {
           # key matches the endpoint fact payload.
           name = annotations.${kixKeys.importName} or r.name;
           targetSelector = builtins.fromJSON (annotations.${kixKeys.serviceSelector} or "{}");
-          targetNamespace = k8s.nsOf r;
+          targetNamespace = importedNamespace r;
           ports = builtins.fromJSON (annotations.${kixKeys.servicePorts} or "[]");
         };
       }
     ) { } (builtins.filter isServiceRef resources);
+
+  # Return the attribute name of a Service in the index. The name of a namespace
+  # with a ResourceQuota or a LimitRange carries their store paths, which Nix
+  # refuses in an attribute name.
+  serviceKey = namespace: name: builtins.unsafeDiscardStringContext "${namespace}/${name}";
 
   # Map `"<namespace>/<name>"` to the Service or import marker resource in this
   # instance's resolved dependencies so network policies can attach `extraDeps`
@@ -92,14 +102,19 @@ rec {
       acc: r:
       acc
       // {
-        "${k8s.nsOf r}/${r.rawManifest.metadata.annotations.${kixKeys.importName} or r.name}" = r;
+        ${
+          serviceKey (importedNamespace r) (
+            r.rawManifest.metadata.annotations.${kixKeys.importName} or r.name
+          )
+        } =
+          r;
       }
     ) { } (builtins.filter isServiceRef resources)
     // builtins.foldl' (
       acc: r:
       acc
       // {
-        "${k8s.nsOf r}/${r.name}" = r;
+        ${serviceKey (k8s.nsOf r) r.name} = r;
       }
     ) { } (builtins.filter isService resources);
 

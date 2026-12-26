@@ -14,6 +14,7 @@
   manifests,
   ofKind,
   byName,
+  dataVersionsOf,
   evalFails,
   multiZone,
   singleNode,
@@ -955,6 +956,7 @@ in
       };
       serverRules = removeAttrs backup [
         "MariaDBBackupMissing"
+        "MariaDBNotReady"
       ];
       monthly = {
         backup.schedule = "0 0 1 * *";
@@ -962,7 +964,8 @@ in
     in
     (
       allSelect sel serverRules
-      && allSelect sel three
+      && allSelect sel (removeAttrs three [ "MariaDBNotReady" ])
+      && lib.hasInfix ''kind="MariaDB",namespace="data",name="mariadb"'' one.MariaDBNotReady.expr
       && one ? MariaDBDown
       && !(one ? MariaDBServerDown)
       && !(one ? MariaDBBackupMissing)
@@ -1190,4 +1193,18 @@ in
       && badRange { }
     )
     || throw "mysqlDatabase accept: ${builtins.toJSON got}";
+
+  # The MariaDB carries the major.minor of its image.
+  mariadb-data-version =
+    let
+      got = dataVersionsOf (
+        manifests (mariadb {
+          config.image = {
+            tag = "11.8.3";
+            digest = null;
+          };
+        })
+      );
+    in
+    got == { "MariaDB/mariadb" = "11.8"; } || throw "mariadb-data-version: ${builtins.toJSON got}";
 }

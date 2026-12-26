@@ -219,6 +219,12 @@ track = "major"
 packages = ["experimental.gateway-api"]
 repo = "https://github.com/kubernetes-sigs/gateway-api"
 
+[glitchtip]
+packages = ["experimental.glitchtip"]
+# The header names the versions to pass through from an older GlitchTip, so a
+# new major version also changes that list.
+repo = "https://gitlab.com/glitchtip/glitchtip-backend"
+
 [immich]
 packages = ["experimental.immich", "experimental.immich-machine-learning"]
 repo = "https://github.com/immich-app/immich"
@@ -315,6 +321,23 @@ repo = "https://github.com/DataDog/datadog-operator"
 packages = ["experimental.otel-collector"]
 repo = "https://github.com/open-telemetry/opentelemetry-collector-releases"
 
+[percona-mongodb-cluster-mongodb]
+packages = ["experimental.percona-mongodb-cluster"]
+# percona-mongodb-database runs its Job on the same image.
+also = ["experimental.percona-mongodb-database"]
+repo = "https://github.com/percona/percona-server-mongodb"
+tags = '^psmdb-(\d+\.\d+\.\d+)-\d+$'
+# A new MongoDB release series needs its own upgrade steps, and Rocket.Chat 9.1
+# supports only 8.0.
+track = "minor"
+pinned = { file = "kix/packages/experimental/percona-mongodb-cluster/options.nix", match = 'tag = "(\d+\.\d+\.\d+)-' }
+
+[percona-mongodb-operator]
+packages = ["experimental.percona-mongodb-operator"]
+# percona-mongodb-cluster refuses an operator of another minor release.
+also = ["experimental.percona-mongodb-cluster"]
+repo = "https://github.com/percona/percona-server-mongodb-operator"
+
 [plausible]
 packages = ["experimental.plausible"]
 repo = "https://github.com/plausible/analytics"
@@ -338,6 +361,10 @@ repo = "https://github.com/rabbitmq/cluster-operator"
 [reloader]
 packages = ["experimental.reloader"]
 repo = "https://github.com/stakater/Reloader"
+
+[rocketchat]
+packages = ["experimental.rocketchat"]
+repo = "https://github.com/RocketChat/Rocket.Chat"
 
 [rook-ceph]
 packages = ["experimental.rook-ceph-operator"]

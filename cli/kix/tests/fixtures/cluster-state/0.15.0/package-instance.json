@@ -1,0 +1,49 @@
+{
+  "apiVersion": "kix.run/v1alpha1",
+  "kind": "PackageInstance",
+  "metadata": {
+    "annotations": {
+      "kix.run/root": "web"
+    },
+    "creationTimestamp": "2026-12-24T18:12:48Z",
+    "generation": 1,
+    "labels": {
+      "app.kubernetes.io/instance": "web",
+      "app.kubernetes.io/managed-by": "kix"
+    },
+    "managedFields": [
+      {
+        "apiVersion": "kix.run/v1alpha1",
+        "fieldsType": "FieldsV1",
+        "fieldsV1": {
+          "f:metadata": {
+            "f:annotations": {
+              "f:kix.run/root": {}
+            },
+            "f:labels": {
+              "f:app.kubernetes.io/instance": {},
+              "f:app.kubernetes.io/managed-by": {}
+            }
+          },
+          "f:spec": {
+            "f:instanceName": {},
+            "f:namespaceName": {},
+            "f:version": {}
+          }
+        },
+        "manager": "kix/lab",
+        "operation": "Apply",
+        "time": "2026-12-24T18:12:48Z"
+      }
+    ],
+    "name": "web",
+    "namespace": "lab",
+    "resourceVersion": "600",
+    "uid": "48bbcf15-64d4-486c-be81-579174aa6163"
+  },
+  "spec": {
+    "instanceName": "web",
+    "namespaceName": "lab",
+    "version": "1.27"
+  }
+}

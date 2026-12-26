@@ -15,6 +15,8 @@
 //! reference path. Such a field set to the core default on one side and
 //! absent on the other reads as equal.
 
+use std::cmp::Ordering;
+
 use serde_json::Value;
 
 /// Documented server defaults for fields the server may fill in or drop,
@@ -145,10 +147,14 @@ pub(crate) fn is_quantity_field(parent: &str, key: &str) -> bool {
 /// Check whether two values are the same resource quantity, such as `1` and `"1"`,
 /// or `"500m"` and `0.5`. Returns false when either does not parse.
 pub fn same_quantity(a: &Value, b: &Value) -> bool {
-    match (quantity_nanos(a), quantity_nanos(b)) {
-        (Some(x), Some(y)) => x == y,
-        _ => false,
-    }
+    compare_quantities(a, b) == Some(Ordering::Equal)
+}
+
+/// Compare two resource quantities by the amounts they stand for, so `1000m`
+/// equals `1` and `1Gi` is more than `1000Mi`. Returns `None` when either does
+/// not parse.
+pub fn compare_quantities(a: &Value, b: &Value) -> Option<Ordering> {
+    Some(quantity_nanos(a)?.cmp(&quantity_nanos(b)?))
 }
 
 /// Parse a Kubernetes quantity in units of 10^-9, rounded up as Kubernetes rounds

@@ -88,6 +88,14 @@ Add an `envoy-gateway-controller` instance:
 Kix allows one `envoy-gateway-controller` instance per cluster. It reconciles
 `Gateway` resources across all namespaces.
 
+By default, the controller can read Secrets, Services, and routes in every
+namespace. To confine it, set `config.watchNamespaces` to the namespaces that
+hold a Gateway, a route or policy attached to one, or a Service or Secret one
+of them names. The controller then reads only those namespaces and its own,
+and its permissions shrink to match. A route in any other namespace is not
+seen, so it never attaches and gets no status. Kix refuses an `envoy-gateway`
+instance in a namespace the list leaves out.
+
 ## Add a Gateway
 
 Add an `envoy-gateway` instance with the listeners your applications need. It
@@ -123,7 +131,12 @@ replica count, or pod settings.
 
 When `networkPolicy.enable = true`, the package allows incoming traffic to
 the proxy pods on the listener ports, and `kix.expose` allows the proxy pods
-to reach each backend Service they route to.
+to reach each backend Service they route to. The proxies' own policy lets them
+reach every pod in the cluster. To limit it, set `config.backendNamespaces` to
+the namespaces that hold a backend of this Gateway, or another Service the
+proxies call, such as a telemetry collector. `kix.expose` then fails evaluation
+for an application in any other namespace. Kix does not check routes that you
+add outside `kix.expose`: Envoy answers their requests with status 503.
 
 Deploy the Kix cluster:
 
@@ -157,6 +170,175 @@ logs:
     "kubectl logs -n gateway-system deployment/envoy-gateway --since=10m",
   ]}
 />
+
+## Redirect HTTP to HTTPS
+
+Set `httpsRedirect = true` to answer every request on the HTTP listeners with
+a redirect to HTTPS. If some clients support only plain HTTP, give them an HTTP
+listener with a `hostname` of its own and name it in `httpsRedirectExcept`.
+Both HTTP listeners can use port 80:
+
+```nix
+config = {
+  listeners = [
+    { name = "http"; port = 80; protocol = "HTTP"; }
+    {
+      name = "devices";
+      port = 80;
+      protocol = "HTTP";
+      hostname = "*.example.net";
+      allowedRoutes.namespaces.from = "All";
+    }
+    {
+      name = "https";
+      port = 443;
+      protocol = "HTTPS";
+      hostname = "*.example.com";
+      tls.certificateRefs = [ { name = "example-com-tls"; } ];
+      allowedRoutes.namespaces.from = "All";
+    }
+  ];
+  httpsRedirect = true;
+  httpsRedirectExcept = [ "devices" ];
+};
+```
+
+Choose a hostname that no HTTPS listener matches. An application on
+`meter.example.net` then gets the URL `http://meter.example.net` from
+`kix.expose` and needs no HTTPS listener. When an HTTPS listener matches the
+host too, the application answers on both listeners and its URL starts with
+`https://`.
+
+On a listener that the redirect leaves out:
+
+- Requests and answers are not encrypted, including passwords and cookies.
+- `tls.clientValidation` does not check for a client certificate.
+- `securityPolicy`, such as an IP limit, still applies.
+- The application receives `X-Forwarded-Proto: http`. If you set `trustedCIDRs`,
+  set this header too, as the next section shows, or a client can forge it.
+
+## Trust a proxy in front of the Gateway
+
+When a CDN or another proxy forwards requests to the Gateway, list its
+address ranges in `trustedCIDRs`. Envoy then takes the client address from
+the `X-Forwarded-For` header of those senders only.
+
+`X-Forwarded-Proto` does not follow that rule. Once `trustedCIDRs` is set,
+Envoy passes on an `X-Forwarded-Proto` header from every sender, also from an
+address outside the ranges. A client can then send
+`X-Forwarded-Proto: https` over plain HTTP, and an application that reads the
+header treats the connection as encrypted. To prevent this, set the header
+yourself, to `http` on the Gateway and to `https` on its HTTPS listeners:
+
+```nix
+config = {
+  clientTrafficPolicy = {
+    clientIPDetection.xForwardedFor.trustedCIDRs = [ "192.0.2.0/24" ];
+    headers.earlyRequestHeaders.set = [
+      { name = "X-Forwarded-Proto"; value = "http"; }
+    ];
+  };
+  httpsClientTrafficPolicy.headers.earlyRequestHeaders.set = [
+    { name = "X-Forwarded-Proto"; value = "https"; }
+  ];
+};
+```
+
+`httpsClientTrafficPolicy` holds only what differs on the HTTPS listeners.
+Kix adds the settings of `clientTrafficPolicy` to it, because Envoy Gateway
+applies one policy to a listener and ignores the other.
+
+If the proxy in front receives HTTPS and connects to the Gateway over plain
+HTTP, these settings tell the application `http`. Have the proxy connect to
+an HTTPS listener instead.
+
+## Rename a policy
+
+Envoy Gateway applies only one policy of a kind to a target, except for
+`EnvoyPatchPolicy`. It refuses a second one with the reason `Conflicted`. After
+you rename a policy, the old one is still on the cluster, so replacing it takes
+two deploys:
+
+1. Run `kix deploy <cluster>`. Kix creates the new policy, and the deploy fails
+   because Envoy Gateway refuses it. The old policy still applies.
+2. Delete the old policy. Envoy Gateway then applies the new one:
+
+   ```sh
+   kubectl delete securitypolicy <old-name> --namespace <namespace>
+   ```
+
+3. Run `kix deploy <cluster>` again. It checks that every object in the build is
+   ready, and succeeds.
+
+If you cannot use `kubectl`, run `kix deploy <cluster> --prune-first` instead of
+steps 2 and 3. It deletes the old policy and every other object that left the
+build, before it checks that the build is ready.
+`kix plan <cluster> --prune-first` lists these objects.
+
+Do not use `--prune-first` for the first deploy. It deletes the old policy before
+the new one exists, so for a moment the Gateway serves requests with no policy.
+If that policy is a `SecurityPolicy`, requests that it refuses get through.
+
+## Match the behavior of ingress-nginx
+
+Envoy Gateway treats some requests differently from ingress-nginx. If your
+applications relied on ingress-nginx, add the settings they need to the
+`envoy-gateway` instance:
+
+```nix
+config = {
+  clientTrafficPolicy = {
+    headers.withUnderscoresAction = "DropHeader";
+    headers.earlyRequestHeaders.set = [
+      { name = "X-Forwarded-Host"; value = "%REQ(:AUTHORITY)%"; }
+    ];
+    http1.http10 = { };
+  };
+  backendTrafficPolicy.timeout.http = {
+    requestTimeout = "0s";
+    streamIdleTimeout = "60s";
+  };
+};
+```
+
+- **Long answers** (`timeout.http`): by default, Envoy ends a request after 15
+  seconds, even while the application is still sending its answer. These
+  values remove that limit and end a request after 60 seconds without data in
+  either direction.
+- **Headers with an underscore** (`withUnderscoresAction`): by default, Envoy
+  answers the whole request with status 400. `DropHeader` removes the header
+  and passes the request on.
+- **HTTP/1.0** (`http10`): by default, Envoy answers with status 426. With this
+  setting, it accepts an HTTP/1.0 request that has a `Host` header.
+- **`X-Forwarded-Host`** (`earlyRequestHeaders`): by default, the application
+  receives the value the client sent, which can be forged. This setting
+  replaces it with the host of the request.
+
+### Keep `%2F` and `//` in a path
+
+By default, Envoy decodes `%2F` in a path and redirects the client to the new
+path, and it merges `//` into `/`. Some applications need the path as the client
+wrote it, for example when an identifier in the path contains a slash:
+
+```nix
+config.clientTrafficPolicy.path = {
+  escapedSlashesAction = "KeepUnchanged";
+  disableMergeSlashes = true;
+};
+```
+
+:::caution
+With either setting, a rule for one path no longer covers its other spellings.
+Envoy compares `//metrics` or `/%2Fmetrics` as written, so a route that closes
+`/metrics` does not match it, and many applications then serve `/metrics` all
+the same. ingress-nginx compares the decoded and merged path, so the same rule
+was safe there.
+
+Use these settings only on a Gateway where no route or policy closes or
+protects a path. Two packages close paths: `glitchtip` with `metrics.enabled`,
+and the pull-only address of `harbor`. Give such an application a Gateway of its
+own.
+:::
 
 ## Migrate from a Helm installation
 

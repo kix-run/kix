@@ -609,7 +609,7 @@
         "how-to/package-valkey/check",
         "how-to/package-valkey/resources"
       ],
-      "unverifiedNixBlocks": 3,
+      "unverifiedNixBlocks": 6,
       "packages": [
         "valkey"
       ]
@@ -661,7 +661,7 @@
       "liveCaptures": [
         "how-to/package-envoy-gateway/gateway-resources"
       ],
-      "unverifiedNixBlocks": 1,
+      "unverifiedNixBlocks": 5,
       "packages": [
         "experimental/gateway-api",
         "experimental/envoy-gateway-controller",
@@ -875,7 +875,7 @@
         "how-to/platform-gateway/check",
         "how-to/platform-gateway/http-route"
       ],
-      "unverifiedNixBlocks": 2
+      "unverifiedNixBlocks": 5
     },
     {
       "page": "platform-capabilities/expose-a-service-with-ingress",
@@ -1104,7 +1104,7 @@
       "page": "start-and-inspect/hold-clusters-on-different-kix-versions",
       "scenario": "application",
       "status": "implemented",
-      "unverifiedNixBlocks": 1
+      "unverifiedNixBlocks": 2
     },
     {
       "page": "start-and-inspect/install-and-run-the-kix-cli",
