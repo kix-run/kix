@@ -30,7 +30,7 @@ mod plan;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -354,6 +354,13 @@ pub(crate) async fn run_deploy(
         return run.end_partial().await;
     }
     run.migrate_unchanged().await;
+    // An object that failed may be the replacement of one that left the
+    // build, so a deploy with a failure deletes nothing. A repair, which
+    // checks nothing it left unchanged, still prunes.
+    let deletes = run.prune == PrunePolicy::Delete && config.check_unchanged && !run.dry_run;
+    if deletes && run.result.failed > 0 {
+        run.prune = PrunePolicy::WarnOnly;
+    }
     let left = match pruned_first {
         Some(left) => left,
         None => {
@@ -403,6 +410,12 @@ struct Run<'a> {
     // Unchanged resources get the migration write the plan lists for them in
     // a batch after all nodes terminate (see `Run::migrate_unchanged`).
     skipped: Vec<ResourceId>,
+    /// Whether the run checks the whole build ([`DeployPlan::checks_build`]).
+    checks_build: bool,
+    /// The unchanged nodes left for the checks after the last write.
+    unchecked: Vec<NodeId>,
+    /// The checks after the last write that are still to start.
+    last_checks: VecDeque<NodeId>,
     /// The plan's judgement of which orphans' deletes delete data
     /// ([`DeployPlan::prune_deletes_data`]).
     prune_deletes_data: Option<HashSet<ResourceId>>,
@@ -477,6 +490,9 @@ impl<'a> Run<'a> {
             discovery_failed: None,
             released: Vec::new(),
             skipped: Vec::new(),
+            checks_build: plan.checks_build && config.check_unchanged && !dry_run,
+            unchecked: Vec::new(),
+            last_checks: VecDeque::new(),
             prune_deletes_data: plan.prune_deletes_data.clone(),
         }
     }
@@ -534,14 +550,18 @@ impl<'a> Run<'a> {
         loop {
             self.admit_ready();
 
-            // Exit when no nodes or discovery refreshes are running and no
-            // further nodes can be admitted. Any in-flight checkpoint is
+            // Exit when no nodes or discovery refreshes are running, no
+            // further nodes can be admitted, and the checks after the last
+            // write are done. Any in-flight checkpoint is
             // best-effort and will be aborted by `shutdown` below before
             // `close_out` writes the final totals.
             if self.nodes_in_flight == 0
                 && !self.barrier.in_flight
                 && (self.halting || self.state.ready_is_empty())
             {
+                if self.start_last_checks() {
+                    continue;
+                }
                 break;
             }
 
@@ -585,6 +605,10 @@ impl<'a> Run<'a> {
             if self.watch_released() {
                 continue;
             }
+            if let Some(node_id) = self.last_checks.pop_front() {
+                self.spawn_node(node_id, true);
+                continue;
+            }
             if self.halting {
                 break;
             }
@@ -592,6 +616,18 @@ impl<'a> Run<'a> {
                 break;
             };
             let entry = self.state.node_entry(&node_id).clone();
+            let checked = self.state.is_checked(&node_id);
+
+            // Nothing this run writes depends on the object, so its check
+            // can wait until everything is written. An unrelated object that
+            // is not ready then cannot stop a rollback halfway.
+            if self.checks_build && entry.kind == TransitionKind::Skip && !checked {
+                self.state.pass_on_changes(&node_id, false);
+                self.state.mark_on_cluster(&node_id);
+                self.state.release_dependents(&node_id);
+                self.unchecked.push(node_id);
+                continue;
+            }
 
             // Complete a Skip node without a task unless its task reads the
             // live object. A skipped Job always does, to report a failed run
@@ -602,7 +638,7 @@ impl<'a> Run<'a> {
             // only after the live object is checked.
             if matches!(entry.kind, TransitionKind::Skip)
                 && !plan::skip_reads_live(&entry)
-                && !self.state.is_checked(&node_id)
+                && !checked
             {
                 self.emit(DeployEvent::NodeStateChanged {
                     node: node_id.clone(),
@@ -615,30 +651,52 @@ impl<'a> Run<'a> {
                 continue;
             }
 
-            self.emit(DeployEvent::NodeStateChanged {
-                node: node_id.clone(),
-                kind: entry.kind,
-                verdict: Verdict::Running,
-                detail: None,
-            });
             if entry.kind == TransitionKind::Skip
                 && entry.releases_dependents_early
                 && !self.dry_run
             {
+                self.emit(DeployEvent::NodeStateChanged {
+                    node: node_id.clone(),
+                    kind: entry.kind,
+                    verdict: Verdict::Running,
+                    detail: None,
+                });
                 self.release(node_id, None);
                 continue;
             }
-            let ctx = self.ctx.clone();
-            let id = node_id.clone();
-            let checked = self.state.is_checked(&node_id);
-            let inputs_changed = self.state.inputs_changed(&node_id);
-            self.nodes_in_flight += 1;
-            let handle = self.tasks.spawn(async move {
-                let out = execute_node(&ctx, &entry, checked, &inputs_changed).await;
-                Done::Node(id, out)
-            });
-            self.kinds.insert(handle.id(), TaskKind::Node(node_id));
+            self.spawn_node(node_id, checked);
         }
+    }
+
+    /// Start the task of a node. `checked` is as for [`execute_node`].
+    fn spawn_node(&mut self, node_id: NodeId, checked: bool) {
+        let entry = self.state.node_entry(&node_id).clone();
+        self.emit(DeployEvent::NodeStateChanged {
+            node: node_id.clone(),
+            kind: entry.kind,
+            verdict: Verdict::Running,
+            detail: None,
+        });
+        let ctx = self.ctx.clone();
+        let id = node_id.clone();
+        let inputs_changed = self.state.inputs_changed(&node_id);
+        self.nodes_in_flight += 1;
+        let handle = self.tasks.spawn(async move {
+            let out = execute_node(&ctx, &entry, checked, &inputs_changed).await;
+            Done::Node(id, out)
+        });
+        self.kinds.insert(handle.id(), TaskKind::Node(node_id));
+    }
+
+    /// Queue the checks of the unchanged objects nothing this run wrote
+    /// depends on, once every write is done, and return whether checks are
+    /// left to run. All of them run even when one fails, so the run names
+    /// every object that is not ready. A run that stopped earlier starts none.
+    fn start_last_checks(&mut self) -> bool {
+        if !self.halting {
+            self.last_checks = std::mem::take(&mut self.unchecked).into();
+        }
+        !self.cancelling && !self.last_checks.is_empty()
     }
 
     /// Finish an unchanged node without a check of its live object.
@@ -943,11 +1001,21 @@ impl<'a> Run<'a> {
                 )
             }
         }
+        let last_check = self.checks_build
+            && entry.kind == TransitionKind::Skip
+            && !self.state.is_checked(node_id);
+        if last_check {
+            self.result.failed_last_checks += 1;
+        }
         if is_checked_unchanged(entry) {
             let dependency_changed = !self.state.inputs_changed(node_id).is_empty();
             full = with_sentence(
                 &full,
-                &next_step_for_unchanged(entry, dependency_changed, self.config.names_flags),
+                &next_step_for_unchanged(
+                    entry,
+                    dependency_changed,
+                    self.config.names_flags && !last_check,
+                ),
             );
         }
         self.emit(DeployEvent::NodeStateChanged {
@@ -973,7 +1041,10 @@ impl<'a> Run<'a> {
             });
         }
 
-        if self.config.on_error == OnErrorPolicy::Stop && !self.halting {
+        // `--on-error continue` deploys what does not depend on a failure.
+        // After the last write nothing is left to deploy, so a failed check
+        // ends the run under either policy, and its record is not current.
+        if (self.config.on_error == OnErrorPolicy::Stop || last_check) && !self.halting {
             self.halting = true;
             self.halting_reason = Some(format!("{}{message}", super::stream::HALTED_ON_FAILURE));
         }
@@ -1117,6 +1188,13 @@ impl<'a> Run<'a> {
                 };
                 self.node_failed(&node_id, &entry, detail, message);
             }
+        }
+
+        // The run stopped before it checked these.
+        let unchecked = std::mem::take(&mut self.unchecked);
+        for node_id in unchecked.into_iter().chain(self.last_checks.split_off(0)) {
+            let entry = self.state.node_entry(&node_id).clone();
+            self.unchanged(&node_id, &entry);
         }
 
         // Emit a `Cancelled` verdict for every remaining node so renderers do

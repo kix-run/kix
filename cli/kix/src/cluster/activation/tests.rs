@@ -733,6 +733,56 @@ mod listing_tests {
         assert_eq!(names, vec!["c-interrupted", "c-ran"]);
     }
 
+    /// A failed rollback marks its target `Failed`, and the target keeps its
+    /// place before the older ones, so the next rollback tries it again. A
+    /// record that failed and was never current is no target.
+    #[tokio::test]
+    async fn a_failed_record_is_a_rollback_target_only_when_it_was_current() {
+        let record = |name: &str, phase: &str, deployed_at: Option<&str>| {
+            let mut r = json!({
+                "apiVersion": keys::API_VERSION,
+                "kind": crate::manifest::lifecycle::RECORD_KIND,
+                "metadata": {
+                    "name": name,
+                    "labels": {
+                        "app.kubernetes.io/managed-by": "kix",
+                        (keys::CLUSTER_LABEL): "c",
+                    },
+                    "annotations": {},
+                },
+                "status": { "phase": phase },
+            });
+            if let Some(at) = deployed_at {
+                r["metadata"]["annotations"][keys::DEPLOYED_AT] = json!(at);
+            }
+            r
+        };
+        let api = crate::cluster::fake_api::FakeApi::new([
+            record("c-older", PHASE_SUPERSEDED, Some("2026-09-01T00:00:00Z")),
+            record("c-target", PHASE_SUPERSEDED, Some("2026-09-02T00:00:00Z")),
+            record("c-now", PHASE_ACTIVE, Some("2026-09-03T00:00:00Z")),
+            record("c-never", PHASE_DEPLOYING, None),
+        ]);
+        let client = api.client();
+        let discovery = crate::cluster::discovery::discover_resources(&client)
+            .await
+            .unwrap();
+        let records = Records::open_installed(&client, &discovery).unwrap();
+        records.fail_deploy("c-never", "boom").await.unwrap();
+        records
+            .begin_deploy("c-target", "c", 1, None)
+            .await
+            .unwrap();
+        records.fail_deploy("c-target", "boom").await.unwrap();
+        for name in ["c-target", "c-never"] {
+            let phase = records.get(name).await.unwrap().unwrap().phase;
+            assert_eq!(phase, PHASE_FAILED, "{name}");
+        }
+        let targets = records.rollback_targets("c").await.unwrap();
+        let names: Vec<&str> = targets.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["c-target", "c-older"]);
+    }
+
     /// A record constructed in memory without server metadata has an empty
     /// `uid` and `resourceVersion`, which `retire` still sends as
     /// preconditions so the live record of that name on the cluster is not
@@ -1258,6 +1308,40 @@ mod partial_tests {
         let partial = read.partial.clone().unwrap();
         assert_eq!(partial.only, ["app/a", "db/c", "web/b"]);
         assert_eq!(read.stopped_at(), partial.at.as_deref());
+    }
+
+    /// Every run that starts sets `status.unfinishedSince`, and only a whole
+    /// deploy without failures removes it. A failed one, a Degraded one, and
+    /// one with `--only` leave the time the first of them started.
+    #[tokio::test]
+    async fn only_a_deploy_that_ends_well_removes_unfinished_since() {
+        let api = FakeApi::new([record("rec", json!({ "phase": PHASE_ACTIVE }))]);
+        let records = records_with(&api).await;
+        let since = || status(&api, "rec").get("unfinishedSince").cloned();
+        assert!(since().is_none());
+
+        records.begin_deploy("rec", "c", 1, None).await.unwrap();
+        let first = since().expect("the run that started is on the record");
+        records.fail_deploy("rec", "boom").await.unwrap();
+        assert_eq!(status(&api, "rec")["phase"], PHASE_ACTIVE);
+        assert_eq!(since().as_ref(), Some(&first));
+
+        records.begin_deploy("rec", "c", 1, None).await.unwrap();
+        records.end_partial("rec", &["app/a".into()]).await.unwrap();
+        assert_eq!(since().as_ref(), Some(&first));
+
+        records.begin_deploy("rec", "c", 1, None).await.unwrap();
+        records.settle_phases("rec", None, true, &[]).await.unwrap();
+        assert_eq!(status(&api, "rec")["phase"], PHASE_DEGRADED);
+        assert_eq!(since().as_ref(), Some(&first));
+
+        records.begin_deploy("rec", "c", 1, None).await.unwrap();
+        records
+            .settle_phases("rec", None, false, &[])
+            .await
+            .unwrap();
+        assert_eq!(status(&api, "rec")["phase"], PHASE_ACTIVE);
+        assert!(since().is_none(), "{:?}", since());
     }
 
     /// A run that begins on a Partial record and stops ends `Failed` with
