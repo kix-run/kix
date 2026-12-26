@@ -27,8 +27,6 @@ let
   # rules in that direction would isolate the pods in it. Returns null when
   # `scope` has no enforcer or no rules remain.
   #
-  # `spec`, a whole Cilium spec, was removed and is refused.
-  #
   # `caller` is the name errors give the function the package called. A
   # package's own policy builder that passes its arguments on sets it.
   operandPolicy =
@@ -40,7 +38,6 @@ let
       selector ? null,
       ingress ? [ ],
       egress ? [ ],
-      spec ? null,
     }@args:
     let
       enforced = scope.networkPolicyEnforced;
@@ -77,12 +74,6 @@ let
       scopeFail {
         message = "${caller} \"${name}\" sets `operandOf` to a value that is not a built resource, a string, or `null`.";
         fix = "Set `operandOf` to a built resource (such as `self.cluster`), \"<group>/<Kind>/<name>\", \"<group>/<Kind>/<namespace>/<name>\", or `null`.";
-      }
-    else if spec != null then
-      scopeFail {
-        id = "K9152";
-        message = "${caller} \"${name}\" sets `spec`, which was removed.";
-        fix = "Remove `spec`. Set `selector` to the target pods' label set (`matchLabels`), and pass `ingress` or `egress` rules built with `scope.networkPolicyEnforcer.netpol`.";
       }
     else if scope.networkPolicyEnforcer == null then
       null

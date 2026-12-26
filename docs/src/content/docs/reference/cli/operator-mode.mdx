@@ -66,6 +66,14 @@ yet; pull-based Git sync is planned.
   are repaired automatically. If an earlier version of Kix last deployed the
   cluster, the first drift repair converts its deployment records to revisions,
   just like `kix deploy`.
+- **Events and logs:** The operator posts Events on the Activation record and
+  writes log lines for the resources it applies, replaces, or deletes, and for
+  resources that fail, time out, or are cancelled. It posts no Event for a
+  resource that is unchanged and ready, and logs it only at debug level (set
+  `RUST_LOG=info,kix_operator=debug` on the operator). When a deploy or drift
+  repair finishes, the `Reconciliation complete` log line (or `Repair finished`,
+  when some resources could not be repaired) gives the number of unchanged
+  resources.
 - **Deploying from Git today:** Run `kix deploy` (with or without `--operator`)
   from CI after a merge.
 
@@ -74,7 +82,7 @@ yet; pull-based Git sync is planned.
 | Command | With `--operator` |
 | --- | --- |
 | `kix deploy <CLUSTER> --operator` | Builds, shows the plan, asks for confirmation, and writes the Activation record with the build's store path, the deploy receipt, and a request token (`spec.request`). Waits for the operator to finish that request. If the build is already deployed, the operator redeploys it and keeps the record current. |
-| `kix rollback <CLUSTER> --operator` | Selects a `Superseded` Activation record, shows the plan, asks for confirmation, and writes a request token (`spec.request`) to that record. Once the operator finishes applying that build, it restores the record as the current deployment and marks the previous record `Superseded`, matching `kix rollback`. Waits for the operator to finish that request. |
+| `kix rollback <CLUSTER> --operator` | Selects the record of an earlier Activation that was active before (`Superseded`, or `Failed` after a rollback to it failed), shows the plan, asks for confirmation, and writes a request token (`spec.request`) to that record. Once the operator finishes applying that build, it restores the record as the current deployment and marks the previous record `Superseded`, matching `kix rollback`. Waits for the operator to finish that request. |
 | `kix gc <CLUSTER> --operator` | Deletes the Activation records that retention retires. The operator's finalizer deletes each record's resources; the CLI waits up to 300 seconds per record. |
 
 [`kix status <CLUSTER>`](/docs/reference/cli/status/) takes no `--operator`

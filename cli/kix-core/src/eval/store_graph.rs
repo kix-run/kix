@@ -7,6 +7,7 @@
 //! Uses `nix-store -q --graph` for bulk graph loading (one subprocess call
 //! for the entire closure) instead of per-path `--references` queries.
 
+use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -430,6 +431,14 @@ impl StoreGraph {
         crate::manifest::lifecycle::made_by(self.resources.values().map(|r| &r.manifest)).collect()
     }
 
+    /// Return the manifest of the build's own Activation record, or `None`
+    /// for an empty graph.
+    pub fn record(&self) -> Option<&serde_json::Value> {
+        self.resources
+            .get(&self.activation_path)
+            .map(|r| &r.manifest)
+    }
+
     /// Return each resource manifest keyed by its identity hash, the hash part
     /// of its store path.
     pub fn manifests_by_hash(&self) -> HashMap<String, &serde_json::Value> {
@@ -786,7 +795,7 @@ impl StoreGraph {
     /// when an older Kix wrote it, and names it by kind, namespace, and name
     /// otherwise. Other resources are placed as `synthesize` places them.
     pub fn synthesize_placed(
-        manifests: &[serde_json::Value],
+        manifests: &[impl Borrow<serde_json::Value>],
         reference: &StoreGraph,
         deployed: &[&RecordPackageIndex],
     ) -> StoreGraph {
@@ -855,7 +864,7 @@ impl StoreGraph {
         let mut pi_by_pkg: HashMap<String, (PathBuf, Option<String>, Option<String>)> =
             HashMap::new();
 
-        for (i, m) in manifests.iter().enumerate() {
+        for (i, m) in manifests.iter().map(Borrow::borrow).enumerate() {
             // An object whose identity hash names a reference manifest for the
             // same resource came from that manifest file, so it takes the
             // reference path. This is the rule `kix deploy` uses to skip an

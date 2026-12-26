@@ -14,6 +14,7 @@
   byName,
   evalFails,
   netpolOn,
+  kixKeys,
   ...
 }:
 
@@ -425,6 +426,70 @@ let
       }
       // args
     );
+
+  # The web app with the whole `kix.options.ingress` set, for an instance
+  # that has an Ingress and an HTTPRoute at the same time.
+  mkMovingApp =
+    exposeArgs:
+    mkWebPackage { inherit exposeArgs; }
+    // {
+      options.ingress = kixlib.options.ingress;
+    };
+  # Build it with both dependencies, a cluster issuer, and network policy.
+  # The Gateway listens on HTTPS port 8443, so the two URLs differ.
+  mkBothCluster =
+    {
+      ingress ? { },
+      exposeArgs ? { },
+      ...
+    }@args:
+    mkPolicyIngressCluster (
+      {
+        app = mkMovingApp exposeArgs;
+        appConfig = { inherit ingress; };
+        gatewayConfig.listeners = [ (httpsAll // { port = 8443; }) ];
+      }
+      // removeAttrs args [
+        "ingress"
+        "exposeArgs"
+      ]
+    );
+  dnsControllerKeys = [
+    "external-dns.kubernetes.io/controller"
+    "external-dns.alpha.kubernetes.io/controller"
+  ];
+  # The refusal of a `kix.expose` call, read as a record, for an instance
+  # with the dependencies in `deps`.
+  refusalOf =
+    {
+      deps,
+      ingress,
+      exposeArgs ? { },
+    }:
+    kixlib.expose ({ service = "service"; } // exposeArgs) (
+      {
+        self = { };
+        config = { inherit ingress; };
+        clusterConfig.cluster.domain = "example.test";
+        scope = {
+          fail = e: e;
+          instanceName = "web";
+          namespaceName = "appns";
+        };
+        inherit lib;
+      }
+      // deps
+    );
+  bothDeps = {
+    ingressNginx.out.ingressClassName = "nginx";
+    gateway.out = {
+      gatewayRef = {
+        name = "gateway";
+        namespace = "gwns";
+      };
+      listeners = [ httpAll ];
+    };
+  };
   failsWith = args: !(builtins.tryEval (builtins.deepSeq (urlFor args) true)).success;
   fails = v: !(builtins.tryEval (builtins.deepSeq v true)).success;
 
@@ -561,6 +626,8 @@ in
         scheme = "https";
         url = "https://web.example.test";
         urlOrNull = "https://web.example.test";
+        writesIngress = true;
+        writesHTTPRoute = false;
       }
       && r2.url == "http://web.example.test"
       && publicUrlEnv withIssuer == "https://web.example.test"
@@ -590,6 +657,8 @@ in
         host = null;
         scheme = null;
         urlOrNull = null;
+        writesIngress = false;
+        writesHTTPRoute = false;
       }
       && fails r.url
       && publicUrlEnv cluster == null
@@ -894,6 +963,15 @@ in
         }).url == "http://web.example.test"
     )
     || throw "defaults: ${builtins.toJSON ingress}";
+
+  # An ingress controller without `out.externalRouter` may never write the
+  # status of an Ingress, so the Ingress carries no rule that waits for it.
+  lib-expose-in-cluster-ingress-has-no-readiness-rule =
+    let
+      ingress = byName "web" (ofKind "Ingress" (manifests (mkPolicyIngressCluster { })));
+    in
+    !(ingress.metadata.annotations ? ${kixKeys.readiness})
+    || throw "readiness rule on an Ingress of an in-cluster controller: ${builtins.toJSON ingress.metadata.annotations}";
 
   # A named route whose `<route>.ingress` options the package does not
   # declare fails the build, also when nothing routes to the instance. The
@@ -1576,4 +1654,488 @@ in
       && record.dependency == "ingressNginx"
     )
     || throw "ingress-class-missing: ${rendered}";
+
+  # With `primary` set, one call writes an Ingress and an HTTPRoute for the
+  # same hosts, a network policy for each controller, and the policy for the
+  # ACME solver. The URL is the one of the primary object. Only the other
+  # object tells external-dns to skip it, and every other annotation is on
+  # both.
+  lib-expose-both-writes-both =
+    let
+      check =
+        primary:
+        let
+          cluster = mkBothCluster {
+            ingress = {
+              inherit primary;
+              extraHosts = [ "www.example.test" ];
+              annotations."external-dns.kubernetes.io/ttl" = "60";
+            };
+          };
+          ms = manifests cluster;
+          ingress = byName "web" (ofKind "Ingress" ms);
+          route = byName "web" (ofKind "HTTPRoute" ms);
+          policies = namesOf (ofKind "CiliumNetworkPolicy" ms);
+          raw = cluster.instances.appns.web.raw;
+          dnsOf = m: map (k: m.metadata.annotations.${k} or null) dnsControllerKeys;
+          ttlOf = m: m.metadata.annotations."external-dns.kubernetes.io/ttl" or null;
+          hosts = [
+            "web.example.test"
+            "www.example.test"
+          ];
+          skipped = [
+            "none"
+            "none"
+          ];
+          unmarked = [
+            null
+            null
+          ];
+          viaIngress = primary == "ingress";
+          url = if viaIngress then "https://web.example.test" else "https://web.example.test:8443";
+        in
+        (
+          map (r: r.host) ingress.spec.rules == hosts
+          && route.spec.hostnames == hosts
+          && (builtins.head ingress.spec.tls).secretName == "web-tls"
+          && builtins.elem "web-from-ingress-controller" policies
+          && builtins.elem "web-from-gateway" policies
+          && builtins.elem "web-acme-solver-from-ingress-controller" policies
+          && raw.exposure.via == primary
+          && raw.exposure.url == url
+          && publicUrlEnv cluster == url
+          && raw.exposure.writesIngress
+          && raw.exposure.writesHTTPRoute
+          && raw.route.kind == (if viaIngress then "Ingress" else "HTTPRoute")
+          && raw.routeSecondary.kind == (if viaIngress then "HTTPRoute" else "Ingress")
+          && dnsOf ingress == (if viaIngress then unmarked else skipped)
+          && dnsOf route == (if viaIngress then skipped else unmarked)
+          && ttlOf ingress == "60"
+          && ttlOf route == "60"
+        )
+        || throw "primary = ${primary}: ${
+          builtins.toJSON {
+            inherit policies;
+            ingress = ingress.metadata;
+            route = route.metadata;
+            url = raw.exposure.url;
+          }
+        }";
+    in
+    check "ingress" && check "gateway";
+
+  # The Gateway must reach the application's namespace also while the Ingress
+  # is the primary way.
+  lib-expose-both-needs-a-reachable-namespace =
+    let
+      cluster =
+        backendNamespaces: primary:
+        mkBothCluster {
+          ingress = { inherit primary; };
+          gatewayConfig = {
+            listeners = [ (httpsAll // { port = 8443; }) ];
+            inherit backendNamespaces;
+          };
+        };
+      refused =
+        primary: evalFails (cluster [ "other" ] primary) && !(evalFails (cluster [ "appns" ] primary));
+    in
+    refused "ingress" && refused "gateway";
+
+  # The object that is not the primary waits for the primary one, whichever
+  # way `primary` changes, and the primary one waits for neither. With an
+  # overlay on the primary object, the other waits for the object as deployed.
+  lib-expose-both-order =
+    let
+      hashOf = r: builtins.substring 11 32 (builtins.unsafeDiscardStringContext (toString r));
+      dependsOn = m: m.metadata.annotations.${kixKeys.dependsOn} or "";
+      check =
+        primary: overlay:
+        let
+          cluster = mkBothCluster {
+            ingress = { inherit primary; };
+            build =
+              modules:
+              mkCluster (
+                modules
+                ++ [
+                  netpolOn
+                  {
+                    instances.appns.web.partsOverlays = lib.optional overlay (
+                      scope: _self: super: {
+                        route = scope.mkResource {
+                          inherit (super.route.rawManifest) apiVersion kind spec;
+                          inherit (super.route) name;
+                          labels.overlaid = "yes";
+                        };
+                      }
+                    );
+                  }
+                ]
+              );
+          };
+          ms = manifests cluster;
+          ofWay = way: byName "web" (ofKind (if way == "ingress" then "Ingress" else "HTTPRoute") ms);
+          other = if primary == "ingress" then "gateway" else "ingress";
+          inherit (cluster.instances.appns.web) raw;
+        in
+        (
+          lib.hasInfix "requires:${hashOf raw.route}" (dependsOn (ofWay other))
+          && !(lib.hasInfix (hashOf raw.routeSecondary) (dependsOn (ofWay primary)))
+          && (ofWay primary).metadata.labels.overlaid or null == (if overlay then "yes" else null)
+        )
+        || throw "order with primary = ${primary}: ${dependsOn (ofWay other)} / ${dependsOn (ofWay primary)}";
+    in
+    check "ingress" false && check "gateway" false && check "ingress" true;
+
+  # Each route has a setting of its own. The names of the second route's
+  # objects and parts follow its id.
+  lib-expose-both-named-route =
+    let
+      cluster = mkBothCluster {
+        app = mkTwoRoutePackage { };
+        appConfig = {
+          ingress.primary = "ingress";
+          admin.ingress.primary = "gateway";
+        };
+      };
+      ms = manifests cluster;
+      policies = namesOf (ofKind "CiliumNetworkPolicy" ms);
+      inherit (cluster.instances.appns.web) raw;
+    in
+    (
+      lib.sort lib.lessThan (namesOf (ofKind "Ingress" ms)) == [
+        "web"
+        "web-admin"
+      ]
+      && raw.exposure.via == "ingress"
+      && raw.adminExposure.via == "gateway"
+      && raw.adminRoute.kind == "HTTPRoute"
+      && raw.adminRouteSecondary.kind == "Ingress"
+      && builtins.elem "web-admin-from-gateway-admin" policies
+      && builtins.elem "web-admin-from-ingress-controller-admin" policies
+    )
+    || throw "both ways on a named route: ${builtins.toJSON policies}";
+
+  # `primary` needs both dependencies. The refusal says which one is there
+  # and tells the reader to remove the setting, also on an instance that has
+  # no host.
+  lib-expose-both-needs-both-dependencies =
+    let
+      refusal =
+        deps: ingress:
+        refusalOf {
+          inherit deps;
+          ingress = {
+            primary = "gateway";
+          }
+          // ingress;
+        };
+      onlyGateway = refusal (removeAttrs bothDeps [ "ingressNginx" ]) { };
+      onlyIngress = refusal (removeAttrs bothDeps [ "gateway" ]) { };
+      neither = refusal { } { };
+      # An instance merely named `gateway` is no Gateway.
+      unrelated = refusal (bothDeps // { gateway.out.url = "http://collector"; }) { };
+      build =
+        args:
+        mkBothCluster (
+          {
+            ingress.primary = "ingress";
+          }
+          // args
+        );
+    in
+    (
+      lib.hasInfix "a `gateway` dependency and no `ingressNginx` dependency" onlyGateway.message
+      && lib.hasInfix "an `ingressNginx` dependency and no `gateway` dependency" onlyIngress.message
+      && lib.hasInfix "neither a `gateway` nor an `ingressNginx`" neither.message
+      && unrelated.message == onlyIngress.message
+      && onlyGateway.fix == "Remove `ingress.primary`."
+      && onlyGateway.option == "ingress.primary"
+      && evalFails (build {
+        ingress = {
+          primary = "ingress";
+        };
+        gatewayConfig = null;
+      })
+      && evalFails (build {
+        ingress = {
+          primary = "ingress";
+        };
+        gatewayConfig = null;
+        domain = null;
+      })
+      && !(evalFails (build { }))
+    )
+    || throw "primary with one dependency: ${
+      builtins.toJSON [
+        onlyGateway
+        onlyIngress
+        neither
+        unrelated
+      ]
+    }";
+
+  # Without a host there is no route, so two dependencies need no choice.
+  # With a host and no `primary`, the build still fails.
+  lib-expose-both-no-host-needs-no-choice =
+    let
+      build =
+        ingress:
+        mkBothCluster {
+          app =
+            mkWebPackage {
+              exposeArgs.deriveHost = false;
+              urlField = "urlOrNull";
+            }
+            // {
+              options.ingress = kixlib.options.ingress;
+            };
+          inherit ingress;
+        };
+      none = build { };
+    in
+    (
+      (recordOf { cluster = none; }).via == null
+      && ofKind "Ingress" (manifests none) == [ ]
+      && ofKind "HTTPRoute" (manifests none) == [ ]
+      && evalFails (build {
+        host = "web.example.test";
+      })
+      && !(evalFails (build {
+        host = "web.example.test";
+        primary = "ingress";
+      }))
+    )
+    || throw "both dependencies and no host: ${
+      builtins.toJSON (removeAttrs (recordOf { cluster = none; }) [ "url" ])
+    }";
+
+  # While `primary` is set, the `controller` annotation of external-dns
+  # belongs to Kix, under both prefixes, in the instance's annotations and in
+  # the package's defaults. Without `primary` it stays free.
+  lib-expose-both-refuses-dns-controller =
+    let
+      refusal =
+        key: from:
+        refusalOf {
+          deps = bothDeps;
+          ingress = {
+            primary = "ingress";
+          }
+          // lib.optionalAttrs (from == "instance") { annotations.${key} = "dns-controller"; };
+          exposeArgs = lib.optionalAttrs (from == "package") {
+            defaultAnnotations.${key} = "dns-controller";
+          };
+        };
+      refusals = lib.concatMap (key: [
+        {
+          inherit key;
+          r = refusal key "instance";
+          text = "`ingress.annotations` sets the annotation `${key}`";
+        }
+        {
+          inherit key;
+          r = refusal key "package";
+          text = "This package sets the annotation `${key}`";
+        }
+      ]) dnsControllerKeys;
+      annotated = primary: {
+        annotations.${builtins.head dnsControllerKeys} = "other";
+        inherit primary;
+      };
+    in
+    (
+      lib.all (x: lib.hasPrefix x.text (x.r.message or "") && lib.hasInfix x.key x.r.fix) refusals
+      && evalFails (mkBothCluster {
+        ingress = annotated "ingress";
+      })
+      && !(evalFails (mkBothCluster {
+        ingress = annotated null;
+        gatewayConfig = null;
+      }))
+    )
+    || throw "external-dns controller annotation: ${
+      builtins.toJSON (map (x: x.r.message or null) refusals)
+    }";
+
+  # A Gateway ignores the ingress-nginx annotations that limit access. Each
+  # one gives a warning wherever `kix.expose` writes an HTTPRoute, whether the
+  # instance or the package sets it. An Ingress alone gives none, and neither
+  # does an annotation that limits nothing.
+  lib-expose-access-limit-warning =
+    let
+      rule = "library.accessLimitIngressOnly";
+      nginx = k: "nginx.ingress.kubernetes.io/${k}";
+      accessKeys = map nginx [
+        "auth-url"
+        "auth-type"
+        "auth-tls-secret"
+        "whitelist-source-range"
+        "allowlist-source-range"
+        "denylist-source-range"
+      ];
+      harmless.${nginx "proxy-body-size"} = "64m";
+      warningsIn =
+        cluster:
+        builtins.filter (w: (w.rule or null) == rule) cluster.instances.appns.web._diagnostics.warnings;
+      warningsOf = args: warningsIn (mkBothCluster args);
+      withKeys =
+        primary: keys:
+        warningsOf {
+          ingress = {
+            inherit primary;
+            annotations = harmless // lib.genAttrs keys (_: "x");
+          };
+        };
+      # One warning, on the HTTPRoute, that names exactly `keys`.
+      names =
+        keys: ws:
+        builtins.length ws == 1
+        && lib.hasPrefix "HTTPRoute appns/web: " (builtins.head ws).message
+        && lib.all (k: lib.hasInfix "`${k}`" (builtins.head ws).message == builtins.elem k keys) (
+          accessKeys ++ builtins.attrNames harmless
+        );
+      gatewayOnly =
+        annotations:
+        warningsIn (mkPolicyIngressCluster {
+          app = mkMovingApp { };
+          appConfig.ingress = { inherit annotations; };
+          gatewayConfig.listeners = [ httpsAll ];
+          ingress = false;
+          issuer = false;
+        });
+      ingressOnly = warningsOf {
+        ingress.annotations = lib.genAttrs accessKeys (_: "x");
+        gatewayConfig = null;
+      };
+      fromPackage = warningsOf {
+        ingress.primary = "ingress";
+        exposeArgs.defaultAnnotations.${builtins.head accessKeys} = "x";
+      };
+      urlOnGateway = gatewayOnly { ${nginx "auth-url"} = "x"; };
+      fixHas = text: ws: lib.hasInfix text (builtins.head ws).fix;
+      results = {
+        # During a move the fix prints an exception for this HTTPRoute alone.
+        # With no Ingress left, it says where to remove the annotation.
+        fixDuringMove =
+          fixHas "namespace = \"appns\"; object = \"HTTPRoute/web\"; accept = true;" fromPackage
+          &&
+            (builtins.head fromPackage).object == {
+              kind = "HTTPRoute";
+              name = "web";
+            }
+          && !(fixHas "remove the" fromPackage);
+        fixGatewayOnly =
+          fixHas "remove the ingress-nginx annotations from `config.ingress.annotations`." urlOnGateway
+          && !(fixHas "scorecard.exceptions" urlOnGateway);
+        clientCertificates =
+          let
+            certificateOnly = withKeys "ingress" [ (nginx "auth-tls-secret") ];
+            both = withKeys "ingress" accessKeys;
+          in
+          fixHas "no HTTP listener serves this host" certificateOnly
+          && !(fixHas "SecurityPolicy" certificateOnly)
+          && fixHas "no HTTP listener serves this host" both
+          && fixHas "SecurityPolicy" both
+          && fixHas "SecurityPolicy" fromPackage
+          && !(fixHas "ClientTrafficPolicy" fromPackage);
+        eachKey = lib.all (k: names [ k ] (withKeys "ingress" [ k ])) accessKeys;
+        bothPrimaries = lib.all (primary: names accessKeys (withKeys primary accessKeys)) [
+          "ingress"
+          "gateway"
+        ];
+        gatewayOnly = names [ (nginx "auth-url") ] urlOnGateway;
+        fromPackage = names [ (builtins.head accessKeys) ] fromPackage;
+        ingressOnly = ingressOnly == [ ];
+        harmless = withKeys "ingress" [ ] == [ ] && gatewayOnly harmless == [ ];
+      };
+    in
+    lib.all lib.id (builtins.attrValues results)
+    || throw "access limit warning: ${builtins.toJSON results}";
+
+  # A listener must accept the hosts also while the Ingress is the primary
+  # object. The control uses a listener for the host.
+  lib-expose-both-checks-listener =
+    let
+      build =
+        hostname:
+        mkBothCluster {
+          ingress.primary = "ingress";
+          gatewayConfig.listeners = [ (httpAll // { inherit hostname; }) ];
+        };
+    in
+    evalFails (build "*.other.test") && !(evalFails (build "*.example.test"));
+
+  # What an Ingress cannot do is still refused while an Ingress is written,
+  # whichever object is the primary one. The refusal says that such a route
+  # cannot run both ways. The control has only the Gateway.
+  lib-expose-both-refuses-gateway-only-routes =
+    let
+      cases = [
+        {
+          filters = [
+            {
+              type = "ResponseHeaderModifier";
+              responseHeaderModifier.remove = [ "Server" ];
+            }
+          ];
+        }
+        {
+          extraRules = [
+            {
+              matches = [
+                {
+                  path = {
+                    type = "Exact";
+                    value = "/metrics";
+                  };
+                }
+              ];
+            }
+          ];
+        }
+        {
+          service = null;
+          paths = [
+            {
+              path = "/";
+              service = "service";
+              methods = [ "GET" ];
+            }
+          ];
+        }
+      ];
+      refusal =
+        primary: exposeArgs:
+        refusalOf {
+          deps = bothDeps;
+          ingress = { inherit primary; };
+          inherit exposeArgs;
+        };
+      wrong = lib.concatMap (
+        exposeArgs:
+        builtins.filter
+          (
+            primary:
+            !(
+              lib.hasInfix "cannot use an Ingress and an HTTPRoute at the same time"
+                (refusal primary exposeArgs).fix or ""
+              && evalFails (mkBothCluster {
+                ingress = { inherit primary; };
+                inherit exposeArgs;
+              })
+              && !(evalFails (mkExposeCluster {
+                app = mkMovingApp exposeArgs;
+                gatewayConfig.listeners = [ httpAll ];
+              }))
+            )
+          )
+          [
+            "ingress"
+            "gateway"
+          ]
+      ) cases;
+    in
+    wrong == [ ] || throw "gateway-only routes written both ways: ${builtins.toJSON wrong}";
 }

@@ -99,6 +99,11 @@
 # manifests directory), then `kix deploy --force-conflicts` takes the field
 # over. The first deploy restarts the agents once, because it turns on
 # `rollOutCiliumPods`.
+#
+# Upgrades, chart delivery: a deploy that moves `release` to another 1.20
+# patch release restarts the agent and Envoy pods on every node, and the
+# operator. Pods keep their IP addresses and identities. Going back works the
+# same way: deploy the Kix release that pins the older version.
 
 {
   scope,
@@ -110,13 +115,13 @@
 let
   rules = import ./netpol-rules.nix { inherit lib; };
 
-  release = "1.20.5";
+  release = "1.20.6";
 
   chart = scope.helm.fetchHelmChart {
     repo = "https://helm.cilium.io/";
     name = "cilium";
     version = release;
-    hash = "sha256-DHWS63UXns9G3T7CIUWRbwFkxEASFOoVr7WyMLHRGiE=";
+    hash = "sha256-9wOQctxbeOA4qmMn3rN/bnT5oKZZuaIRPpYWqrdQ1Go=";
   };
 
   # Return how the instance delivers Cilium's configuration, given its
@@ -639,7 +644,7 @@ in
           "DaemonSet/cilium" = [
             {
               rule = "architecture.consistentPortNames";
-              reason = "The Cilium 1.20.5 Helm chart names both the agent's health port and the operator's port 9234 \"health\", with no chart value to rename either.";
+              reason = "The Cilium 1.20.6 Helm chart names both the agent's health port and the operator's port 9234 \"health\", with no chart value to rename either.";
             }
           ];
         };

@@ -40,15 +40,21 @@ rec {
       # A set that is read whole, as `availablePackages = packages` reads
       # the packages, passes a function that returns a value instead.
       refuse ? fail,
+      # Extra error fields, such as `{ id = "K1234"; }` for the change record,
+      # for the experimental name of each entry that graduated recently.
+      graduatedErrors ? { },
     }:
     let
       reserved = lib.filter (name: stable ? ${name} || experimental ? ${name}) names;
       graduated = lib.mapAttrs (
         name: _:
-        fail {
-          message = "`${prefix}.experimental.${name}` is stable now.";
-          fix = "Write `${prefix}.${name}`.";
-        }
+        fail (
+          {
+            message = "`${prefix}.experimental.${name}` is stable now.";
+            fix = "Write `${prefix}.${name}`.";
+          }
+          // graduatedErrors.${name} or { }
+        )
       ) (removeAttrs stable (builtins.attrNames experimental));
       experimentalOnly = lib.mapAttrs (
         name: _:

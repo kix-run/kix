@@ -14,6 +14,7 @@ let
     checkEntities
     defaultDnsPeers
     ;
+  inherit (import ../../../lib/plugins/netpol/public-ranges.nix { inherit lib; }) publicRanges;
 
   # Return the rule set with the DNS rule built for `dnsPeers`.
   mkRules = dnsPeers: rec {
@@ -300,6 +301,7 @@ let
               port = toString tp;
               protocol = p.protocol or "TCP";
             }
+            // lib.optionalAttrs (p ? endPort) { inherit (p) endPort; }
         ) ports
       );
 
@@ -319,6 +321,7 @@ let
               port = toString tp;
               protocol = p.protocol or "TCP";
             }
+            // lib.optionalAttrs (p ? endPort) { inherit (p) endPort; }
         ) ports
       );
 
@@ -366,6 +369,10 @@ let
                 apiServerEgressRule
               else if target == "world" then
                 mkExternalEgressRule { entities = rule.entities or [ "world" ]; }
+              # Cilium matches pods and nodes by identity and never by
+              # address, so a range here cannot select one of them.
+              else if target == "internet" then
+                { toCIDRSet = publicRanges [ ]; }
               else if target == "dns" then
                 dnsEgressRule
               # Cilium's `cluster` entity: every pod, and also the nodes
@@ -392,7 +399,7 @@ let
                 failWith {
                   package = "cilium";
                   message = "unknown egress intent target '${toString target}'.";
-                  fix = "Set `to` to \"apiserver\", \"world\", \"dns\", \"pods\", \"all-pods\", or \"node-local\".";
+                  fix = "Set `to` to \"apiserver\", \"world\", \"internet\", \"dns\", \"pods\", \"all-pods\", or \"node-local\".";
                 };
             withPorts =
               r:

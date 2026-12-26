@@ -14,6 +14,7 @@
   manifests,
   ofKind,
   byName,
+  dataVersionsOf,
   evalFails,
   multiZone,
   singleNode,
@@ -782,4 +783,21 @@ in
       && rulesOf { operatorConfig.metrics.enabled = false; } == null
     )
     || throw "rabbitmq-operator alerts: ${builtins.toJSON (builtins.attrNames rules)}";
+
+  # The RabbitmqCluster carries the major.minor of its image.
+  rabbitmq-data-version =
+    let
+      got = dataVersionsOf (
+        ms (rabbitmq {
+          clusterConfig.image = {
+            tag = "4.4.1-management";
+            digest = null;
+          };
+        })
+      );
+    in
+    got == {
+      "RabbitmqCluster/rabbitmq" = "4.4";
+    }
+    || throw "rabbitmq-data-version: ${builtins.toJSON got}";
 }

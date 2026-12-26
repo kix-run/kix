@@ -18,6 +18,7 @@
   manifests,
   ofKind,
   byName,
+  dataVersionsOf,
   evalFails,
   kixKeys,
   kixlib,
@@ -721,4 +722,42 @@ in
           ;
       }
     }";
+
+  # The Keeper installation and the single server, which embeds a Keeper, carry
+  # the major.minor of their image. The operator copies the annotations of an
+  # installation to its pods, and its config leaves this one out.
+  clickhouse-data-version =
+    let
+      got = {
+        keeper = dataVersionsOf (
+          manifests (replicated {
+            keeperConfig.image.tag = "26.8.72.6";
+          })
+        );
+        bare = dataVersionsOf (
+          manifests (bare {
+            config.image.tag = "26.3.1.2";
+          })
+        );
+        excluded =
+          let
+            configs = map (m: m.data."config.yaml") (
+              builtins.filter (m: (m.data or { }) ? "config.yaml") (
+                ofKind "ConfigMap" (manifests (replicated { }))
+              )
+            );
+          in
+          (builtins.fromJSON (builtins.head configs)).annotation.exclude;
+      };
+    in
+    got == {
+      keeper = {
+        "ClickHouseKeeperInstallation/keeper" = "26.8";
+      };
+      bare = {
+        "StatefulSet/ch" = "26.3";
+      };
+      excluded = [ kixKeys.dataVersion ];
+    }
+    || throw "clickhouse-data-version: ${builtins.toJSON got}";
 }

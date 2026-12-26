@@ -28,6 +28,9 @@ let
     versionAtMost = everywhere;
     versionOfTag = everywhere;
 
+    # Name an object that Kix does not build, such as a Secret in `env`.
+    untrackedRef = everywhere;
+
     # Declare an import and a cluster interface.
     mkImport = [
       "clusters"
@@ -81,7 +84,6 @@ let
     storage = packages;
     tolerations = packages;
     types = packages;
-    untrackedRef = packages;
     usage = packages;
     withMounts = packages;
     withMountsOn = packages;
@@ -114,7 +116,6 @@ let
     rbac = clusters;
     resolveArg = clusters;
     rules = clusters;
-    wrapHelmResource = clusters;
   };
 in
 {

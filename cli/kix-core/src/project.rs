@@ -13,8 +13,7 @@
 //! The settings belong to the project, so everyone who builds it, and its
 //! CI, uses the same builder. No flag or user setting changes them. Kix's
 //! own tests override the builder with [`TEST_BUILDER_VAR`]. The version of
-//! Kix a project uses comes from `flake.lock` (`crate::flake_lock`), and
-//! Kix refuses a `kix` key here ([`KIX_SETTING_ID`]).
+//! Kix a project uses comes from `flake.lock` (`crate::flake_lock`).
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -30,10 +29,6 @@ pub const TEST_BUILDER_VAR: &str = "KIX_TEST_BUILDER";
 
 /// The keys this version of Kix reads from `kix.toml`.
 const KNOWN_KEYS: &[&str] = &["builder", "library", "upgrade", "versions"];
-
-/// The id of the change record that moved the project's version of Kix from
-/// `kix` in `kix.toml` to `flake.lock`.
-pub const KIX_SETTING_ID: &str = "K4476";
 
 /// The keys of the `[upgrade]` table.
 const UPGRADE_KEYS: &[&str] = &["min-age"];
@@ -176,22 +171,6 @@ pub enum ProjectError {
     )]
     RemoteUnsupported { origin: BuilderSource },
 
-    /// `version` is the value when it names a version, such as `"0.9"`.
-    /// `old_input` is whether `flake.lock` names the Kix library input
-    /// `kixpkgs`, so the same steps also rename it.
-    #[error(
-        "[{KIX_SETTING_ID}] {} sets kix = {value}, but Kix now takes this project's version from the Kix library tag in flake.lock. Run these steps with Kix 0.10 or later, because `kix upgrade` in Kix 0.9 writes the kix line back. Delete the kix line from kix.toml, {}then {}",
-        path.display(),
-        if *old_input { "rename the flake input kixpkgs to kix in flake.nix, " } else { "" },
-        crate::flake_lock::pin_then_upgrade(version.as_deref())
-    )]
-    KixSettingRemoved {
-        path: PathBuf,
-        value: String,
-        version: Option<String>,
-        old_input: bool,
-    },
-
     #[error(
         "{} sets library = {value}, which Kix does not know. Write library = \"input\" (the default: the flake input named kix holds the Kix library) or library = \"self\" (this flake provides the Kix library itself).",
         path.display()
@@ -215,11 +194,7 @@ pub fn parse_min_age(text: &str) -> Option<u32> {
 }
 
 /// Read the `[upgrade]` table's `min-age`.
-fn parse_upgrade(
-    path: &Path,
-    value: Option<&toml::Value>,
-    held_back: bool,
-) -> Result<Option<u32>, ProjectError> {
+fn parse_upgrade(path: &Path, value: Option<&toml::Value>) -> Result<Option<u32>, ProjectError> {
     let bad = |problem: String| ProjectError::BadUpgrade {
         path: path.to_path_buf(),
         problem,
@@ -230,7 +205,7 @@ fn parse_upgrade(
     let table = value
         .as_table()
         .ok_or_else(|| bad("upgrade must be a table".to_string()))?;
-    if !held_back && let Some(key) = table.keys().find(|k| !UPGRADE_KEYS.contains(&k.as_str())) {
+    if let Some(key) = table.keys().find(|k| !UPGRADE_KEYS.contains(&k.as_str())) {
         return Err(bad(format!("`{key}` is not a setting")));
     }
     match table.get("min-age") {
@@ -289,16 +264,16 @@ impl ProjectConfig {
         };
         let path = dir.join(FILE);
         match std::fs::read_to_string(&path) {
-            Ok(text) => Self::parse(&path, &text, crate::versions::held_back(dir)),
+            Ok(text) => Self::parse(&path, &text),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(source) => Err(ProjectError::Unreadable { path, source }),
         }
     }
 
-    /// Parse the text of the `kix.toml` at `path`. With `held_back`, this
-    /// Kix is older than the newest one in the project, and skips the
-    /// settings it does not know.
-    fn parse(path: &Path, text: &str, held_back: bool) -> Result<Self, ProjectError> {
+    /// Parse the text of the `kix.toml` at `path`. Every version of Kix in a
+    /// project reads the same file, and each refuses a setting it does not
+    /// know.
+    fn parse(path: &Path, text: &str) -> Result<Self, ProjectError> {
         let table: toml::Table = toml::from_str(text).map_err(|e| ProjectError::Syntax {
             path: path.to_path_buf(),
             line: e
@@ -306,18 +281,17 @@ impl ProjectConfig {
                 .map_or(1, |span| text[..span.start].matches('\n').count() + 1),
             message: e.message().to_string(),
         })?;
-        refuse_kix_setting(path, &table)?;
-        if !held_back && let Some(key) = table.keys().find(|k| !KNOWN_KEYS.contains(&k.as_str())) {
+        if let Some(key) = table.keys().find(|k| !KNOWN_KEYS.contains(&k.as_str())) {
             return Err(ProjectError::UnknownKey {
                 path: path.to_path_buf(),
                 key: key.clone(),
             });
         }
-        let upgrade_min_age = parse_upgrade(path, table.get("upgrade"), held_back)?;
+        let upgrade_min_age = parse_upgrade(path, table.get("upgrade"))?;
         let library = parse_library(path, table.get("library"))?;
         if let Some(versions) = table.get(crate::versions::TABLE) {
             let bad = |e: crate::versions::VersionsError| ProjectError::Versions(e.to_string());
-            crate::versions::Versions::parse(versions, held_back).map_err(bad)?;
+            crate::versions::Versions::parse(versions).map_err(bad)?;
             if library == Library::OwnFlake {
                 return Err(bad(crate::versions::VersionsError::OwnLibrary));
             }
@@ -364,38 +338,6 @@ impl ProjectConfig {
     }
 }
 
-/// Refuse the `kix` key of the `kix.toml` at `path`, which named the
-/// project's version of Kix before `flake.lock` did.
-fn refuse_kix_setting(path: &Path, table: &toml::Table) -> Result<(), ProjectError> {
-    let Some(value) = table.get("kix") else {
-        return Ok(());
-    };
-    let version = value
-        .as_str()
-        .filter(|v| v.parse::<crate::version::policy::Requirement>().is_ok());
-    Err(ProjectError::KixSettingRemoved {
-        path: path.to_path_buf(),
-        value: toml_text(value),
-        version: version.map(str::to_string),
-        old_input: path.parent().is_some_and(names_old_input),
-    })
-}
-
-/// Return whether the `flake.lock` in `dir` names the Kix library input
-/// `kixpkgs`. A missing or unreadable lock names no input.
-fn names_old_input(dir: &Path) -> bool {
-    let Ok(text) = std::fs::read_to_string(dir.join(crate::flake_lock::FILE)) else {
-        return false;
-    };
-    let Ok(lock) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return false;
-    };
-    matches!(
-        crate::flake_lock::kix_input(&lock),
-        Err(crate::flake_lock::InputError::OldName { .. })
-    )
-}
-
 /// Read `library` from a `kix.toml`. A missing key is [`Library::Input`].
 fn parse_library(path: &Path, value: Option<&toml::Value>) -> Result<Library, ProjectError> {
     match value {
@@ -421,20 +363,6 @@ pub fn library_setting(flake_dir: &Path) -> Result<Library, ProjectError> {
         return Ok(Library::Input);
     };
     parse_library(&path, table.get("library"))
-}
-
-/// Refuse a `kix` key in the `kix.toml` of `flake_dir` ([`KIX_SETTING_ID`]),
-/// reading the file as leniently as [`library_setting`] does.
-///
-/// The key marks a project set up for Kix 0.9, and its error gives the steps
-/// that also fix that project's `flake.lock`. So when Kix cannot tell a
-/// project's version from `flake.lock`, it reports this error first.
-pub fn kix_setting(flake_dir: &Path) -> Result<(), ProjectError> {
-    let path = flake_dir.join(FILE);
-    match lenient_table(&path) {
-        Some(table) => refuse_kix_setting(&path, &table),
-        None => Ok(()),
-    }
 }
 
 /// Return the `kix.toml` at `path` as a table, or `None` when it is missing,
@@ -740,55 +668,6 @@ mod tests {
         assert_eq!(
             library_setting(dir.path()).unwrap_err().to_string(),
             expected
-        );
-    }
-
-    #[test]
-    fn the_kix_key_is_refused_with_its_id() {
-        let named = |v: &str| {
-            format!(
-                "Run these steps with Kix 0.10 or later, because `kix upgrade` in Kix 0.9 writes the kix line back. Delete the kix line from kix.toml, then run `kix upgrade --to {v}` to record the version this project uses now, then run `kix upgrade` to move to a newer version and review what changes."
-            )
-        };
-        let unnamed = "Run these steps with Kix 0.10 or later, because `kix upgrade` in Kix 0.9 writes the kix line back. Delete the kix line from kix.toml, then run `kix upgrade --to <version>` with the version of Kix this project uses now, then run `kix upgrade` to move to a newer version and review what changes.";
-        for (text, shown, next) in [
-            ("kix = \"0.10\"\n", "kix = \"0.10\"", named("0.10")),
-            (
-                "builder = \"nix\"\nkix = \"0.10.0-rc.3\"\n",
-                "kix = \"0.10.0-rc.3\"",
-                named("0.10.0-rc.3"),
-            ),
-            ("kix = 0.8\n", "kix = 0.8", unnamed.to_string()),
-            ("kix = \">=0.8\"\n", "kix = \">=0.8\"", unnamed.to_string()),
-        ] {
-            let dir = project(Some(text));
-            let expected = format!(
-                "[K4476] {} sets {shown}, but Kix now takes this project's version from the Kix library tag in flake.lock. {next}",
-                dir.path().join(FILE).display()
-            );
-            let err = ProjectConfig::read(Some(dir.path()), None).unwrap_err();
-            assert!(
-                matches!(err, ProjectError::KixSettingRemoved { .. }),
-                "{err}"
-            );
-            assert_eq!(err.to_string(), expected);
-            // Selection reads kix.toml leniently, but still refuses the key.
-            assert_eq!(kix_setting(dir.path()).unwrap_err().to_string(), expected);
-        }
-    }
-
-    #[test]
-    fn the_kix_key_also_renames_the_old_input() {
-        let dir = project(Some("kix = \"0.9\"\n"));
-        std::fs::write(
-            dir.path().join(crate::flake_lock::FILE),
-            r#"{"nodes":{"root":{"inputs":{"kixpkgs":"kixpkgs"}},"kixpkgs":{"original":{"type":"github","owner":"kix-run","repo":"kix"}}},"root":"root","version":7}"#,
-        )
-        .unwrap();
-        let err = kix_setting(dir.path()).unwrap_err().to_string();
-        assert!(
-            err.contains("Delete the kix line from kix.toml, rename the flake input kixpkgs to kix in flake.nix, then run `kix upgrade --to 0.9`"),
-            "{err}"
         );
     }
 

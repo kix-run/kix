@@ -15,6 +15,7 @@
 //! For a record without names, Kix names a missing object from the local Nix
 //! store when the build is there.
 
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use kube::api::DynamicObject;
@@ -347,7 +348,7 @@ pub async fn observe(
         .cloned()
         .collect();
     let apis = Apis::of(discovery, &sweep.forbidden);
-    let live = Live::of(&sweep.managed);
+    let live = Live::of(&sweep.managed).or_named(&sweep.copies);
     let mut clusters: Vec<ClusterView> = Vec::with_capacity(current.len());
     for (cluster, deploy) in current {
         let applied = AppliedHashes::of(
@@ -396,6 +397,11 @@ pub async fn observe(
         });
         clusters.push(view);
     }
+    let recorded: HashSet<&ResourceId> = clusters
+        .iter()
+        .flat_map(|view| view.objects.iter().map(|o| &o.rid))
+        .collect();
+    copies.retain(|copy| !recorded.contains(&copy.rid));
     for view in &mut clusters {
         describe_from_pods(client, &mut view.objects, &live).await;
         if let Some(failed) = &mut view.failed {
@@ -511,14 +517,26 @@ struct Live<'a> {
 }
 
 impl<'a> Live<'a> {
-    fn of(objects: &'a [DynamicObject]) -> Live<'a> {
+    fn of(objects: &'a [impl Borrow<DynamicObject>]) -> Live<'a> {
+        let objects = || objects.iter().map(Borrow::borrow);
         Live {
-            by_hash: objects
-                .iter()
+            by_hash: objects()
                 .filter_map(|o| Some((annotation(o, keys::IDENTITY_HASH)?, o)))
                 .collect(),
-            by_rid: objects.iter().map(|o| (drift::resource_id(o), o)).collect(),
+            by_rid: objects().map(|o| (drift::resource_id(o), o)).collect(),
         }
+    }
+
+    /// Return this index with each of `copies` found by name, unless Kix
+    /// wrote an object of that name. An object a deploy record names can be
+    /// among them: a restore from a backup can create it again without the
+    /// entry of Kix's field manager. It is on the cluster, so it is not
+    /// missing, and the drift check says that Kix did not write it.
+    fn or_named(mut self, copies: &'a [impl Borrow<DynamicObject>]) -> Live<'a> {
+        for copy in copies.iter().map(Borrow::borrow) {
+            self.by_rid.entry(drift::resource_id(copy)).or_insert(copy);
+        }
+        self
     }
 }
 
@@ -963,13 +981,14 @@ fn stopped<'a>(
 /// note when an older Kix wrote it.
 fn leaving(
     view: &ClusterView,
-    live: &[DynamicObject],
+    live: &[impl Borrow<DynamicObject>],
     instances: &super::migrate::Instances,
     owners: impl Fn(&DynamicObject) -> Vec<String>,
 ) -> Vec<Leaving> {
     let rids: HashSet<&ResourceId> = view.objects.iter().map(|o| &o.rid).collect();
     let mut out: Vec<Leaving> = live
         .iter()
+        .map(Borrow::borrow)
         .filter(|obj| !rids.contains(&drift::resource_id(obj)))
         .filter_map(|obj| Some((obj, Deleting::of(obj)?)))
         .filter(|(obj, _)| owners(obj).contains(&view.cluster))
@@ -1073,7 +1092,7 @@ fn readiness_of(obj: &DynamicObject) -> Readiness {
     let kind = rid.group_kind();
     if let Some(reason) = readiness::deletion_reason(obj) {
         Readiness::NotReady(reason)
-    } else if readiness::is_immediate(kind, &obj.data) {
+    } else if readiness::is_immediate(kind, &obj.data, readiness::has_declared_readiness(obj)) {
         Readiness::NotApplicable
     } else if readiness::check_readiness(obj, kind) {
         Readiness::Ready

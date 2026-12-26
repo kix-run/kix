@@ -1,8 +1,8 @@
 # 2026-12-15 · `kix/packages/experimental/datadog-operator/rbac/` · The Datadog Operator's vendored ClusterRole reads and writes Secrets in every namespace, though the operator only works in its own.
 
 The package vendors upstream's `ClusterRole/manager-role` from
-`config/rbac/role.yaml` at v1.32.0 and binds it cluster-wide. Among its
-69 rules:
+`config/rbac/role.yaml` at v1.33.0 and binds it cluster-wide. Among its
+73 rules:
 
 - `""` configmaps, endpoints, events, pods, secrets, serviceaccounts, and
   services: create, delete, get, list, patch, update, and watch.
@@ -15,6 +15,9 @@ The package vendors upstream's `ClusterRole/manager-role` from
   create, update, delete, and deletecollection, and the same on roles and
   rolebindings. With these the operator can bind any role it holds to any
   subject.
+- `batch` jobs: delete. `batch` cronjobs, `autoscaling`
+  horizontalpodautoscalers, and `datadoghq.com` watermarkpodautoscalers:
+  patch.
 - `karpenter.sh`: every kind, create, update, and delete.
 - `admissionregistration.k8s.io` mutating and validating webhook
   configurations, and `apiregistration.k8s.io` apiservices: `*`.

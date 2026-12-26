@@ -3189,6 +3189,130 @@ async fn an_unchanged_predecessor_that_failed_fails_the_deploy_on_itself() {
     assert!(!message_of(&rec).contains("--on-error"));
 }
 
+/// Build an autoscaler of Deployment `target`.
+fn autoscaler(name: &str, target: &str) -> Value {
+    let mut v = m("HorizontalPodAutoscaler", name, &[target]);
+    v["apiVersion"] = json!("autoscaling/v2");
+    v["spec"] = json!({
+        "scaleTargetRef": { "kind": "Deployment", "name": target },
+        "maxReplicas": 3,
+    });
+    v
+}
+
+/// A changed autoscaler is applied although its unchanged Deployment is not
+/// ready. The Deployment becomes ready because of that change, so the deploy
+/// succeeds, and the object that needs both waits for the Deployment.
+#[tokio::test(start_paused = true)]
+async fn a_changed_autoscaler_is_applied_while_its_unchanged_target_is_not_ready() {
+    let manifests = vec![
+        m("Deployment", "web", &[]),
+        autoscaler("web-hpa", "web"),
+        m("ConfigMap", "after", &["web", "web-hpa"]),
+    ];
+    let ops = Arc::new(ScriptedOps::new());
+    ops.script(
+        rid("Deployment", "web"),
+        NodeScript::default().ready(Behaviour::After(secs(60), Ready::Ready)),
+    );
+    let rec = Arc::new(Recorder::default());
+    let result = run(
+        &ops,
+        plan_with_skips(&manifests, &["web"]),
+        &config(quiet_watchdog()),
+        rec.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!((result.created, result.failed), (2, 0));
+    let hpa = ResourceId::from_value(&manifests[1]);
+    let applied = ops
+        .time_of(|c| *c == Call::ApplyStart(hpa.clone()))
+        .unwrap();
+    let ready = ops
+        .time_of(|c| *c == Call::ReadyEnd(rid("Deployment", "web")))
+        .unwrap();
+    let after = ops
+        .time_of(|c| *c == Call::ApplyStart(rid("ConfigMap", "after")))
+        .unwrap();
+    assert!(applied < ready && ready <= after, "{:?}", ops.calls());
+}
+
+/// The autoscaler is applied even when the Deployment never becomes ready.
+/// The deploy still fails on the Deployment for the object that needs it.
+#[tokio::test(start_paused = true)]
+async fn a_target_that_stays_unready_does_not_hold_back_its_autoscaler() {
+    let manifests = vec![
+        m("Deployment", "web", &[]),
+        autoscaler("web-hpa", "web"),
+        m("ConfigMap", "after", &["web"]),
+    ];
+    let ops = Arc::new(ScriptedOps::new());
+    ops.script(
+        rid("Deployment", "web"),
+        NodeScript::default().ready(Behaviour::Now(Ready::Failed("3/4 pods ready".into()))),
+    );
+    let result = run(
+        &ops,
+        plan_with_skips(&manifests, &["web"]),
+        &config(quiet_watchdog()),
+        Arc::new(Recorder::default()),
+    )
+    .await
+    .unwrap();
+    assert_eq!((result.created, result.failed, result.cancelled), (1, 1, 1));
+}
+
+/// A deploy that changes only the autoscaler still fails when the Deployment
+/// it scales does not run, and it applies the autoscaler all the same.
+#[tokio::test(start_paused = true)]
+async fn a_deploy_of_an_autoscaler_reports_a_target_that_does_not_run() {
+    let manifests = vec![m("Deployment", "web", &[]), autoscaler("web-hpa", "web")];
+    let ops = Arc::new(ScriptedOps::new());
+    ops.script(
+        rid("Deployment", "web"),
+        NodeScript::default().ready(Behaviour::Now(Ready::Failed("CrashLoopBackOff".into()))),
+    );
+    let result = run(
+        &ops,
+        plan_with_skips(&manifests, &["web"]),
+        &config(quiet_watchdog()),
+        Arc::new(Recorder::default()),
+    )
+    .await
+    .unwrap();
+    assert_eq!((result.created, result.failed, result.cancelled), (1, 1, 0));
+}
+
+/// A plan of the autoscaler alone holds the Deployment it scales.
+#[test]
+fn a_plan_of_an_autoscaler_holds_its_unchanged_target() {
+    let manifests = vec![
+        m("Deployment", "web", &[]),
+        autoscaler("web-hpa", "web"),
+        m("ConfigMap", "other", &[]),
+    ];
+    let mut plan = plan_with_skips(&manifests, &["web"]);
+    let hpa = NodeId::Resource(ResourceId::from_value(&manifests[1]));
+    let left = plan.retain_closure(&HashSet::from([hpa]), |_| &[]);
+    let left: Vec<&NodeId> = left.iter().map(|n| &n.id).collect();
+    assert_eq!(left, [&NodeId::Resource(rid("ConfigMap", "other"))]);
+}
+
+/// An autoscaler waits for a Deployment that the same deploy changes, and an
+/// object that names the Deployment in any other way waits for it too.
+#[tokio::test(start_paused = true)]
+async fn an_autoscaler_waits_for_a_target_the_deploy_changes() {
+    let manifests = vec![m("Deployment", "web", &[]), autoscaler("web-hpa", "web")];
+    assert_eq!(plan_of(&manifests).edges.len(), 1);
+    assert_eq!(plan_with_skips(&manifests, &["web"]).edges.len(), 0);
+    let service = vec![
+        m("Deployment", "web", &[]),
+        m("Service", "web-svc", &["web"]),
+    ];
+    assert_eq!(plan_with_skips(&service, &["web"]).edges.len(), 1);
+}
+
 /// With `check_unchanged` off (the operator repairing a running build) an
 /// unchanged predecessor is ready without a task, as before.
 #[tokio::test(start_paused = true)]
@@ -3457,6 +3581,45 @@ async fn an_unchanged_immediate_kind_is_not_read() {
     assert!(!ops.calls().contains(&Call::ReadyStart(cm.clone())));
     assert!(!ops.calls().contains(&Call::GetLive(cm.clone())));
     assert!(ops.calls().contains(&Call::Migrate(cm)));
+}
+
+/// An Ingress waits only when it has a readiness rule, both when the deploy
+/// applies it and when it is unchanged and another object depends on it.
+#[tokio::test(start_paused = true)]
+async fn an_ingress_is_waited_for_only_with_a_rule() {
+    let ingress = |rule: Option<&str>| {
+        let mut v = m("Ingress", "web", &[]);
+        v["apiVersion"] = json!("networking.k8s.io/v1");
+        if let Some(rule) = rule {
+            v["metadata"]["annotations"][keys::READINESS] = json!(rule);
+        }
+        v
+    };
+    let address = r#"{"path":"/status/loadBalancer/ingress","present":true}"#;
+    for (rule, waits) in [
+        (None, false),
+        (Some(r#"{"unknown":true}"#), false),
+        (Some(address), true),
+    ] {
+        for skip in [&[][..], &["web"][..]] {
+            let manifests = vec![ingress(rule), m("Deployment", "d", &["web"])];
+            let web = ResourceId::from_value(&manifests[0]);
+            let ops = Arc::new(ScriptedOps::new());
+            run(
+                &ops,
+                plan_with_skips(&manifests, skip),
+                &config(quiet_watchdog()),
+                Arc::new(Recorder::default()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                ready_starts(&ops).contains(&web),
+                waits,
+                "rule {rule:?}, unchanged {skip:?}"
+            );
+        }
+    }
 }
 
 /// An unchanged CRD is checked like any other predecessor but does not hold
@@ -4562,4 +4725,559 @@ async fn an_unchanged_failure_names_the_change_it_depends_on() {
          changed objects it depends on, then deploy again, or pass --on-error continue to \
          deploy the objects that do not depend on it."
     );
+}
+
+/// Build a `Policy` whose dependents wait only until it is applied. The kind
+/// is made up: no kind is named in the engine.
+fn policy(name: &str) -> Value {
+    let mut v = m("Policy", name, &[]);
+    v["metadata"]["annotations"][keys::READINESS] = json!(
+        r#"{"condition":{"type":"Accepted","status":"True"},"dependentsWaitFor":"existence"}"#
+    );
+    v
+}
+
+/// A script whose readiness wait ends only once `rid` was applied, as the
+/// controller of a policy judges it only once the object it targets exists.
+fn judged_after(ops: &Arc<ScriptedOps>, rid: ResourceId, verdict: Ready) -> NodeScript {
+    let gate = Gate::new();
+    let (ops, opens) = (ops.clone(), gate.clone());
+    tokio::spawn(async move {
+        while !ops.calls().contains(&Call::ApplyEnd(rid.clone())) {
+            tokio::time::sleep(secs(1)).await;
+        }
+        opens.open();
+    });
+    NodeScript::default().ready(Behaviour::Gate(gate, verdict))
+}
+
+/// The policy is applied first and judged last, and the deploy waits for it.
+#[tokio::test(start_paused = true)]
+async fn a_dependent_runs_once_a_policy_is_applied() {
+    let gateway = rid("Deployment", "gateway");
+    for skip in [&[][..], &["p"][..], &["gateway"][..]] {
+        let manifests = vec![
+            policy("p"),
+            m("Deployment", "gateway", &["p"]),
+            m("Deployment", "route", &["gateway"]),
+        ];
+        let ops = Arc::new(ScriptedOps::new());
+        if !skip.contains(&"gateway") {
+            let script = judged_after(&ops, gateway.clone(), Ready::Ready);
+            ops.script(rid("Policy", "p"), script);
+        }
+        let result = run(
+            &ops,
+            plan_with_skips(&manifests, skip),
+            &config(quiet_watchdog()),
+            Arc::new(Recorder::default()),
+        )
+        .await
+        .unwrap();
+        assert_eq!((result.failed, result.cancelled), (0, 0), "{skip:?}");
+        assert_eq!(result.unchanged, skip.len(), "{skip:?}");
+        let calls = ops.calls();
+        let policy = rid("Policy", "p");
+        let at = |call: Call| first(&calls, |c| *c == call);
+        // An unchanged gateway is on the cluster from the start.
+        if !skip.contains(&"gateway") {
+            assert!(at(Call::ReadyEnd(gateway.clone())) < at(Call::ReadyStart(policy.clone())));
+        }
+        assert!(
+            at(Call::ReadyEnd(policy.clone()))
+                < first(&calls, |c| matches!(c, Call::Finalize { .. })),
+            "unchanged {skip:?}: {calls:?}"
+        );
+        if skip.is_empty() {
+            assert!(at(Call::ApplyEnd(policy)) < at(Call::ApplyStart(gateway.clone())));
+        }
+    }
+}
+
+/// An update of the policy alone waits for the verdict on it.
+#[tokio::test(start_paused = true)]
+async fn an_update_of_a_policy_alone_waits_for_it() {
+    let manifests = vec![policy("p"), m("Deployment", "gateway", &["p"])];
+    let ops = Arc::new(ScriptedOps::new());
+    ops.script(
+        rid("Policy", "p"),
+        NodeScript::default().ready(Behaviour::After(secs(40), Ready::Ready)),
+    );
+    let result = run(
+        &ops,
+        plan_with_skips(&manifests, &["gateway"]),
+        &config(quiet_watchdog()),
+        Arc::new(Recorder::default()),
+    )
+    .await
+    .unwrap();
+    assert_eq!((result.unchanged, result.failed), (1, 0));
+    let finalized = ops.time_of(|c| matches!(c, Call::Finalize { .. }));
+    assert!(finalized >= Some(secs(40)), "{finalized:?}");
+}
+
+/// A refused policy fails the deploy, and what depends on it stays deployed.
+#[tokio::test(start_paused = true)]
+async fn a_refused_policy_fails_the_deploy_after_its_dependent_exists() {
+    let manifests = vec![policy("p"), m("Deployment", "gateway", &["p"])];
+    let gateway = rid("Deployment", "gateway");
+    let ops = Arc::new(ScriptedOps::new());
+    let script = judged_after(&ops, gateway.clone(), Ready::Failed("refused".into()));
+    ops.script(rid("Policy", "p"), script);
+    let rec = Arc::new(Recorder::default());
+    let result = run(
+        &ops,
+        plan_of(&manifests),
+        &config(quiet_watchdog()),
+        rec.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!((result.failed, result.cancelled), (1, 0));
+    assert_eq!(result.failed_after_apply, 1);
+    assert!(ops.calls().contains(&Call::ApplyEnd(gateway)));
+    assert_eq!(
+        failures(&rec),
+        [(NodeId::Resource(rid("Policy", "p")), "refused".to_string())]
+    );
+}
+
+/// A policy that could not be applied does not exist, so nothing that
+/// depends on it runs.
+#[tokio::test(start_paused = true)]
+async fn a_policy_that_is_not_applied_holds_back_its_dependents() {
+    let manifests = vec![policy("p"), m("Deployment", "gateway", &["p"])];
+    let ops = Arc::new(ScriptedOps::new());
+    ops.script(
+        rid("Policy", "p"),
+        NodeScript::default().apply(Behaviour::Now(Err(ApplyFailure::Other("boom".into())))),
+    );
+    let result = run(
+        &ops,
+        plan_of(&manifests),
+        &config(quiet_watchdog()),
+        Arc::new(Recorder::default()),
+    )
+    .await
+    .unwrap();
+    assert_eq!((result.failed, result.cancelled), (1, 1));
+    assert_eq!(result.failed_after_apply, 0);
+    let gateway = rid("Deployment", "gateway");
+    assert!(!ops.calls().contains(&Call::ApplyStart(gateway)));
+}
+
+/// A policy whose dependent was not deployed is reported as applied and not
+/// checked, without a wait for a verdict that cannot come.
+#[tokio::test(start_paused = true)]
+async fn a_policy_without_its_dependent_is_not_waited_for() {
+    let manifests = vec![
+        policy("p"),
+        m("Deployment", "slow", &[]),
+        m("Deployment", "gateway", &["p", "slow"]),
+    ];
+    for on_error in [OnErrorPolicy::Stop, OnErrorPolicy::Continue] {
+        for skip in [&[][..], &["p"][..]] {
+            let ops = Arc::new(ScriptedOps::new());
+            ops.script(
+                rid("Policy", "p"),
+                NodeScript::default().ready(Behaviour::Hang),
+            );
+            ops.script(
+                rid("Deployment", "slow"),
+                NodeScript::default().ready(Behaviour::After(secs(9), Ready::Failed("bad".into()))),
+            );
+            let mut cfg = config(quiet_watchdog());
+            cfg.on_error = on_error;
+            let rec = Arc::new(Recorder::default());
+            let result = run(&ops, plan_with_skips(&manifests, skip), &cfg, rec.clone()).await;
+            if let Ok(result) = result {
+                // The gateway alone never ran.
+                assert_eq!(result.cancelled, 1, "unchanged {skip:?}");
+            }
+            let failed = failures(&rec);
+            let p = NodeId::Resource(rid("Policy", "p"));
+            if skip.is_empty() {
+                assert_eq!(failed.len(), 2, "{failed:?}");
+                assert_eq!(failed[1], (p.clone(), NOT_CHECKED.to_string()));
+            } else {
+                assert_eq!(failed.len(), 1, "{failed:?}");
+            }
+            assert_eq!(rec.terminal_count(&p), 1);
+            assert!(!ready_starts(&ops).contains(&rid("Policy", "p")));
+        }
+    }
+}
+
+/// A policy is judged only once all its dependents are on the cluster, and a
+/// deploy that stops on another failure still waits for the verdict.
+#[tokio::test(start_paused = true)]
+async fn a_policy_is_checked_after_its_last_dependent_even_when_the_deploy_stops() {
+    let manifests = vec![
+        policy("p"),
+        m("ConfigMap", "quick", &["p"]),
+        m("Deployment", "gateway", &["p"]),
+        m("Deployment", "bad", &[]),
+    ];
+    let ops = Arc::new(ScriptedOps::new());
+    ops.script(
+        rid("Policy", "p"),
+        NodeScript::default().ready(Behaviour::Now(Ready::Failed("refused".into()))),
+    );
+    ops.script(
+        rid("Deployment", "gateway"),
+        NodeScript::default().ready(Behaviour::After(secs(60), Ready::Ready)),
+    );
+    ops.script(
+        rid("Deployment", "bad"),
+        NodeScript::default().ready(Behaviour::After(secs(9), Ready::Failed("bad".into()))),
+    );
+    let mut cfg = config(quiet_watchdog());
+    cfg.on_error = OnErrorPolicy::Stop;
+    let rec = Arc::new(Recorder::default());
+    run(&ops, plan_of(&manifests), &cfg, rec.clone())
+        .await
+        .unwrap_err();
+    let policy = rid("Policy", "p");
+    assert!(ops.time_of(|c| *c == Call::ReadyStart(policy.clone())) >= Some(secs(60)));
+    assert_eq!(
+        failures(&rec)[1],
+        (NodeId::Resource(policy), "refused".to_string())
+    );
+}
+
+/// A deploy that stops still checks a policy it changed when what depends on
+/// it is unchanged, or is itself released early. The next deploy would find
+/// both unchanged and not read the policy.
+#[tokio::test(start_paused = true)]
+async fn a_stopped_deploy_checks_a_policy_whose_dependent_exists() {
+    let mut outer = policy("outer");
+    outer["metadata"]["annotations"][keys::DEPENDS_ON] = json!("h_p");
+    let unchanged_gateway = vec![
+        policy("p"),
+        m("Deployment", "gateway", &["p"]),
+        m("Deployment", "bad", &[]),
+    ];
+    let chain = vec![
+        policy("p"),
+        outer,
+        m("Deployment", "bad", &[]),
+        m("Deployment", "gateway", &["outer", "bad"]),
+    ];
+    for (manifests, skip) in [(unchanged_gateway, &["gateway"][..]), (chain, &[][..])] {
+        let ops = Arc::new(ScriptedOps::new());
+        let p = rid("Policy", "p");
+        ops.script(
+            p.clone(),
+            NodeScript::default().apply(Behaviour::After(secs(5), Ok(ApplyAction::Configured))),
+        );
+        ops.script(
+            rid("Deployment", "bad"),
+            NodeScript::default().apply(Behaviour::After(
+                secs(if skip.is_empty() { 9 } else { 1 }),
+                Err(ApplyFailure::Other("boom".into())),
+            )),
+        );
+        let mut cfg = config(quiet_watchdog());
+        cfg.on_error = OnErrorPolicy::Stop;
+        let rec = Arc::new(Recorder::default());
+        run(&ops, plan_with_skips(&manifests, skip), &cfg, rec.clone())
+            .await
+            .unwrap_err();
+        assert!(ready_starts(&ops).contains(&p), "unchanged {skip:?}");
+        assert!(
+            failures(&rec)
+                .iter()
+                .all(|(n, _)| *n != NodeId::Resource(p.clone()))
+        );
+    }
+}
+
+/// A cancelled deploy gives a released policy one verdict.
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_deploy_gives_a_released_policy_one_verdict() {
+    let manifests = vec![policy("p"), m("Deployment", "gateway", &["p"])];
+    let ops = Arc::new(ScriptedOps::new());
+    ops.script(
+        rid("Deployment", "gateway"),
+        NodeScript::default().ready(Behaviour::Hang),
+    );
+    let cfg = config(quiet_watchdog());
+    let cancel = cfg.cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(secs(5)).await;
+        cancel.cancel();
+    });
+    let rec = Arc::new(Recorder::default());
+    let err = run(&ops, plan_of(&manifests), &cfg, rec.clone())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, DeployError::Cancelled { .. }), "{err}");
+    assert_eq!(rec.terminal_count(&NodeId::Resource(rid("Policy", "p"))), 1);
+}
+
+/// The dependents wait for readiness when the key is absent, has another
+/// value, or stands without a rule Kix can read.
+#[test]
+fn only_the_key_beside_a_rule_releases_dependents_early() {
+    let releases = |rule: &str| {
+        let mut v = m("Policy", "p", &[]);
+        v["metadata"]["annotations"][keys::READINESS] = json!(rule);
+        plan_of(&[v]).nodes[0].releases_dependents_early
+    };
+    let rule = r#""condition":{"type":"Accepted","status":"True"}"#;
+    assert!(releases(&format!(
+        r#"{{{rule},"dependentsWaitFor":"existence"}}"#
+    )));
+    assert!(!releases(&format!("{{{rule}}}")));
+    assert!(!releases(&format!(
+        r#"{{{rule},"dependentsWaitFor":"readiness"}}"#
+    )));
+    assert!(!releases(r#"{"dependentsWaitFor":"existence"}"#));
+}
+
+/// The order of the plan is the usual one: a deploy of the dependent alone
+/// takes the policy along.
+#[test]
+fn a_plan_of_a_dependent_holds_its_policy() {
+    let manifests = vec![
+        policy("p"),
+        m("Deployment", "gateway", &["p"]),
+        m("ConfigMap", "other", &[]),
+    ];
+    let mut plan = plan_of(&manifests);
+    assert_eq!(plan.edges.len(), 1);
+    let gateway = NodeId::Resource(rid("Deployment", "gateway"));
+    let left = plan.retain_closure(&HashSet::from([gateway]), |_| &[]);
+    let left: Vec<&NodeId> = left.iter().map(|n| &n.id).collect();
+    assert_eq!(left, [&NodeId::Resource(rid("ConfigMap", "other"))]);
+}
+
+/// Return a plan as [`plan_with_skips`] does, for a run that checks the
+/// whole build.
+fn checking_plan(manifests: &[Value], skip: &[&str]) -> DeployPlan {
+    let mut plan = plan_with_skips(manifests, skip);
+    plan.checks_build = true;
+    plan
+}
+
+/// Return ops under which the named Deployments never become ready.
+fn ops_with_unready(names: &[&str]) -> Arc<ScriptedOps> {
+    let ops = Arc::new(ScriptedOps::new());
+    for name in names {
+        ops.script(
+            rid("Deployment", name),
+            NodeScript::default().ready(Behaviour::Now(Ready::Failed("CrashLoopBackOff".into()))),
+        );
+    }
+    ops
+}
+
+fn finalized(ops: &ScriptedOps) -> bool {
+    ops.calls()
+        .iter()
+        .any(|c| matches!(c, Call::Finalize { .. }))
+}
+
+fn aborted(ops: &ScriptedOps) -> bool {
+    ops.calls().iter().any(|c| matches!(c, Call::Abort { .. }))
+}
+
+fn deletes(ops: &ScriptedOps) -> bool {
+    ops.calls().iter().any(|c| matches!(c, Call::Delete(_)))
+}
+
+/// The build renamed Deployment `old` to `new`, and `new` never starts. An
+/// earlier deploy wrote everything and failed, so this one has nothing to
+/// write. It fails too and keeps the working `old`, under either error
+/// policy, whether or not the record is among the objects it writes.
+#[tokio::test(start_paused = true)]
+async fn a_repeated_deploy_keeps_the_orphans_while_a_build_object_is_not_ready() {
+    let manifests = vec![
+        m("Deployment", "new", &[]),
+        m("Activation", "build", &["new"]),
+    ];
+    for on_error in [OnErrorPolicy::Stop, OnErrorPolicy::Continue] {
+        for skip in [&["new", "build"][..], &["new"][..]] {
+            let ops = ops_with_unready(&["new"]);
+            let mut cfg = config(quiet_watchdog());
+            cfg.on_error = on_error;
+            let result = run_with_orphans(
+                &ops,
+                checking_plan(&manifests, skip),
+                &[rid("Deployment", "old")],
+                &[m("Deployment", "old", &[])],
+                PrunePolicy::Delete,
+                &cfg,
+                Arc::new(Recorder::default()),
+            )
+            .await;
+            let counts = match &result {
+                Ok(r) => r,
+                Err(e) => e.partial(),
+            };
+            assert_eq!(counts.failed, 1, "{on_error:?} {skip:?} {result:?}");
+            assert_eq!(ready_starts(&ops), [rid("Deployment", "new")]);
+            assert!(!deletes(&ops), "{on_error:?} {skip:?} {:?}", ops.calls());
+            assert!(!finalized(&ops), "{on_error:?} {skip:?}");
+            assert!(aborted(&ops), "{on_error:?} {skip:?}");
+        }
+    }
+}
+
+/// An unchanged object that nothing in the run depends on is checked after
+/// the last write, so it cannot stop a rollback halfway. Every such object
+/// is checked, so the run names all that are not ready.
+#[tokio::test(start_paused = true)]
+async fn the_rest_of_the_build_is_checked_after_the_last_write() {
+    let manifests = vec![
+        m("Deployment", "a-bad", &[]),
+        m("Deployment", "b-bad", &[]),
+        m("Deployment", "c-good", &[]),
+        m("ConfigMap", "first", &[]),
+        m("ConfigMap", "second", &["first"]),
+        m(
+            "Activation",
+            "build",
+            &["a-bad", "b-bad", "c-good", "second"],
+        ),
+    ];
+    for on_error in [OnErrorPolicy::Stop, OnErrorPolicy::Continue] {
+        let ops = ops_with_unready(&["a-bad", "b-bad"]);
+        let mut cfg = config(quiet_watchdog());
+        cfg.on_error = on_error;
+        cfg.concurrency = 1;
+        let rec = Arc::new(Recorder::default());
+        let plan = checking_plan(&manifests, &["a-bad", "b-bad", "c-good", "build"]);
+        let total_nodes = plan.nodes().len();
+        let error = run(&ops, plan, &cfg, rec.clone()).await.unwrap_err();
+        let counts = error.partial();
+        assert_eq!(
+            (counts.created, counts.unchanged, counts.failed),
+            (2, 2, 2),
+            "{counts:?}"
+        );
+        assert_eq!(counts.failed_last_checks, 2, "{counts:?}");
+        assert_eq!(total(counts), total_nodes, "{counts:?}");
+        let calls = ops.calls();
+        let last_write = calls
+            .iter()
+            .rposition(|c| matches!(c, Call::ApplyEnd(_)))
+            .unwrap();
+        let first_check = first(
+            &calls,
+            |c| matches!(c, Call::ReadyStart(rid) if rid.kind == "Deployment"),
+        );
+        assert!(last_write < first_check, "{calls:?}");
+        let failed = failed_messages(&rec);
+        assert_eq!(failed.len(), 2, "{failed:?}");
+        for message in failed {
+            assert!(message.contains("did not change it"), "{message}");
+            assert!(!message.contains("--on-error"), "{message}");
+        }
+    }
+}
+
+/// Once every object is ready, the same run deletes what left the build and
+/// finalizes, in that order.
+#[tokio::test(start_paused = true)]
+async fn a_run_deletes_the_orphans_after_every_check_passed() {
+    let manifests = vec![
+        m("Deployment", "new", &[]),
+        m("Activation", "build", &["new"]),
+    ];
+    let ops = Arc::new(ScriptedOps::new());
+    let result = run_with_orphans(
+        &ops,
+        checking_plan(&manifests, &["new", "build"]),
+        &[rid("Deployment", "old")],
+        &[m("Deployment", "old", &[])],
+        PrunePolicy::Delete,
+        &config(quiet_watchdog()),
+        Arc::new(Recorder::default()),
+    )
+    .await
+    .unwrap();
+    assert_eq!((result.unchanged, result.failed, result.pruned), (2, 0, 1));
+    let calls = ops.calls();
+    let checked = first(&calls, |c| *c == Call::ReadyEnd(rid("Deployment", "new")));
+    let deleted = first(&calls, |c| *c == Call::Delete(rid("Deployment", "old")));
+    let ended = first(&calls, |c| matches!(c, Call::Finalize { .. }));
+    assert!(checked < deleted && deleted < ended, "{calls:?}");
+}
+
+/// Under `--on-error continue`, a run in which an object failed still makes
+/// its record current, but it deletes nothing. A drift repair, which checks
+/// nothing it left unchanged, deletes as before.
+#[tokio::test(start_paused = true)]
+async fn a_run_with_a_failure_deletes_nothing_unless_it_is_a_repair() {
+    let manifests = vec![m("Deployment", "new", &[]), m("ConfigMap", "cm", &[])];
+    for check_unchanged in [true, false] {
+        let ops = ops_with_unready(&["new"]);
+        let mut cfg = config(quiet_watchdog());
+        cfg.check_unchanged = check_unchanged;
+        let mut plan = plan_of(&manifests);
+        plan.checks_build = check_unchanged;
+        let result = run_with_orphans(
+            &ops,
+            plan,
+            &[rid("Deployment", "old")],
+            &[m("Deployment", "old", &[])],
+            PrunePolicy::Delete,
+            &cfg,
+            Arc::new(Recorder::default()),
+        )
+        .await
+        .unwrap();
+        assert_eq!((result.failed, result.failed_last_checks), (1, 0));
+        assert_eq!(deletes(&ops), !check_unchanged, "{:?}", ops.calls());
+        assert!(finalized(&ops));
+    }
+}
+
+/// A run that stops on a failed write starts none of the last checks and
+/// counts their objects as unchanged. One cancelled during the last checks
+/// neither deletes nor finalizes.
+#[tokio::test(start_paused = true)]
+async fn a_run_that_stops_early_leaves_the_last_checks_out() {
+    let manifests = vec![m("Deployment", "bad", &[]), m("Deployment", "idle", &[])];
+    let ops = ops_with_unready(&["bad"]);
+    let mut cfg = config(quiet_watchdog());
+    cfg.on_error = OnErrorPolicy::Stop;
+    let error = run(
+        &ops,
+        checking_plan(&manifests, &["idle"]),
+        &cfg,
+        Arc::new(Recorder::default()),
+    )
+    .await
+    .unwrap_err();
+    let counts = error.partial();
+    assert_eq!(
+        (counts.failed, counts.unchanged, counts.cancelled),
+        (1, 1, 0)
+    );
+    assert_eq!(ready_starts(&ops), [rid("Deployment", "bad")]);
+
+    let ops = Arc::new(ScriptedOps::new());
+    ops.script(
+        rid("Deployment", "idle"),
+        NodeScript::default().ready(Behaviour::Hang),
+    );
+    let cfg = config(quiet_watchdog());
+    let cancel = cfg.cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(secs(5)).await;
+        cancel.cancel();
+    });
+    let error = run(
+        &ops,
+        checking_plan(&manifests, &["idle"]),
+        &cfg,
+        Arc::new(Recorder::default()),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, DeployError::Cancelled { .. }), "{error:?}");
+    assert_eq!(total(error.partial()), 2);
+    assert!(aborted(&ops) && !finalized(&ops), "{:?}", ops.calls());
 }

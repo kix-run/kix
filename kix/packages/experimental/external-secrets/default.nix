@@ -91,10 +91,10 @@
 # controller's egress to that Service and the Service's ingress from the
 # controller. A provider outside the cluster on another port, or one
 # inside it written as a literal address, needs a
-# `networkPolicy.platformIntents` entry for the controller's pods. So does a
-# controller identity on EKS Pod Identity or GKE, whose credentials come
-# from a node-local address (the Pod Identity agent, the GKE metadata
-# server) that TCP 443 to the world does not cover.
+# `networkPolicy.platformIntents` entry for the controller's pods. A
+# controller identity needs no entry: Kix opens the node-local address that
+# gives the credentials (the EKS Pod Identity agent, the GKE metadata
+# server) to the pods that carry the identity.
 #
 # Alerts: with a prometheus dependency and `metrics.enabled`, one
 # PrometheusRule per component: `<instance>-alerts` for the controller,
@@ -122,16 +122,24 @@
 # status conditions name failures. Fewer ready replicas than desired and
 # crash loops are left to prometheus-default-rules.
 #
-# Upgrades: v2.15.0 takes over directly from v2.11.0. The deploy updates the
-# CRDs, which add optional fields and keep every served and stored API
-# version, and restarts the three Deployments. The new controller reconciles
-# the ExternalSecrets and stores the old one left behind, and keeps the
-# Secrets they wrote. Upstream recommends upgrading one minor version at a
-# time (docs/introduction/stability-support.md) and names no release that
-# needs a migration step. Going back works. Deploying the v2.11.0 package
-# restores the old CRDs and controller, which read the objects v2.15.0 left
-# behind. The API server then drops fields that only the v2.15.0 CRDs
-# define, such as the Password generator's `prefix`, from the objects that
+# Upgrades: v3.0.0 takes over directly from v2.15.0, which was upstream's
+# last 2.x minor. Its CRDs drop the v1beta1 version of ExternalSecret,
+# ClusterExternalSecret, SecretStore, and ClusterSecretStore, and keep v1
+# with new optional fields. The API server refuses a CRD without v1beta1
+# while `status.storedVersions` lists it, as it does in a cluster that first
+# installed External Secrets before v0.16.0. `kix deploy` then stops in its
+# dry run and applies nothing. Rewrite the stored objects first, as upstream's
+# docs/guides/migration-3.0.md describes. The new controller reconciles the
+# objects v2.15.0 left behind and keeps the Secrets they wrote. It refuses
+# some settings of the Kubernetes, BeyondTrust, Akeyless, and Doppler
+# providers and of the MFA generator that v2.15.0 accepted or ignored. The
+# Secrets of a refused store stay and are no longer refreshed. The controller
+# sets no finalizers on namespaces or ClusterExternalSecrets and removes those
+# v2.15.0 set. It does not start with `--tls-min-version=1.0` or `1.1` in
+# `extraArgs`. Going back works. Deploying the v2.15.0 package restores the
+# old CRDs and controller, which read the objects v3.0.0 left behind and set
+# the finalizers again. The API server then drops fields that only the v3.0.0
+# CRDs define, such as the Doppler provider's `host`, from the objects that
 # set them.
 #
 # Escape hatches: `extraArgs` and `env` for the controller;
@@ -328,7 +336,7 @@ in
     image = kix.options.image {
       repository = "ghcr.io/external-secrets/external-secrets";
       tag = release;
-      digest = "sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31";
+      digest = "sha256:2400b8eb28f4e58ddfba772facbe46bb8cffd0dae3c8d66a75bfe8744d1c2069";
       description = "Image of the controller, the webhook, and the cert-controller. Its major.minor must match the vendored CRDs.";
     };
 

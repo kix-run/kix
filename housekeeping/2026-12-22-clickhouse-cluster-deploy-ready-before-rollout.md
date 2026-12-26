@@ -1,0 +1,3 @@
+# 2026-12-22 · `kix/packages/experimental/clickhouse-cluster` · A version upgrade finishes its deploy while the servers still run the old version.
+
+Upgrading `clusters/test-clickhouse.nix` from 26.8.67.13 to 26.8.72.6 on kind, `kix deploy` printed `ClickHouseInstallation ... ready` with no wait and then "Deploy complete". Both servers still ran 26.8.67.13 then, and the operator replaced them over the next minutes. The readiness check reads `/status/status`, which still held `Completed` from the previous spec. A new version that fails to start is not caught by the deploy. The `ch-health` Job did not run again either. `housekeeping/2026-12-17-datadog-agent-deploy-ready-before-rollout.md` is the same problem in another package.

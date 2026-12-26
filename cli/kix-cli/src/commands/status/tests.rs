@@ -11,13 +11,14 @@ use kix::manifest::types::ResourceId;
 fn pinned(sha256: &str) -> PinnedInterface {
     PinnedInterface {
         consumer: "acme".into(),
-        path: "kix-interface/prod.json".into(),
+        path: Some("kix-interface/prod.json".into()),
         sha256: sha256.into(),
     }
 }
 
 fn publishing(sha256: &str) -> Record {
     Record {
+        has_build_spec: true,
         published_interfaces: [("acme".to_string(), sha256.to_string())].into(),
         ..Record::default()
     }
@@ -81,7 +82,7 @@ fn a_new_interface_says_to_commit_it() {
     assert_eq!(
         note(Ok(Some(publishing("bb")))).as_deref(),
         Some(
-            "warning: 'acme-prod' was built with an older interface file than platform \
+            "warning: 'acme-prod' was built with a different interface file than platform \
              'prod' is running now.\n  Next: copy 'prod's current interface file to \
              `kix-interface/prod.json`, commit it, and run `kix deploy acme-prod`."
         )
@@ -91,7 +92,11 @@ fn a_new_interface_says_to_commit_it() {
 #[test]
 fn a_withdrawn_interface_says_so() {
     assert_eq!(
-        note(Ok(Some(Record::default()))).as_deref(),
+        note(Ok(Some(Record {
+            has_build_spec: true,
+            ..Record::default()
+        })))
+        .as_deref(),
         Some(
             "warning: platform 'prod' no longer publishes an interface for consumer 'acme', \
              which 'acme-prod' was built with.\n  Next: ask the 'prod' platform team to \
@@ -99,6 +104,14 @@ fn a_withdrawn_interface_says_so() {
              redeploy 'acme-prod'."
         )
     );
+}
+
+/// A record an older Kix wrote for the operator says nothing about the
+/// platform's consumers.
+#[test]
+fn a_record_without_its_builds_spec_is_not_compared() {
+    let text = note(Ok(Some(Record::default()))).unwrap();
+    assert!(text.starts_with("note: cannot verify"), "{text}");
 }
 
 #[test]
@@ -855,11 +868,13 @@ fn stopped_deploys_whose_writes_remain_are_reported() {
     assert!(!quiet.contains("shop-0nly0nly0nly"), "{quiet}");
 
     // A deploy whose revisions cannot say what it applied still asks for
-    // a deploy.
+    // a deploy. A reason that ends in a full stop does not get a second one.
     seen.clusters[0].stopped[0].written = None;
+    seen.clusters[0].stopped[0].record.failure_reason = Some("The Job failed.".into());
     let doc = build(&seen, kubernetes(), &BTreeMap::new(), &selected(&[]), None).unwrap();
     let text = text::render(&doc, text::Detail::Packages, &two_days_ago);
     assert!(text.contains("fix what caused the failure"), "{text}");
+    assert!(text.contains(": The Job failed. Kix cannot tell"), "{text}");
 }
 
 /// A deploy that failed after the current one is the headline, its own

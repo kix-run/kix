@@ -778,6 +778,21 @@ in
       settings.oauth.issuerUrl = "https://elsewhere.example.com";
     };
   });
+  # Immich's IMMICH_CONFIG_* variables override the config file, so env
+  # refuses the ones that name an oauth setting the package owns.
+  oidc-immich-env-locked =
+    let
+      fails =
+        sso: name:
+        evalFails (immichCluster {
+          inherit sso;
+          config.env.${name} = "x";
+        });
+    in
+    fails true "IMMICH_CONFIG_OAUTH_ISSUER_URL"
+    && fails true "IMMICH_CONFIG_OAUTH_CLIENT_SECRET"
+    && !(fails true "IMMICH_CONFIG_OAUTH_BUTTON_TEXT")
+    && !(fails false "IMMICH_CONFIG_OAUTH_ISSUER_URL");
 
   # Harbor: CONFIG_OVERWRITE_JSON carries the auth mode and references to
   # the client env entries, which come before it.

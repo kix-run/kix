@@ -4,7 +4,8 @@
 # series carries `job="logs/loki"` and the component's `container`. They
 # cover the outages of a component (LokiDown, LokiComponentDown), the rules
 # about one pod (LokiPodDown, LokiRingMembersMissing, LokiDiskNearlyFull,
-# LokiPodDiskFull, LokiMemoryNearLimit, LokiRulerNoAlertmanager), and the
+# LokiPodDiskFull, LokiChunkFlushFailing, LokiChunkFlushStuck,
+# LokiMemoryNearLimit, LokiRulerNoAlertmanager), and the
 # outage of two ingester volumes (LokiIngestionRefusedDiskFull). The
 # rules-cluster-loki-microservices check runs them from the rendered rules,
 # so the rule_files entry is <namespace>/<file> in the cluster's manifests.
@@ -347,3 +348,101 @@ tests:
             exp_annotations:
               description: "2 ingester volumes of Loki logs/loki are at or above settings.ingester.wal.disk_full_threshold (90%), so Loki refuses every push, and senders hold or drop the logs. Expand the PersistentVolumeClaim and check whether chunk flushes to the bucket are failing (LokiChunkFlushFailing). With S3 storage, the volume holds only the write-ahead log and working index files, so shortening retention frees little space."
               summary: "Loki refuses pushes because ingester volumes are full."
+
+  # The bucket times out for 8 minutes, and every chunk is written afterwards.
+  # ingester-0 and ingester-1 have other chunks to write. ingester-2 has only
+  # the refused one, so for those minutes all of its writes fail.
+  - interval: 1m
+    input_series:
+      - series: 'loki_ingester_chunks_flush_requests_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-0"}'
+        values: '0+4x5 47+4x3 65+4x2 74+4x47'
+      - series: 'loki_ingester_chunks_flush_failures_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-0"}'
+        values: '0x5 2x3 4x2 5x47'
+      - series: 'loki_ingester_chunks_flush_requests_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-1"}'
+        values: '0+4x5 47+4x3 53+4x2 64+4x47'
+      - series: 'loki_ingester_chunks_flush_failures_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-1"}'
+        values: '0x5 1x3 2x2 3x47'
+      - series: 'loki_ingester_chunks_flush_requests_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-2"}'
+        values: '0x5 1x3 2x2 3x2 4x44'
+      - series: 'loki_ingester_chunks_flush_failures_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-2"}'
+        values: '0x5 1x3 2x2 3x47'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: LokiChunkFlushFailing
+        exp_alerts: []
+      - eval_time: 36m
+        alertname: LokiChunkFlushFailing
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: LokiChunkFlushFailing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: LokiChunkFlushStuck
+        exp_alerts: []
+      - eval_time: 36m
+        alertname: LokiChunkFlushStuck
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: LokiChunkFlushStuck
+        exp_alerts: []
+
+  # The bucket refuses every write of ingester-1, for example because its
+  # network path is broken. The others write.
+  - interval: 1m
+    input_series:
+      - series: 'loki_ingester_chunks_flush_requests_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-0"}'
+        values: '0+4x70'
+      - series: 'loki_ingester_chunks_flush_failures_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-0"}'
+        values: '0x70'
+      - series: 'loki_ingester_chunks_flush_requests_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-1"}'
+        values: '0+4x9 40+1x60'
+      - series: 'loki_ingester_chunks_flush_failures_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-1"}'
+        values: '0x9 1+1x60'
+      - series: 'loki_ingester_chunks_flush_requests_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-2"}'
+        values: '0+4x70'
+      - series: 'loki_ingester_chunks_flush_failures_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-2"}'
+        values: '0x70'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: LokiChunkFlushFailing
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: LokiChunkFlushFailing
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "logs"
+              job: "logs/loki"
+              container: "ingester"
+              pod: "loki-ingester-1"
+            exp_annotations:
+              description: "For 30 minutes more than half of the chunk writes to the bucket have failed on pod loki-ingester-1 (ingester) of Loki logs/loki, 100% now. Loki tries them again. Until they succeed the chunks stay in memory and in the write-ahead log, so memory use grows. Check the pod's log for \"failed to flush\" and verify that the S3 endpoint is reachable and the bucket credentials have write access."
+              summary: "Loki fails to flush chunks to storage."
+
+  # The bucket refuses one chunk of ingester-1 for ever and takes the others.
+  # Each try hangs for its full 10 minutes, so it fails every 11 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'loki_ingester_chunks_flush_requests_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-1"}'
+        values: '0+4x170'
+      - series: 'loki_ingester_chunks_flush_failures_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-1"}'
+        values: '0x9 1x10 2x10 3x10 4x10 5x10 6x10 7x10 8x10 9x10 10x10 11x10 12x10 13x10 14x10 15x10'
+    alert_rule_test:
+      - eval_time: 160m
+        alertname: LokiChunkFlushFailing
+        exp_alerts: []
+      - eval_time: 110m
+        alertname: LokiChunkFlushStuck
+        exp_alerts: []
+      - eval_time: 160m
+        alertname: LokiChunkFlushStuck
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "logs"
+              job: "logs/loki"
+              container: "ingester"
+              pod: "loki-ingester-1"
+            exp_annotations:
+              description: "Chunk writes to the bucket have kept failing for 2 hours on pod loki-ingester-1 (ingester) of Loki logs/loki, 1 in the last 15 minutes. Either the bucket refuses the same chunk every time, or it fails often. A refused chunk exists only in the ingesters that hold it, in memory and in the write-ahead log. Compare the labels in the pod's \"failed to flush\" log lines: the same stream again and again means a refused chunk, and the line gives the bucket's reason."
+              summary: "Loki keeps failing to flush some chunks."

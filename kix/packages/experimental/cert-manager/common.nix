@@ -5,7 +5,7 @@
 let
   # The upstream release. meta.version and every image tag default read it,
   # and crds/sources.txt fetches the CRDs of the same tag.
-  release = "v1.21.3";
+  release = "v1.22.0";
 in
 {
   inherit release;

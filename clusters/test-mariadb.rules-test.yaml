@@ -1,0 +1,448 @@
+# promtool unit tests for the mariadb-cluster and mariadb-operator alert rules
+# test-mariadb.nix renders. The rules-cluster-mariadb check runs them from the
+# rendered rules, so each rule_files entry is <namespace>/<file> in the cluster's
+# manifests. `mariadb` has one server and backups. `mariadb-ha` has three
+# servers, so it also renders the rules about replication.
+rule_files:
+  - data/mariadb-alerts-prometheusrule.yaml
+  - data/mariadb-ha-alerts-prometheusrule.yaml
+  - mariadb-system/mariadb-operator-alerts-prometheusrule.yaml
+  - mariadb-system/mariadb-operator-webhook-alerts-prometheusrule.yaml
+  - mariadb-system/mariadb-operator-cert-controller-alerts-prometheusrule.yaml
+evaluation_interval: 1m
+tests:
+  # The one server of `mariadb` does not answer. `mariadb-ha` is healthy.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_up{namespace="data",job="mariadb-exporter",instance="mariadb-0"}'
+        values: '1 1 0x20'
+      - series: 'mysql_up{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-0"}'
+        values: '1x22'
+      - series: 'mysql_up{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-1"}'
+        values: '1x22'
+      - series: 'mysql_up{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-2"}'
+        values: '1x22'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MariaDBDown
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "data"
+              job: "mariadb-exporter"
+            exp_annotations:
+              summary: "No MariaDB server answers."
+              description: "No server of MariaDB data/mariadb has answered the metrics exporter for 5 minutes, so applications probably cannot connect either. Check kubectl describe mariadb mariadb -n data and the logs of the pods mariadb-0 and up."
+      - eval_time: 20m
+        alertname: MariaDBServerDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: MariaDBExporterDown
+        exp_alerts: []
+  # One server of `mariadb-ha` does not answer: the alert for one server fires,
+  # and the alert for the whole instance does not.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_up{namespace="data",job="mariadb-exporter",instance="mariadb-0"}'
+        values: '1x30'
+      - series: 'mysql_up{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-0"}'
+        values: '1x30'
+      - series: 'mysql_up{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-1"}'
+        values: '1x30'
+      - series: 'mysql_up{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-2"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MariaDBServerDown
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mariadb-ha-exporter"
+              instance: "mariadb-ha-2"
+            exp_annotations:
+              summary: "One MariaDB server does not answer."
+              description: "Server mariadb-ha-2 of MariaDB data/mariadb-ha has not answered for 15 minutes, so fewer servers can take over from the primary. Check the pod and its log."
+      - eval_time: 20m
+        alertname: MariaDBDown
+        exp_alerts: []
+  # The exporter of `mariadb` does not answer, so its series are absent.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_up{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-0"}'
+        values: '1x30'
+      - series: 'mysql_up{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-1"}'
+        values: '1x30'
+      - series: 'mysql_up{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-2"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MariaDBExporterDown
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mariadb-exporter"
+            exp_annotations:
+              summary: "The metrics exporter of a MariaDB instance does not answer."
+              description: "Prometheus has had no metrics about MariaDB data/mariadb for 15 minutes, so the alerts about its servers and replication cannot fire. Check the pod of the Deployment mariadb-exporter in namespace data."
+      - eval_time: 20m
+        alertname: MariaDBDown
+        exp_alerts: []
+  # Every server of `mariadb-ha` that answers is read-only. Server 2 is down.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_variables_read_only{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-0"}'
+        values: '1x15'
+      - series: 'mysql_global_variables_read_only{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-1"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MariaDBNoWritablePrimary
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "data"
+              job: "mariadb-ha-exporter"
+            exp_annotations:
+              summary: "A MariaDB instance has no server that accepts writes."
+              description: "Every server of MariaDB data/mariadb-ha that answers has been read-only for 5 minutes, so writes fail. The operator makes the primary writable after a restart or a failover. Check that the mariadb-operator pods run, then kubectl describe mariadb mariadb-ha -n data."
+  # The primary moves from server 0 to server 1 within two minutes.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_variables_read_only{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-0"}'
+        values: '0x5 1x12'
+      - series: 'mysql_global_variables_read_only{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-1"}'
+        values: '1x7 0x10'
+      - series: 'mysql_global_variables_read_only{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-2"}'
+        values: '1x17'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: MariaDBNoWritablePrimary
+        exp_alerts: []
+  # The SQL thread of replica 1 has stopped. Replica 2 follows the primary.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_slave_status_slave_io_running{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-1",master_host="mariadb-ha-0.mariadb-ha-internal.data.svc.cluster.local",master_uuid="",channel_name="",connection_name="mariadb-operator"}'
+        values: '1x20'
+      - series: 'mysql_slave_status_slave_sql_running{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-1",master_host="mariadb-ha-0.mariadb-ha-internal.data.svc.cluster.local",master_uuid="",channel_name="",connection_name="mariadb-operator"}'
+        values: '0x20'
+      - series: 'mysql_slave_status_slave_io_running{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-2",master_host="mariadb-ha-0.mariadb-ha-internal.data.svc.cluster.local",master_uuid="",channel_name="",connection_name="mariadb-operator"}'
+        values: '1x20'
+      - series: 'mysql_slave_status_slave_sql_running{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-2",master_host="mariadb-ha-0.mariadb-ha-internal.data.svc.cluster.local",master_uuid="",channel_name="",connection_name="mariadb-operator"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MariaDBReplicationBroken
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mariadb-ha-exporter"
+              instance: "mariadb-ha-1"
+            exp_annotations:
+              summary: "A MariaDB replica has stopped replicating."
+              description: "Replica mariadb-ha-1 of MariaDB data/mariadb-ha has not followed the primary for 10 minutes, so it cannot take over. The operator fills it again from a new backup when it cannot continue. Check kubectl describe mariadb mariadb-ha -n data and the pod's log."
+  # Replica 1 is five minutes behind. Replica 2 is 10 seconds behind.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_slave_status_seconds_behind_master{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-1",master_host="mariadb-ha-0.mariadb-ha-internal.data.svc.cluster.local",master_uuid="",channel_name="",connection_name="mariadb-operator"}'
+        values: '300x30'
+      - series: 'mysql_slave_status_seconds_behind_master{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-2",master_host="mariadb-ha-0.mariadb-ha-internal.data.svc.cluster.local",master_uuid="",channel_name="",connection_name="mariadb-operator"}'
+        values: '10x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MariaDBReplicationLagHigh
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mariadb-ha-exporter"
+              instance: "mariadb-ha-1"
+            exp_annotations:
+              summary: "A MariaDB replica is far behind the primary."
+              description: "Replica mariadb-ha-1 of MariaDB data/mariadb-ha is 5m 0s behind the primary, over metrics.maxReplicationLag (1m). The operator does not promote a replica that is behind by more than replication.maxLag (30s). Check its disk and CPU, and look for large transactions."
+  # The primary commits without waiting. The replicas always report 0.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_status_rpl_semi_sync_master_status{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-0"}'
+        values: '0x20'
+      - series: 'mysql_global_status_rpl_semi_sync_master_status{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-1"}'
+        values: '0x20'
+      - series: 'mysql_global_status_rpl_semi_sync_master_status{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-2"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MariaDBSemiSyncOff
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mariadb-ha-exporter"
+            exp_annotations:
+              summary: "A MariaDB primary commits without a replica's confirmation."
+              description: "For 10 minutes, no replica of MariaDB data/mariadb-ha has confirmed the primary's transactions in time. If the primary is lost now, its latest transactions are lost with it. Check the replicas with kubectl describe mariadb mariadb-ha -n data."
+  # The primary waits for a replica.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_status_rpl_semi_sync_master_status{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-0"}'
+        values: '1x20'
+      - series: 'mysql_global_status_rpl_semi_sync_master_status{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-1"}'
+        values: '0x20'
+      - series: 'mysql_global_status_rpl_semi_sync_master_status{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-2"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MariaDBSemiSyncOff
+        exp_alerts: []
+  # `mariadb` uses 72 of its 80 connections, and `mariadb-ha` 10 of 151.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_status_threads_connected{namespace="data",job="mariadb-exporter",instance="mariadb-0"}'
+        values: '72x30'
+      - series: 'mysql_global_variables_max_connections{namespace="data",job="mariadb-exporter",instance="mariadb-0"}'
+        values: '80x30'
+      - series: 'mysql_global_status_threads_connected{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-0"}'
+        values: '10x30'
+      - series: 'mysql_global_variables_max_connections{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-0"}'
+        values: '151x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MariaDBConnectionsHigh
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mariadb-exporter"
+              instance: "mariadb-0"
+            exp_annotations:
+              summary: "A MariaDB server is close to its connection limit."
+              description: "Server mariadb-0 of MariaDB data/mariadb uses 90% of max_connections, and new connections fail when none is left. Look for clients that do not close connections, or raise settings.max_connections."
+  # The last backup of `mariadb` completed at the start, 51 hours ago. The daily
+  # backups of `mariadb-ha` go on.
+  - interval: 1m
+    input_series:
+      - series: 'kube_job_status_completion_time{namespace="data",job_name="mariadb-backup-20261222000000"}'
+        values: '0x3100'
+      - series: 'kube_job_status_completion_time{namespace="data",job_name="mariadb-ha-backup-20261222000000"}'
+        values: '0x3100'
+      - series: 'kube_job_status_completion_time{namespace="data",job_name="mariadb-ha-backup-20261223000000"}'
+        values: '_x1441 86400x1700'
+    alert_rule_test:
+      - eval_time: 51h
+        alertname: MariaDBBackupMissing
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+            exp_annotations:
+              summary: "A MariaDB instance has no recent backup."
+              description: "The last completed backup of MariaDB data/mariadb is 2d 3h 0m 0s old, over 50h (metrics.maxBackupAge). Check kubectl describe physicalbackup mariadb-backup -n data and the Jobs it names."
+  # Server 0 took writes until minute 60, after the backup that started at
+  # minute 0. Server 1 is the primary now. A backup that starts at minute 120
+  # ends the alert.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_variables_read_only{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-0"}'
+        values: '0x60 1x180'
+      - series: 'mysql_global_variables_read_only{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-1"}'
+        values: '1x60 0x180'
+      - series: 'mysql_global_variables_read_only{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-2"}'
+        values: '1x240'
+      - series: 'kube_job_status_start_time{namespace="data",job_name="mariadb-ha-backup-20261222000000"}'
+        values: '0x240'
+      - series: 'kube_job_status_completion_time{namespace="data",job_name="mariadb-ha-backup-20261222000000"}'
+        values: '60x240'
+      - series: 'kube_job_status_start_time{namespace="data",job_name="mariadb-ha-backup-20261222020000"}'
+        values: '_x120 7200x120'
+      - series: 'kube_job_status_completion_time{namespace="data",job_name="mariadb-ha-backup-20261222020000"}'
+        values: '_x125 7500x115'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: MariaDBBackupBehindPrimaryChange
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: MariaDBBackupBehindPrimaryChange
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mariadb-ha-exporter"
+            exp_annotations:
+              summary: "A MariaDB instance needs a backup after a change of its primary."
+              description: "The primary of MariaDB data/mariadb-ha changed after its last completed backup started. The operator can restore writes up to that change only, although it archives the later binary logs. Take a backup now: kubectl patch physicalbackup mariadb-ha-backup -n data --type merge -p '{\"spec\":{\"schedule\":{\"onDemand\":\"<new value>\"}}}'. The alert ends when that backup has completed."
+      - eval_time: 150m
+        alertname: MariaDBBackupBehindPrimaryChange
+        exp_alerts: []
+  # The primary restarts and is read-only for five minutes. It stays the
+  # primary, so the logs still belong to the last backup.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_variables_read_only{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-0"}'
+        values: '0x60 1x5 0x60'
+      - series: 'mysql_global_variables_read_only{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-1"}'
+        values: '1x127'
+      - series: 'kube_job_status_start_time{namespace="data",job_name="mariadb-ha-backup-20261222000000"}'
+        values: '0x127'
+      - series: 'kube_job_status_completion_time{namespace="data",job_name="mariadb-ha-backup-20261222000000"}'
+        values: '60x127'
+    alert_rule_test:
+      - eval_time: 63m
+        alertname: MariaDBBackupBehindPrimaryChange
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: MariaDBBackupBehindPrimaryChange
+        exp_alerts: []
+  # Server 0 of `mariadb-ha` is the primary with log 12, becomes a replica, is
+  # filled again, and is the primary again with log 3. It passes log 12 after
+  # two hours. Server 1 was the primary in between, and its numbers only grow.
+  - interval: 5m
+    input_series:
+      - series: 'mysql_global_variables_read_only{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-0"}'
+        values: '0x11 1x11 0x40'
+      - series: 'mysql_global_variables_read_only{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-1"}'
+        values: '1x11 0x11 1x40'
+      - series: 'mysql_binlog_file_number{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-0"}'
+        values: '12x11 1x11 3x23 12x16'
+      - series: 'mysql_binlog_file_number{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-1"}'
+        values: '4x11 5x11 6x40'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: MariaDBArchiveIncomplete
+        exp_alerts: []
+      - eval_time: 180m
+        alertname: MariaDBArchiveIncomplete
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mariadb-ha-exporter"
+              instance: "mariadb-ha-0"
+            exp_annotations:
+              summary: "The binary logs of a MariaDB instance are not archived."
+              description: "Server mariadb-ha-0, the primary of MariaDB data/mariadb-ha, was filled again and now writes binary log number 3. The bucket already has logs with these numbers from before, and the operator does not upload the new ones, although it reports success. A restore cannot replay these writes. To repair it, see \"A server was filled again\" in the header of the package mariadb-cluster."
+      - eval_time: 280m
+        alertname: MariaDBArchiveIncomplete
+        exp_alerts: []
+  # `mariadb` runs and has never completed a backup. `mariadb-ha` has, and its
+  # Job does not count for `mariadb`.
+  - interval: 1m
+    input_series:
+      - series: 'mysql_up{namespace="data",job="mariadb-exporter",instance="mariadb-0"}'
+        values: '1x500'
+      - series: 'mysql_up{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-0"}'
+        values: '1x500'
+      - series: 'mysql_up{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-1"}'
+        values: '1x500'
+      - series: 'mysql_up{namespace="data",job="mariadb-ha-exporter",instance="mariadb-ha-2"}'
+        values: '1x500'
+      - series: 'kube_job_status_completion_time{namespace="data",job_name="mariadb-ha-backup-20261222000000"}'
+        values: '0x500'
+    alert_rule_test:
+      - eval_time: 7h
+        alertname: MariaDBBackupNeverCompleted
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+            exp_annotations:
+              summary: "A MariaDB instance has no completed backup."
+              description: "Kubernetes has recorded no completed backup Job of MariaDB data/mariadb for 6 hours. The first backup starts right after the first deploy. Check kubectl describe physicalbackup mariadb-backup -n data. This alert also fires when kube-state-metrics is not scraped."
+  # No replica of the operator answers.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="mariadb-system",service="mariadb-operator-metrics"}'
+        values: '1x2 0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MariaDBOperatorDown
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "mariadb-system"
+              service: "mariadb-operator-metrics"
+            exp_annotations:
+              summary: "The MariaDB operator is down."
+              description: "No replica of the MariaDB operator mariadb-system/mariadb-operator has answered a scrape for 10 minutes. Running MariaDB servers keep serving. If a primary fails now, no replica takes over, and a primary that restarts can stay read-only. No scheduled backup starts. Check the Deployment mariadb-operator in mariadb-system."
+  # Half of the Grant reconciles fail. No Database reconcile does.
+  - interval: 1m
+    input_series:
+      - series: 'controller_runtime_reconcile_errors_total{namespace="mariadb-system",service="mariadb-operator-metrics",controller="grant"}'
+        values: '0+1x70'
+      - series: 'controller_runtime_reconcile_total{namespace="mariadb-system",service="mariadb-operator-metrics",controller="grant"}'
+        values: '0+2x70'
+      - series: 'controller_runtime_reconcile_errors_total{namespace="mariadb-system",service="mariadb-operator-metrics",controller="database"}'
+        values: '0x70'
+      - series: 'controller_runtime_reconcile_total{namespace="mariadb-system",service="mariadb-operator-metrics",controller="database"}'
+        values: '0+2x70'
+      - series: 'up{namespace="mariadb-system",service="mariadb-operator-metrics"}'
+        values: '1x70'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: MariaDBOperatorReconcileErrors
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "mariadb-system"
+              service: "mariadb-operator-metrics"
+              controller: "grant"
+            exp_annotations:
+              summary: "The MariaDB operator fails to reconcile its resources."
+              description: "The grant controller of the MariaDB operator mariadb-system/mariadb-operator has failed 50% of its reconciles over the last 30 minutes, so the resources handled by that controller may not match their specs. Check the controller's logs for the failing resource and error."
+      - eval_time: 60m
+        alertname: MariaDBOperatorDown
+        exp_alerts: []
+  # No replica of the webhook answers.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="mariadb-system",service="mariadb-operator-webhook"}'
+        values: '1x2 0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MariaDBOperatorWebhookDown
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "mariadb-system"
+              service: "mariadb-operator-webhook"
+            exp_annotations:
+              summary: "The MariaDB operator's admission webhook is down."
+              description: "No replica of the Deployment mariadb-operator-webhook in mariadb-system has answered a scrape for 10 minutes. The API server refuses every change to a MariaDB, Database, User, Grant, or PhysicalBackup until it answers, and a failover needs such a change. Check the Deployment's pods."
+  # One of two webhook replicas is down, which is no outage. Half of the
+  # reconciles of the webhook's certificate fail.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="mariadb-system",service="mariadb-operator-webhook",pod="a"}'
+        values: '1x70'
+      - series: 'up{namespace="mariadb-system",service="mariadb-operator-webhook",pod="b"}'
+        values: '0x70'
+      - series: 'controller_runtime_reconcile_errors_total{namespace="mariadb-system",service="mariadb-operator-cert-controller-metrics",controller="validatingwebhookconfiguration"}'
+        values: '0+1x70'
+      - series: 'controller_runtime_reconcile_total{namespace="mariadb-system",service="mariadb-operator-cert-controller-metrics",controller="validatingwebhookconfiguration"}'
+        values: '0+2x70'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: MariaDBOperatorWebhookDown
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: MariaDBOperatorCertificateErrors
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "mariadb-system"
+              service: "mariadb-operator-cert-controller-metrics"
+              controller: "validatingwebhookconfiguration"
+            exp_annotations:
+              summary: "The MariaDB operator fails to renew its webhook certificate."
+              description: "The validatingwebhookconfiguration controller of the cert-controller mariadb-system/mariadb-operator-cert-controller has failed 50% of its reconciles over the last 30 minutes, so the webhook's certificate may expire, and the API server then refuses every change to a MariaDB object. Check the cert-controller's logs for the error."
+  # The certificate reconciles without errors.
+  - interval: 1m
+    input_series:
+      - series: 'controller_runtime_reconcile_errors_total{namespace="mariadb-system",service="mariadb-operator-cert-controller-metrics",controller="validatingwebhookconfiguration"}'
+        values: '0x70'
+      - series: 'controller_runtime_reconcile_total{namespace="mariadb-system",service="mariadb-operator-cert-controller-metrics",controller="validatingwebhookconfiguration"}'
+        values: '0+2x70'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: MariaDBOperatorCertificateErrors
+        exp_alerts: []

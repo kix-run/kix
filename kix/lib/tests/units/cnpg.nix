@@ -1145,21 +1145,6 @@ in
         );
       refusals = diagnostics "assertions";
       warnings = diagnostics "warnings";
-      # A definition written before provides replaced version.
-      removed = lib.head (
-        builtins.filter (a: !(a.assertion or false)) (
-          failedOf "assertions" {
-            package = clusterPackage;
-            config.extensions = [
-              {
-                name = "vector";
-                inherit (extension) image;
-                version = "0.8.5";
-              }
-            ];
-          }
-        )
-      );
       pg17 = refusals (
         with18
         // {
@@ -1206,9 +1191,6 @@ in
           extensions = [ (extension // { name = lib.fixedWidthString 60 "a" ""; }) ];
         } null
       )
-      && removed.id == "K6279"
-      && lib.hasInfix "extensions entry vector sets version, which was removed." removed.message
-      && lib.hasInfix "provides = { vector = \"0.8.5\"; }" removed.fix
       && evalFails (cnpg {
         database = null;
         clusterConfig = with18 // {
@@ -1216,7 +1198,7 @@ in
         };
       })
     )
-    || throw "cnpg-cluster extension image refusals: ${builtins.toJSON { inherit pg17 removed; }}";
+    || throw "cnpg-cluster extension image refusals: ${builtins.toJSON { inherit pg17; }}";
 
   # One image can provide several extensions, and the CloudNativePG path
   # fields and env pass through to the Cluster unchanged.
@@ -1515,6 +1497,114 @@ in
       && !evalFails (backups { })
     )
     || throw "backup dependencies: a missing dependency or key passed, or the control failed";
+
+  # `restore` creates the Cluster from the backup store: bootstrap.recovery
+  # names an external cluster that reads the same ObjectStore under the
+  # source's serverName, with the target time when one is set. extraSpec
+  # can add to the recovery target but cannot change the source.
+  cnpg-cluster-restore =
+    let
+      restored =
+        restore:
+        clusterSpec (backups {
+          backup = {
+            destinationPath = "s3://backups/pg";
+            serverName = "data-postgres-2";
+          };
+          clusterExtraSpec = { };
+          modules = [ { instances.data.postgres.config = { inherit restore; }; } ];
+        });
+      latest = restored { serverName = "data-postgres"; };
+      timed = restored {
+        serverName = "data-postgres";
+        targetTime = "2026-12-23T10:00:00Z";
+      };
+    in
+    (
+      latest.bootstrap == {
+        recovery.source = "restore-source";
+      }
+      &&
+        latest.externalClusters == [
+          {
+            name = "restore-source";
+            plugin = {
+              name = "barman-cloud.cloudnative-pg.io";
+              parameters = {
+                barmanObjectName = "postgres-backup";
+                serverName = "data-postgres";
+              };
+            };
+          }
+        ]
+      && (builtins.head latest.plugins).parameters.serverName == "data-postgres-2"
+      &&
+        timed.bootstrap.recovery.recoveryTarget == {
+          targetTime = "2026-12-23T10:00:00Z";
+        }
+    )
+    || throw "restore: ${builtins.toJSON { inherit latest timed; }}";
+
+  # `restore` without `backup`, beside `import`, beside an extraSpec
+  # bootstrap, or reading the folder the Cluster archives into is refused;
+  # extraSpec cannot replace the source. The control evaluates.
+  cnpg-cluster-restore-refusals =
+    let
+      restoreCfg = {
+        restore.serverName = "data-old";
+      };
+      messages =
+        config:
+        failedMessages {
+          package = clusterPackage;
+          instanceName = "postgres";
+          config = {
+            backup.destinationPath = "s3://backups/pg";
+          }
+          // config;
+        };
+      withRestore =
+        clusterExtraSpec:
+        backups {
+          inherit clusterExtraSpec;
+          modules = [ { instances.data.postgres.config = restoreCfg; } ];
+        };
+    in
+    (
+      says "backup is null" (failedMessages {
+        package = clusterPackage;
+        instanceName = "postgres";
+        config = restoreCfg;
+      })
+      && says "restore and import are both set" (
+        messages (
+          restoreCfg
+          // {
+            import = {
+              databases = [ "app" ];
+              user = "app";
+            };
+          }
+        )
+      )
+      && says "extraSpec sets bootstrap.initdb while restore is set" (
+        messages (restoreCfg // { extraSpec.bootstrap.initdb.database = "app"; })
+      )
+      && says "restore.serverName is \"data-postgres\", the folder this Cluster archives into" (messages {
+        restore.serverName = "data-postgres";
+      })
+      && messages restoreCfg == [ ]
+      && evalFails (withRestore {
+        bootstrap.recovery.source = "elsewhere";
+      })
+      && evalFails (withRestore {
+        externalClusters = [ ];
+      })
+      && !evalFails (withRestore {
+        bootstrap.recovery.recoveryTarget.exclusive = true;
+      })
+    )
+    || throw "restore refusals: a refusal is missing, or the control failed";
 
   # With an AWS role in storageCredentials on EKS, the ObjectStore inherits
   # the role (`inheritFromIAMRole`) and reads no Secret, and the Cluster's

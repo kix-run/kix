@@ -58,9 +58,9 @@ pub(crate) use record::KeptOrphans;
 
 use record::{
     FAILED_ATTEMPTS_FIELD, FAILED_REQUEST_FIELD, FINISHED_REQUEST_FIELD, PARTIAL_FIELD,
-    REQUEST_FIELD, REVISIONS_FIELD, STARTED_REQUEST_FIELD, is_current_phase, parse_time,
-    phase_on_abort, phase_on_begin, phase_on_end_partial, pick_current, read_phase,
-    sort_newest_first,
+    REQUEST_FIELD, REVISIONS_FIELD, STARTED_REQUEST_FIELD, UNFINISHED_SINCE_FIELD,
+    is_current_phase, parse_time, phase_on_abort, phase_on_begin, phase_on_end_partial,
+    pick_current, read_phase, sort_newest_first,
 };
 
 /// Return whether `phase` makes a record current (`Active` or `Degraded`).
@@ -214,6 +214,14 @@ pub async fn records_exist(client: &Client, cluster: &str) -> Result<bool, Recor
     )
 }
 
+/// Return the current record of Kix cluster `cluster`, as [`Records::active`]
+/// picks it, or `None` when it has none or the Activation CRD is not
+/// installed. Runs before discovery.
+pub async fn read_current(client: &Client, cluster: &str) -> Result<Option<Record>, RecordsError> {
+    let items = list_undiscovered(client, &cluster_selector(cluster), None).await?;
+    Ok(current_of(&items, cluster).map(Record::of))
+}
+
 /// An Activation record that carries the `kix.run/kubernetes-uid` label: the
 /// Kix cluster that deployed it, and the UID its build named.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -314,8 +322,8 @@ pub struct CurrentDeploy {
 
 /// Return the objects that [`keys::ACCEPTED_REPLACES`] on `activation`
 /// lists: the person who handed the record to the operator accepted that a
-/// replace of each one deletes its data. A list Kix cannot read accepts
-/// nothing.
+/// replace of each one deletes its data, or that its data goes back to an
+/// older version. A list Kix cannot read accepts nothing.
 pub fn accepted_replaces(activation: &DynamicObject) -> BTreeSet<ResourceId> {
     let Some(text) = activation
         .metadata
@@ -329,7 +337,7 @@ pub fn accepted_replaces(activation: &DynamicObject) -> BTreeSet<ResourceId> {
         tracing::warn!(
             activation = activation.metadata.name.as_deref().unwrap_or(""),
             error = %e,
-            "could not parse annotation {} on this Activation record. Kix ignored it and will refuse any replacement that deletes stored data. Run `kix deploy --operator` or `kix rollback --operator` again to rewrite or remove the annotation; pass `--accept-migrations` to allow data-deleting replacements",
+            "could not parse annotation {} on this Activation record. Kix ignored it and will refuse any replacement that deletes stored data and any build that takes data back to an older version. Run `kix deploy --operator` or `kix rollback --operator` again to rewrite or remove the annotation; pass `--accept-migrations` to allow these changes",
             keys::ACCEPTED_REPLACES,
         );
         BTreeSet::new()
@@ -530,15 +538,20 @@ impl Records {
         Ok(records)
     }
 
-    /// List `Superseded` records for `cluster` that completed a deploy
-    /// ([`Record::was_ever_current`]), sorted most recent first.
+    /// List the `Superseded` and `Failed` records for `cluster` that completed
+    /// a deploy ([`Record::was_ever_current`]), sorted most recent first.
     ///
-    /// Excludes records that were superseded out of `Failed` without ever
-    /// completing, because rolling back to them would apply a state the cluster
-    /// never ran in full.
+    /// A failed rollback marks its target `Failed`. The target stays in its
+    /// place in the list, so the same `kix rollback` tries the same build
+    /// again.
+    ///
+    /// Excludes records that never completed a deploy, because rolling back
+    /// to them would apply a state the cluster never ran in full.
     pub async fn rollback_targets(&self, cluster: &str) -> Result<Vec<Record>, RecordsError> {
         let mut records = self.superseded(cluster).await?;
+        records.extend(self.in_phase(cluster, PHASE_FAILED).await?);
         records.retain(Record::was_ever_current);
+        sort_newest_first(&mut records);
         Ok(records)
     }
 
@@ -831,10 +844,14 @@ impl Records {
     /// Leaves `status.phase` unset so the operator treats the record as `Queued`
     /// and advances it through `Deploying` to `Active`. `kubernetes_uid` is
     /// the build's `cluster.kubernetes.uid`, written as the
-    /// `kix.run/kubernetes-uid` label when the build names one.
+    /// `kix.run/kubernetes-uid` label when the build names one. `built` is
+    /// the build's own record ([`crate::eval::store_graph::StoreGraph::record`]). Its `spec` goes in
+    /// the record, as it does when the CLI deploys the build itself, so a
+    /// platform's record names its consumers and a consumer's its platform.
     ///
-    /// `accepted` lists the objects whose replace deletes their data and
-    /// that the person who submits the record accepted. It is written as
+    /// `accepted` lists the objects whose replace deletes their data, or
+    /// whose data goes back to an older version, and that the person who
+    /// submits the record accepted. It is written as
     /// [`keys::ACCEPTED_REPLACES`], and a submit that accepts none removes
     /// the annotation, whoever wrote it.
     #[allow(clippy::too_many_arguments)]
@@ -845,9 +862,19 @@ impl Records {
         source_path: &str,
         identity_hash: Option<&str>,
         kubernetes_uid: Option<&str>,
+        built: Option<&Value>,
         request: &str,
         accepted: &BTreeSet<ResourceId>,
     ) -> Result<(), RecordsError> {
+        let mut spec = built
+            .and_then(|record| record["spec"].as_object().cloned())
+            .unwrap_or_default();
+        spec.insert("cluster".into(), json!(cluster));
+        spec.insert(
+            "source".into(),
+            json!({ "type": "storePath", "path": source_path }),
+        );
+        spec.insert(REQUEST_FIELD.into(), json!(request));
         let mut annotations = serde_json::Map::new();
         if !accepted.is_empty() {
             annotations.insert(
@@ -889,14 +916,7 @@ impl Records {
                 "labels": labels,
                 "annotations": annotations,
             },
-            "spec": {
-                "cluster": cluster,
-                "source": {
-                    "type": "storePath",
-                    "path": source_path,
-                },
-                REQUEST_FIELD: request,
-            },
+            "spec": spec,
         });
         // The apply leaves alone a list another field manager wrote, such
         // as one added with kubectl, so a submit that accepts nothing removes
@@ -1113,7 +1133,9 @@ impl Records {
 
     /// Set the phases of a finished deploy: mark the previous record and the
     /// `Failed` records consumed by this plan `Superseded`, and the new one
-    /// `Active` or `Degraded`.
+    /// `Active` or `Degraded`. A deploy without failures also removes
+    /// `status.unfinishedSince`. Only a deploy or rollback of the whole build
+    /// gets here, so `--only` and a drift repair leave that field alone.
     pub(crate) async fn settle_phases(
         &self,
         new_activation_name: &str,
@@ -1142,16 +1164,14 @@ impl Records {
             }
         }
 
-        let new_phase = if had_failures {
-            PHASE_DEGRADED
+        let (new_phase, status) = if had_failures {
+            (PHASE_DEGRADED, json!({ "phase": PHASE_DEGRADED }))
         } else {
-            PHASE_ACTIVE
+            let status = json!({ "phase": PHASE_ACTIVE, UNFINISHED_SINCE_FIELD: null });
+            (PHASE_ACTIVE, status)
         };
-        self.patch_status(
-            new_activation_name,
-            &json!({ "status": { "phase": new_phase } }),
-        )
-        .await?;
+        self.patch_status(new_activation_name, &json!({ "status": status }))
+            .await?;
 
         tracing::info!(activation = %new_activation_name, phase = new_phase, "finalized");
 
@@ -1181,6 +1201,11 @@ impl Records {
     /// them to [`Records::end_partial`], so a second such deploy of the same
     /// build adds to the list. A run that stops ends `Failed` with no
     /// `status.partial`.
+    ///
+    /// Also sets `status.unfinishedSince`, unless an earlier run left it.
+    /// A run that fails or dies leaves it there, on a current record too,
+    /// so the next deploy of the build checks its objects
+    /// ([`Record::ended_well`]).
     ///
     /// `revisions` goes to `status.revisions` in the same write as the
     /// phase. The caller creates the revisions before this write, so a
@@ -1240,6 +1265,10 @@ impl Records {
         // Clear any failure status from a prior attempt on the same record.
         status.insert("failure".to_string(), Value::Null);
         status.insert(PARTIAL_FIELD.to_string(), Value::Null);
+        if Record::of(&item).unfinished_since.is_none() {
+            let now = chrono::Utc::now().to_rfc3339();
+            status.insert(UNFINISHED_SINCE_FIELD.to_string(), json!(now));
+        }
         if let Some(map) = revisions {
             let mut value = map.to_value();
             // A map without kept orphans keeps the ones the record names.

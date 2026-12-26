@@ -24,7 +24,10 @@
 #   LokiDiskNearlyFull            warning   an ingester volume 10 points below
 #   LokiCompactionStale           warning   as in the loki package
 #   LokiRetentionStale            warning   as in the loki package
-#   LokiChunkFlushFailing         warning   chunks fail to reach the bucket
+#   LokiChunkFlushFailing         warning   most of an ingester's chunk writes
+#                                           to the bucket fail for 30 minutes
+#   LokiChunkFlushStuck           warning   some of them keep failing for 2
+#                                           hours
 #   LokiIndexUploadFailing        warning   index tables fail to reach the
 #                                           bucket
 #   LokiWALCheckpointFailing      warning   write-ahead log checkpoints fail
@@ -102,6 +105,11 @@ let
       "namespace"
       "job"
     ];
+  };
+
+  flush = derived.chunkFlush {
+    sel = of "ingester";
+    by = perPod;
   };
 
   ingesters = config.ingester.replicas;
@@ -184,11 +192,19 @@ let
       description = "The compactor of ${instance} has completed no index compaction in ${compactionAge}. Queries slow down as index files accumulate. Check its log for \"failed to run compaction\".";
     };
     LokiChunkFlushFailing = {
-      expr = "sum ${by} (increase(loki_ingester_chunks_flush_failures_total{${sel}}[10m])) > 0";
-      "for" = "15m";
+      expr = flush.mostFail;
+      "for" = "30m";
       severity = "warning";
       summary = "Loki fails to flush chunks to storage.";
-      description = "The ingesters of ${instance} have failed to write chunks to the bucket for 15 minutes. Unflushed chunks stay in memory and in the write-ahead log, so memory use grows. Check the ingesters' logs for \"failed to flush\" and verify that the S3 endpoint is reachable and the bucket credentials have write access.";
+      description = "For 30 minutes more than half of the chunk writes to the bucket have failed on ${thePod}, {{ $value | humanizePercentage }} now. Loki tries them again. Until they succeed the chunks stay in memory and in the write-ahead log, so memory use grows. Check the pod's log for \"failed to flush\" and verify that the S3 endpoint is reachable and the bucket credentials have write access.";
+    };
+    # A chunk the bucket always refuses fails among many that succeed.
+    LokiChunkFlushStuck = {
+      expr = flush.anyFails;
+      "for" = "2h";
+      severity = "warning";
+      summary = "Loki keeps failing to flush some chunks.";
+      description = "Chunk writes to the bucket have kept failing for 2 hours on ${thePod}, {{ $value | printf \"%.0f\" }} in the last 15 minutes. Either the bucket refuses the same chunk every time, or it fails often. A refused chunk exists only in the ingesters that hold it, in memory and in the write-ahead log. Compare the labels in the pod's \"failed to flush\" log lines: the same stream again and again means a refused chunk, and the line gives the bucket's reason.";
     };
     LokiIndexUploadFailing = {
       expr = ''sum ${by} (increase(loki_tsdb_shipper_tables_upload_operation_total{${sel},status="failure"}[15m])) > 0'';

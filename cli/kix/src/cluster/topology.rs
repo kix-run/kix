@@ -569,6 +569,25 @@ pub fn assess_replica_fit(manifests: &[Value], nodes: &[NodeLabels]) -> Vec<Repl
     found
 }
 
+/// Return whether `object` is an autoscaler of the `kind` named `name` in
+/// `namespace`: its `spec.scaleTargetRef` names that workload. KEDA reads a
+/// reference without a kind as a Deployment.
+pub(crate) fn scales(object: &Value, kind: &str, name: &str, namespace: Option<&str>) -> bool {
+    let Some(target) = object.pointer("/spec/scaleTargetRef") else {
+        return false;
+    };
+    target.get("name").and_then(Value::as_str) == Some(name)
+        && target
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("Deployment")
+            == kind
+        && object
+            .pointer("/metadata/namespace")
+            .and_then(Value::as_str)
+            == namespace
+}
+
 /// Return the largest replica count an autoscaler in `manifests` may give
 /// `workload`, with the autoscaler as `Kind/name`, or `None` when none
 /// scales it or none states its maximum. An autoscaler is any object with
@@ -583,15 +602,7 @@ fn autoscaler_max(manifests: &[Value], workload: &Value) -> Option<(u64, String)
         .pointer("/metadata/namespace")
         .and_then(Value::as_str);
     manifests.iter().find_map(|s| {
-        let target = s.pointer("/spec/scaleTargetRef")?;
-        let targets = target.get("name").and_then(Value::as_str) == Some(name)
-            && target
-                .get("kind")
-                .and_then(Value::as_str)
-                .unwrap_or("Deployment")
-                == kind
-            && s.pointer("/metadata/namespace").and_then(Value::as_str) == namespace;
-        if !targets {
+        if !scales(s, kind, name, namespace) {
             return None;
         }
         let max = [

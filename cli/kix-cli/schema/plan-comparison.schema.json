@@ -84,7 +84,8 @@
         "new_refusal",
         "new_reverted_drift",
         "new_prune_delete",
-        "newly_unchecked"
+        "newly_unchecked",
+        "new_adoption"
       ],
       "type": "string"
     }

@@ -180,7 +180,7 @@ in
         node = 2;
         zone = 2;
       };
-      defaultText = lib.literalMD "1, 2, 2, or 3 for the cluster's availability level `none`, `pod`, `node`, or `zone`";
+      defaultText = lib.literalMD "1 at availability `none`, otherwise 2";
       description = "Controller replicas. Every replica serves traffic; leader election only decides which one writes Ingress status.";
     };
     ingressClassName = lib.mkOption {

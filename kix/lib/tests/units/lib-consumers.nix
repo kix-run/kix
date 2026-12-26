@@ -186,13 +186,7 @@ in
             ];
           };
         }
-      &&
-        i.platformNamespaces == [
-          "appns"
-          "dbns"
-          "dns"
-          "kube-system"
-        ]
+      && i.platformNamespaces == [ ]
       && i.claimedNamespaces == [ ]
       && db.namespace == "dbns"
       && db.instance == "db"
@@ -227,9 +221,145 @@ in
       acme = {
         interface = builtins.unsafeDiscardStringContext (toString platform.interfaces.acme);
         sha256 = builtins.hashFile "sha256" platform.interfaces.acme;
+        grant = {
+          namespaces = lib.genAttrs [ "acme-*" "acme-app" ] (_: {
+            podSecurity = "restricted";
+            quota.pods = "10";
+          });
+          platformNamespaces = [ ];
+          claimedNamespaces = [ ];
+          clusterScoped = [
+            {
+              kind = "ClusterRole";
+              name = "acme-reader";
+            }
+          ];
+        };
       };
     }
     || throw "unexpected spec.consumers: ${builtins.toJSON (recordOf platform).spec}";
+
+  # The record holds the limits the CLI checks a consumer's build against:
+  # `max`, the Pod Security level and quota, the platform's namespaces a
+  # pattern matches, and the patterns of other consumers. An exact name's
+  # entry holds what it takes from the pattern too.
+  lib-consumers-record-holds-the-limits =
+    let
+      grants =
+        (recordOf (platformWith [
+          grant
+          {
+            reservedNamespaces = [ "acme-shared" ];
+            consumers.acme.namespaces."acme-*".max = 3;
+            consumers.acme.namespaces.acme-app.quota."limits.memory" = "4Gi";
+            consumers.globex.namespaces."*" = { };
+          }
+        ])).spec.consumers;
+    in
+    (
+      grants.acme.grant.namespaces == {
+        "acme-*" = {
+          max = 3;
+          podSecurity = "restricted";
+          quota.pods = "10";
+        };
+        acme-app = {
+          podSecurity = "restricted";
+          quota = {
+            pods = "10";
+            "limits.memory" = "4Gi";
+          };
+        };
+      }
+      && grants.globex.grant.namespaces == { "*" = { }; }
+      && grants.acme.grant.platformNamespaces == [ "acme-shared" ]
+      &&
+        grants.globex.grant.claimedNamespaces == [
+          "acme-*"
+          "acme-app"
+        ]
+    )
+    || throw "unexpected grants: ${builtins.toJSON grants}";
+
+  # The platform's build warns once for a consumer, naming each namespace
+  # entry whose Pod Security level nothing sets.
+  lib-consumers-warns-of-an-open-pod-security-level =
+    let
+      warningsOf =
+        namespaces:
+        builtins.filter (w: w.rule == "library.consumerPodSecurityUnset")
+          (platformWith [
+            { consumers.acme = { inherit namespaces; }; }
+          ]).diagnostics.warnings;
+      open = warningsOf {
+        "acme-*" = { };
+        reports = { };
+        web.podSecurity = "baseline";
+      };
+    in
+    (
+      builtins.length open == 1
+      && lib.hasInfix "for 'acme-*', 'reports', so" (builtins.head open).message
+      &&
+        warningsOf {
+          "acme-*".podSecurity = "privileged";
+          acme-app = { };
+        } == [ ]
+    )
+    || throw "unexpected warnings: ${builtins.toJSON open}";
+
+  # A quota on limits needs a minimum and a default, which an exact name takes
+  # from its pattern. A maximum gives a default too.
+  lib-consumers-warns-of-a-quota-a-pod-can-avoid =
+    let
+      warningsOf =
+        namespaces:
+        builtins.filter (w: w.rule == "library.consumerQuotaAvoidable")
+          (platformWith [
+            { consumers.acme = { inherit namespaces; }; }
+          ]).diagnostics.warnings;
+      range = min: [
+        {
+          type = "Container";
+          default.memory = "128Mi";
+          inherit min;
+        }
+      ];
+      quota."limits.memory" = "1Gi";
+      warnsWith =
+        entry:
+        warningsOf {
+          reports = {
+            inherit quota;
+            limitRange = [ ({ type = "Container"; } // entry) ];
+          };
+        } != [ ];
+      open = warningsOf {
+        "acme-*" = {
+          inherit quota;
+          limitRange = range { cpu = "1m"; };
+        };
+        reports.quota."requests.memory" = "1Gi";
+      };
+    in
+    (
+      builtins.length open == 1
+      && lib.hasInfix "for 'acme-*', but" (builtins.head open).message
+      &&
+        warningsOf {
+          "acme-*" = {
+            inherit quota;
+            limitRange = range { memory = "1Mi"; };
+          };
+          acme-app = { };
+        } == [ ]
+      && warnsWith { min.memory = "1Mi"; }
+      && !(warnsWith {
+        min.memory = "1Mi";
+        max.memory = "1Gi";
+      })
+    )
+    || throw "unexpected warnings: ${builtins.toJSON open}";
 
   # A cluster without consumers or interfaces keeps its record as it was.
   lib-consumers-none-keeps-the-record =
@@ -309,6 +439,32 @@ in
       && claimedOf "initech" == [ ]
     )
     || throw "the \"*\" holder's claimed patterns are wrong: ${builtins.toJSON (claimedOf "globex")}";
+
+  # An interface file lists only the platform namespaces the consumer's patterns
+  # match, so a consumer does not learn what else the platform runs.
+  lib-consumers-lists-only-matching-platform-namespaces =
+    let
+      cluster = platformWith [
+        grant
+        {
+          reservedNamespaces = [ "acme-shared" ];
+          consumers.globex.namespaces."*" = { };
+        }
+      ];
+      listedFor = c: (builtins.fromJSON (builtins.readFile cluster.interfaces.${c})).platformNamespaces;
+    in
+    (
+      listedFor "acme" == [ "acme-shared" ]
+      &&
+        listedFor "globex" == [
+          "acme-shared"
+          "appns"
+          "dbns"
+          "dns"
+          "kube-system"
+        ]
+    )
+    || throw "wrong platform namespaces: acme ${builtins.toJSON (listedFor "acme")}, globex ${builtins.toJSON (listedFor "globex")}";
 
   lib-consumers-wildcard-secret-in-claimed-namespace-refused =
     let
@@ -580,6 +736,7 @@ in
             i
             // {
               namespaces."*" = i.namespaces."acme-*";
+              platformNamespaces = [ "dbns" ];
             }
           );
         }
@@ -667,6 +824,27 @@ in
           { instances.acme-app.app.package = deploymentPackage { securityContext.privileged = true; }; }
         ]
       )
+      # An approval cannot loosen the level that the platform sets.
+      && evalFails (
+        levelled "baseline" [
+          {
+            instances.acme-app.echo = {
+              package = deploymentPackage { securityContext.privileged = true; };
+              approve.privileged = true;
+            };
+          }
+        ]
+      )
+      && builtins.deepSeq (manifests (
+        levelled "privileged" [
+          {
+            instances.acme-app.echo = {
+              package = deploymentPackage { securityContext.privileged = true; };
+              approve.privileged = true;
+            };
+          }
+        ]
+      )) true
     )
     || throw "the check did not follow the interface's level";
 
@@ -709,6 +887,45 @@ in
       && levelOf "acme-other" == "restricted"
     )
     || throw "unexpected settings: acme-app ${builtins.toJSON (hardOf "acme-app")}, acme-other ${builtins.toJSON (hardOf "acme-other")}";
+
+  # The platform's build holds the policies that stop an account with rights
+  # in one namespace from loosening a consumer's namespace, unless it opts out.
+  lib-consumers-platform-protects-namespaces =
+    let
+      policiesOf =
+        modules:
+        builtins.filter (m: lib.hasPrefix "ValidatingAdmissionPolicy" m.kind) (
+          manifests (platformWith modules)
+        );
+      built = policiesOf [ grant ];
+      policy = name: builtins.head (named "ValidatingAdmissionPolicy" name built);
+      selectors = {
+        namespaces = (policy "prod-consumer-namespaces").spec.matchConstraints.objectSelector;
+        limits = (policy "prod-consumer-limits").spec.matchConstraints.namespaceSelector;
+      };
+      ofAcme.matchExpressions = [
+        {
+          key = consumerLabel;
+          operator = "In";
+          values = [ "acme" ];
+        }
+      ];
+    in
+    (
+      builtins.length built == 4
+      &&
+        selectors == {
+          namespaces = ofAcme;
+          limits = ofAcme;
+        }
+      &&
+        policiesOf [
+          grant
+          { protectConsumerNamespaces = false; }
+        ] == [ ]
+      && policiesOf [ ] == [ ]
+    )
+    || throw "unexpected admission policies: ${builtins.toJSON built}";
 
   # A LimitRange in the interface reaches the consumer's namespace, and its
   # default counts for the quota check there.

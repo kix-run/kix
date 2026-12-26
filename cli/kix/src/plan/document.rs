@@ -16,6 +16,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::cluster::apply::ChangeAction;
+use crate::cluster::data_version::OlderDataVersion;
 pub use crate::cluster::kept::NotKept;
 use crate::cluster::migrate::{DataFate, DataHeld, DataOutcome, Judged, MigrationPair};
 use crate::cluster::scheduler::PrunePolicy;
@@ -77,13 +78,24 @@ pub struct Plan {
     /// The objects a deploy replaces because the build changes a field that
     /// Kubernetes does not let change on a live object. A dry run checks
     /// each new object under a temporary name, so it does not find a clash
-    /// with another object of the same name. Empty when the plan compared
-    /// two builds, which have no record of what is on the cluster.
+    /// with another object of the same name. When the plan compared two
+    /// builds, the objects a deploy replaces on a cluster that runs the
+    /// older one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replaces: Vec<Replaced>,
-    /// Stateful resources the change removes and adds in the same slot, and
+    /// Objects of the build that are on the cluster although no Kix cluster
+    /// deploys them, such as a Namespace made by hand. The deploy applies
+    /// the build to each and takes it over. `kix deploy --plan` refuses to
+    /// adopt an object this list does not show with the same `uid`. Not
+    /// checked when the plan did not read the cluster, or when an older
+    /// Kix, which does not list adoptions, made it.
+    #[serde(default = "Checked::<Adoption>::by_older_kix")]
+    pub adopts: Checked<Adoption>,
+    /// Stateful resources the change removes and adds in the same slot,
     /// objects the deploy replaces under their own name with the data they
-    /// hold. A deploy stops on them unless run with `--accept-migrations`.
+    /// hold, and objects whose data the deploy takes back to an older
+    /// version. A deploy stops on them unless run with
+    /// `--accept-migrations`.
     pub migrations: Checked<Migration>,
     /// Fields another field manager owns that the apply would set.
     pub conflicts: Checked<Conflict>,
@@ -348,8 +360,11 @@ impl DeployedBuild {
 
     /// Build a [`DeployedBuild`] from the Activation record in `manifests`, if
     /// present.
-    pub fn of_manifests(manifests: &[Value]) -> Option<Self> {
-        lifecycle::record_of(manifests).and_then(Self::of_record)
+    pub fn of_manifests<'a>(manifests: impl IntoIterator<Item = &'a Value>) -> Option<Self> {
+        manifests
+            .into_iter()
+            .find(|m| lifecycle::is_record(m))
+            .and_then(Self::of_record)
     }
 }
 
@@ -492,6 +507,13 @@ impl<T> Checked<T> {
     pub fn found(items: Vec<T>) -> Self {
         Checked::Checked { items }
     }
+
+    /// Return the result of a check that the Kix which made the plan does
+    /// not make: the value of a section a plan file from an older Kix
+    /// lacks.
+    pub fn by_older_kix() -> Self {
+        Checked::not_checked(NotCheckedReason::OlderKix)
+    }
 }
 
 /// Why a check did not run, so a reader knows how to get it.
@@ -509,6 +531,9 @@ pub enum NotCheckedReason {
     DeployedBuildUnavailable,
     /// No preview can tell.
     NotPreviewable,
+    /// The Kix that made the plan does not make this check. A plan saved
+    /// by this Kix does.
+    OlderKix,
 }
 
 /// The package-grouped changes, as `kix diff -o json` has always printed
@@ -749,6 +774,43 @@ impl Replaced {
     }
 }
 
+/// An object of the build that is on the cluster and that no Kix cluster
+/// deploys: no deployment record of any Kix cluster on the Kubernetes
+/// cluster names it, and this Kix cluster's field manager has not applied
+/// it. The deploy applies the build to it and takes it over. Fields the
+/// build does not set keep their values and their field managers. A field
+/// the build sets to another value than the one a manager holds is a
+/// conflict, which `conflicts` lists.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+pub struct Adoption {
+    pub kind: String,
+    /// `_cluster` for a cluster-scoped object.
+    pub namespace: String,
+    pub name: String,
+    /// The API group. Left out for the core group.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
+    /// The live object's `metadata.uid`. An object deleted and made again
+    /// under the same name has another.
+    pub uid: String,
+    /// The field managers that hold fields of the live object, such as
+    /// `kubectl-create`, sorted. They name the tool that made or changed
+    /// it.
+    pub managers: Vec<String>,
+}
+
+impl Adoption {
+    /// Return the id of the object adopted.
+    pub fn resource_id(&self) -> ResourceId {
+        ResourceId {
+            group: self.group.clone(),
+            kind: self.kind.clone(),
+            namespace: self.namespace.clone(),
+            name: self.name.clone(),
+        }
+    }
+}
+
 /// Why a deploy writes an object, beyond the change its build makes. Kix
 /// decides this from the live object and the cluster's deployment records.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
@@ -873,9 +935,15 @@ pub struct Migration {
     /// The fields whose change makes the deploy delete the object and
     /// create it again under the same name, which deletes the data it
     /// holds. `source` and `target` are then the same object. Left out for
-    /// a workload that the build gives another name.
+    /// a workload that the build gives another name, and with `older_data`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replaced: Vec<String>,
+    /// The two versions when the build sets an older data version on an
+    /// object (its `data-version` annotation) than it has now. `source` and `target` are then the
+    /// same object, which keeps its data. The older version of the software
+    /// may fail to open that data, or damage it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub older_data: Option<OlderDataVersion>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -1294,6 +1362,7 @@ impl Plan {
             objects_digest: None,
             objects: None,
             replaces: packages.replaces.clone(),
+            adopts: Checked::not_checked(reason),
             migrations: Checked::found(migrations.iter().map(Migration::from).collect()),
             conflicts: Checked::not_checked(reason),
             admission: Checked::not_checked(reason),
@@ -1380,6 +1449,7 @@ impl From<&MigrationPair> for Migration {
             target: p.target.display_id(),
             reason: p.reason.clone(),
             replaced: p.replaced.clone(),
+            older_data: p.older_data.clone(),
         }
     }
 }

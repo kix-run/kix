@@ -7,7 +7,7 @@
 }:
 
 rec {
-  release = "2.7.3";
+  release = "2.7.4";
   # The oldest release that reads every server option the package writes.
   minVersion = "2.7";
 

@@ -76,6 +76,8 @@ let
     nsName:
     let
       declared = (namespaceConfig nsName).podSecurity or null;
+      # "set by <platform>'s interface", or null when the cluster set it.
+      fromInterface = if consumerSide == null then null else consumerSide.podSecuritySourceOf nsName;
       mostPermissive = builtins.foldl' (
         acc: n: if acc == null || approvals.rank n.level < approvals.rank acc.level then n else acc
       ) null (approvedLevels nsName);
@@ -85,12 +87,26 @@ let
       && mostPermissive != null
       && approvals.rank declared > approvals.rank mostPermissive.level
     then
-      fail {
-        instance = instKey nsName mostPermissive.instName;
-        clusterOption = "namespaces.${nsName}.podSecurity";
-        message = "`approve` requires Pod Security level \"${mostPermissive.level}\", but namespace '${nsName}' allows at most \"${declared}\". Kubernetes would reject this instance's pods.";
-        fix = "Remove `namespaces.${nsName}.podSecurity`, set it to `\"${mostPermissive.level}\"`, or move '${mostPermissive.instName}' to a namespace that allows `\"${mostPermissive.level}\"`.";
-      }
+      fail (
+        {
+          instance = instKey nsName mostPermissive.instName;
+          message = "`approve` requires Pod Security level \"${mostPermissive.level}\", but namespace '${nsName}' allows at most \"${declared}\"${
+            lib.optionalString (fromInterface != null) " (${fromInterface})"
+          }. Kubernetes would reject pods that need \"${mostPermissive.level}\".";
+          fix =
+            let
+              unneeded = "Remove each `approve` entry that '${mostPermissive.instName}' does not need. If it needs them all, ";
+              move = "move '${mostPermissive.instName}' to a namespace that allows `\"${mostPermissive.level}\"`.";
+            in
+            if fromInterface != null then
+              "${unneeded}ask the team that runs the platform to allow `\"${mostPermissive.level}\"` in '${nsName}' and to send you the new interface file, or ${move}"
+            else
+              "${unneeded}remove `namespaces.${nsName}.podSecurity`, set it to `\"${mostPermissive.level}\"`, or ${move}";
+        }
+        // lib.optionalAttrs (fromInterface == null) {
+          clusterOption = "namespaces.${nsName}.podSecurity";
+        }
+      )
     else if declared != null then
       declared
     else if !(derivesLabel nsName) then

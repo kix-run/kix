@@ -1,0 +1,5 @@
++++
+kind = "note"
+library = ["consumers", "kix.interface"]
++++
+If a cluster has `consumers`, we recommend this order for the upgrade. First, check that each account that deploys a consumer has cluster-wide rights to Namespaces, ResourceQuotas, and LimitRanges, as the entry on ValidatingAdmissionPolicies says. Second, upgrade Kix in the platform's project, build the platform, and follow its warnings about `podSecurity` and `limitRange`. Third, deploy the platform. Last, in each consumer's project, upgrade Kix, replace the interface file with the platform's current one, and deploy. A consumer upgraded before its platform still deploys, with a warning that Kix could not check its grant. A consumer that is not upgraded deploys without that check, unless an upgraded Kix operator deploys it. If the platform now requires stricter settings, a consumer cannot roll back to a build with the old interface file. "Platforms and consumers" on the cluster configuration page of the docs describes how the two work together.

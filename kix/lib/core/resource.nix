@@ -33,9 +33,16 @@ let
 in
 rec {
 
-  # Return the entries of a `requires` or `extraDeps` list that are
-  # resources. Kix skips the other entries, such as strings.
-  resourcesIn = builtins.filter (dep: builtins.isAttrs dep && dep ? outPath);
+  # Return the resource that an entry of a `requires` or `extraDeps` list
+  # stands for. A dependency's view stands for the resource its dependents
+  # order after. Every other entry stands for itself.
+  orderTarget =
+    dep: if builtins.isAttrs dep && (dep._type or "") == "k8s-instance" then dep._deployRoot else dep;
+
+  # Return the resources that the entries of a `requires` or `extraDeps` list
+  # stand for. Kix skips the other entries, such as strings.
+  resourcesIn =
+    deps: builtins.filter (dep: builtins.isAttrs dep && dep ? outPath) (map orderTarget deps);
 
   facts = import ./facts.nix { inherit lib; };
 
@@ -193,6 +200,12 @@ rec {
     in
     if reads == { } then own else builtins.hashString "sha256" (builtins.toJSON { inherit own reads; });
 
+  # Return whether `v` has the form a deploy can compare: numbers separated
+  # by dots, and an optional suffix such as `-IV2`. Every version that
+  # `kix.image.version` returns has it.
+  isDataVersion =
+    v: builtins.isString v && builtins.match "[0-9]+([.][0-9]+)*(-[0-9A-Za-z.-]+)?" v != null;
+
   # Return whether a manifest holds data, as `kix.run/holds-data` records it:
   # `declared` (the kind's `holdsData`) when it is set, and otherwise what
   # `kindFacts.holdsData` says about a built-in kind.
@@ -327,8 +340,17 @@ rec {
       # for an object that outlives the package, such as configuration
       # another tool merges into a component the cluster cannot run without.
       whenRemoved ? null,
+      # The version the data of this object belongs to, such as "9.2", for
+      # software that cannot open data a newer version of it has written, or
+      # null when that is not so or the version is not known. Give only the
+      # part of the version from which an older one refuses the data. A deploy
+      # stops before it applies an older version than the live object has.
+      dataVersion ? null,
     }@args:
     let
+      requires = map orderTarget (args.requires or [ ]);
+      extraDeps = map orderTarget (args.extraDeps or [ ]);
+
       # A spec the caller passes is rendered even when empty, because some
       # kinds require the field (StackGres SGPoolingConfig, SGScript). A
       # caller that has no spec leaves the argument out.
@@ -357,6 +379,11 @@ rec {
           fail {
             message = "${kind} '${name}' sets `whenRemoved` to ${builtins.toJSON whenRemoved}; `whenRemoved` must be `\"keep\"` or `null`.";
             fix = "Set `whenRemoved = \"keep\";` to keep this resource on the cluster if it is removed from the build, or remove `whenRemoved` so `kix deploy --prune` and `kix gc` can delete it.";
+          }
+        else if dataVersion != null && !(isDataVersion dataVersion) then
+          fail {
+            message = "${kind} '${name}' sets `dataVersion` to ${builtins.toJSON dataVersion}, which is not a version Kix can compare.";
+            fix = "Set `dataVersion` to a string of numbers separated by dots, with an optional suffix of letters, digits, dots, and hyphens after a `-` (such as `\"9.2\"` or `\"4.4-IV2\"`), or to `null` when the version is not known.";
           }
         else if builtins.attrNames ownership != (if ownership == { } then [ ] else [ "cede" ]) then
           fail {
@@ -581,6 +608,9 @@ rec {
         }
         // lib.optionalAttrs (whenRemoved != null) {
           ${kixKeys.whenRemoved} = whenRemoved;
+        }
+        // lib.optionalAttrs (dataVersion != null) {
+          ${kixKeys.dataVersion} = dataVersion;
         }
         // lib.optionalAttrs (depEntries != [ ]) {
           ${kixKeys.dependsOn} = builtins.concatStringsSep "," depEntries;

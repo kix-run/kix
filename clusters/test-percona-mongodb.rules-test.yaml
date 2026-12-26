@@ -1,0 +1,349 @@
+# promtool unit tests for the percona-mongodb-cluster and
+# percona-mongodb-operator alert rules test-percona-mongodb.nix renders. The
+# rules-cluster-percona-mongodb check runs them from the rendered rules, so each
+# rule_files entry is <namespace>/<file> in the cluster's manifests. `mongodb`
+# has one member and backups. `mongodb-ha` has three members, so it also renders
+# the rules that need more than one.
+rule_files:
+  - data/mongodb-alerts-prometheusrule.yaml
+  - data/mongodb-ha-alerts-prometheusrule.yaml
+  - percona-mongodb-system/percona-mongodb-operator-alerts-prometheusrule.yaml
+evaluation_interval: 1m
+tests:
+  # The one member of mongodb does not answer. mongodb-ha is healthy.
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_up{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017"}'
+        values: '1 1 0x20'
+      - series: 'mongodb_up{namespace="data",job="mongodb-ha-exporter",instance="mongodb-ha-rs0-0.mongodb-ha-rs0.data.svc.cluster.local:27017"}'
+        values: '1x22'
+      - series: 'mongodb_up{namespace="data",job="mongodb-ha-exporter",instance="mongodb-ha-rs0-1.mongodb-ha-rs0.data.svc.cluster.local:27017"}'
+        values: '1x22'
+      - series: 'mongodb_up{namespace="data",job="mongodb-ha-exporter",instance="mongodb-ha-rs0-2.mongodb-ha-rs0.data.svc.cluster.local:27017"}'
+        values: '1x22'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MongoDBDown
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "data"
+              job: "mongodb-exporter"
+            exp_annotations:
+              summary: "No member of a MongoDB replica set answers."
+              description: "No member of MongoDB replica set data/mongodb has answered the metrics exporter for 5 minutes, so clients probably cannot connect either. Check kubectl get psmdb mongodb -n data and the logs of the pods mongodb-rs0-0 and up."
+      - eval_time: 20m
+        alertname: MongoDBMemberDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: MongoDBExporterDown
+        exp_alerts: []
+  # One member of mongodb-ha does not answer: the member alert fires, and the
+  # alert for the whole replica set does not.
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_up{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017"}'
+        values: '1x30'
+      - series: 'mongodb_up{namespace="data",job="mongodb-ha-exporter",instance="mongodb-ha-rs0-0.mongodb-ha-rs0.data.svc.cluster.local:27017"}'
+        values: '1x30'
+      - series: 'mongodb_up{namespace="data",job="mongodb-ha-exporter",instance="mongodb-ha-rs0-1.mongodb-ha-rs0.data.svc.cluster.local:27017"}'
+        values: '1x30'
+      - series: 'mongodb_up{namespace="data",job="mongodb-ha-exporter",instance="mongodb-ha-rs0-2.mongodb-ha-rs0.data.svc.cluster.local:27017"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MongoDBMemberDown
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mongodb-ha-exporter"
+              instance: "mongodb-ha-rs0-2.mongodb-ha-rs0.data.svc.cluster.local:27017"
+            exp_annotations:
+              summary: "A member of a MongoDB replica set does not answer."
+              description: "Member mongodb-ha-rs0-2.mongodb-ha-rs0.data.svc.cluster.local:27017 of MongoDB replica set data/mongodb-ha has not answered for 15 minutes. Without a majority of its 3 members the replica set stops accepting writes. Check the member's pod and its log."
+      - eval_time: 20m
+        alertname: MongoDBDown
+        exp_alerts: []
+  # No exporter of mongodb answers, so its series are absent.
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_up{namespace="data",job="mongodb-ha-exporter",instance="mongodb-ha-rs0-0.mongodb-ha-rs0.data.svc.cluster.local:27017"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MongoDBExporterDown
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mongodb-exporter"
+            exp_annotations:
+              summary: "The metrics exporter of a MongoDB replica set does not answer."
+              description: "Prometheus has had no metrics about MongoDB replica set data/mongodb for 15 minutes, so no other alert about it can fire. Check the pods of the Deployment mongodb-exporter in namespace data."
+      - eval_time: 20m
+        alertname: MongoDBDown
+        exp_alerts: []
+  # The members of mongodb-ha answer and none is the primary (state 1). The
+  # one member of mongodb is.
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_rs_myState{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017"}'
+        values: '1x15'
+      - series: 'mongodb_rs_myState{namespace="data",job="mongodb-ha-exporter",instance="mongodb-ha-rs0-0.mongodb-ha-rs0.data.svc.cluster.local:27017"}'
+        values: '2x15'
+      - series: 'mongodb_rs_myState{namespace="data",job="mongodb-ha-exporter",instance="mongodb-ha-rs0-1.mongodb-ha-rs0.data.svc.cluster.local:27017"}'
+        values: '2x15'
+      - series: 'mongodb_rs_myState{namespace="data",job="mongodb-ha-exporter",instance="mongodb-ha-rs0-2.mongodb-ha-rs0.data.svc.cluster.local:27017"}'
+        values: '8x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MongoDBNoPrimary
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "data"
+              job: "mongodb-ha-exporter"
+            exp_annotations:
+              summary: "A MongoDB replica set has no primary."
+              description: "No member of MongoDB replica set data/mongodb-ha that answers the metrics exporter has been the primary for 5 minutes, so writes probably fail. A primary needs a majority of the members. Check kubectl get psmdb mongodb-ha -n data and the logs of the pods that are not ready."
+  # A primary moves to another member within a minute.
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_rs_myState{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017"}'
+        values: '1x15'
+      - series: 'mongodb_rs_myState{namespace="data",job="mongodb-ha-exporter",instance="mongodb-ha-rs0-0.mongodb-ha-rs0.data.svc.cluster.local:27017"}'
+        values: '1x5 2x10'
+      - series: 'mongodb_rs_myState{namespace="data",job="mongodb-ha-exporter",instance="mongodb-ha-rs0-1.mongodb-ha-rs0.data.svc.cluster.local:27017"}'
+        values: '2x5 1x10'
+      - series: 'mongodb_rs_myState{namespace="data",job="mongodb-ha-exporter",instance="mongodb-ha-rs0-2.mongodb-ha-rs0.data.svc.cluster.local:27017"}'
+        values: '2x16'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: MongoDBNoPrimary
+        exp_alerts: []
+  # mongodb uses 90 of 100 connections, and a member of mongodb-ha 10 of 100.
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_ss_connections{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017",conn_type="current"}'
+        values: '90x30'
+      - series: 'mongodb_ss_connections{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017",conn_type="available"}'
+        values: '10x30'
+      - series: 'mongodb_ss_connections{namespace="data",job="mongodb-ha-exporter",instance="mongodb-ha-rs0-0.mongodb-ha-rs0.data.svc.cluster.local:27017",conn_type="current"}'
+        values: '10x30'
+      - series: 'mongodb_ss_connections{namespace="data",job="mongodb-ha-exporter",instance="mongodb-ha-rs0-0.mongodb-ha-rs0.data.svc.cluster.local:27017",conn_type="available"}'
+        values: '90x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MongoDBConnectionsHigh
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mongodb-exporter"
+              instance: "mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017"
+            exp_annotations:
+              summary: "A MongoDB member is close to its connection limit."
+              description: "Member mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017 of MongoDB replica set data/mongodb uses 90% of its connections, and new connections fail when none is left. Look for clients that open a connection pool for each request."
+  # Member 2 of mongodb-ha stops replicating while the primary writes (the
+  # series is in milliseconds). Member 1 keeps up.
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_rs_members_optimeDate{namespace="data",job="mongodb-ha-exporter",instance="mongodb-ha-rs0-0.mongodb-ha-rs0.data.svc.cluster.local:27017",member_idx="mongodb-ha-rs0-0.mongodb-ha-rs0.data.svc.cluster.local:27017",member_state="PRIMARY"}'
+        values: '0+60000x40'
+      - series: 'mongodb_rs_members_optimeDate{namespace="data",job="mongodb-ha-exporter",instance="mongodb-ha-rs0-0.mongodb-ha-rs0.data.svc.cluster.local:27017",member_idx="mongodb-ha-rs0-1.mongodb-ha-rs0.data.svc.cluster.local:27017",member_state="SECONDARY"}'
+        values: '0+60000x40'
+      - series: 'mongodb_rs_members_optimeDate{namespace="data",job="mongodb-ha-exporter",instance="mongodb-ha-rs0-0.mongodb-ha-rs0.data.svc.cluster.local:27017",member_idx="mongodb-ha-rs0-2.mongodb-ha-rs0.data.svc.cluster.local:27017",member_state="SECONDARY"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: MongoDBReplicationLagHigh
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mongodb-ha-exporter"
+              member_idx: "mongodb-ha-rs0-2.mongodb-ha-rs0.data.svc.cluster.local:27017"
+            exp_annotations:
+              summary: "A MongoDB secondary is far behind the primary."
+              description: "Secondary mongodb-ha-rs0-2.mongodb-ha-rs0.data.svc.cluster.local:27017 of MongoDB replica set data/mongodb-ha is 30m 0s behind the primary, over metrics.maxReplicationLag (1m). Check the member's disk and CPU, and the network to the primary."
+  # The operator does not answer for ten minutes.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="percona-mongodb-system",service="percona-mongodb-operator-metrics",pod="percona-mongodb-operator-0"}'
+        values: '1 1 0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: PerconaMongoDBOperatorDown
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "percona-mongodb-system"
+              service: "percona-mongodb-operator-metrics"
+            exp_annotations:
+              summary: "The Percona Operator for MongoDB is down."
+              description: "No replica of the Percona Operator for MongoDB percona-mongodb-system/percona-mongodb-operator has answered a scrape for 10 minutes. Running MongoDB replica sets keep serving, but scheduled backups do not start, and changes to PerconaServerMongoDB resources and database passwords are not applied. Check the operator Deployment in percona-mongodb-system."
+  # Half of the reconciles fail, one a minute.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="percona-mongodb-system",service="percona-mongodb-operator-metrics",pod="percona-mongodb-operator-0"}'
+        values: '1x60'
+      - series: 'controller_runtime_reconcile_total{namespace="percona-mongodb-system",service="percona-mongodb-operator-metrics",controller="psmdb-controller"}'
+        values: '0+2x60'
+      - series: 'controller_runtime_reconcile_errors_total{namespace="percona-mongodb-system",service="percona-mongodb-operator-metrics",controller="psmdb-controller"}'
+        values: '0+1x60'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: PerconaMongoDBOperatorReconcileErrors
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "percona-mongodb-system"
+              service: "percona-mongodb-operator-metrics"
+              controller: "psmdb-controller"
+            exp_annotations:
+              summary: "The Percona Operator for MongoDB fails to reconcile MongoDB clusters."
+              description: "The psmdb-controller controller of the Percona Operator for MongoDB percona-mongodb-system/percona-mongodb-operator has failed 50% of its reconciles over the last 30 minutes, so a MongoDB replica set, its users, or its backups may not match its PerconaServerMongoDB resource. Check the operator logs and status.message of each PerconaServerMongoDB for the error."
+      - eval_time: 50m
+        alertname: PerconaMongoDBOperatorDown
+        exp_alerts: []
+  # One reconcile in twenty fails.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="percona-mongodb-system",service="percona-mongodb-operator-metrics",pod="percona-mongodb-operator-0"}'
+        values: '1x60'
+      - series: 'controller_runtime_reconcile_total{namespace="percona-mongodb-system",service="percona-mongodb-operator-metrics",controller="psmdb-controller"}'
+        values: '0+20x60'
+      - series: 'controller_runtime_reconcile_errors_total{namespace="percona-mongodb-system",service="percona-mongodb-operator-metrics",controller="psmdb-controller"}'
+        values: '0+1x60'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: PerconaMongoDBOperatorReconcileErrors
+        exp_alerts: []
+  # The last backup completed at time 0 and is over two days old.
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_pbm_backup_last_transition_ts{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017",status="done",type="logical",name="2026-12-22T00:00:00Z"}'
+        values: '0x3100'
+      - series: 'mongodb_pbm_cluster_backup_configured{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017"}'
+        values: '1x3100'
+    alert_rule_test:
+      - eval_time: 49h
+        alertname: MongoDBBackupMissing
+        exp_alerts: []
+      - eval_time: 51h
+        alertname: MongoDBBackupMissing
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mongodb-exporter"
+            exp_annotations:
+              summary: "A MongoDB replica set has no recent backup."
+              description: "The last completed backup of MongoDB replica set data/mongodb is 2d 3h 0m 0s old, over 50h (metrics.maxBackupAge). Check kubectl get psmdb-backup -n data and the log of the backup-agent containers."
+      - eval_time: 51h
+        alertname: MongoDBBackupNeverCompleted
+        exp_alerts: []
+  # Backups have been configured for over 50 hours, the threshold for a daily
+  # schedule, and none has completed.
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_pbm_cluster_backup_configured{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017"}'
+        values: '1x3200'
+    alert_rule_test:
+      - eval_time: 49h
+        alertname: MongoDBBackupNeverCompleted
+        exp_alerts: []
+      - eval_time: 51h
+        alertname: MongoDBBackupNeverCompleted
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mongodb-exporter"
+            exp_annotations:
+              summary: "A MongoDB replica set has no completed backup."
+              description: "Backups of MongoDB replica set data/mongodb have been configured for at least 50h, and no completed backup is recorded. Check kubectl get psmdb-backup -n data and the log of the backup-agent containers."
+      - eval_time: 51h
+        alertname: MongoDBBackupMissing
+        exp_alerts: []
+  # The exporter stops answering after 50 hours. A completed backup is not
+  # reported either, which must not look like a replica set without backups.
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_pbm_cluster_backup_configured{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017"}'
+        values: '1x3000 _x200'
+      - series: 'mongodb_pbm_backup_last_transition_ts{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017",status="done",type="logical",name="2026-12-22T00:00:00Z"}'
+        values: '172800x3000 _x200'
+    alert_rule_test:
+      - eval_time: 52h
+        alertname: MongoDBBackupNeverCompleted
+        exp_alerts: []
+  # Two backups have failed since the last one that completed.
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_pbm_cluster_backup_failures_since_last_success{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017",type="logical"}'
+        values: '0 2x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MongoDBBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mongodb-exporter"
+              type: "logical"
+            exp_annotations:
+              summary: "Backups of a MongoDB replica set fail."
+              description: "2 logical backups of MongoDB replica set data/mongodb have failed since the last logical backup that completed. The alert clears when a logical backup completes. For the error, run kubectl get psmdb-backup -n data -o yaml and read status.error."
+  # Every backup completes.
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_pbm_cluster_backup_failures_since_last_success{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017",type="logical"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MongoDBBackupFailed
+        exp_alerts: []
+  # No oplog has been uploaded since time 0. The second case uploads every ten
+  # minutes.
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_pbm_cluster_pitr_recovery_point_ts{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017"}'
+        values: '0x100'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: MongoDBOplogUploadStalled
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mongodb-exporter"
+            exp_annotations:
+              summary: "Point-in-time recovery of a MongoDB replica set is falling behind."
+              description: "MongoDB replica set data/mongodb has uploaded no oplog for 1h 30m 0s. For that time, a restore can only return to a completed backup, not to a moment you choose. Uploads run every ten minutes and pause during a logical backup. After a restore they start again with the next completed backup. Check the log of the backup-agent containers."
+  # A backup completed at time 0, and no oplog was ever uploaded.
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_pbm_backup_last_transition_ts{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017",status="done",type="logical",name="1970-01-01T00:00:00Z"}'
+        values: '0x100'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: MongoDBOplogUploadStalled
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "mongodb-exporter"
+            exp_annotations:
+              summary: "Point-in-time recovery of a MongoDB replica set is falling behind."
+              description: "MongoDB replica set data/mongodb has uploaded no oplog for 1h 30m 0s. For that time, a restore can only return to a completed backup, not to a moment you choose. Uploads run every ten minutes and pause during a logical backup. After a restore they start again with the next completed backup. Check the log of the backup-agent containers."
+  # Oplog uploads keep up.
+  - interval: 1m
+    input_series:
+      - series: 'mongodb_pbm_cluster_pitr_recovery_point_ts{namespace="data",job="mongodb-exporter",instance="mongodb-rs0-0.mongodb-rs0.data.svc.cluster.local:27017"}'
+        values: '0+60x100'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: MongoDBOplogUploadStalled
+        exp_alerts: []

@@ -67,9 +67,11 @@
 # quorum holds while each one restarts. Keeper reads the raft log and
 # snapshots the previous LTS line wrote. Keeper 26.3 cannot read
 # snapshot format 8, the default of 26.8, so this package keeps 26.8 on
-# format 6 (see write_snapshot_version below). Going back to 26.3 needs a
-# manual step. The operator writes the older settings into the replicas'
-# shared config before it restarts them, and a 26.8 replica still running
+# format 6 (see write_snapshot_version below). Going back to 26.3 needs
+# `kix deploy --accept-migrations`, because a deploy with an older
+# major.minor version stops with `[K3398]`, and can need a manual step.
+# The operator writes the older settings into the replicas' shared config
+# before it restarts them, and a 26.8 replica still running
 # reloads them and writes its next snapshot in format 8. Keeper 26.3 then
 # refuses to start on that replica with "Unsupported snapshot version 8".
 # Move that replica's newest snapshot out of
@@ -92,7 +94,7 @@
 }:
 let
   # ClickHouse versions have four parts, and the image tag is the version.
-  release = "26.8.67.13";
+  release = "26.8.72.6";
 
   name = scope.instanceName;
   clientPort = 2181;
@@ -113,7 +115,7 @@ in
     image = kix.options.image {
       repository = "docker.io/clickhouse/clickhouse-keeper";
       tag = release;
-      digest = "sha256:f2580faac63f7053a00dae29773f10c66f83a245a10462634914d88b43b8e236";
+      digest = "sha256:c0ebcd7021461531165adacb82e1ce7439836d419fb814b8f3c491d1c6481bc4";
     };
 
     replicas = lib.mkOption {
@@ -290,6 +292,9 @@ in
         {
           keeper = clickhouseOperator.out.mkKeeperInstallation scope {
             inherit name;
+            # Keeper refuses a snapshot in a newer format than its own
+            # (KeeperSnapshotManager.cpp upstream).
+            dataVersion = kix.image.minorVersion config.image;
             spec = kix.mergeGuarded {
               inherit scope;
               # The replica count is the quorum, the pod template carries

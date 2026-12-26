@@ -1,0 +1,6 @@
+# The roles of the Ceph daemons and of the Rook operator in a CephCluster's
+# namespace, from the Rook release that rookRelease in default.nix names.
+# default.nix binds them to the ServiceAccounts Rook gives the daemons.
+# Left out: rook-ceph-purge-osd, which only Rook's Job for removing an OSD
+# by hand uses, and this package does not ship that Job.
+https://raw.githubusercontent.com/rook/rook/v1.21.5/deploy/examples/common.yaml ClusterRole/rook-ceph-cluster-mgmt ClusterRole/rook-ceph-mgr-cluster ClusterRole/rook-ceph-mgr-system ClusterRole/rook-ceph-osd Role/rook-ceph-cmd-reporter Role/rook-ceph-mgr Role/rook-ceph-osd

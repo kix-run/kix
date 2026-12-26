@@ -23,6 +23,12 @@ let
     status = "True";
   };
 
+  policyForm.everyCondition = {
+    path = "/status/ancestors";
+    type = "Accepted";
+    status = "True";
+  };
+
   # A package that references a Widget CRD with the given readiness and
   # builds one Widget.
   widgetPackage = readiness: {
@@ -134,6 +140,10 @@ in
           }
         ];
       };
+      present = {
+        path = "/status/loadBalancer/ingress";
+        present = true;
+      };
       empty = validate (validForm // { failed = [ ]; });
       expectedConditionList = validForm // {
         failed = [
@@ -194,6 +204,7 @@ in
           }
         ]
       && empty == validForm
+      && validate present == present
       && validate null == null
       && validate validForm == validForm
     )
@@ -296,6 +307,100 @@ in
     (builtins.all lib.id results && !(refused validForm))
     || throw "readiness.failed shapes refused: ${builtins.toJSON results} (expected every entry true)";
 
+  # A status with a list of entries that each have conditions: the ready rule
+  # asks for the condition in every entry, and a failed state for any entry.
+  lib-readiness-listed-condition-annotation =
+    let
+      written = annotationOf (
+        policyForm
+        // {
+          failed = [
+            {
+              anyCondition = policyForm.everyCondition // {
+                status = "False";
+                reason = null;
+              };
+              hint = null;
+            }
+            {
+              anyCondition = policyForm.everyCondition // {
+                status = "Unknown";
+              };
+              hint = "Delete the other policy.";
+            }
+          ];
+        }
+      );
+    in
+    written
+    == ''{"everyCondition":{"path":"/status/ancestors","status":"True","type":"Accepted"},"failed":[{"anyCondition":{"path":"/status/ancestors","status":"False","type":"Accepted"}},{"anyCondition":{"path":"/status/ancestors","status":"Unknown","type":"Accepted"},"hint":"Delete the other policy."}]}''
+    || throw "unexpected annotation: ${toString written}";
+
+  lib-readiness-listed-condition-refused-shapes =
+    let
+      inherit (policyForm) everyCondition;
+      badRules = [
+        # No list, a list that is not a JSON pointer, and no status.
+        { everyCondition = removeAttrs everyCondition [ "path" ]; }
+        {
+          everyCondition = everyCondition // {
+            path = "status.ancestors";
+          };
+        }
+        { everyCondition = removeAttrs everyCondition [ "status" ]; }
+        # A reason says why a state failed, and a ready rule takes none.
+        {
+          everyCondition = everyCondition // {
+            reason = "Accepted";
+          };
+        }
+        # Two ready rules.
+        (policyForm // validForm)
+        # `anyCondition` would be ready while another entry is refused.
+        { anyCondition = everyCondition; }
+      ];
+      badFailed = [
+        { inherit everyCondition; }
+        { anyCondition = removeAttrs everyCondition [ "path" ]; }
+        {
+          anyCondition = everyCondition // {
+            message = "x";
+          };
+        }
+        # A hint that is not a string, and one inside the condition.
+        {
+          anyCondition = everyCondition;
+          hint = [ "Delete the other policy." ];
+        }
+        {
+          anyCondition = everyCondition // {
+            hint = "Delete the other policy.";
+          };
+        }
+      ];
+      results = map refused badRules ++ map (e: refused (policyForm // { failed = [ e ]; })) badFailed;
+    in
+    (builtins.all lib.id results && !(refused policyForm))
+    || throw "listed condition shapes refused: ${builtins.toJSON results} (expected every entry true)";
+
+  # `dependentsWaitFor` takes one value, and only beside a ready rule.
+  lib-readiness-dependents-wait-for =
+    let
+      written = annotationOf (policyForm // { dependentsWaitFor = "existence"; });
+      results = map refused [
+        (policyForm // { dependentsWaitFor = "readiness"; })
+        (policyForm // { dependentsWaitFor = true; })
+        { dependentsWaitFor = "existence"; }
+      ];
+    in
+    (
+      builtins.all lib.id results
+      &&
+        written
+        == ''{"dependentsWaitFor":"existence","everyCondition":{"path":"/status/ancestors","status":"True","type":"Accepted"}}''
+    )
+    || throw "refused ${builtins.toJSON results} (expected every entry true), annotation ${toString written}";
+
   # A `failed` key beside a ready rule of a shape Kix does not know fails
   # like any other malformed declaration.
   lib-readiness-failed-needs-a-ready-rule =
@@ -310,6 +415,18 @@ in
       ];
     }
     || throw "a declaration with only `failed` was accepted";
+
+  # `present` takes only true: a rule that waits for a field to be absent
+  # would hold before the controller has seen the object.
+  lib-readiness-present-takes-only-true =
+    let
+      rule = present: {
+        path = "/status/address";
+        inherit present;
+      };
+    in
+    (refused (rule false) && refused (rule "true") && !(refused (rule true)))
+    || throw "readiness.present accepts values other than true, or refuses true";
 
   # The annotation on a custom resource carries the ready rule and the
   # `failed` list, and stays unchanged without one.

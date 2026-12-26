@@ -201,9 +201,15 @@ fn no_release_message(
             "No Kix release for {system} matches `--to {to}` and `min-age = \"{days}d\"` in kix.toml{}.\nNext: pass an exact version with `--to`, or lower `min-age` in kix.toml.",
             newest_age.map(|a| format!(" ({a})")).unwrap_or_default()
         ),
-        (Some(to), None) => format!(
-            "No Kix release for {system} matches `--to {to}`.\nNext: pass an available version or minor series with `--to`, or omit `--to` for the latest release."
-        ),
+        (Some(to), None) => {
+            let mut text = format!(
+                "No Kix release for {system} matches `--to {to}`.\nNext: pass an available version or minor series with `--to`, or omit `--to` for the latest release."
+            );
+            if let Some(hint) = kix::release::nightly_not_listed_yet(&to.to_string()) {
+                text.push_str(&format!(" {hint}."));
+            }
+            text
+        }
         (None, Some(days)) => format!(
             "No Kix release for {system} is at least {days} days old (`min-age = \"{days}d\"` in kix.toml{}).\nNext: lower `min-age` in kix.toml, or pass an exact version with `--to`.",
             newest_age.map(|a| format!("; {a}")).unwrap_or_default()
@@ -472,6 +478,15 @@ mod tests {
         assert_eq!(
             no_release_message("x86_64-linux", None, None, None),
             "No Kix release found for x86_64-linux."
+        );
+    }
+
+    #[test]
+    fn a_nightly_the_index_does_not_list_may_be_too_new() {
+        let to: Requirement = "0.15.0-nightly.202612231603".parse().unwrap();
+        assert_eq!(
+            no_release_message("x86_64-linux", Some(&to), None, None),
+            "No Kix release for x86_64-linux matches `--to 0.15.0-nightly.202612231603`.\nNext: pass an available version or minor series with `--to`, or omit `--to` for the latest release. If https://github.com/kix-run/kix-nightly/releases/tag/v0.15.0-nightly.202612231603 exists, the release index does not list it yet: run the command again later."
         );
     }
 }

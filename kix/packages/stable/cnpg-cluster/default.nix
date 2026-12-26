@@ -21,6 +21,7 @@
 #                              (`kix.cloudIdentity.aws { roleArn = "..."; }`);
 #                              required when `backup` is set.
 #   endpointService (optional) In-cluster S3 Service when `backup` is set.
+#                              `restore` reads the same store.
 #   importSource               The server to copy from, as an instance with
 #                              out.fqdn and out.port, such as a cnpg-cluster
 #                              or a service-ref; required when `import` is
@@ -48,6 +49,22 @@
 # with `kix deploy --prune` or `kix gc`. A large database can take longer
 # to copy than the deploy waits for the Cluster to be ready. Run the deploy
 # again once the Cluster is ready.
+#
+# Restore: with `restore` set, the Cluster is created from the backups
+# under `restore.serverName` in the `backup` store, up to
+# `restore.targetTime` or to the last archived WAL. The first instance pod
+# restores before PostgreSQL starts, and fails and restarts until the
+# store holds a base backup. The restored Cluster archives into its own
+# `backup.serverName`, which must be empty. To go back to a backup:
+#
+#   1. Stop what writes to the database.
+#   2. kubectl -n <namespace> delete cluster <instance>
+#   3. Set restore.serverName to the old backup.serverName (by default
+#      <namespace>-<instance>), and backup.serverName to a new folder.
+#   4. kix deploy.
+#
+# The restore ran on kind (clusters/test-cnpg-restore.nix), to the last
+# WAL and to a point in time.
 #
 # Cloud identity: with an AWS role in storageCredentials, the ObjectStore
 # sets `s3Credentials.inheritFromIAMRole`, and the plugin's sidecar in each
@@ -203,7 +220,6 @@ in
       repeatedIn = names: lib.unique (builtins.filter (n: lib.count (m: m == n) names > 1) names);
       repeated = repeatedIn (map (e: e.name) config.extensions);
       repeatedProvided = repeatedIn (lib.concatMap (e: builtins.attrNames e.provides) config.extensions);
-      withVersion = builtins.filter (e: e.version != null) config.extensions;
       longNames = builtins.filter (e: builtins.stringLength e.name > 59) config.extensions;
       pathFields = [
         "extension_control_path"
@@ -225,56 +241,47 @@ in
         ) pathFields
       ) config.extensions;
     in
-    map (e: {
-      assertion = false;
-      id = "K6279";
-      option = "extensions";
-      message = "extensions entry ${e.name} sets version, which was removed.";
-      fix = "Replace version = \"${toString e.version}\" with provides = { ${e.name} = \"${toString e.version}\"; }, using the name you pass to CREATE EXTENSION as the key.";
-    }) withVersion
-    ++ lib.optionals (withVersion == [ ]) (
-      lib.optionals (config.extensions != [ ]) [
-        {
-          assertion = pg == null || kix.versionAtLeast pg "18" != false;
-          id = "K2805";
-          option = "extensions";
-          message = "extensions on this Cluster requires PostgreSQL 18 or newer, but image.tag selects PostgreSQL ${toString pg}.";
-          fix = "Update image.tag and image.digest to PostgreSQL 18 or newer, or remove extensions and use a PostgreSQL image that includes those extensions.";
-        }
-        {
-          assertion = k8s == null || kix.versionAtLeast k8s "1.33" != false;
-          id = "K2805";
-          option = "extensions";
-          message = "extensions on this Cluster requires Kubernetes 1.33 or newer for image volumes, but k8sVersion is ${toString k8s}.";
-          fix = "Upgrade the cluster to Kubernetes 1.35 or newer (or to 1.33 or 1.34 with the ImageVolume feature gate enabled on the API server and kubelets) and update k8sVersion. Otherwise, remove extensions and use a PostgreSQL image that includes those extensions.";
-        }
-        {
-          assertion = repeated == [ ];
-          option = "extensions";
-          message = "extensions uses name ${lib.concatStringsSep ", " repeated} on more than one entry in this Cluster. Give each entry in extensions a unique name, or remove the duplicate entry.";
-        }
-        {
-          assertion = repeatedProvided == [ ];
-          option = "extensions";
-          message = "More than one entry in extensions lists ${lib.concatStringsSep ", " repeatedProvided} in provides.";
-          fix = "Remove the duplicate image from extensions, or keep ${lib.concatStringsSep ", " repeatedProvided} in provides on only the image that provides it.";
-        }
-        {
-          assertion = longNames == [ ];
-          option = "extensions";
-          message = "CloudNativePG allows at most 59 characters for each name in extensions, exceeded by: ${
-            lib.concatMapStringsSep ", " (e: e.name) longNames
-          }.";
-          fix = "Shorten name to 59 characters or fewer. It names only the image volume (/extensions/<name>), while provides names the PostgreSQL extensions.";
-        }
-        {
-          assertion = badPaths == [ ];
-          option = "extensions";
-          message = "Invalid directory path in extensions (paths cannot be empty or contain \"..\"): ${lib.concatStringsSep ", " badPaths}.";
-          fix = "Use a non-empty path inside the image without \"..\" (such as \"lib\"), or remove the empty entry.";
-        }
-      ]
-    )
+    lib.optionals (config.extensions != [ ]) [
+      {
+        assertion = pg == null || kix.versionAtLeast pg "18" != false;
+        id = "K2805";
+        option = "extensions";
+        message = "extensions on this Cluster requires PostgreSQL 18 or newer, but image.tag selects PostgreSQL ${toString pg}.";
+        fix = "Update image.tag and image.digest to PostgreSQL 18 or newer, or remove extensions and use a PostgreSQL image that includes those extensions.";
+      }
+      {
+        assertion = k8s == null || kix.versionAtLeast k8s "1.33" != false;
+        id = "K2805";
+        option = "extensions";
+        message = "extensions on this Cluster requires Kubernetes 1.33 or newer for image volumes, but k8sVersion is ${toString k8s}.";
+        fix = "Upgrade the cluster to Kubernetes 1.35 or newer (or to 1.33 or 1.34 with the ImageVolume feature gate enabled on the API server and kubelets) and update k8sVersion. Otherwise, remove extensions and use a PostgreSQL image that includes those extensions.";
+      }
+      {
+        assertion = repeated == [ ];
+        option = "extensions";
+        message = "extensions uses name ${lib.concatStringsSep ", " repeated} on more than one entry in this Cluster. Give each entry in extensions a unique name, or remove the duplicate entry.";
+      }
+      {
+        assertion = repeatedProvided == [ ];
+        option = "extensions";
+        message = "More than one entry in extensions lists ${lib.concatStringsSep ", " repeatedProvided} in provides.";
+        fix = "Remove the duplicate image from extensions, or keep ${lib.concatStringsSep ", " repeatedProvided} in provides on only the image that provides it.";
+      }
+      {
+        assertion = longNames == [ ];
+        option = "extensions";
+        message = "CloudNativePG allows at most 59 characters for each name in extensions, exceeded by: ${
+          lib.concatMapStringsSep ", " (e: e.name) longNames
+        }.";
+        fix = "Shorten name to 59 characters or fewer. It names only the image volume (/extensions/<name>), while provides names the PostgreSQL extensions.";
+      }
+      {
+        assertion = badPaths == [ ];
+        option = "extensions";
+        message = "Invalid directory path in extensions (paths cannot be empty or contain \"..\"): ${lib.concatStringsSep ", " badPaths}.";
+        fix = "Use a non-empty path inside the image without \"..\" (such as \"lib\"), or remove the empty entry.";
+      }
+    ]
     ++ [
       {
         assertion =
@@ -342,6 +349,52 @@ in
             || (config.extraSpec.bootstrap or { }) ? pg_basebackup
           );
         message = "extraSpec sets bootstrap.recovery or bootstrap.pg_basebackup while import is set, and a Cluster bootstraps one way. Remove one of them.";
+      }
+      {
+        assertion = config.restore == null || config.backup != null;
+        option = "restore";
+        message = "restore is set and backup is null. restore reads the backups from the store that backup names.";
+        fix = "Set backup to the store that holds the backups, and set backup.serverName to a new, empty folder for this Cluster's own archive.";
+      }
+      {
+        assertion = config.restore == null || config.import == null;
+        option = "restore";
+        message = "restore and import are both set, and a Cluster is created one way.";
+        fix = "Remove one of them.";
+      }
+      {
+        assertion =
+          config.restore == null
+          || !(
+            (config.extraSpec.bootstrap or { }) ? initdb || (config.extraSpec.bootstrap or { }) ? pg_basebackup
+          );
+        option = "restore";
+        message = "extraSpec sets ${
+          lib.concatMapStringsSep " and " (k: "bootstrap.${k}") (
+            builtins.filter (k: (config.extraSpec.bootstrap or { }) ? ${k}) [
+              "initdb"
+              "pg_basebackup"
+            ]
+          )
+        } while restore is set, and a Cluster is created one way.";
+        fix = "Remove it from extraSpec.bootstrap.";
+      }
+      {
+        assertion =
+          config.restore == null
+          || config.backup == null
+          ||
+            config.restore.serverName
+            != (if config.backup.serverName != null then config.backup.serverName else "${ns}-${name}");
+        option = "restore.serverName";
+        message =
+          let
+            folder = if config.restore == null then "" else config.restore.serverName;
+          in
+          "restore.serverName is \"${folder}\", the folder this Cluster archives into (backup.serverName, or \"${ns}-${name}\" when that is null). CloudNativePG archives only into an empty folder, so the restored Cluster cannot archive into the folder it restores from.";
+        fix = "Set backup.serverName to a new folder name, such as \"${
+          if config.restore == null then "" else config.restore.serverName
+        }-2\".";
       }
       {
         assertion = !((config.extraSpec.monitoring or { }) ? enablePodMonitor);
@@ -605,6 +658,27 @@ in
           else
             443;
 
+        restoreOn = config.restore != null;
+        restoreSourceName = "restore-source";
+        # The source reads the same ObjectStore as the archive, under
+        # another serverName.
+        restoreSourceCluster = {
+          name = restoreSourceName;
+          plugin = {
+            name = plugin.pluginName;
+            parameters = {
+              barmanObjectName = self.objectStore.out.name;
+              inherit (config.restore) serverName;
+            };
+          };
+        };
+        restoreBootstrap = {
+          source = restoreSourceName;
+        }
+        // lib.optionalAttrs (config.restore.targetTime != null) {
+          recoveryTarget.targetTime = config.restore.targetTime;
+        };
+
         importOn = config.import != null;
         im = config.import;
         importSourceName = "import-source";
@@ -769,6 +843,10 @@ in
           bootstrap.initdb.import = importSpec;
           externalClusters = [ importSourceCluster ];
         }
+        // lib.optionalAttrs restoreOn {
+          bootstrap.recovery = restoreBootstrap;
+          externalClusters = [ restoreSourceCluster ];
+        }
         // lib.optionalAttrs (identity != null) (
           {
             serviceAccountTemplate.metadata.annotations = identityMetadata.serviceAccountAnnotations;
@@ -826,7 +904,20 @@ in
                     "import"
                   ]
                 ]
-                ++ lib.optional importOn [ "externalClusters" ]
+                ++ lib.optional (importOn || restoreOn) [ "externalClusters" ]
+                ++ lib.optionals restoreOn [
+                  [
+                    "bootstrap"
+                    "recovery"
+                    "source"
+                  ]
+                  [
+                    "bootstrap"
+                    "recovery"
+                    "recoveryTarget"
+                    "targetTime"
+                  ]
+                ]
                 ++ lib.optional (config.extensions != [ ]) [
                   "postgresql"
                   "extensions"

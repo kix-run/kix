@@ -1,0 +1,3 @@
+# 2026-12-22 · `kix deploy` · A custom resource that never becomes ready is reported without a pointer to its controller's log.
+
+Karpenter leaves an EC2NodeClass at `InstanceProfileReady=Unknown` when its IAM role does not exist, and at `AMIsReady=Unknown` when the version in an image alias does not exist. It writes the reason only to its log (`pkg/controllers/nodeclass/instanceprofile.go` and `ami.go` in karpenter-provider-aws v1.15.5). The deploy waits for the whole timeout and then repeats the condition, which says nothing about the role or the image. Kix knows which Deployment runs the controller, because the CRD declares `controller`, but the failure does not name it. Found by reading the source, not on a cluster.

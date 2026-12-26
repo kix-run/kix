@@ -1,35 +1,47 @@
 # valkey: Valkey, a Redis-compatible data store, as one StatefulSet on the
 # official image. Below availability level "node" it runs one standalone
 # pod; from "node" up, three pods, each with a Sentinel sidecar, fail over
-# automatically. Pod 0 is the primary on a first start and after every pod
-# has stopped, because Sentinel state lives in an emptyDir.
+# automatically. Pod 0 is the primary on a first start. Each Sentinel then
+# saves the current primary on its pod's data volume, so a restarted pod does
+# not go back to an earlier one. When all pods stopped, valkey-server starts
+# again once more than half of the pods have told what they saved. Sentinel
+# promotes a pod only when it has been in sync with the primary since it
+# started. Otherwise a pod that was away could bring back old data. A primary
+# that stopped without a handover, and that another pod can replace, waits
+# until Sentinel has done so. Otherwise both would take writes.
 #
-# Required dependency `valkeyPassword`: a `secret` or `secret-ref` in this
-# namespace, aliased `valkeyPassword`, with key `password`. Auth is always
-# on.
+# Required dependency `valkeyPassword`: a secret in this namespace, aliased
+# `valkeyPassword`, with key `password`. Auth is always on. A secret that also
+# declares `second-password` lets clients in with either one, so that the
+# password can change one client at a time.
 #
 # `out` honours `kix.contracts.redis`: `host`, `port`, `credentials` (the
 # valkeyPassword secret), `tls = false`, and `sentinel`: null, or with
 # Sentinel `{ port; primarySet; }`. It also keeps the Service's `name` and `fqdn`.
-# Consumers run in this namespace (`meta.scope`). With Sentinel the Service
-# also reaches replicas, so a client that writes asks Sentinel for the
-# primary, without AUTH. It also carries `version`, the Valkey version
-# `image.tag` names.
+# A consumer in another namespace names this instance with a `ref`, and reads
+# the password from a secret of its own, because a pod cannot read
+# `credentials` from there. With Sentinel the Service also reaches replicas, so
+# a client that writes asks Sentinel for the primary, without AUTH. It also
+# carries `version`, the Valkey version `image.tag` names.
 #
 # Upgrades: Valkey 9.2 reads the data files of 9.1, 9.0, and 8.1, so a
 # deploy from any of them restarts the pods and keeps the data. With
-# Sentinel the pods restart from the highest ordinal down, and the preStop
-# hook moves the primary to a pod that has already restarted. A Valkey 9.2
+# Sentinel the pods restart one at a time, from the highest ordinal down.
+# The preStop hook hands the primary role to a replica, and a pod is Ready
+# only when it is in sync, so the next restart always has a replica with all
+# the data. Valkey 9.0 and later hand over without losing a confirmed write
+# (`SENTINEL FAILOVER ... COORDINATED`). A Valkey 9.2
 # primary sends each replica the data format of the replica's own version,
 # so pods of the two versions replicate during the restart. Valkey 9.2
 # writes its RDB and AOF files in format version 81, which Valkey 9.1
 # refuses to load, and a replica writes such a file as soon as it syncs
-# from a 9.2 primary. To go back to 9.1, run BGREWRITEAOF on every pod,
-# then deploy the older image with `settings.rdb-version-check =
-# "relaxed"`. Valkey 9.1 then loads the files, unless they hold a path
-# hash (a key written with the PH* commands that 9.2 adds), which 9.1
-# cannot read. The rewrite matters because a pod whose AOF logged a
-# command 9.1 does not know since its last rewrite fails to start on 9.1,
+# from a 9.2 primary. A deploy with an older major.minor version therefore
+# stops with `[K3398]`. To go back to 9.1, run BGREWRITEAOF on every pod,
+# then deploy the older image with `settings.rdb-version-check = "relaxed"`
+# and `--accept-migrations`. Valkey 9.1 then loads the files, unless they
+# hold a path hash (a key written with the PH* commands that 9.2 adds),
+# which 9.1 cannot read. The rewrite matters because a pod whose AOF logged
+# a command 9.1 does not know since its last rewrite fails to start on 9.1,
 # even when the key is gone. Valkey 8.1 cannot read the files of 9.0 or
 # later, unless the same steps are taken and no hash has fields with their
 # own expiry (set with HSETEX or HEXPIRE).
@@ -76,9 +88,6 @@ in
     description = "Valkey, a Redis-compatible data store: one primary, or a primary with replicas and Sentinel failover";
     owner = "platform";
     lifecycle = "stateful";
-    # Consumers read `out.credentials` through a secretKeyRef, which
-    # Kubernetes resolves only in the pod's own namespace.
-    scope = "namespace";
     defaultAliases = [ "redis" ];
     k8s.minVersion = "1.25";
   };
@@ -115,7 +124,7 @@ in
     replicas = lib.mkOption {
       type = lib.types.ints.positive;
       defaultText = lib.literalMD "3 with Sentinel, else 1";
-      description = "Pods of the StatefulSet. Standalone Valkey runs one; with Sentinel, one is the primary and the others replicate it. After a scale-down, Sentinel lists the removed replicas until `SENTINEL RESET primary` runs on each Sentinel.";
+      description = "Pods of the StatefulSet. Standalone Valkey runs one; with Sentinel, one is the primary and the others replicate it.";
     };
 
     sentinel = {
@@ -234,7 +243,7 @@ in
         type = lib.types.listOf lib.types.str;
         default = [ ];
         example = [ "--include-system-metrics" ];
-        description = "Flags appended to the exporter's command line. The package owns the flags for the address, credentials, listen address, and metrics path.";
+        description = "Flags appended to the exporter's command line. The package owns the flags for the address, credentials, listen address, and metrics path. It turns the exporter's `/scrape` endpoint off; `--disable-scrape-endpoint=false` turns it on.";
       };
       image = kix.options.image {
         repository = "docker.io/oliver006/redis_exporter";
@@ -284,6 +293,12 @@ in
           keys = [ "password" ];
         };
         passwordRef = password.out.keyRef "password";
+        # While the password changes, the pods accept a second one.
+        secondPasswordRef =
+          if builtins.elem "second-password" password.out.keys then
+            password.out.keyRef "second-password"
+          else
+            null;
 
         storageClassName =
           if config.storage.storageClassName != null then
@@ -303,6 +318,7 @@ in
         ) config.settings;
 
         primaryDirectives = conf.overlay {
+          client-reconfig-script = "/opt/valkey/remember.sh";
           down-after-milliseconds = 3000;
           failover-timeout = 10000;
           parallel-syncs = 1;
@@ -325,6 +341,7 @@ in
           HEADLESS_FQDN = self.headlessService.out.fqdn;
           VALKEY_REPLICAS = toString config.replicas;
           PRIMARY_SET = primarySet;
+          POD_IP.valueFrom.fieldRef.fieldPath = "status.podIP";
         };
 
         portEnv = {
@@ -353,6 +370,7 @@ in
             // topologyEnv
             // {
               REDISCLI_AUTH = passwordRef;
+              SECOND_PASSWORD = secondPasswordRef;
               POD_NAME = podName;
               SENTINEL_ENABLED = if sentinel then "yes" else "no";
             }
@@ -383,6 +401,48 @@ in
           ];
         };
 
+        # Creates the /etc/hosts that the other two containers mount. The mount
+        # is one file, so the file has to exist before they start.
+        hostsContainer = {
+          name = "hosts";
+          image = kix.image.ref config.image;
+          imagePullPolicy = config.image.pullPolicy;
+          command = [ "/opt/valkey/write-hosts.sh" ];
+          env = kix.mkEnvVars (
+            portEnv
+            // topologyEnv
+            // {
+              POD_NAME = podName;
+              HOSTS = "/hosts/hosts";
+            }
+          );
+          inherit (config.sentinel) resources;
+          securityContext = hardening;
+          volumeMounts = [
+            {
+              name = configMount.name;
+              mountPath = configMount.mountPath;
+              readOnly = true;
+            }
+          ];
+        };
+
+        hostsVolume =
+          mount:
+          kix.mount.emptyDir (
+            {
+              name = "hosts";
+              sizeLimit = "1Mi";
+            }
+            // mount
+          );
+        # The kubelet writes no /etc/hosts of its own into a container that
+        # mounts one.
+        etcHosts = {
+          mountPath = "/etc/hosts";
+          subPath = "hosts";
+        };
+
         sentinelContainer = {
           name = "sentinel";
           image = kix.image.ref config.image;
@@ -394,6 +454,7 @@ in
             // topologyEnv
             // {
               VALKEY_PASSWORD = passwordRef;
+              SECOND_PASSWORD = secondPasswordRef;
               POD_NAME = podName;
               SENTINEL_QUORUM = toString config.sentinel.quorum;
             }
@@ -404,9 +465,10 @@ in
             timeoutSeconds = 5;
             failureThreshold = 6;
           };
-          readinessProbe = execProbe "sentinel" // {
+          readinessProbe = execProbe "joined" // {
             periodSeconds = 5;
-            timeoutSeconds = 3;
+            # The probe asks every pod's Sentinel in turn, up to 3s each.
+            timeoutSeconds = 3 * config.replicas + 1;
             failureThreshold = 3;
           };
           lifecycle.preStop.exec.command = [
@@ -421,11 +483,17 @@ in
               mountPath = configMount.mountPath;
               readOnly = true;
             }
+            {
+              name = "data";
+              mountPath = "/data";
+            }
           ];
         };
 
-        # redis_exporter parses flags with Go's flag package (main.go
-        # upstream).
+        # The exporter serves only its own pod's metrics. Go's flag package,
+        # which it uses, takes the last value of a flag, so metrics.extraArgs
+        # can turn `/scrape` on again.
+        exporterDefaults = [ "--disable-scrape-endpoint" ];
         exporterArgs = kix.mergeArgs {
           inherit scope;
           parser = "go";
@@ -475,7 +543,9 @@ in
           };
           securityContext = hardening;
         }
-        // lib.optionalAttrs (exporterArgs != [ ]) { args = exporterArgs; };
+        // {
+          args = exporterDefaults ++ lib.subtractLists exporterDefaults exporterArgs;
+        };
 
         valkeyPort = {
           name = "valkey";
@@ -506,19 +576,24 @@ in
             "sentinel.conf" = sentinelConf;
             "start-sentinel.sh" = builtins.readFile ./scripts/start-sentinel.sh;
             "prestop.sh" = builtins.readFile ./scripts/prestop.sh;
+            "remember.sh" = builtins.readFile ./scripts/remember.sh;
+            "write-hosts.sh" = builtins.readFile ./scripts/write-hosts.sh;
           };
         };
 
         statefulSet =
           {
             inherit name;
+            # A Valkey release refuses an RDB file in a newer format than its
+            # own (RDB_VERSION in src/rdb.h upstream).
+            dataVersion = kix.image.minorVersion config.image;
             spec = {
               headlessService = self.headlessService;
               replicas = if sentinel then config.replicas else 1;
-              # A starting pod asks the Sentinels of the pods already running
-              # for the primary. Parallel would start every pod before any
-              # Sentinel answers, and each would make itself the primary.
-              podManagementPolicy = "OrderedReady";
+              # With Sentinel, valkey-server starts once more than half of the
+              # pods have told which one is the primary, so the pods must start
+              # together. A rolling update still restarts one pod at a time.
+              podManagementPolicy = if sentinel then "Parallel" else "OrderedReady";
               updateStrategy.type = "RollingUpdate";
               selector.matchLabels = scope.selectorLabels;
               template = {
@@ -551,7 +626,8 @@ in
                   ]
                   ++ lib.optional sentinel sentinelContainer
                   ++ lib.optional scrape metricsContainer;
-                };
+                }
+                // lib.optionalAttrs sentinel { initContainers = [ hostsContainer ]; };
               };
               volumeClaimTemplates = [
                 {
@@ -583,7 +659,12 @@ in
           ]
           |> (
             if sentinel then
-              kix.withMountsOn "sentinel" [
+              workload:
+              workload
+              |> kix.withMountsOn "hosts" [ (hostsVolume { mountPath = "/hosts"; }) ]
+              |> kix.withMountsOn "valkey" [ (hostsVolume (etcHosts // { readOnly = true; })) ]
+              |> kix.withMountsOn "sentinel" [
+                (hostsVolume etcHosts)
                 # sentinel.conf, which Sentinel rewrites as its state changes
                 # and which holds the password.
                 (kix.mount.emptyDir {

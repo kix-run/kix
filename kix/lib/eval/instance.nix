@@ -361,7 +361,15 @@ in
             monitorKinds = [
               "ServiceMonitor"
               "PodMonitor"
+              "Probe"
+              "ScrapeConfig"
               "PrometheusRule"
+              "VMServiceScrape"
+              "VMPodScrape"
+              "VMProbe"
+              "VMStaticScrape"
+              "VMNodeScrape"
+              "VMScrapeConfig"
               "VMRule"
             ];
             monitorParts = builtins.filter (
@@ -510,13 +518,13 @@ in
               let
                 ctx = builtins.getContext (builtins.toJSON r.rawManifest);
                 ctxPaths = builtins.attrNames ctx;
-                requiresPaths = map (dep: pathKey dep) (
+                listedPaths = map (dep: pathKey dep) (
                   builtins.filter (dep: builtins.isAttrs dep && (dep._type or "") == "k8s-resource") (
-                    r.requires or [ ]
+                    (r.requires or [ ]) ++ (r.extraDeps or [ ])
                   )
                 );
               in
-              builtins.any (p: builtins.hasAttr p forwardPaths) (ctxPaths ++ requiresPaths);
+              builtins.any (p: builtins.hasAttr p forwardPaths) (ctxPaths ++ listedPaths);
           in
           builtins.filter referencesForward nonForward;
 

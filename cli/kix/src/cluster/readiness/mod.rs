@@ -39,7 +39,8 @@ use crate::text::printable;
 
 pub(crate) use declared::served_crd_versions;
 pub use declared::{
-    check_readiness, declared_rule, is_immediate, is_immediate_kind, not_ready_reason,
+    check_readiness, declared_rule, dependents_wait_for_existence, has_declared_readiness,
+    is_immediate, is_immediate_kind, manifest_declares_readiness, not_ready_reason,
 };
 pub use deletion::{
     Controller, ControllerState, DeletePath, Deletion, Runner, STUCK_DELETE_ID, Stuck,
@@ -53,6 +54,7 @@ pub use terminal::{
     transient_pull_error,
 };
 
+use declared::has_address;
 pub(crate) use declared::{check_job_ready, daemonset_pending_restart};
 pub(crate) use deletion::wait_gone;
 pub(crate) use imports::{wait_for_expectations, wait_for_import_target};
@@ -195,6 +197,27 @@ fn load_balancer_advice(service: &DynamicObject) -> String {
     }
 }
 
+/// Return what to do about an Ingress that got no address. The controller
+/// that creates the load balancer reports a failure as an event on the
+/// Ingress and in its log, and leaves the status empty.
+fn ingress_advice(ingress: &DynamicObject) -> String {
+    let namespace = ingress.metadata.namespace.as_deref().unwrap_or("default");
+    let name = ingress.metadata.name.as_deref().unwrap_or("unknown");
+    let class = ingress
+        .data
+        .pointer("/spec/ingressClassName")
+        .and_then(Value::as_str);
+    let controller = match class {
+        Some(class) => format!("the load balancer controller for ingress class \"{class}\""),
+        None => "the load balancer controller".to_string(),
+    };
+    format!(
+        "The ingress controller has published no address for Ingress {namespace}/{name}. Run \
+         `kubectl describe ingress -n {namespace} {name}` to see why in the Ingress's events. \
+         If the events give no reason, check that {controller} is running and read its log."
+    )
+}
+
 /// What this deploy changed that a readiness wait judges the live object
 /// against.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -278,11 +301,17 @@ fn awaiting_restart_note(
     note
 }
 
-/// Upper bound on how long any single resource may take to become Ready.
-/// Enforced regardless of the per-resource idle budget so a resource whose
-/// fingerprint changes continuously without reaching Ready still times out.
-/// A wait extends it once for a crash-loop restart ([`wait_for_ready`]).
-const HARD_CEILING: Duration = Duration::from_secs(5 * 60);
+/// The total time a wait for one object may always take, however short its
+/// idle budget is ([`total_limit`]).
+const MIN_TOTAL_LIMIT: Duration = Duration::from_secs(5 * 60);
+
+/// Return how long a wait for one object may take in total when it may go
+/// `idle_budget` without progress. The limit ends the wait for an object that
+/// keeps changing and never gets there. It is never shorter than the idle
+/// budget, so a longer `--timeout` always gives an object more time.
+fn total_limit(idle_budget: Duration) -> Duration {
+    idle_budget.max(MIN_TOTAL_LIMIT)
+}
 
 /// Return `spec.minReadySeconds` of a Deployment, StatefulSet, or DaemonSet,
 /// or zero for another kind.
@@ -340,17 +369,18 @@ impl ReadySince {
 ///   pod-level state (phases, restart counts, and waiting reasons). Whenever
 ///   the fingerprint changes between polls, this timer resets so a slow but
 ///   actively rolling Deployment does not time out.
-/// * **Hard ceiling** ([`HARD_CEILING`], 5 minutes): an upper bound
-///   enforced regardless of progress, catching resources whose fingerprint
-///   changes continuously without reaching Ready. The wait extends it once
-///   for a pending crash-loop restart, as described below.
+/// * **Total limit** ([`total_limit`], 5 minutes, or `timeout` when that is
+///   longer): an upper bound enforced regardless of progress, catching
+///   resources whose fingerprint changes continuously without reaching Ready.
+///   The wait extends it once for a pending crash-loop restart, as described
+///   below.
 ///
 /// A Deployment, StatefulSet, or DaemonSet that sets `spec.minReadySeconds`
 /// counts its pods as available only once they have stayed ready that long,
 /// and its status does not change while they wait. While some of its pods are
 /// ready but not yet available, the idle timeout starts only once the last
 /// pod the wait saw become ready is due to become available
-/// ([`ReadySince`]). The hard ceiling rises by `minReadySeconds`.
+/// ([`ReadySince`]). The total limit rises by `minReadySeconds`.
 ///
 /// An object being deleted fails at once ([`deletion_reason`]): it will be
 /// gone soon, so it never becomes ready.
@@ -369,7 +399,7 @@ impl ReadySince {
 /// crash loop whose count has not moved has not run since the wait noted
 /// it, so it waits for its restart: the wait allows [`MAX_CONTAINER_BACKOFF`]
 /// from when it first sees one, the idle budget starts only after that time,
-/// and the hard ceiling rises once to that time plus the idle budget. A
+/// and the total limit rises once to that time plus the idle budget. A
 /// crash after the count moved fails at once. A progress deadline that had
 /// already passed when the wait noted it does not count, and one that
 /// passes during the wait counts as usual. Image pull and container
@@ -408,14 +438,16 @@ pub(crate) async fn wait_for_ready(
 ) -> Result<ReadinessResult, ReadinessError> {
     let (name, kind) = (rid.name.as_str(), rid.group_kind());
     let applied_at = changes.applied_at;
-    if is_immediate_kind(kind) {
+    // Only the live object says whether an Ingress has a rule, so the wait
+    // reads every Ingress.
+    if is_immediate_kind(kind, true) {
         return Ok(ReadinessResult::Ready);
     }
 
     let api: Api<DynamicObject> = discovery::api_for(client, ar, scope, rid);
 
     let idle_budget = timeout;
-    let mut hard_ceiling = HARD_CEILING;
+    let mut total_limit = total_limit(idle_budget);
     // When the restart of the first crash loop the wait saw is due at the
     // latest. It is set once, so the wait extends its budgets only once.
     let mut restart_due: Option<Instant> = None;
@@ -479,7 +511,7 @@ pub(crate) async fn wait_for_ready(
         }
         if !scan.awaiting_restart.is_empty() && restart_due.is_none() {
             let due = Instant::now() + MAX_CONTAINER_BACKOFF;
-            hard_ceiling = hard_ceiling.max(due.duration_since(start) + idle_budget);
+            total_limit = total_limit.max(due.duration_since(start) + idle_budget);
             restart_due = Some(due);
         }
 
@@ -531,8 +563,8 @@ pub(crate) async fn wait_for_ready(
 
         let min_ready = min_ready_duration(&obj, kind);
         // A rollout that waits out `minReadySeconds` once still fits under
-        // the ceiling, also after a crash-loop restart raised it.
-        let ceiling = hard_ceiling + min_ready;
+        // the limit, also after a crash-loop restart raised it.
+        let limit = total_limit + min_ready;
         if let Some(pods) = &scan.rollout {
             ready_since.observe(&pods.current, Instant::now());
         }
@@ -578,11 +610,14 @@ pub(crate) async fn wait_for_ready(
             message = format!("{message} after this error: {pull}");
         }
 
-        let out_of_time = idle >= idle_budget || total >= ceiling;
+        let out_of_time = idle >= idle_budget || total >= limit;
         let mut lead = "";
         if out_of_time && kind == kinds::SERVICE {
             lead = LOAD_BALANCER_WAIT_ID;
             message = format!("{message}. {}", load_balancer_advice(&obj));
+        }
+        if out_of_time && kind == kinds::INGRESS && !has_address(&obj.data) {
+            message = format!("{message}. {}", ingress_advice(&obj));
         }
         if out_of_time && !scan.awaiting_restart.is_empty() {
             let since = noted_at.map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
@@ -610,12 +645,12 @@ pub(crate) async fn wait_for_ready(
                 message,
             });
         }
-        if total >= ceiling {
+        if total >= limit {
             return Ok(ReadinessResult::TimedOut {
                 elapsed: total,
                 message: format!(
-                    "{lead}hard ceiling {}s exceeded: {message}",
-                    ceiling.as_secs()
+                    "{lead}still not ready after {}s in total: {message}",
+                    limit.as_secs()
                 ),
             });
         }

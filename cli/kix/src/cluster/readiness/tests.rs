@@ -156,6 +156,51 @@ fn declared_readiness_gates_check_readiness() {
     assert!(!check_readiness(&fresh, gk("VMCluster")));
 }
 
+// The rule the experimental/mayastor package declares on a DiskPool. The
+// operator writes PoolReady=False when it loses the pool's node and does not
+// write it back once the pool is Online again, so the rule reads pool_status.
+const DISKPOOL_RULE: &str =
+    r#"{"path":"/status/pool_status","equals":"Online","observedGeneration":false}"#;
+
+#[test]
+fn diskpool_readiness_follows_pool_status_not_the_stale_condition() {
+    let stale_condition = json!([{
+        "type": "PoolReady",
+        "status": "False",
+        "reason": "NodeIsOffline",
+        "observedGeneration": 1,
+    }]);
+    let online = with_generation(
+        make_annotated_obj(
+            DISKPOOL_RULE,
+            json!({"status": {
+                "cr_state": "Created",
+                "pool_status": "Online",
+                "conditions": stale_condition,
+            }}),
+        ),
+        2,
+    );
+    assert!(check_readiness(&online, gk("DiskPool")));
+
+    for status in ["Offline", "Degraded", "Faulted", "Unknown"] {
+        let pool = make_annotated_obj(
+            DISKPOOL_RULE,
+            json!({"status": {"cr_state": "Created", "pool_status": status}}),
+        );
+        assert!(
+            !check_readiness(&pool, gk("DiskPool")),
+            "{status} pool is ready"
+        );
+    }
+
+    let creating = make_annotated_obj(DISKPOOL_RULE, json!({"status": {"cr_state": "Creating"}}));
+    assert!(!check_readiness(&creating, gk("DiskPool")));
+
+    let fresh = make_annotated_obj(DISKPOOL_RULE, json!({}));
+    assert!(!check_readiness(&fresh, gk("DiskPool")));
+}
+
 const CONDITION_RULE: &str = r#"{"condition":{"type":"Bootstrapped","status":"True"}}"#;
 
 #[test]
@@ -232,18 +277,15 @@ fn declared_condition_message_shapes() {
 #[test]
 fn malformed_annotation_falls_through_to_kind_rules() {
     // Malformed annotations fall through for version compatibility. The CR
-    // then uses check_generic_ready, which treats an empty status as ready.
+    // then uses check_generic_ready, which reads only Ready and Available.
     let no_status = make_annotated_obj("not json", json!({}));
     assert!(check_readiness(&no_status, gk("VMCluster")));
 
-    // ...and unrecognized condition vocabulary as not-ready.
-    let stamped = make_annotated_obj(
+    let pending = make_annotated_obj(
         "not json",
-        json!({"status": {"conditions": [
-            {"type": "x.example.com/Applied", "status": "True"}
-        ]}}),
+        json!({"status": {"conditions": [{"type": "Ready", "status": "False"}]}}),
     );
-    assert!(!check_readiness(&stamped, gk("VMCluster")));
+    assert!(!check_readiness(&pending, gk("VMCluster")));
 }
 
 // A boolean or number at the path matches by its JSON text, as
@@ -439,19 +481,102 @@ fn an_object_being_deleted_is_not_ready() {
 
 #[test]
 fn immediate_kinds() {
-    assert!(is_immediate_kind(gk("ConfigMap")));
-    assert!(is_immediate_kind(gk("Secret")));
-    assert!(!is_immediate_kind(gk("Service")));
-    assert!(is_immediate_kind(gk("Namespace")));
-    assert!(is_immediate_kind(gk("ServiceAccount")));
-    assert!(is_immediate_kind(gk("ClusterRole")));
-    assert!(is_immediate_kind(gk("ClusterRoleBinding")));
-    assert!(is_immediate_kind(gk("Role")));
-    assert!(is_immediate_kind(gk("RoleBinding")));
-    assert!(is_immediate_kind(gk("Ingress")));
-    assert!(!is_immediate_kind(gk("Deployment")));
-    assert!(!is_immediate_kind(gk("StatefulSet")));
-    assert!(!is_immediate_kind(gk("Job")));
+    for declared in [false, true] {
+        for kind in [
+            "ConfigMap",
+            "Secret",
+            "Namespace",
+            "ServiceAccount",
+            "ClusterRole",
+            "ClusterRoleBinding",
+            "Role",
+            "RoleBinding",
+        ] {
+            assert!(is_immediate_kind(gk(kind), declared), "{kind}");
+        }
+        for kind in ["Service", "Deployment", "StatefulSet", "Job"] {
+            assert!(!is_immediate_kind(gk(kind), declared), "{kind}");
+        }
+    }
+    assert!(is_immediate_kind(gk("Ingress"), false));
+    assert!(!is_immediate_kind(gk("Ingress"), true));
+}
+
+const ADDRESS_RULE: &str = r#"{"path":"/status/loadBalancer/ingress","present":true}"#;
+
+#[test]
+fn an_ingress_with_a_rule_is_ready_once_it_has_an_address() {
+    let ingress = gk("Ingress");
+    let pending = make_annotated_obj(ADDRESS_RULE, json!({"status": {"loadBalancer": {}}}));
+    assert!(!check_readiness(&pending, ingress));
+    assert_eq!(
+        readiness_message(&pending, ingress),
+        "Ingress/test: status.loadBalancer.ingress is not set yet"
+    );
+    let served = make_annotated_obj(
+        ADDRESS_RULE,
+        json!({"status": {"loadBalancer": {"ingress": [{"hostname": "lb.example.com"}]}}}),
+    );
+    assert!(check_readiness(&served, ingress));
+}
+
+/// Many ingress controllers never write the status of an Ingress, so without
+/// a rule that Kix wrote and can read, an Ingress is ready as soon as it
+/// exists.
+#[test]
+fn an_ingress_without_a_readable_rule_is_ready_at_once() {
+    let status = json!({"status": {"loadBalancer": {}}});
+    for ingress in [
+        make_obj(status.clone()),
+        make_annotated_obj(r#"{"path":"/status/x","later":1}"#, status.clone()),
+        written_by("operator", make_copied_obj(ADDRESS_RULE, status)),
+    ] {
+        assert!(!has_declared_readiness(&ingress));
+        assert!(check_readiness(&ingress, gk("Ingress")));
+    }
+    assert!(!manifest_declares_readiness(&json!({"metadata": {}})));
+    assert!(manifest_declares_readiness(
+        &json!({"metadata": {"annotations": {keys::READINESS: ADDRESS_RULE}}})
+    ));
+}
+
+#[test]
+fn a_present_rule_refuses_absent_and_empty_values() {
+    let rule = r#"{"path":"/status/x","present":true}"#;
+    let ready = |status: Value| {
+        check_readiness(
+            &make_annotated_obj(rule, json!({"status": status})),
+            gk("Thing"),
+        )
+    };
+    for empty in [
+        json!({}),
+        json!({"x": null}),
+        json!({"x": ""}),
+        json!({"x": []}),
+        json!({"x": {}}),
+    ] {
+        assert!(!ready(empty.clone()), "{empty}");
+    }
+    for value in [
+        json!("a"),
+        json!([1]),
+        json!({"a": 1}),
+        json!(false),
+        json!(0),
+    ] {
+        assert!(ready(json!({"x": value})), "{value}");
+    }
+
+    // A status of an older generation does not count.
+    let stale = with_generation(
+        make_annotated_obj(rule, json!({"status": {"x": "a", "observedGeneration": 1}})),
+        2,
+    );
+    assert!(!check_readiness(&stale, gk("Thing")));
+
+    let not_true = make_annotated_obj(r#"{"path":"/status/x","present":false}"#, json!({}));
+    assert!(declared_readiness(&not_true).is_none());
 }
 
 fn service(spec: Value, status: Value) -> DynamicObject {
@@ -464,13 +589,13 @@ fn service(spec: Value, status: Value) -> DynamicObject {
 #[test]
 fn a_load_balancer_service_is_ready_once_it_has_an_address() {
     let cluster_ip = service(json!({"type": "ClusterIP"}), json!({}));
-    assert!(is_immediate(gk("Service"), &cluster_ip.data));
+    assert!(is_immediate(gk("Service"), &cluster_ip.data, false));
     assert!(check_readiness(&cluster_ip, gk("Service")));
     let untyped = service(json!({}), json!({}));
-    assert!(is_immediate(gk("Service"), &untyped.data));
+    assert!(is_immediate(gk("Service"), &untyped.data, false));
 
     let pending = service(json!({"type": "LoadBalancer"}), json!({"loadBalancer": {}}));
-    assert!(!is_immediate(gk("Service"), &pending.data));
+    assert!(!is_immediate(gk("Service"), &pending.data, false));
     assert!(!check_readiness(&pending, gk("Service")));
     assert!(
         not_ready_reason(&pending, gk("Service")).contains("status.loadBalancer.ingress"),
@@ -898,19 +1023,42 @@ fn a_rule_an_operator_copied_does_not_judge_the_copy() {
     assert!(!check_readiness(&applied, gk("StatefulSet")));
 }
 
+/// Without a declared rule, Kix reads only `Ready` and `Available`. A status
+/// with neither says nothing Kix can read, so it counts as ready, whichever
+/// other conditions the controller has written by then.
 #[test]
 fn undeclared_custom_kind_uses_generic_conditions() {
-    // Without a declaration the CLI knows nothing about an operator's
-    // vocabulary: Valid=True is not readiness, Ready=True is.
-    let valid_only = make_obj(json!({
-        "status": {"conditions": [{"type": "Valid", "status": "True"}]}
-    }));
-    assert!(!check_readiness(&valid_only, gk("CiliumNetworkPolicy")));
+    let with = |conditions: &[(&str, &str)]| {
+        let conditions: Vec<Value> = conditions
+            .iter()
+            .map(|(kind, status)| json!({"type": kind, "status": status}))
+            .collect();
+        let obj = make_obj(json!({"status": {"conditions": conditions}}));
+        check_readiness(&obj, gk("SomeCustomResource"))
+    };
+    assert!(with(&[]));
+    assert!(with(&[("Accepted", "True")]));
+    assert!(with(&[("Accepted", "False")]));
+    assert!(with(&[("Accepted", "True"), ("Ready", "True")]));
+    assert!(with(&[("Available", "True"), ("Ready", "False")]));
+    for status in ["False", "Unknown"] {
+        assert!(!with(&[("Accepted", "True"), ("Ready", status)]));
+        assert!(!with(&[("Available", status)]));
+    }
+}
 
-    let ready = make_obj(json!({
-        "status": {"conditions": [{"type": "Ready", "status": "True"}]}
-    }));
-    assert!(check_readiness(&ready, gk("CiliumNetworkPolicy")));
+/// While Kix waits for a kind without a rule, it says what the conditions it
+/// reads report.
+#[test]
+fn undeclared_custom_kind_reports_the_conditions_kix_reads() {
+    let obj = make_obj(json!({"status": {"conditions": [
+        {"type": "Accepted", "status": "True"},
+        {"type": "Ready", "status": "False", "message": "no endpoint yet"},
+    ]}}));
+    assert_eq!(
+        not_ready_reason(&obj, gk("SomeCustomResource")),
+        "currently Ready=False (no endpoint yet)"
+    );
 }
 
 #[test]
@@ -1088,10 +1236,10 @@ fn import_marker_without_kind_has_no_target() {
     });
     assert!(import_target_from_manifest(&manifest).unwrap().is_none());
     // The marker itself is ready as soon as it exists.
-    assert!(is_immediate_kind(crate::manifest::kinds::GroupKind::new(
-        keys::GROUP,
-        "PackageInstance"
-    )));
+    assert!(is_immediate_kind(
+        crate::manifest::kinds::GroupKind::new(keys::GROUP, "PackageInstance"),
+        false
+    ));
 }
 
 #[test]
@@ -2079,6 +2227,48 @@ fn declared_failure_reason_must_match_when_declared() {
     );
 }
 
+// Strimzi writes several Warning conditions on one Kafka, each with a reason
+// of its own. A declared reason is found wherever its condition stands.
+#[test]
+fn declared_reason_is_found_behind_another_condition_of_its_type() {
+    let warning = r#"{"condition":{"reason":"KafkaStorage","status":"True","type":"Warning"}"#;
+    let ready = r#""condition":{"status":"True","type":"Ready"}"#;
+    let kafka = |rule: &str, reasons: &[&str]| {
+        let mut conditions: Vec<Value> = reasons
+            .iter()
+            .map(|r| json!({"type": "Warning", "status": "True", "reason": r, "message": r}))
+            .collect();
+        conditions.push(json!({"type": "Ready", "status": "True"}));
+        with_generation(
+            make_annotated_obj(
+                rule,
+                json!({"status": {"observedGeneration": 1, "conditions": conditions}}),
+            ),
+            1,
+        )
+    };
+
+    let failed = format!(r#"{{{ready},"failed":[{warning}}}]}}"#);
+    let behind = kafka(&failed, &["KafkaMetadataVersion", "KafkaStorage"]);
+    let failure = declared_failure(&behind, gk("Kafka"), None).expect("matches");
+    assert!(
+        failure
+            .message
+            .contains("Warning=True (KafkaStorage): KafkaStorage"),
+        "{}",
+        failure.message
+    );
+    let other = kafka(&failed, &["KafkaMetadataVersion"]);
+    assert!(declared_failure(&other, gk("Kafka"), None).is_none());
+
+    let pending = format!(r#"{{{ready},"pendingRestart":{warning}}}}}"#);
+    let behind = kafka(&pending, &["KafkaMetadataVersion", "KafkaStorage"]);
+    let report = declared_pending_restart(&behind, None).expect("matches");
+    assert!(report.contains("Warning=True (KafkaStorage)"), "{report}");
+    let other = kafka(&pending, &["KafkaMetadataVersion"]);
+    assert!(declared_pending_restart(&other, None).is_none());
+}
+
 // The path form compares the scalar at the path by its text. A plain entry
 // is a runtime outcome: the message names the field, quotes the declared
 // `message` pointers, and ends with the package's hint or a generic step. An
@@ -2416,6 +2606,10 @@ mod discovery_waits {
     }
 
     async fn wait_for_crd(api: &FakeApi, name: &str) -> ReadinessResult {
+        wait_for_crd_within(api, name, TIMEOUT).await
+    }
+
+    async fn wait_for_crd_within(api: &FakeApi, name: &str, timeout: Duration) -> ReadinessResult {
         let ar = ApiResource {
             group: CRD_GROUP.into(),
             version: "v1".into(),
@@ -2435,12 +2629,33 @@ mod discovery_waits {
             &Scope::Cluster,
             &rid,
             Changes::default(),
-            TIMEOUT,
+            timeout,
             &CancelToken::new(),
             |_| {},
         )
         .await
         .unwrap()
+    }
+
+    /// A timeout over five minutes gives an object that long, also when it
+    /// shows no progress for more than five minutes.
+    #[tokio::test(start_paused = true)]
+    async fn a_timeout_over_five_minutes_is_waited_out() {
+        let name = format!("gizmos.{TWO_VERSION_GROUP}");
+        let mut slow = crd(&name, TWO_VERSION_GROUP, "Gizmo");
+        slow["status"]["conditions"][0]["status"] = json!("False");
+        let api = FakeApi::new([slow]);
+        let (later, slow) = (api.clone(), name.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(14 * 60)).await;
+            later.patch_object("CustomResourceDefinition", &slow, |crd| {
+                crd["status"]["conditions"][0]["status"] = json!("True");
+            });
+        });
+        let started = tokio::time::Instant::now();
+        let result = wait_for_crd_within(&api, &name, Duration::from_secs(15 * 60)).await;
+        assert_eq!(result, ReadinessResult::Ready);
+        assert!(started.elapsed() >= Duration::from_secs(14 * 60));
     }
 
     /// A deploy waiting for an object being deleted fails at once, because
@@ -3339,6 +3554,45 @@ mod workload_waits {
         assert_eq!(result, ReadinessResult::Ready);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn an_ingress_with_a_rule_waits_for_its_address() {
+        let ingress = |status: Value| {
+            json!({
+                "apiVersion": "networking.k8s.io/v1",
+                "kind": "Ingress",
+                "metadata": {
+                    "name": "hello",
+                    "namespace": "demo",
+                    "annotations": {keys::READINESS: ADDRESS_RULE},
+                    "managedFields": [{"manager": "kix/demo", "operation": "Apply"}],
+                },
+                "spec": {"ingressClassName": "alb"},
+                "status": {"loadBalancer": status},
+            })
+        };
+        let group = "networking.k8s.io";
+        let api = FakeApi::new([ingress(json!({}))]);
+        let result = wait(&api, group, "Ingress", "ingresses", "hello").await;
+        let ReadinessResult::TimedOut { message, .. } = result else {
+            panic!("expected a timeout, got {result:?}");
+        };
+        assert!(
+            message.ends_with(
+                "Ingress/hello: status.loadBalancer.ingress is not set yet. The ingress controller \
+                 has published no address for Ingress demo/hello. Run `kubectl describe ingress -n demo hello` to see why \
+                 in the Ingress's events. If the events give no reason, check that the load balancer \
+                 controller for ingress class \"alb\" is running and read its log."
+            ),
+            "{message}"
+        );
+
+        let api = FakeApi::new([ingress(
+            json!({"ingress": [{"hostname": "lb.example.com"}]}),
+        )]);
+        let result = wait(&api, group, "Ingress", "ingresses", "hello").await;
+        assert_eq!(result, ReadinessResult::Ready);
+    }
+
     /// A StatefulSet named `hello` with `minReadySeconds` and one pod,
     /// `hello-0`, of its current revision.
     fn min_ready_statefulset(min_ready: u64, available: i64, pod_status: Value) -> [Value; 2] {
@@ -3428,10 +3682,10 @@ mod workload_waits {
         assert!(started.elapsed() < Duration::from_secs(35));
     }
 
-    /// The hard ceiling rises by `minReadySeconds`, so a rollout that keeps
+    /// The total limit rises by `minReadySeconds`, so a rollout that keeps
     /// moving still has time to wait it out once.
     #[tokio::test(start_paused = true)]
-    async fn min_ready_seconds_raises_the_hard_ceiling() {
+    async fn min_ready_seconds_raises_the_total_limit() {
         let not_ready = json!({
             "phase": "Running",
             "conditions": [{"type": "Ready", "status": "False"}],
@@ -3456,13 +3710,13 @@ mod workload_waits {
         let ReadinessResult::TimedOut { elapsed, message } = &result else {
             panic!("expected a timeout, got {result:?}");
         };
-        let ceiling = HARD_CEILING.as_secs() + 120;
+        let limit = MIN_TOTAL_LIMIT.as_secs() + 120;
         assert!(
-            (Duration::from_secs(ceiling)..Duration::from_secs(ceiling + 3)).contains(elapsed),
+            (Duration::from_secs(limit)..Duration::from_secs(limit + 3)).contains(elapsed),
             "{elapsed:?}"
         );
         assert!(
-            message.starts_with(&format!("hard ceiling {ceiling}s exceeded: ")),
+            message.starts_with(&format!("still not ready after {limit}s in total: ")),
             "{message}"
         );
     }
@@ -4253,4 +4507,171 @@ mod restart_waits {
             "{message}"
         );
     }
+}
+
+/// A rule for a policy with one status entry for each Gateway or listener.
+const POLICY_RULE: &str = r#"{"everyCondition":{"path":"/status/ancestors","status":"True","type":"Accepted"},"failed":[{"anyCondition":{"path":"/status/ancestors","status":"False","type":"Accepted"}}]}"#;
+
+/// Build a policy at generation 2 whose `status.ancestors` has one entry for
+/// each list of conditions.
+fn policy(entries: &[Value]) -> DynamicObject {
+    let ancestors: Vec<Value> = entries
+        .iter()
+        .map(|conditions| json!({"ancestorRef": {"name": "web"}, "conditions": conditions}))
+        .collect();
+    with_generation(
+        make_annotated_obj(POLICY_RULE, json!({"status": {"ancestors": ancestors}})),
+        2,
+    )
+}
+
+fn accepted(status: &str, generation: i64) -> Value {
+    json!({"type": "Accepted", "status": status, "observedGeneration": generation})
+}
+
+#[test]
+fn every_condition_parses_with_its_failed_form() {
+    let parsed = declared_readiness(&make_annotated_obj(POLICY_RULE, json!({}))).expect("parses");
+    assert!(matches!(
+        parsed.ready,
+        ReadyRule::EveryCondition { list, condition_type, status }
+            if list == "/status/ancestors" && condition_type == "Accepted" && status == "True"
+    ));
+    assert_eq!(
+        parsed.failed,
+        vec![FailedRule::AnyCondition {
+            list: "/status/ancestors".into(),
+            condition_type: "Accepted".into(),
+            status: "False".into(),
+            reason: None,
+            hint: None,
+        }]
+    );
+    for bad in [
+        r#"{"everyCondition":{"type":"Accepted","status":"True"}}"#,
+        r#"{"everyCondition":{"path":"status.ancestors","type":"Accepted","status":"True"}}"#,
+        r#"{"everyCondition":{"path":"/status/ancestors","type":"Accepted"}}"#,
+        r#"{"everyCondition":{"path":"/status/ancestors","status":"True"}}"#,
+    ] {
+        let obj = make_annotated_obj(bad, json!({}));
+        assert!(declared_readiness(&obj).is_none(), "should reject: {bad}");
+    }
+}
+
+// Every entry must have the condition for the current spec, wherever it stands
+// among the entry's conditions. A policy with no entry waits.
+#[test]
+fn every_condition_waits_for_all_entries() {
+    let overridden = json!({"type": "Overridden", "status": "True", "observedGeneration": 2});
+    let first = json!([overridden, accepted("True", 2)]);
+    let second = json!([accepted("True", 2)]);
+    let kind = gk("ClientTrafficPolicy");
+    assert!(check_readiness(&policy(&[first.clone(), second]), kind));
+
+    let reason = |obj: &DynamicObject| {
+        assert!(!check_readiness(obj, kind));
+        not_ready_reason(obj, kind)
+    };
+    let rule =
+        "declared readiness condition Accepted=True in every entry of status.ancestors, currently";
+    let no_status = with_generation(make_annotated_obj(POLICY_RULE, json!({})), 2);
+    for empty in [no_status, policy(&[])] {
+        assert_eq!(
+            reason(&empty),
+            format!("{rule} status.ancestors has no entries yet")
+        );
+    }
+    assert_eq!(
+        reason(&policy(&[first.clone(), json!([overridden])])),
+        format!("{rule} entry 2 of 2 has no Accepted condition yet")
+    );
+    assert_eq!(
+        reason(&policy(&[first.clone(), json!([accepted("True", 1)])])),
+        format!("{rule} entry 2 of 2 has Accepted=True, observed generation 1 of 2")
+    );
+    assert_eq!(
+        reason(&policy(&[first, json!([accepted("Unknown", 2)])])),
+        format!("{rule} entry 2 of 2 has Accepted=Unknown")
+    );
+}
+
+// One refused entry ends the wait at once with the controller's own reason and
+// message, although another entry is accepted. A verdict on an older spec does
+// not.
+#[test]
+fn any_condition_fails_on_one_refused_entry() {
+    let refused = |generation: i64| {
+        json!([
+            {"type": "Overridden", "status": "True", "observedGeneration": generation},
+            {
+                "type": "Accepted",
+                "status": "False",
+                "reason": "Conflicted",
+                "message": "Unable to target Gateway web, another ClientTrafficPolicy has already attached to it",
+                "observedGeneration": generation,
+            },
+        ])
+    };
+    let kind = gk("ClientTrafficPolicy");
+    let failure = declared_failure(
+        &policy(&[json!([accepted("True", 2)]), refused(2)]),
+        kind,
+        None,
+    )
+    .expect("matches");
+    assert!(failure.confirmed);
+    assert_eq!(
+        failure.message,
+        "its controller rejected it with Accepted=False (Conflicted): Unable to target Gateway web, another ClientTrafficPolicy has already attached to it. This will not fix itself, so Kix stopped waiting. Change this ClientTrafficPolicy in the package or cluster definition that creates it, then deploy again."
+    );
+
+    let stale = policy(&[json!([accepted("True", 2)]), refused(1)]);
+    assert!(declared_failure(&stale, kind, None).is_none());
+    assert!(!check_readiness(&stale, kind));
+
+    // An old verdict in one entry does not hide a current one in another.
+    assert!(declared_failure(&policy(&[refused(1), refused(2)]), kind, None).is_some());
+    assert!(declared_failure(&policy(&[]), kind, None).is_none());
+}
+
+/// A package's hint replaces the generic next step of a rejection.
+#[test]
+fn a_hint_replaces_the_next_step_of_a_rejection() {
+    let any = r#"{"everyCondition":{"path":"/status/ancestors","status":"True","type":"Accepted"},"failed":[{"anyCondition":{"path":"/status/ancestors","status":"False","type":"Accepted"},"hint":"Do this."}]}"#;
+    let path = r#"{"path":"/status/phase","equals":"Ready","failed":[{"path":"/status/phase","equals":"Bad","rejected":true,"hint":"Do this."}]}"#;
+    let condition = json!({"type": "Accepted", "status": "False", "reason": "Taken"});
+    for (rule, status, reported) in [
+        (
+            any,
+            json!({"ancestors": [{"conditions": [condition]}]}),
+            "Accepted=False (Taken)",
+        ),
+        (path, json!({"phase": "Bad"}), "status.phase=Bad"),
+    ] {
+        let obj = make_annotated_obj(rule, json!({ "status": status }));
+        assert_eq!(
+            declared_failure(&obj, gk("Widget"), None)
+                .expect("matches")
+                .message,
+            format!(
+                "its controller rejected it with {reported}. This will not fix itself, so Kix stopped waiting. Do this."
+            )
+        );
+    }
+}
+
+#[test]
+fn any_condition_compares_a_declared_reason() {
+    let rule = r#"{"everyCondition":{"path":"/status/ancestors","status":"True","type":"Accepted"},"failed":[{"anyCondition":{"path":"/status/ancestors","reason":"Conflicted","status":"False","type":"Accepted"}}]}"#;
+    let refused = |reason: &str| {
+        make_annotated_obj(
+            rule,
+            json!({"status": {"ancestors": [{"conditions": [
+                {"type": "Accepted", "status": "False", "reason": reason}
+            ]}]}}),
+        )
+    };
+    let kind = gk("ClientTrafficPolicy");
+    assert!(declared_failure(&refused("Conflicted"), kind, None).is_some());
+    assert!(declared_failure(&refused("TargetNotFound"), kind, None).is_none());
 }

@@ -79,6 +79,7 @@ pub fn print(event: PlanEvent<'_>) {
             output::dim("Note:"),
             binding::unbound_note(cluster, connection, uid),
         ),
+        PlanEvent::GrantUnchecked(unchecked) => warning_always(&unchecked.to_string()),
         PlanEvent::NoCachedBuild => {
             crate::say!("No previous deployment in local cache. First deploy.")
         }

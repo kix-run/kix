@@ -240,37 +240,6 @@ in
     )
     || throw "missing-enforcer error: exclusive ${toString exclusive}; shadowable ${toString shadowable}; unset ${toString unset}";
 
-  # `platformIntents` on an instance is refused with the change id, whether
-  # or not network policy is on.
-  netpol-clouds-instance-platform-intents-refused =
-    let
-      checkOf =
-        instances:
-        let
-          m = (helpers.loadCaughtFull ../../plugins/netpol/module.nix) {
-            inherit lib;
-            config = {
-              networkPolicy.enable = false;
-              inherit instances;
-            };
-          };
-        in
-        builtins.head ((builtins.head m.config.contents).hooks.clusterProcessors.netpol-removed { }).checks;
-      refusal = checkOf {
-        kube-system.platform-dns.platformIntents.coredns-egress = { };
-        kube-system.other.platformIntents = { };
-      };
-      record = builtins.head (helpers.records refusal.thrown);
-    in
-    (
-      checkOf { kube-system.other.platformIntents = { }; } == null
-      && record.id == "K4799"
-      && lib.hasInfix "instances.kube-system.platform-dns" record.message
-      && !(lib.hasInfix "instances.kube-system.other" record.message)
-      && lib.hasInfix "networkPolicy.platformIntents" record.fix
-    )
-    || throw "instance platformIntents refusal: ${builtins.toJSON refusal}";
-
   # The standard enforcer and Cilium admit a consumer's namespaces by label.
   netpol-clouds-namespace-ingress-rule =
     let
@@ -381,21 +350,14 @@ in
     )
     || throw "kix.operandPolicy directions: egress ${builtins.toJSON egressOnly}, ingress ${builtins.toJSON ingressOnly}, dropped ${builtins.toJSON dropped}";
 
-  # A call that passes the removed `spec`, or no `selector`, is refused.
+  # A call that passes no `selector` is refused.
   netpol-clouds-operand-policy-selector-refusals =
     let
-      both = operandCluster [ netpolOn ] (
-        scope:
-        peerRules scope
-        // {
-          spec.endpointSelector.matchLabels.app = "operand";
-        }
-      );
       neither = operandCluster [ netpolOn ] (scope: removeAttrs (peerRules scope) [ "selector" ]);
       fine = operandCluster [ netpolOn ] peerRules;
     in
-    (evalFails both && evalFails neither && !(evalFails fine))
-    || throw "kix.operandPolicy refusals: both ${toString (evalFails both)}, neither ${toString (evalFails neither)}, fine ${toString (evalFails fine)}";
+    (evalFails neither && !(evalFails fine))
+    || throw "kix.operandPolicy refusals: neither ${toString (evalFails neither)}, fine ${toString (evalFails fine)}";
 
   # A call without `operandOf` is refused with the id of its change record,
   # with or without an enforcer.
@@ -536,6 +498,28 @@ in
       && evalFails unknownExternal
     )
     || throw "entities: known ${toString (evalFails known)}, unknown intent ${toString (evalFails unknownIntent)}, known external ${toString (evalFails knownExternal)}, unknown external ${toString (evalFails unknownExternal)}";
+
+  # A package's `meta.network`, its intents, and their rules may set only
+  # the fields Kix reads.
+  netpol-clouds-intent-fields-closed-list =
+    let
+      fails = network: evalFails (intentCluster network false);
+      withRule = rule: { intents.peers.egress = [ rule ]; };
+      https = [ { port = 443; } ];
+    in
+    (
+      !(fails (withRule {
+        to = "world";
+        ports = https;
+      }))
+      && fails (withRule {
+        to = "world";
+        port = https;
+      })
+      && fails { intents.peers.egres = [ { to = "world"; } ]; }
+      && fails { intent.peers.egress = [ { to = "world"; } ]; }
+    )
+    || throw "meta.network accepts a field Kix does not read, or refuses one it reads";
 
   # The enforcer builds every workload's DNS rule from the `dns` provider's
   # `meta.dnsPeers`, and from the kube-dns pods in kube-system when it sets

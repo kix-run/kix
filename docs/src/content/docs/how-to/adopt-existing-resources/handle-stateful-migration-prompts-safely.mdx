@@ -23,7 +23,14 @@ deleting it loses data. Renaming any other object, such as a Job, a
 ConfigMap, or a NetworkPolicy, is an ordinary replacement and does not stop
 the deployment.
 
-The migration gate applies only when one stateful resource replaces another.
+The same gate stops a deploy or rollback that would set a lower
+[`dataVersion`](/docs/reference/resources-and-out/#dataversion) on an object,
+because the older software may not be able to read the data. That case prints
+`[K3398]` and needs a different answer from the one on this page: see
+[`kix rollback`](/docs/reference/cli/rollback/).
+
+Otherwise the migration gate applies only when one stateful resource replaces
+another, or when replacing an object under its own name deletes its stored data.
 If a stateful resource is removed without a replacement, Kix treats it as an
 ordinary orphan. Running with `--prune` deletes it without a migration prompt.
 See
