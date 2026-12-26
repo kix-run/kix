@@ -1506,6 +1506,128 @@ in
     )
     || throw "envoy-gateway HTTPS policy: ${builtins.toJSON { inherit https http; }}";
 
+  # listenerClientTrafficPolicies renders a ClientTrafficPolicy per listener
+  # it names, and the Gateway waits for it. It holds the settings of
+  # clientTrafficPolicy, on an HTTPS listener those of
+  # httpsClientTrafficPolicy, and the listener's own on top. No listener is in
+  # two policies, because Envoy Gateway refuses the second.
+  envoy-gateway-listener-client-traffic-policies =
+    let
+      httpsListener = name: hostname: {
+        inherit name hostname;
+        port = 443;
+        protocol = "HTTPS";
+        tls.certificateRefs = [ { name = "${name}-tls"; } ];
+      };
+      httpListener = name: port: {
+        inherit name port;
+        protocol = "HTTP";
+      };
+      listeners = [
+        (httpListener "http" 80)
+        (httpListener "devices" 80)
+        (httpListener "internal" 8080)
+        (httpsListener "https" "*.example.com")
+        (httpsListener "admin" "admin.example.com")
+        {
+          name = "placeholder";
+          port = 443;
+          protocol = "HTTPS";
+          hostname = "*.example.net";
+        }
+      ];
+      set = name: value: { inherit name value; };
+      clusterOf =
+        config:
+        clusterWith {
+          config = {
+            inherit listeners;
+            clientTrafficPolicy = {
+              tls.minVersion = "1.3";
+              headers.earlyRequestHeaders.set = [
+                (set "X-Forwarded-Proto" "http")
+                (set "X-Via" "gateway")
+              ];
+            };
+            httpsClientTrafficPolicy = {
+              path.disableMergeSlashes = true;
+              headers.earlyRequestHeaders.set = [ (set "X-Forwarded-Proto" "https") ];
+            };
+          }
+          // config;
+        };
+      policies = config: ofKind "ClientTrafficPolicy" (manifests (clusterOf config));
+      specOf = name: config: (byName name (policies config)).spec;
+      own = {
+        listenerClientTrafficPolicies = {
+          admin = {
+            tls.clientValidation.caCertificateRefs = [ { name = "admin-ca"; } ];
+            headers.earlyRequestHeaders.set = [ (set "x-via" "admin") ];
+          };
+          internal.path.escapedSlashesAction = "KeepUnchanged";
+        };
+      };
+      ownFor = name: { listenerClientTrafficPolicies.${name}.path.disableMergeSlashes = true; };
+      admin = specOf "gw-listener-admin" own;
+      internal = specOf "gw-listener-internal" own;
+      sections = spec: map (t: t.sectionName or null) spec.targetRefs;
+      gateway = byName "gw" (ofKind "Gateway" (manifests (clusterOf own)));
+      partHashOf =
+        listener:
+        k8s.extractStoreHash
+          (clusterOf own).instances.${ns}.gw.raw.listenerClientTrafficPolicies.${listener}.outPath;
+      everyHttps = lib.recursiveUpdate (ownFor "https") (ownFor "admin");
+    in
+    (
+      removeAttrs admin [ "targetRefs" ] == {
+        tls = {
+          minVersion = "1.3";
+          clientValidation.caCertificateRefs = [ { name = "admin-ca"; } ];
+        };
+        path.disableMergeSlashes = true;
+        headers.earlyRequestHeaders.set = [
+          (set "X-Forwarded-Proto" "https")
+          (set "x-via" "admin")
+        ];
+      }
+      # An HTTP listener does not get the settings of httpsClientTrafficPolicy.
+      &&
+        removeAttrs internal [ "targetRefs" ] == {
+          tls.minVersion = "1.3";
+          path.escapedSlashesAction = "KeepUnchanged";
+          headers.earlyRequestHeaders.set = [
+            (set "X-Forwarded-Proto" "http")
+            (set "X-Via" "gateway")
+          ];
+        }
+      && sections admin == [ "admin" ]
+      && sections internal == [ "internal" ]
+      && sections (specOf "gw-https" own) == [ "https" ]
+      && sections (specOf "gw" own) == [ null ]
+      && lib.all (l: lib.hasInfix (partHashOf l) (dependsOn gateway)) [
+        "admin"
+        "internal"
+      ]
+      # Without the option nothing changes, and with a policy for every
+      # HTTPS listener none is left for the shared one.
+      &&
+        sections (specOf "gw-https" { }) == [
+          "https"
+          "admin"
+        ]
+      && byName "gw-https" (policies everyHttps) == null
+      && builtins.length (policies everyHttps) == 3
+      # A listener that is not there or not active, an HTTP listener that
+      # shares its port, and the fields Kix sets are refused.
+      && evalFails (clusterOf (ownFor "printers"))
+      && evalFails (clusterOf (ownFor "placeholder"))
+      && evalFails (clusterOf (ownFor "devices"))
+      && evalFails (clusterOf {
+        listenerClientTrafficPolicies.admin.targetRefs = [ ];
+      })
+    )
+    || throw "envoy-gateway listener policies: ${builtins.toJSON { inherit admin internal; }}";
+
   # httpsRedirect attaches a redirect route to the HTTP listener by name
   # and closes that listener to routes of other namespaces. It is refused
   # on a Gateway with no HTTPS listener; the control has one.
