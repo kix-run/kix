@@ -664,6 +664,54 @@ in
     )
     || throw "the imported datasource checks did not fire";
 
+  # The Prometheus datasource names the interval at which the server scrapes,
+  # and leaves it out for an import that does not say.
+  monitoring-stack-grafana-scrape-interval =
+    let
+      interval =
+        prometheus:
+        let
+          cluster = clusterWith {
+            instances =
+              one "grafana" { }
+              // prometheus
+              // grafanaAdmin [
+                "admin-user"
+                "admin-password"
+              ];
+          };
+          sources = builtins.fromJSON (
+            builtins.unsafeDiscardStringContext
+              (byName "grafana-datasources" (kindIn "ConfigMap" cluster)).data."datasources.yaml"
+          );
+        in
+        (lib.findFirst (d: d.uid == "prometheus") null sources.datasources).jsonData.timeInterval or null;
+      imported = out: {
+        external = {
+          package = eval.mkImport {
+            out = {
+              serviceUrl = "http://prom.example.com:9090";
+            }
+            // out;
+          };
+          aliases = [ "prometheusServer" ];
+        };
+      };
+      found = map interval [
+        (server { })
+        (server { extraSpec.scrapeInterval = "1m"; })
+        (imported { scrapeInterval = "45s"; })
+        (imported { })
+      ];
+    in
+    found == [
+      "30s"
+      "1m"
+      "45s"
+      null
+    ]
+    || throw "the datasource's scrape interval: ${show found}";
+
   # The Loki datasource sends lokiDatasource.tenants as X-Scope-OrgID, one
   # tenant or several joined with `|`. It is required when the provider has
   # tenants on, refused when it has them off, and refused for several when

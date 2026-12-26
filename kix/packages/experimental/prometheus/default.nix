@@ -35,9 +35,10 @@
 #   instances.monitoring-system.prometheus-server.package = packages.experimental.prometheus;
 #
 # `out`: the Service's `name` and `fqdn`, its `namespace`, `serviceUrl`, the
-# base URL of the HTTP API (Grafana's datasource), and `version`, the
-# Prometheus version `image.tag` names. Each instance has its
-# own Service, so two instances in one namespace do not share one, and the
+# base URL of the HTTP API, `scrapeInterval`, how often the server scrapes,
+# and `version`, the Prometheus version `image.tag` names. Grafana's
+# datasource takes the URL and the interval. Each instance has its own
+# Service, so two instances in one namespace do not share one, and the
 # self-scrape of each lands in a job named after the instance.
 #
 # Replicas follow the instance's availability: one at `none`, two from
@@ -451,6 +452,7 @@ in
           version = kix.image.version config.image;
           namespace = ns;
           serviceUrl = self.service.out.url { };
+          inherit (spec) scrapeInterval;
           # The operator runs this image in a StatefulSet that Kix does not
           # render.
           extraImages = [ (kix.image.ref config.image) ];
