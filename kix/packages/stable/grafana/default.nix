@@ -37,6 +37,7 @@
 #                                invitations, and reports, honouring the SMTP
 #                                contract (kix.contracts.smtp), usually a
 #                                kix.mkImport.
+#   priorityClass (optional)     The pod's PriorityClass.
 #
 # Minimal instances:
 #
@@ -178,6 +179,7 @@ in
         tempo ? null,
         oidc ? null,
         smtp ? null,
+        priorityClass ? null,
         ...
       }:
       let
@@ -613,6 +615,9 @@ in
                 )
               ];
               nodeSelector."kubernetes.io/os" = "linux";
+            }
+            // lib.optionalAttrs (priorityClass != null) {
+              priorityClassName = priorityClass.out.name;
             }
             // lib.optionalAttrs config.initChownData.enabled {
               initContainers = [ initChownContainer ];
