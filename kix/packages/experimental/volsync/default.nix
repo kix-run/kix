@@ -175,10 +175,6 @@ let
     "syncthing"
   ];
 
-  tcp = port: {
-    inherit port;
-    protocol = "TCP";
-  };
 in
 {
   meta = {
@@ -401,15 +397,8 @@ in
                   selector = moverSelector "src" name;
                   egress = [
                     netpol.dnsEgressRule
-                  ]
-                  ++ (netpol.translateIntentRules {
-                    intents.store.egress = [
-                      {
-                        to = "world";
-                        ports = [ (tcp (if storePort != null then storePort else 443)) ];
-                      }
-                    ];
-                  }).egressRules;
+                  ];
+                  worldPorts = [ (if storePort != null then storePort else 443) ];
                 };
           in
           builtins.seq checks {
