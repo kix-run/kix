@@ -912,7 +912,7 @@ Cheap first. Each step assumes the earlier ones pass.
 ```bash
 F=--extra-experimental-features; P=pipe-operators
 git add -A kix/packages/experimental/<pkg> clusters kix/lib/tests                     # 0. the fetcher sees nothing untracked
-nix build .#cluster-<cluster> $F $P                                      # 1. the test cluster, every toggle on (use ./scripts/kix-manifests.sh . <cluster> ./result if it uses Helm); read its traces
+nix run .#kix -- check <cluster>                                         # 1. check the test cluster (every toggle on) and read its warnings. Kix renders Helm charts, including Cilium in the test cluster, while nix build .#cluster-<cluster> cannot.
 nix build .#checks.x86_64-linux.kix-lib-tests $F $P                      # 2. unit tests, negative tests with controls
 nix develop -c bash -c 'cd cli && cargo test -p kix-cli --test commands_test -- --ignored flake_checks_evaluate_with_helm'  # 3. every-package-evaluates (defaults at none and zone, default limits off, option contract, settings entry, no unused `accept` entry at availability none) and each cluster's PackageInstance wiring, with Helm charts rendered. Builds Kix and evaluates every cluster (about 10 minutes on 8 cores)
 nix build .#checks.x86_64-linux.rules-cluster-<cluster> $F $P            # 4. promtool check and the .rules-test.yaml (alerts only; use ./scripts/cluster-checks.sh if the cluster uses Helm)
@@ -1204,6 +1204,9 @@ Use the package's test cluster (file list, item 3) and the kind deploy in
   port-forward and start it again after each deploy. A forward stays on the
   old pod.
 - Leave no login in the shared `~/.docker/config.json`.
+- Run one large Nix job at a time. When two jobs need the same store path, one
+  waits on a lock and prints nothing. If you run the `every-package-evaluates`
+  test during a kind deploy, one of them can wait for an hour.
 - Delete your kind cluster when you finish. Each worktree that runs a cargo
   test builds its own target directory under
   `$XDG_CACHE_HOME/kix-cargo-target`. Delete it when the worktree goes.
