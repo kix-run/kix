@@ -34,6 +34,11 @@ pub struct Record {
     /// `status.failure.at` (RFC 3339), also used as the retention sort key when
     /// a failed record has no `deployed-at` timestamp.
     pub failed_at: Option<String>,
+    /// `status.unfinishedSince` (RFC 3339): when a deploy of this record's
+    /// build started that has not ended well, nor has any whole deploy or
+    /// rollback of the build since. It is set on a current record too, whose
+    /// phase a failed or killed redeploy leaves alone.
+    pub unfinished_since: Option<String>,
     /// `status.partial`: which instances `kix deploy --only` applied of this
     /// record's build. Set exactly when the phase is `Partial`.
     pub partial: Option<PartialDeploy>,
@@ -181,6 +186,10 @@ pub(crate) const FAILED_REQUEST_FIELD: &str = "failedRequest";
 /// The `status` field that names the instances a deploy with `--only`
 /// applied of the record's build.
 pub(crate) const PARTIAL_FIELD: &str = "partial";
+
+/// The status field that says a deploy of the record's build started and has
+/// not ended well. [`Record::unfinished_since`] reads it.
+pub(crate) const UNFINISHED_SINCE_FIELD: &str = "unfinishedSince";
 /// The `status` field that names the revisions the record's deploy is made
 /// of.
 pub(crate) const REVISIONS_FIELD: &str = "revisions";
@@ -217,6 +226,7 @@ impl Record {
             previous_activation: status("/status/previousActivation"),
             failure_reason: status("/status/failure/reason"),
             failed_at: status("/status/failure/at"),
+            unfinished_since: status(&format!("/status/{UNFINISHED_SINCE_FIELD}")),
             partial: PartialDeploy::of(obj),
             created_at: obj
                 .metadata
@@ -313,6 +323,14 @@ impl Record {
             .into_iter()
             .find_map(|at| at.and_then(parse_time))
             .or(self.created_at)
+    }
+
+    /// Return whether the record is `Active` and the last deploy of its build
+    /// ended well, so a deploy with nothing to write may trust it without a
+    /// look at the cluster. A record an older Kix wrote has no
+    /// `status.unfinishedSince` and counts by its phase.
+    pub fn ended_well(&self) -> bool {
+        self.phase == PHASE_ACTIVE && self.unfinished_since.is_none()
     }
 
     /// Return whether the record's deploy stopped without making it current:

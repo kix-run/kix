@@ -105,8 +105,10 @@ An unchanged object that an earlier deploy or a change on the cluster left
 broken fails the deploy on that object, with its own status, and the error
 says that nothing in this deploy changed it. Fix the object and deploy again,
 or deploy with `--on-error continue` to deploy the objects that do not depend
-on it. Unchanged objects that nothing in the deploy depends on are not read,
-and a deploy with no changes reads nothing.
+on it. After its last write, the deploy also checks the unchanged objects that
+nothing in it depends on.
+[What a deploy checks](/docs/reference/cli/deploy/#what-a-deploy-checks) says
+when Kix skips these checks.
 
 Every failure also says how many objects Kix did not deploy because they
 depend on the failed one.

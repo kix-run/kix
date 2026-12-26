@@ -35,7 +35,7 @@ use kix::cluster::scheduler::{self, OnErrorPolicy, PrunePolicy, SchedulerConfig}
 use kix::cluster::stops::LastWrite;
 use kix::cluster::stream::{DeployObserver, DeployResult, NodeId};
 use kix::plan::document::{AdmissionRefusal, Plan, PlanFlags, RefusalReason};
-use kix::plan::{CheckedPlan, Connected, LastRuns, Planned, Start, Target, Work};
+use kix::plan::{CheckedPlan, Connected, LastRuns, Planned, Start, Target, Unproven, Work};
 
 use super::CommandContext;
 use super::operator::Reconciled;
@@ -471,20 +471,27 @@ fn log_declined(p: &Planned, log_format: LogFormat) {
 
 /// Decide what a deploy or rollback of `checked` does
 /// ([`CheckedPlan::start`]), before it asks to go on. Write nothing. When a
-/// run starts with no object to change, say why.
+/// run starts only to report or read Jobs, say so. The plan above it says
+/// why a run that writes no object checks them all ([`checks_line`]).
 pub(crate) fn decide(checked: &CheckedPlan, last_runs: &LastRuns) -> Start {
     let start = checked.start(last_runs);
-    if start == Start::Run {
-        match checked.work(last_runs) {
-            Work::JobsOnly => say_failed_jobs(last_runs),
-            Work::RecordOnly => crate::say!(
-                "{} No objects need to change, but this build is not yet the active deployment. This run records it as the active deployment.",
-                output::dim("="),
-            ),
-            Work::Nothing | Work::Changes => {}
-        }
+    if start == Start::Run && checked.work(last_runs) == Work::JobsOnly {
+        say_failed_jobs(last_runs);
     }
     start
+}
+
+/// Return the line that says why a run checks every object although it
+/// writes none, from [`CheckedPlan::unproven`].
+pub(crate) fn checks_line(unproven: Option<Unproven>) -> Option<&'static str> {
+    unproven.map(|why| match why {
+        Unproven::NotActive => {
+            "No objects need to be written, but this build is not yet recorded as the active deployment. Kix checks that every object is ready, then records it."
+        }
+        Unproven::Unfinished => {
+            "No objects need to be written, but the last deploy of this build did not confirm that every object is ready. Kix checks them now."
+        }
+    })
 }
 
 /// Mark Superseded the failed records the plan of `checked` folded in, for
@@ -1124,7 +1131,7 @@ async fn run_locked(
     command: Command,
     options: &RunOptions,
     global: &crate::cli::GlobalArgs,
-    checked: CheckedPlan,
+    mut checked: CheckedPlan,
     cluster_name: &str,
     receipt: Option<Value>,
     client: kube::Client,
@@ -1167,6 +1174,9 @@ async fn run_locked(
             cluster_name,
             &LastWrite::of(lock.status().writer.as_ref(), active.as_ref()),
         )?;
+        if let Some(active) = &active {
+            checked.note_last_deploy(active);
+        }
     }
 
     // A plan made without connecting (`--offline`) learns only now whether
@@ -1195,6 +1205,12 @@ async fn run_locked(
             succeeded: true,
             current: false,
         });
+    }
+    // The plan printed before the deploy connected could not say this.
+    if offline_runs.is_some()
+        && let Some(line) = checks_line(checked.unproven())
+    {
+        crate::say!("{} {line}", output::dim("="));
     }
 
     refuse_before_writing(&checked, records.as_ref(), discovery).await?;
