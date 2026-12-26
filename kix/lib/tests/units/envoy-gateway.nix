@@ -332,7 +332,8 @@ in
   # With `watchNamespaces`, the controller watches its own namespace and
   # the listed ones. The ClusterRole keeps only the cluster-scoped kinds,
   # each watched namespace gets a Role with the read rules, and no role
-  # grants pods. A Gateway in a namespace not watched, or a listed
+  # grants pods. The controller's network policy admits proxies from the
+  # watched namespaces only. A Gateway in a namespace not watched, or a listed
   # namespace the cluster lacks, is refused.
   envoy-gateway-watch-namespaces =
     let
@@ -365,6 +366,14 @@ in
           ofKind "RoleBinding" ms
         );
       allRules = lib.concatMap (m: m.rules) (ofKind "Role" ms ++ ofKind "ClusterRole" ms);
+      controllerIn =
+        (byName "eg-controller-from-proxies" (ofKind "CiliumNetworkPolicy" (manifests (watching netpolOn))))
+        .spec.ingress;
+      callersOf =
+        name:
+        map (rule: rule.callerNamespace) (
+          builtins.filter (rule: rule.callerSelector."app.kubernetes.io/name" == name) controllerIn
+        );
       plainCfg = configOf plain;
       plainRole = byName "eg-${ns}" (ofKind "ClusterRole" plain);
     in
@@ -418,6 +427,13 @@ in
           "edge"
           "shop"
         ]
+      &&
+        callersOf "envoy" == [
+          ns
+          "edge"
+          "shop"
+        ]
+      && callersOf "envoy-ratelimit" == [ ns ]
       # Without the option, the controller watches everything, as before.
       && !(plainCfg.provider.kubernetes ? watch)
       && builtins.elem "secrets" (resourcesOf plainRole.rules)
