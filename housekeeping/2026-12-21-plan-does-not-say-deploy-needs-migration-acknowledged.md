@@ -1,3 +1,0 @@
-# 2026-12-21 · `kix plan` / `kix deploy` · `kix plan` passes, but the deploy then refuses because a data migration from `kix upgrade` is not acknowledged.
-
-After `kix upgrade` from 0.10.0 to 0.13.0, `kix plan` exited 0 with a clean plan. `kix deploy` then stopped before contacting the cluster with "Deploy blocked: upgrade to Kix 0.13.0 includes an unacknowledged data migration". A person who does manual pre-deploy steps, such as the ones a change record asks for, on the strength of the clean plan is left with a half-changed cluster while they acknowledge and deploy again. The plan should name the acknowledgement the deploy will require.
