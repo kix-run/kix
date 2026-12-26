@@ -564,6 +564,28 @@ mod run_end_tests {
             ),
             "{text}"
         );
+        // Every write went through, and an object the run did not change is
+        // not ready: the text says both, for a deploy and for a rollback.
+        let unready = DeployResult {
+            failed_last_checks: 1,
+            cancelled: 0,
+            ..counts.clone()
+        };
+        for command in [Command::Deploy, Command::Rollback] {
+            let text = super::observer::closing(
+                &unready,
+                &Closing {
+                    command,
+                    ..closing(Previous::Active("prod-4be1c09a".into()), Ended::Failed)
+                },
+            );
+            assert!(text.contains("    - Deployment.apps/api@app: "), "{text}");
+            assert!(
+                text.contains("Every object in the build was written to the cluster, but 1 object(s) are not ready"),
+                "{text}"
+            );
+        }
+        assert!(!text.contains("Every object in the build"), "{text}");
         let first =
             super::observer::closing(&counts, &closing(Previous::FirstDeploy, Ended::Failed));
         assert!(first.contains("no Active deployment record yet"), "{first}");

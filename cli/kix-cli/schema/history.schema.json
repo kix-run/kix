@@ -177,7 +177,7 @@
       "type": "array"
     },
     "superseded": {
-      "description": "Earlier deploys that ran to completion, most recent first.",
+      "description": "Earlier deploys that ran to completion, most recent first. One whose\nlater rollback failed stays here.",
       "items": {
         "$ref": "#/$defs/EarlierDeploy"
       },
