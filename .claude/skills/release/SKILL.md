@@ -214,8 +214,10 @@ Follow the run with `gh run watch`. Then check:
 - The site rebuild that `publish` starts writes `kix.run/releases/index.json`.
   Once the "Deploy site to Cloudflare Pages" run finishes,
   `curl -s https://kix.run/releases/index.json | grep <version>` shows the
-  release, and `curl -fsSL https://kix.run/install | KIX_VERSION=<version> sh`
-  installs it. For a prerelease, the index entry has `"prerelease": true` and
+  release, and the install script installs it:
+  `curl -fsSL https://kix.run/install | HOME=$(mktemp -d) XDG_DATA_HOME= KIX_INSTALL_DIR= KIX_VERSION=<version> sh`.
+  The temporary `HOME` keeps the check from changing the person's own Kix and
+  its `~/.local/share/kix/receipt.json`. For a prerelease, the index entry has `"prerelease": true` and
   `latest` still names the last release.
 
 If `publish` stops at "Sign checksums", the secret `KIX_RELEASE_SIGNING_KEY`
