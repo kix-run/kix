@@ -58,9 +58,9 @@ pub(crate) use record::KeptOrphans;
 
 use record::{
     FAILED_ATTEMPTS_FIELD, FAILED_REQUEST_FIELD, FINISHED_REQUEST_FIELD, PARTIAL_FIELD,
-    REQUEST_FIELD, REVISIONS_FIELD, STARTED_REQUEST_FIELD, is_current_phase, parse_time,
-    phase_on_abort, phase_on_begin, phase_on_end_partial, pick_current, read_phase,
-    sort_newest_first,
+    REQUEST_FIELD, REVISIONS_FIELD, STARTED_REQUEST_FIELD, UNFINISHED_SINCE_FIELD,
+    is_current_phase, parse_time, phase_on_abort, phase_on_begin, phase_on_end_partial,
+    pick_current, read_phase, sort_newest_first,
 };
 
 /// Return whether `phase` makes a record current (`Active` or `Degraded`).
@@ -538,15 +538,20 @@ impl Records {
         Ok(records)
     }
 
-    /// List `Superseded` records for `cluster` that completed a deploy
-    /// ([`Record::was_ever_current`]), sorted most recent first.
+    /// List the `Superseded` and `Failed` records for `cluster` that completed
+    /// a deploy ([`Record::was_ever_current`]), sorted most recent first.
     ///
-    /// Excludes records that were superseded out of `Failed` without ever
-    /// completing, because rolling back to them would apply a state the cluster
-    /// never ran in full.
+    /// A failed rollback marks its target `Failed`. The target stays in its
+    /// place in the list, so the same `kix rollback` tries the same build
+    /// again.
+    ///
+    /// Excludes records that never completed a deploy, because rolling back
+    /// to them would apply a state the cluster never ran in full.
     pub async fn rollback_targets(&self, cluster: &str) -> Result<Vec<Record>, RecordsError> {
         let mut records = self.superseded(cluster).await?;
+        records.extend(self.in_phase(cluster, PHASE_FAILED).await?);
         records.retain(Record::was_ever_current);
+        sort_newest_first(&mut records);
         Ok(records)
     }
 
@@ -1128,7 +1133,9 @@ impl Records {
 
     /// Set the phases of a finished deploy: mark the previous record and the
     /// `Failed` records consumed by this plan `Superseded`, and the new one
-    /// `Active` or `Degraded`.
+    /// `Active` or `Degraded`. A deploy without failures also removes
+    /// `status.unfinishedSince`. Only a deploy or rollback of the whole build
+    /// gets here, so `--only` and a drift repair leave that field alone.
     pub(crate) async fn settle_phases(
         &self,
         new_activation_name: &str,
@@ -1157,16 +1164,14 @@ impl Records {
             }
         }
 
-        let new_phase = if had_failures {
-            PHASE_DEGRADED
+        let (new_phase, status) = if had_failures {
+            (PHASE_DEGRADED, json!({ "phase": PHASE_DEGRADED }))
         } else {
-            PHASE_ACTIVE
+            let status = json!({ "phase": PHASE_ACTIVE, UNFINISHED_SINCE_FIELD: null });
+            (PHASE_ACTIVE, status)
         };
-        self.patch_status(
-            new_activation_name,
-            &json!({ "status": { "phase": new_phase } }),
-        )
-        .await?;
+        self.patch_status(new_activation_name, &json!({ "status": status }))
+            .await?;
 
         tracing::info!(activation = %new_activation_name, phase = new_phase, "finalized");
 
@@ -1196,6 +1201,11 @@ impl Records {
     /// them to [`Records::end_partial`], so a second such deploy of the same
     /// build adds to the list. A run that stops ends `Failed` with no
     /// `status.partial`.
+    ///
+    /// Also sets `status.unfinishedSince`, unless an earlier run left it.
+    /// A run that fails or dies leaves it there, on a current record too,
+    /// so the next deploy of the build checks its objects
+    /// ([`Record::ended_well`]).
     ///
     /// `revisions` goes to `status.revisions` in the same write as the
     /// phase. The caller creates the revisions before this write, so a
@@ -1255,6 +1265,10 @@ impl Records {
         // Clear any failure status from a prior attempt on the same record.
         status.insert("failure".to_string(), Value::Null);
         status.insert(PARTIAL_FIELD.to_string(), Value::Null);
+        if Record::of(&item).unfinished_since.is_none() {
+            let now = chrono::Utc::now().to_rfc3339();
+            status.insert(UNFINISHED_SINCE_FIELD.to_string(), json!(now));
+        }
         if let Some(map) = revisions {
             let mut value = map.to_value();
             // A map without kept orphans keeps the ones the record names.

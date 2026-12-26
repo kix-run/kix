@@ -11,7 +11,15 @@ import customResourceOwnReadiness from '/src/snippets/how-to/composition/custom-
 import widget from '/src/command-output/how-to/application-custom-resource-readiness/widget.json';
 
 Use a readiness declaration when a custom resource's controller does not set a
-standard `Ready` or `Available` condition. Declare the controller's convention
+standard `Ready` or `Available` condition. Without a declaration, Kix reads only
+these two conditions:
+
+- If the status has one of them, Kix waits until one is `True`.
+- If the status has neither, Kix counts the resource as ready, whichever other
+  conditions the controller writes. Kix therefore does not wait for a controller
+  that has not written its status yet.
+
+Declare the controller's convention
 on the CRD or CRD reference, then create resources through its typed builder:
 
 <Snippet {...customResourceReadiness} />

@@ -965,7 +965,7 @@ pub(crate) fn print_text(p: &Planned, doc: &Plan, verbose: bool, noun: &str) {
 
     output::progress_text(&render::render_kix_raise(doc, noun));
     output::progress_text(&render::render_text(doc));
-    if let Some(line) = record_only_line(work_of(p)) {
+    if let Some(line) = checks_line(p) {
         output::progress_text(&format!("  {} {line}\n", output::dim("=")));
     }
 }
@@ -979,13 +979,13 @@ fn work_of(p: &Planned) -> Option<Work> {
         .map(|connected| p.checked.work(&connected.last_runs))
 }
 
-/// Return the line a plan prints when a deploy changes no object but still
-/// runs, because the build is not yet the cluster's active deployment.
-/// `kix deploy` says the same when it starts that run.
-fn record_only_line(work: Option<Work>) -> Option<&'static str> {
-    (work == Some(Work::RecordOnly)).then_some(
-        "This build is not yet recorded as the active deployment. `kix deploy` will record it without changing or deleting any objects.",
-    )
+/// Return the line a plan prints when a deploy writes no object but still
+/// checks them all. `kix deploy` says the same when it starts that run. A
+/// plan made without connecting has not read the current record, so it has
+/// no such line.
+fn checks_line(p: &Planned) -> Option<&'static str> {
+    p.connected.as_ref()?;
+    super::deploy::checks_line(p.checked.unproven())
 }
 
 fn markdown(p: &Planned, doc: &Plan) -> String {
@@ -1032,7 +1032,7 @@ fn markdown(p: &Planned, doc: &Plan) -> String {
         let _ = writeln!(out, "{}\n", plan::TEMPORARY_NAME_NOTE);
     }
     out.push_str(&render::render_markdown(doc));
-    if let Some(line) = record_only_line(work_of(p)) {
+    if let Some(line) = checks_line(p) {
         use std::fmt::Write;
         let _ = writeln!(out, "\n{line}");
     }
@@ -1044,20 +1044,20 @@ mod tests {
     use super::*;
     use kix::cluster::preview::DeleteWait;
 
-    /// A plan that changes nothing says that a deploy still records the
-    /// build when the build is not the active deployment, and says nothing
-    /// more when the deploy changes objects or the build is already active.
+    /// A plan that writes no object says why a deploy still checks them all,
+    /// and says nothing when the deploy writes one or trusts the last deploy.
     #[test]
-    fn a_plan_says_when_a_deploy_only_records_the_build() {
-        let line = record_only_line(Some(Work::RecordOnly)).expect("a line");
+    fn a_plan_says_why_a_deploy_checks_objects_it_does_not_write() {
+        use crate::commands::deploy::checks_line;
+        use kix::plan::Unproven;
+        let line = checks_line(Some(Unproven::NotActive)).unwrap();
         assert!(
             line.contains("not yet recorded as the active deployment"),
             "{line}"
         );
-        for other in [Work::Nothing, Work::JobsOnly, Work::Changes] {
-            assert_eq!(record_only_line(Some(other)), None);
-        }
-        assert_eq!(record_only_line(None), None);
+        let line = checks_line(Some(Unproven::Unfinished)).unwrap();
+        assert!(line.contains("the last deploy of this build"), "{line}");
+        assert_eq!(checks_line(None), None);
     }
 
     /// What a deploy prints before it asks to go on (`deploy::preview`,

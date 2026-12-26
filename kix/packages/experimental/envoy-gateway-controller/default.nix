@@ -601,10 +601,14 @@ in
       in
       {
         crds = {
-          # The controller writes a Backend's Accepted condition only while
-          # settings.extensionApis.enableBackend is true
-          # (internal/provider/kubernetes/controller.go), so the kind
-          # declares no readiness that a default install would never meet.
+          # The controller writes a Backend's status only while
+          # settings.extensionApis.enableBackend is true and another object,
+          # such as a route, refers to the Backend
+          # (internal/provider/kubernetes/controller.go). When it refuses a
+          # Backend, it adds a condition of type Invalid with status False,
+          # and an earlier Accepted=True stays
+          # (internal/gatewayapi/status/backend.go). So the kind declares no
+          # readiness: no rule reads both verdicts correctly.
           backends = scope.mkCRD {
             spec = vendored "backends.gateway.envoyproxy.io.json";
             controller = self.deployment;
@@ -668,8 +672,9 @@ in
                       };
                       # The new policy exists by now, so deleting the old
                       # one leaves no moment without a policy. `--prune`
-                      # deletes nothing when anything in the deploy fails.
-                      hint = "If the other policy left your build, for example because you renamed it, first fix any other failure in this deploy, then run `kix deploy <cluster> --prune` to delete it. This also deletes other objects that left the build. If both policies are in your build, remove one from it, then deploy with `--prune`. If Kix did not create the other policy, delete that policy, then deploy again.";
+                      # cannot delete it: it waits until every object in
+                      # the build is ready.
+                      hint = "If both policies are in your build, remove one. Otherwise, delete the other policy with `kubectl`, then deploy again.";
                     }
                   ];
                   # The controller writes the status only once the Gateway

@@ -260,15 +260,24 @@ you rename a policy, the old one is still on the cluster, so replacing it takes
 two deploys:
 
 1. Run `kix deploy <cluster>`. Kix creates the new policy, and the deploy fails
-   because Envoy Gateway refuses it. The old policy still applies. Fix any other
-   failure before you go on.
-2. Run `kix deploy <cluster> --prune`. Kix deletes the old policy and other
-   objects that left the build, which `kix plan <cluster> --prune` lists. Envoy
-   Gateway then applies the new policy.
+   because Envoy Gateway refuses it. The old policy still applies.
+2. Delete the old policy. Envoy Gateway then applies the new one:
 
-Do not start with `--prune-first`. It deletes the old policy before the new one
-exists, so for a moment the Gateway serves requests with no policy. If that
-policy is a `SecurityPolicy`, requests that it refuses get through.
+   ```sh
+   kubectl delete securitypolicy <old-name> --namespace <namespace>
+   ```
+
+3. Run `kix deploy <cluster>` again. It checks that every object in the build is
+   ready, and succeeds.
+
+If you cannot use `kubectl`, run `kix deploy <cluster> --prune-first` instead of
+steps 2 and 3. It deletes the old policy and every other object that left the
+build, before it checks that the build is ready.
+`kix plan <cluster> --prune-first` lists these objects.
+
+Do not use `--prune-first` for the first deploy. It deletes the old policy before
+the new one exists, so for a moment the Gateway serves requests with no policy.
+If that policy is a `SecurityPolicy`, requests that it refuses get through.
 
 ## Match the behavior of ingress-nginx
 

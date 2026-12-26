@@ -423,15 +423,16 @@ cannot see, and for how `kix deploy --offline` plans again once it connects.
 | Code | Meaning |
 | --- | --- |
 | `0` | The deploy would not change or delete any objects, and would leave the active deployment unchanged |
-| `2` | The deploy would change or delete objects, or record the build as the active deployment |
+| `2` | The deploy would change or delete objects, or check the build and record it as the active deployment |
 | `3` | The deploy would stop: a refused write, a refused prune delete, or a stateful migration (including a replacement that deletes data, or a lower `dataVersion`) without `--accept-migrations` |
 | `1` | Evaluation, build, or cluster error |
 
 Even when no objects need to change or be deleted, `kix plan` exits `2` if the
-build is not yet recorded as the cluster's active deployment. This can happen
-if an earlier deploy applied every object before failing, or if `--only` deploys
-already applied every change. In that case, text and Markdown output note that
-`kix deploy` will record the build without changing or deleting any objects.
+build is not yet recorded as the cluster's active deployment, or if its last
+deploy did not end well. This can happen if an earlier deploy applied every
+object before failing, or if `--only` deploys already applied every change. In
+that case, text and Markdown output note that `kix deploy` will
+[check that every object is ready](/docs/reference/cli/deploy/#what-a-deploy-checks).
 With `--only` or `--offline`, `kix plan` exits `0` when there are no changes,
 because `--only` leaves the active deployment unchanged and `--offline` does not
 connect to the cluster.
