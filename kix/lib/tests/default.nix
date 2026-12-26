@@ -3264,9 +3264,25 @@ let
           withProbe
           { scorecard.maxDefaultLevel = "error"; }
         ]);
+        # The build says that the cap lowers the rule, until the cluster
+        # sets a level for it.
+        saysCapped = cluster: lib.any (w: w.rule == "library.ruleLevelCapped") cluster.diagnostics.warnings;
+        withLevel = mkCluster [
+          baseInstances
+          withProbe
+          {
+            scorecard.levels."probe.always" = {
+              level = "warning";
+              reason = "A test.";
+            };
+          }
+        ];
       in
       (
-        builtins.length findings == 1
+        saysCapped capped
+        && !(saysCapped withLevel)
+        && !(saysCapped (mkCluster [ baseInstances ]))
+        && builtins.length findings == 1
         && (builtins.head findings).severity == "warning"
         && (manifests capped) != [ ]
         && strictFails
