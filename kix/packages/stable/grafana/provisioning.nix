@@ -67,7 +67,14 @@ let
         });
       access = "proxy";
       isDefault = true;
-      jsonData.httpMethod = "POST";
+      jsonData = {
+        httpMethod = "POST";
+      }
+      # Grafana assumes 15 seconds without it, and then `$__rate_interval`
+      # is too short for a server that scrapes less often.
+      // lib.optionalAttrs (prometheusServer.out ? scrapeInterval) {
+        timeInterval = prometheusServer.out.scrapeInterval;
+      };
     }
     ++ lib.optional (alertmanager != null) {
       inherit (config.alertmanagerDatasource) name uid;

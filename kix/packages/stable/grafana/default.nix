@@ -17,6 +17,8 @@
 #   storage (optional)           Claim for /var/lib/grafana (SQLite database
 #                                and plugins). Defaults to an emptyDir.
 #   prometheusServer (optional)  Default Prometheus datasource (`out.serviceUrl`).
+#                                `out.scrapeInterval`, when it has one, sets
+#                                the shortest step of its queries.
 #   alertmanager (optional)      Alertmanager datasource (`out.serviceUrl`).
 #   loki (optional)              Loki datasource (`out.serviceUrl`), held to
 #                                kix.contracts.loki. With tenants on there
