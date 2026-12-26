@@ -55,9 +55,6 @@ These deploys may still have changes on the cluster; run
 them. Completing a `kix deploy` or `kix rollback` reconciles those objects and
 marks the record `Superseded`, removing it from this list.
 
-A failed rollback does not move its target to this list. The target stays a
-numbered earlier deploy, because you can roll back to it again.
-
 How many records exist depends on [`kix gc`](/docs/reference/cli/gc/) retention.
 
 JSON and YAML output is one object:

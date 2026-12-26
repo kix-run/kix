@@ -80,11 +80,6 @@ pub struct DeployPlan {
     /// as in the operator, and the run judges them the same way when its
     /// prune starts.
     pub(crate) prune_deletes_data: Option<HashSet<ResourceId>>,
-    /// Whether the run checks the whole build: after its last write, it also
-    /// reads every unchanged object that nothing it wrote depends on, and
-    /// fails when one is not ready. The planner clears it for a run that
-    /// writes and deletes nothing over a build whose last deploy ended well.
-    pub(crate) checks_build: bool,
 }
 
 impl DeployPlan {
@@ -178,7 +173,6 @@ impl DeployPlan {
                 &crate::cluster::edges::Edges::of_build(&manifests),
             ),
             prune_deletes_data: None,
-            checks_build: false,
         })
     }
 
@@ -645,8 +639,7 @@ pub(super) fn runs_task(entry: &PlanNodeEntry) -> bool {
 
 /// Return the unchanged nodes that a node with a task depends on, directly
 /// or through other unchanged nodes. An unchanged object that nothing in the
-/// deploy depends on is not read here. A run that checks the whole build
-/// reads it after the last write ([`DeployPlan::checks_build`]). An
+/// deploy depends on cannot mislead anything, so it is not read. An
 /// unchanged Job under `kix.run/rerun` runs a task of its own, so the walk
 /// does not go past it, but it is in the set so that what depends on it
 /// waits for a run still in progress.

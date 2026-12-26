@@ -197,10 +197,6 @@ pub struct CheckedPlan {
     /// run that changes no object has no record to write. A plan made with
     /// `--only` never makes its record current, so it counts as named.
     record_current: bool,
-    /// Whether the last deploy of the current record's build ended well
-    /// ([`Record::ended_well`]). A plan made with `--only` counts as if it
-    /// did, because it checks only its own part.
-    ended_well: bool,
     /// The Kix cluster the check found its records and shared orphans by.
     /// The run finalizes its record and prunes under it.
     cluster: String,
@@ -253,24 +249,13 @@ pub enum Work {
     /// It writes and prunes nothing, but it reports Jobs whose last run
     /// failed, or reads Jobs the plan could not read.
     JobsOnly,
-    /// It changes no object, but the run checks the whole build and makes
-    /// its record current ([`CheckedPlan::unproven`] says why). The objects
+    /// It changes no object, but the cluster's current record does not name
+    /// this build, so the run makes this build's record current. The objects
     /// on the cluster already match the build, as after a failed deploy that
     /// applied everything.
     RecordOnly,
     /// It writes or prunes.
     Changes,
-}
-
-/// Why a run checks the whole build although it writes no object
-/// ([`CheckedPlan::unproven`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unproven {
-    /// The cluster's current record does not name this build.
-    NotActive,
-    /// It does, but the last deploy of the build failed, was stopped, or
-    /// deployed only a part of it.
-    Unfinished,
 }
 
 /// What a deploy of a [`CheckedPlan`] does ([`CheckedPlan::start`]).
@@ -632,7 +617,12 @@ impl CheckedPlan {
     /// [`LastRuns`], so this cannot be asked before the plan has read the
     /// cluster.
     pub fn work(&self, last_runs: &LastRuns) -> Work {
-        if self.writes_objects()
+        let writes = self
+            .plan
+            .nodes()
+            .iter()
+            .any(|n| n.action.written().is_some());
+        if writes
             || !self.orphans.is_empty()
             || self.migrations.count() > 0
             || !self.migrations.releases.is_empty()
@@ -643,57 +633,9 @@ impl CheckedPlan {
         match last_runs {
             LastRuns::Read { failed } if !failed.is_empty() => Work::JobsOnly,
             LastRuns::Unreadable => Work::JobsOnly,
-            LastRuns::Read { .. } if self.unproven().is_some() => Work::RecordOnly,
+            LastRuns::Read { .. } if !self.record_current => Work::RecordOnly,
             LastRuns::Read { .. } => Work::Nothing,
         }
-    }
-
-    /// Return why a run of the plan checks the whole build although it
-    /// writes no object, or `None` when it writes one or when the cluster's
-    /// current record says that a deploy of this build ended well.
-    pub fn unproven(&self) -> Option<Unproven> {
-        if self.writes_objects() {
-            None
-        } else if !self.record_current {
-            Some(Unproven::NotActive)
-        } else if !self.ended_well {
-            Some(Unproven::Unfinished)
-        } else {
-            None
-        }
-    }
-
-    /// Take from `current`, the cluster's current record, whether the last
-    /// deploy of its build ended well. A plan made with `--offline` learns it
-    /// only once the command connects.
-    pub fn note_last_deploy(&mut self, current: &Record) {
-        self.ended_well = !self.flags.only.is_empty() || current.ended_well();
-    }
-
-    /// Return whether the plan writes an object of the build.
-    fn writes_objects(&self) -> bool {
-        self.plan
-            .nodes()
-            .iter()
-            .any(|n| n.action.written().is_some())
-    }
-
-    /// Return whether a run of the plan checks the whole build
-    /// ([`DeployPlan::checks_build`]): it writes or deletes something, or
-    /// nothing says that the build's objects are ready.
-    fn checks_build(&self) -> bool {
-        let prunes = self.flags.prune_first || self.flags.prune == PrunePolicy::Delete;
-        let deletes = prunes
-            && self
-                .orphans
-                .iter()
-                .any(|rid| self.prior.keep.never_pruned(rid).is_none());
-        self.flags.only.is_empty()
-            && (self.writes_objects()
-                || deletes
-                || self.migrations.count() > 0
-                || self.converts
-                || self.unproven().is_some())
     }
 
     /// Return whether a deploy of the plan writes to the cluster, and so
@@ -848,14 +790,13 @@ impl CheckedPlan {
     /// guarded client, and the finalize commits the deploy on `lock`. The
     /// caller releases it. The prune follows the flags the check used.
     pub async fn run(
-        mut self,
+        self,
         target: Target,
         lock: Arc<Lock>,
         receipt: Option<Value>,
         config: SchedulerConfig,
         observer: Arc<dyn DeployObserver>,
     ) -> Result<DeployResult, DeployError> {
-        self.plan.checks_build = self.checks_build();
         let ending = self.ending();
         let only = self.applied_instances();
         let force = self.force();
@@ -1956,9 +1897,6 @@ impl<'a> Planner<'a> {
         let record_current = partial
             || activation_name.is_none()
             || baseline.active().map(|a| &a.name) == activation_name.as_ref();
-        // The current record names this build or none, or the build is
-        // checked anyway.
-        let ended_well = partial || baseline.active().is_none_or(Record::ended_well);
         Ok(CheckedPlan {
             flags: self.flags.clone(),
             build_hashes: crate::cluster::revision::convert::BuildHashes::of(new_manifests),
@@ -1974,7 +1912,6 @@ impl<'a> Planner<'a> {
             record: record.cloned(),
             consumed_failed,
             record_current,
-            ended_well,
             cluster: cluster.to_string(),
             prior,
             revisions,
@@ -2435,7 +2372,7 @@ fn declared_crd(manifest: &Value) -> Option<String> {
 mod tests {
     use super::*;
     use crate::cluster::fake_api::FakeApi;
-    use crate::manifest::lifecycle::{PHASE_ACTIVE, PHASE_DEGRADED, PHASE_SUPERSEDED};
+    use crate::manifest::lifecycle::{PHASE_ACTIVE, PHASE_SUPERSEDED};
     use crate::manifest::types::CLUSTER_SCOPED;
     use serde_json::json;
 
@@ -2709,7 +2646,6 @@ mod tests {
         baseline.failed.consumed = vec!["rec-failed".to_string()];
         baseline.active = current.map(|name| crate::cluster::activation::Record {
             name: name.to_string(),
-            phase: crate::manifest::lifecycle::PHASE_ACTIVE.to_string(),
             ..Default::default()
         });
         crate::plan::fixtures::plan(&baseline, &build, crate::plan::fixtures::flags(&[])).unwrap()
@@ -2925,38 +2861,6 @@ mod tests {
                 crate::manifest::lifecycle::PHASE_FAILED
             );
         }
-    }
-
-    /// A run checks the whole build unless it writes and deletes nothing over
-    /// a record whose last deploy ended well. One with `--only` never does.
-    #[test]
-    fn a_run_checks_the_build_unless_the_last_deploy_proved_it() {
-        let good = unchanged_plan;
-        assert!(!good().checks_build());
-
-        // An orphan counts only when the run deletes it.
-        let mut orphan = good();
-        orphan.orphans = vec![rid("ConfigMap", "app", "old")];
-        assert!(!orphan.checks_build());
-        orphan.flags.prune = PrunePolicy::Delete;
-        assert!(orphan.checks_build());
-
-        assert!(plan_over(Some("rec-other")).checks_build());
-        assert!(plan_over(None).checks_build());
-
-        let unfinished = |phase: &str, since: Option<&str>| Record {
-            phase: phase.into(),
-            unfinished_since: since.map(str::to_string),
-            ..Default::default()
-        };
-        let mut checked = good();
-        checked.note_last_deploy(&unfinished(PHASE_ACTIVE, Some("2026-11-25T10:00:00Z")));
-        assert_eq!(checked.unproven(), Some(Unproven::Unfinished));
-        assert!(checked.checks_build());
-        checked.note_last_deploy(&unfinished(PHASE_DEGRADED, None));
-        assert!(checked.checks_build());
-        checked.flags.only = vec!["app/web".into()];
-        assert!(!checked.checks_build());
     }
 
     /// A Job whose last run failed, or a Job Kix could not read, gives the

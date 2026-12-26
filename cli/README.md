@@ -774,9 +774,7 @@ new Build (Build::of_flake, or --bundle → Build::carried; checked for a retire
   → `--offline` only: connect, `TargetChecks::run`, then `Planner::recheck` plans again from the live cluster, refuses with `PlanError::OfflinePlanDiffers` when that plan writes or deletes other objects than the confirmed one (`plan::offline::compare`), and otherwise the run uses it
   → head::take (the deploy lock, bound to the generation the plan read; see "Deploy lock"). Before planning, and again in `kix-cli`'s `lock::take`, a command refuses when an operator older than this Kix drives a current, queued, or deploying record of the Kix cluster (`operator::refuse_older_operator`)
   → CheckedPlan::run → scheduler::run_deploy (DAG-streaming, SSA + readiness per node, every write through Lock::guarded; the objects labelled `RevertsDrift` applied with force; the migration write right before an object's first apply)
-    → record.begin: give records an older Kix wrote revisions (`revision::convert::run`), then create the Activation CR and the run's revisions; mark it Deploying (an Active or Degraded record keeps its phase) and set `status.unfinishedSince`, which only `settle_phases` of a run without failures removes
-    → `DeployPlan::checks_build` (`CheckedPlan::checks_build`, `LivePlan::run`): after the last write, check every unchanged node that nothing with a task depends on (`Run::start_last_checks`). Set unless the run writes and deletes nothing over a record that `Record::ended_well`, and never for `--only` or a drift repair. A failed one stops the run under either `--on-error` mode
-    → a run with a failed node deletes no orphans (a drift repair still does)
+    → record.begin: give records an older Kix wrote revisions (`revision::convert::run`), then create the Activation CR and the run's revisions; mark it Deploying
   → the migration write to each unchanged object and kept orphan that needs it (`ResourceIo::migrate_unchanged`, best-effort) → release each orphan another Kix cluster still deploys (`ResourceIo::release`; a failed one stays in `left`) → DeployRecord::before_prune renews the lock → prune orphans (named in the plan and in `DeployEvent::PruneStart { resources, kept, delete }`, which carries the never-pruned orphans in `kept` apart from `resources` under every policy: Namespaces, CRDs, and objects whose package set `whenRemoved = "keep"` (`Prior::keep`), so each renderer lists them as kept; warn-only unless `--prune`; with `--prune-first`, `Ending::PruneFirst` runs this prune right after `begin`, before the first node, and passes the remaining orphans to `finalize`) → finalize activation
     (finalize: record_finish → Lock::commit → settle_phases; the caller releases the lock)
     (stopped before finalize? → record.abort marks the record Failed)
@@ -1721,8 +1719,7 @@ offline plan does the same (`apply::detect_changes` skips a marker and never
 makes one an orphan, and `--reconcile` does not write it). The marker stays a
 node of the deploy graph, so an object that needs it still orders after what
 the marker needs, and the scheduler checks the marker's target when a node
-with a task depends on it (`SchedulerState::is_checked`), or after the last
-write (`DeployPlan::checks_build`). The revision lists
+with a task depends on it (`SchedulerState::is_checked`). The revision lists
 it under `imports` (`RevisionImport`: name, namespace, object hash, target,
 needs, and the marker's manifest as `hash::hashed_form` gives it), not among
 its `objects`, so no reader of `objects` looks for it on the cluster. Without

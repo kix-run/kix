@@ -77,9 +77,9 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
    appear under `earlier_deploys` attributed to that deployment record instead
    of appearing as drift. If an unfinished deploy already applied every resource
    in the build, a full `kix deploy` has no resources to change, but it still
-   runs. It checks that every resource in the build is ready, and only then
-   records this build as the active deployment. See
-   [What a deploy checks](#what-a-deploy-checks).
+   runs when this build is not yet the active deployment. That run leaves the
+   cluster's resources untouched and records this build as the active
+   deployment, so later deploys compare against it.
 4. Sends every write and prune delete of the plan as a server-side dry run,
    the way [`kix plan`](/docs/reference/cli/plan/) does, and prints the
    result: the changed resources (with field changes under `-v`), the
@@ -133,9 +133,7 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
    prompt). Asks for confirmation, then takes the cluster's
    [deploy lock](#the-deploy-lock), creates the Activation record and its
    revisions, and applies. Kix writes nothing to an unchanged resource. A
-   deploy with nothing to change exits before the prompt without applying,
-   unless the last deploy of this build did not end well (see
-   [What a deploy checks](#what-a-deploy-checks)).
+   deploy with nothing to change exits before the prompt without applying.
    If no resources need to change, but earlier failed deployment records must
    be marked `Superseded`, Kix still asks for confirmation (requiring `--yes`
    when run without a terminal), marks those records under the deploy lock,
@@ -255,8 +253,6 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
    command your scripts or CI run. In
    [operator mode](/docs/reference/cli/operator-mode/) the operator deletes
    orphans on every deploy.
-   With `--prune`, Kix deletes orphans only after every resource in the build
-   is ready. If any resource failed, the orphans stay on the cluster.
 7. Marks the Activation `Active`, or `Degraded` or `Failed` when resources
    failed.
 
@@ -279,26 +275,6 @@ are covered in [API server retries and request limits](/docs/reference/cli/api-s
 
 Set `KIX_NO_INTERACTIVE` to any value to treat the terminal as
 non-interactive.
-
-### What a deploy checks
-
-A full `kix deploy` or `kix rollback` checks that every resource in the build is
-ready, including those it does not change. It checks a resource that nothing
-else in the run depends on after its last write, so such a resource cannot stop
-a rollback halfway. If one is not ready, the run fails under either `--on-error`
-mode and names the resource, and `--prune` deletes nothing. Fix the resource,
-then deploy again.
-
-Kix skips these checks only when both of these are true:
-
-- The run has nothing to write or delete.
-- This build is the active deployment, and its last deploy ended well. A failed,
-  stopped, or `Degraded` deploy did not end well. After a deploy with `--only`,
-  the next full deploy checks the build.
-
-A deploy with `--only` checks only the resources that its own resources depend
-on. Drift repair by the Kix operator does not check the resources it leaves
-unchanged.
 
 ## How a deploy decides what to write
 
