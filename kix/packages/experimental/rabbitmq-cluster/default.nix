@@ -769,7 +769,13 @@ in
       kix.alerts {
         alerts = {
           RabbitMQDown = {
-            expr = "sum by (namespace, job) (up{${sel}}) == 0 or absent(up{${sel}})";
+            expr = kix.targetDownExpr {
+              by = [
+                "namespace"
+                "job"
+              ];
+              selector = sel;
+            };
             "for" = "10m";
             severity = "critical";
             summary = "A RabbitMQ cluster has no node answering.";

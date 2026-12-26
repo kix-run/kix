@@ -37,7 +37,7 @@ kix.monitor {
   port = "http";
   alerts = {
     TempoDown = {
-      expr = "sum ${by} (up{${sel}}) == 0 or absent(up{${sel}})";
+      expr = kix.targetDownExpr { selector = sel; };
       "for" = "10m";
       severity = "critical";
       summary = "Tempo is down.";

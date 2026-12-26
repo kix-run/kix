@@ -946,7 +946,7 @@ in
         service = "metricsService";
         alerts = {
           DbOperatorDown = {
-            expr = "sum by (namespace, service) (up{${sel}}) == 0 or absent(up{${sel}})";
+            expr = kix.targetDownExpr { selector = sel; };
             "for" = "10m";
             severity = "warning";
             summary = "DB Operator controller is down.";

@@ -702,7 +702,7 @@ in
         service = "metricsService";
         alerts = {
           ArcControllerDown = {
-            expr = "sum by (namespace, service) (up{${sel}}) == 0 or absent(up{${sel}})";
+            expr = kix.targetDownExpr { selector = sel; };
             "for" = "10m";
             severity = "warning";
             summary = "The Actions Runner Controller is down.";

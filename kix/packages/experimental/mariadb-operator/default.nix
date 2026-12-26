@@ -817,7 +817,7 @@ in
         service = "metricsService";
         alerts = {
           MariaDBOperatorDown = {
-            expr = "sum by (namespace, service) (up{${sel}}) == 0 or absent(up{${sel}})";
+            expr = kix.targetDownExpr { selector = sel; };
             "for" = "10m";
             severity = "critical";
             summary = "The MariaDB operator is down.";
@@ -851,7 +851,7 @@ in
         monitorPart = "webhookMonitor";
         rulesPart = "webhookAlerts";
         alerts.MariaDBOperatorWebhookDown = {
-          expr = "sum by (namespace, service) (up{${sel}}) == 0 or absent(up{${sel}})";
+          expr = kix.targetDownExpr { selector = sel; };
           "for" = "10m";
           severity = "warning";
           summary = "The MariaDB operator's admission webhook is down.";
