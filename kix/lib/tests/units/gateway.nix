@@ -208,7 +208,22 @@ in
     && !succeeds (contract.check scope (providerOut // { podNamespace = null; }))
     && !succeeds (contract.check scope (providerOut // { podSelector = { }; }))
     && succeeds (contract.check scope (providerOut // { backendNamespaces = [ "appns" ]; }))
-    && !succeeds (contract.check scope (providerOut // { backendNamespaces = "appns"; }));
+    && !succeeds (contract.check scope (providerOut // { backendNamespaces = "appns"; }))
+    && succeeds (
+      contract.check scope (
+        providerOut
+        // {
+          backendPods = [
+            {
+              namespace = "appns";
+              podSelector.app = "web";
+              ports = [ 8080 ];
+            }
+          ];
+        }
+      )
+    )
+    && !succeeds (contract.check scope (providerOut // { backendPods = [ "appns" ]; }));
 
   # A consumer accepts an import with only gatewayRef and refuses one
   # without it. A present optional field is still checked.
@@ -648,6 +663,34 @@ in
     && succeeds (manifests plainHttp)
     && evalFails (via "web.test.local" "*.example.com" [ ])
     && urlOf (via "web.test.local" "*.test.local" [ "devices" ]) == "https://web.test.local";
+
+  # Where `backendNamespaces` names pods, an application is refused unless one
+  # entry has only labels of its Service's selector, and its pod port, 8080.
+  gateway-expose-needs-reachable-pods =
+    let
+      via =
+        backendNamespaces:
+        exposedVia {
+          package = envoyGateway;
+          config = { inherit backendNamespaces; };
+        } netpolOn;
+      entry = {
+        namespace = "appns";
+        podSelector."app.kubernetes.io/instance" = "web";
+        ports = [ 8080 ];
+      };
+      accepted = entries: succeeds (manifests (via entries));
+    in
+    accepted [ entry ]
+    && accepted [ (removeAttrs entry [ "ports" ]) ]
+    && accepted [ (removeAttrs entry [ "podSelector" ]) ]
+    && accepted [
+      (entry // { ports = [ 9090 ]; })
+      "appns"
+    ]
+    && evalFails (via [ (entry // { ports = [ 80 ]; }) ])
+    && evalFails (via [ (entry // { podSelector.app = "other"; }) ])
+    && evalFails (via [ (entry // { namespace = "other"; }) ]);
 
   # An application in a namespace that `backendNamespaces` leaves out is
   # refused, and one in a listed namespace is not. Without network policy

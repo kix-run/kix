@@ -134,9 +134,24 @@ the proxy pods on the listener ports, and `kix.expose` allows the proxy pods
 to reach each backend Service they route to. The proxies' own policy lets them
 reach every pod in the cluster. To limit it, set `config.backendNamespaces` to
 the namespaces that hold a backend of this Gateway, or another Service the
-proxies call, such as a telemetry collector. `kix.expose` then fails evaluation
-for an application in any other namespace. Kix does not check routes that you
-add outside `kix.expose`: Envoy answers their requests with status 503.
+proxies call, such as a telemetry collector. An entry can also name certain pods
+and ports in a namespace:
+
+```nix
+config.backendNamespaces = [
+  "shop"
+  {
+    namespace = "blog";
+    podSelector."app.kubernetes.io/instance" = "web";
+    ports = [ 8080 ];
+  }
+];
+```
+
+`ports` are the ports of the pods, which can differ from those of their Service.
+`kix.expose` then fails evaluation for an application that no entry covers. Kix
+does not check routes that you add outside `kix.expose`: Envoy answers their
+requests with status 503.
 
 Deploy the Kix cluster:
 

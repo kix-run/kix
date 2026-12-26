@@ -95,8 +95,9 @@
 # the cluster, because HTTPRoutes name their backends at runtime, which
 # includes the controller's xDS and Wasm ports. With `backendNamespaces`,
 # they reach only the cluster's DNS, those two ports of the controller, and
-# the pods in the listed namespaces. kix.expose admits the
-# proxies to each exposed backend through `out.podSelector`.
+# the pods in the listed namespaces, which an entry can narrow to pods with
+# certain labels and to certain ports. kix.expose admits the proxies to each
+# exposed backend through `out.podSelector`.
 #
 # `out` (the gateway contract, kix.contracts.gateway):
 #   out.gatewayRef    the Gateway, the parentRef of every HTTPRoute
@@ -109,10 +110,11 @@
 #   out.public        false when the proxy Service is a ClusterIP, so the
 #                     Gateway cannot be reached from outside the cluster,
 #                     and true otherwise.
-#   out.backendNamespaces
-#                     the namespaces whose pods the proxies can reach, from
-#                     which kix.expose refuses a route the proxies cannot
-#                     serve, or null when no policy limits them.
+#   out.backendNamespaces, out.backendPods
+#                     the namespaces whose pods the proxies can reach, and
+#                     which pods and ports there, from which kix.expose
+#                     refuses a route the proxies cannot serve. Both are null
+#                     when no policy limits them.
 #   out.version       the Envoy Gateway version the controller runs.
 #   out.crds.<Kind>   the envoy-gateway-controller instance's CRD handles for Envoy
 #                     Gateway's policy kinds.
@@ -499,25 +501,54 @@ in
     };
 
     backendNamespaces = lib.mkOption {
-      type = lib.types.nullOr (lib.types.listOf lib.types.str);
+      type = lib.types.nullOr (
+        lib.types.listOf (
+          lib.types.coercedTo lib.types.str (namespace: { inherit namespace; }) (
+            lib.types.submodule {
+              options = {
+                namespace = lib.mkOption {
+                  type = lib.types.str;
+                  description = "Namespace of the pods.";
+                };
+                podSelector = lib.mkOption {
+                  type = lib.types.attrsOf lib.types.str;
+                  default = { };
+                  description = "Labels a pod must have. `{ }` selects every pod in the namespace.";
+                };
+                ports = lib.mkOption {
+                  type = lib.types.listOf lib.types.port;
+                  default = [ ];
+                  description = "TCP ports of the pods: the `targetPort` of a Service, which can differ from its `port`. `[ ]` allows every port and protocol.";
+                };
+              };
+            }
+          )
+        )
+      );
       default = null;
       example = [
         "shop"
-        "blog"
+        {
+          namespace = "blog";
+          podSelector.app = "web";
+          ports = [ 8080 ];
+        }
       ];
       description = ''
         Namespaces whose pods the network policy allows the proxies to reach.
-        With a list, the proxies reach only those pods, the cluster's DNS, and
-        the Envoy Gateway controller. When `null`, they reach every pod in the
-        cluster.
+        An entry is the name of a namespace, for all its pods, or
+        `{ namespace; podSelector; ports; }`, for the pods with those labels
+        on those TCP ports. With a list, the proxies reach only those pods,
+        the cluster's DNS, and the Envoy Gateway controller. When `null`, they
+        reach every pod in the cluster.
 
         List the namespace of every Service that a route on this Gateway
         names, and of every other in-cluster Service the proxies call, such as
         an external authorization server, a rate limit service, or a telemetry
         collector. The Gateway's own namespace is not included unless you
-        list it. `kix.expose` fails evaluation for an application in a
-        namespace that is not listed. Kix does not check other routes: Envoy
-        answers their requests with status 503.
+        list it. `kix.expose` fails evaluation for an application that no
+        entry covers. Kix does not check other routes: Envoy answers their
+        requests with status 503.
 
         This option has no effect when the cluster does not enforce egress
         network policy.
@@ -999,6 +1030,17 @@ in
           # (go.mod and site/content/en/news/releases/matrix.md upstream).
           minVersion = "1.6";
         };
+
+        # The pods the proxies can reach, or null when no policy limits them.
+        reachablePods =
+          if
+            config.backendNamespaces != null
+            && scope.networkPolicyEnforcer != null
+            && scope.networkPolicyEnforced.egress
+          then
+            config.backendNamespaces
+          else
+            null;
       in
       {
         # The controller creates this Gateway's proxy Deployment, Service,
@@ -1098,12 +1140,19 @@ in
                 })
               ]
               ++ map (
-                namespace:
+                {
+                  namespace,
+                  podSelector,
+                  ports,
+                }:
                 netpol.mkServiceEgressRule {
-                  selector = { };
+                  selector = podSelector;
                   inherit namespace;
                   sourceNamespace = ns;
-                  ports = [ ];
+                  ports = map (port: {
+                    inherit port;
+                    protocol = "TCP";
+                  }) ports;
                 }
               ) (lib.unique config.backendNamespaces)
           );
@@ -1306,15 +1355,8 @@ in
             # only. Any other type may be reachable from the internet,
             # whatever allow-list the Gateway carries.
             public = proxyServiceType != "ClusterIP";
-            backendNamespaces =
-              if
-                config.backendNamespaces != null
-                && scope.networkPolicyEnforcer != null
-                && scope.networkPolicyEnforced.egress
-              then
-                config.backendNamespaces
-              else
-                null;
+            backendNamespaces = lib.mapNullable (map (entry: entry.namespace)) reachablePods;
+            backendPods = reachablePods;
             inherit (controller) version crds;
           };
         };
