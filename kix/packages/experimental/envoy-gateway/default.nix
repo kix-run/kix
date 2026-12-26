@@ -433,12 +433,33 @@ in
       type = lib.types.bool;
       default = false;
       description = ''
-        Redirect all requests on the Gateway's HTTP listeners to HTTPS with a
-        301 status code. The package attaches a redirect `HTTPRoute` to each
-        HTTP listener and sets `allowedRoutes.namespaces.from = "Same"` on
-        HTTP listeners so routes from other namespaces attach only to HTTPS
-        listeners. Requires at least one HTTP listener and one active HTTPS
-        listener. `httpsRedirectExcept` leaves listeners out.
+        Redirect all requests on the Gateway's HTTP listeners to HTTPS with
+        the status code in `httpsRedirectStatusCode`. The package attaches a
+        redirect `HTTPRoute` to each HTTP listener and sets
+        `allowedRoutes.namespaces.from = "Same"` on HTTP listeners so routes
+        from other namespaces attach only to HTTPS listeners. Requires at
+        least one HTTP listener and one active HTTPS listener.
+        `httpsRedirectExcept` leaves listeners out.
+      '';
+    };
+
+    httpsRedirectStatusCode = lib.mkOption {
+      # The values the CRD allows for `requestRedirect.statusCode`.
+      type = lib.types.enum [
+        301
+        302
+        303
+        307
+        308
+      ];
+      default = 301;
+      example = 308;
+      description = ''
+        HTTP status code of the `httpsRedirect` answer. After a `301` or
+        `302`, many clients repeat a `POST` request as a `GET` without its
+        body. After a `308` (permanent) or `307` (temporary), a client
+        repeats the request with the same method and body. Browsers can
+        remember a `301` or `308` and then go to HTTPS directly.
       '';
     };
 
@@ -1222,7 +1243,7 @@ in
                         type = "RequestRedirect";
                         requestRedirect = {
                           scheme = "https";
-                          statusCode = 301;
+                          statusCode = config.httpsRedirectStatusCode;
                         };
                       }
                     ];

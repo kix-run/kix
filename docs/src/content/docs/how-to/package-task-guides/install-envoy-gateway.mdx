@@ -203,7 +203,12 @@ config = {
 };
 ```
 
-Choose a hostname that no HTTPS listener matches. An application on
+The redirect answers with status 301, after which many clients repeat a `POST`
+request as a `GET` without its body. If clients send data to an `http://` URL,
+set `httpsRedirectStatusCode = 308`: a client then repeats the request with the
+same method and body.
+
+Choose a hostname for `devices` that no HTTPS listener matches. An application on
 `meter.example.net` then gets the URL `http://meter.example.net` from
 `kix.expose` and needs no HTTPS listener. When an HTTPS listener matches the
 host too, the application answers on both listeners and its URL starts with

@@ -1507,8 +1507,9 @@ in
     || throw "envoy-gateway HTTPS policy: ${builtins.toJSON { inherit https http; }}";
 
   # httpsRedirect attaches a redirect route to the HTTP listener by name
-  # and closes that listener to routes of other namespaces. It is refused
-  # on a Gateway with no HTTPS listener; the control has one.
+  # and closes that listener to routes of other namespaces. The redirect
+  # answers 301 unless httpsRedirectStatusCode names another code. It is
+  # refused on a Gateway with no HTTPS listener; the control has one.
   envoy-gateway-https-redirect =
     let
       listeners = [
@@ -1533,7 +1534,17 @@ in
           httpsRedirect = true;
         };
       };
-      route = byName "gw-https-redirect" (ofKind "HTTPRoute" ms);
+      routeOf = byName "gw-https-redirect";
+      route = routeOf (ofKind "HTTPRoute" ms);
+      redirectOf = r: (builtins.head (builtins.head r.spec.rules).filters).requestRedirect;
+      withStatusCode =
+        httpsRedirectStatusCode:
+        clusterWith {
+          config = {
+            inherit listeners httpsRedirectStatusCode;
+            httpsRedirect = true;
+          };
+        };
       gateway = byName "gw" (ofKind "Gateway" ms);
       listener = n: lib.findFirst (l: l.name == n) null gateway.spec.listeners;
     in
@@ -1545,10 +1556,16 @@ in
         }
       ]
       &&
-        (builtins.head (builtins.head route.spec.rules).filters).requestRedirect == {
+        redirectOf route == {
           scheme = "https";
           statusCode = 301;
         }
+      &&
+        redirectOf (routeOf (ofKind "HTTPRoute" (manifests (withStatusCode 308)))) == {
+          scheme = "https";
+          statusCode = 308;
+        }
+      && evalFails (withStatusCode 200)
       && (listener "http").allowedRoutes.namespaces.from == "Same"
       && (listener "https").allowedRoutes.namespaces.from == "All"
       && ofKind "HTTPRoute" plain == [ ]
