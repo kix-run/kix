@@ -386,8 +386,6 @@ Accepted findings record the `severity` they would have without the acceptance (
 | Unknown name or unmatched pattern in `scorecard.levels` or `scorecard.exceptions` | `[K7580]` suggesting the new name of a renamed rule or the closest match |
 | `validation.*` or `podSecurity.*` check name | Rejects the entry because guard checks cannot be modified |
 | Removed rule `security.noPrivileged`, `security.noHostNetwork`, `security.noClusterAdmin`, or `architecture.noUnsafeGrants` | `[K5880]` noting that `instances.<namespace>.<name>.approve` replaced the rule |
-| Removed rule `reliability.volumeHasSource` | `[K4515]` noting that the always-on check `validation.volumeHasSource` replaced the rule |
-| Removed warning `library.helmConnectionsUnverified` | `[K9719]` noting that the warning was removed |
 | Missing or blank `reason` when setting `"off"`, lowering a level, or setting `accept = true` | Prints the setting with `reason = "..."` |
 | `level = "off"` in `scorecard.exceptions` | Prints the entry rewritten with `accept = true` |
 | `*` wildcard in a `scorecard.levels` key, or in `instance`, `object`, or `container` | Lists the fields that accept `*` wildcards |
@@ -468,7 +466,7 @@ Defined in `kix.rules.architecture` (`kix/lib/rules/architecture.nix`). These ru
 | --- | --- | --- | --- |
 | `architecture.annotationOwnerIsDependency` | `package` | `warning` | Domain-prefixed keys in `metadata.annotations` must belong to a reserved domain (`kubernetes.io`, `k8s.io`, `kix.run`, `helm.sh`, `kubebuilder.io`), a domain in `scorecard.knownAnnotationDomains`, a domain in `annotationDomains` on a `kix.mkImport` instance in the cluster (no dependency required unless a managed package also declares it), or a domain declared in an in-cluster package's `meta.annotationDomains` that this package depends on (directly or transitively). |
 | `architecture.controllerRequiresCrds` | `package` | `warning` | When a package renders at least one `CustomResourceDefinition` and at least one `Deployment`, `StatefulSet`, or `DaemonSet`, at least one of those workloads must depend on one of the definitions (through `requires`, `extraDeps`, or string context). Listing the definitions in `root.requires` orders consumers after them, not the controller. |
-| `architecture.noUntrackedReferences` | `cluster` | `info` | Audits every [`kix.untrackedRef`](/docs/reference/composition-helpers/#facts-and-untrackedref) name that does not identify a creator via `{ kind; name; by; }` or a single-owner `{ name; by = "self"; }`. |
+| `architecture.noUntrackedReferences` | `cluster` | `info` | Audits every [`kix.untrackedRef`](/docs/reference/composition-helpers/#facts-and-untrackedref) name that does not identify a creator via `{ kind; name; by; }` or a single-owner `{ name; by = "self"; }`. Names of objects that Kix itself adds to the build, such as the ConfigMap `kube-state-metrics` reads, are not listed. |
 | `architecture.distinctWorkloadSelectors` | `package` | `error` | Within a package instance, no `Deployment`, `StatefulSet`, `DaemonSet`, or `Job` `spec.selector` (`matchLabels` and `matchExpressions`) may match another workload's pod template labels. |
 | `architecture.consistentPortNames` | `package` | `warning` | A named container port must map to the same port number across all workloads in the same package instance. |
 | `architecture.distinctSameKindLabels` | `package` | `error` | When an instance renders multiple `Service` objects, no Service's `metadata.labels` may be equal to or a subset of another Service's `metadata.labels` (add a distinguishing label such as `app.kubernetes.io/component`). |
@@ -539,6 +537,8 @@ Package warnings use `library.packageWarning` unless the package declares a name
 | `library.k8sVersionOutsideWindow` | Cluster `k8sVersion` outside the Kubernetes versions supported by this version of Kix |
 | `library.packageDeprecated` | Instance uses a deprecated package |
 | `library.noDnsInstance` | Cluster declares no DNS instance, so Kix does not wait for DNS to be ready before deploying workloads |
+| `library.consumerPodSecurityUnset` | Platform sets no Pod Security level for some namespaces of a consumer in `consumers`, so the consumer chooses it |
+| `library.consumerQuotaAvoidable` | Platform sets a quota for a consumer's `limits.cpu` or `limits.memory` without a `min` and `default` in `limitRange`, so a pod can run without a limit and the quota does not count it |
 | `library.optionalDependencyInOtherNamespace` | Optional dependency skipped because matching instances exist only in other namespaces |
 | `library.redundantRequires` | Resource lists a dependency in `requires` that its manifest already references |
 | `library.duplicateRequires` | Resource lists the same dependency more than once in `requires` |
@@ -556,13 +556,16 @@ Package warnings use `library.packageWarning` unless the package declares a name
 | `library.spreadMayNotSchedule` | Multi-replica workload uses required pod anti-affinity or a `DoNotSchedule` spread constraint while `cluster.capabilities.multiNode` is unset |
 | `library.metricsApiUnverified` | Workload requires `metrics.k8s.io` while `cluster.roles.metricsApi.binding` is unset |
 | `library.loadBalancerUnverified` | `Service` sets `type: LoadBalancer` while `cluster.roles.loadBalancer.binding` is unset |
+| `library.loadBalancerClassMissing` | `Service` sets `type: LoadBalancer` without `spec.loadBalancerClass`, and the cluster's load balancer provider serves only one class |
 | `library.hostNetworkUnfiltered` | Workload uses `hostNetwork`, so network policies do not filter its traffic |
 | `library.scrapeTargetsUnread` | Prometheus or VictoriaMetrics scraper selects targets Kix does not read, so no scrape network policy is generated |
 | `library.scrapeTargetPartlyIsolated` | Another ingress policy isolates only a subset of pods in a scrape target |
 | `library.scrapeTargetUnreachable` | Kix writes no network policy rule that lets a monitoring server reach a scrape target |
 | `library.listenerSelectorUnverified` | `HTTPRoute` uses a `Gateway` listener whose namespace label selector Kix cannot verify |
+| `library.accessLimitIngressOnly` | `HTTPRoute` has `ingress-nginx` annotations that limit access, such as `auth-url` or `whitelist-source-range`, which a `Gateway` ignores |
 | `library.routePolicyMissing` | Missing controller or backend selector prevented Kix from generating an ingress or gateway network policy |
 | `library.acmeSolverPolicyUnknown` | `clusterIssuer` omits `out.http01SolverSelector`, so Kix could not generate an HTTP-01 solver network policy |
+| `library.clusterIssuerUnused` | `Ingress` serves plain HTTP although the instance has a `clusterIssuer`, because its load balancer runs outside the cluster and has no certificate |
 | `library.upstreamRbacResourceUnknown` | `Role` or `ClusterRole` from a vendored upstream file or Helm chart names an unknown resource or subresource in a built-in API group |
 
 ### Package warnings

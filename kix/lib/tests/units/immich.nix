@@ -233,8 +233,8 @@ in
       env = serverEnv (immichCluster { });
     in
     (
-      env.IMMICH_MACHINE_LEARNING_ENABLED or null == "false"
-      && !(env ? IMMICH_MACHINE_LEARNING_URL)
+      env.IMMICH_CONFIG_MACHINE_LEARNING_ENABLED or null == "false"
+      && !(env ? IMMICH_CONFIG_MACHINE_LEARNING_URLS)
       && env.DB_PORT or null == "5432"
       && env.REDIS_PORT or null == "6379"
       && env.DB_DATABASE_NAME or null == "immich"
@@ -256,10 +256,13 @@ in
       && fails { DB_HOSTNAME = null; }
       && fails { REDIS_URL = "redis://x"; }
       && fails { IMMICH_MACHINE_LEARNING_URL = "http://x:3003"; }
+      && fails { IMMICH_CONFIG_MACHINE_LEARNING_URLS = "http://x:3003"; }
       && fails { IMMICH_CONFIG_FILE = "/x"; }
       && fails { IMMICH_MEDIA_LOCATION = "/x"; }
       && fails { IMMICH_PORT = "1"; }
       && !fails { TZ = "UTC"; }
+      && !fails { IMMICH_CONFIG_TRASH_DAYS = "7"; }
+      && !fails { IMMICH_CONFIG_NOTIFICATIONS_SMTP_TRANSPORT_HOST = "mail"; }
       && !fails { IMMICH_TELEMETRY_INCLUDE = "api"; }
     )
     || throw "immich env: an owned key passed or an unowned key failed";
@@ -294,10 +297,12 @@ in
           };
         };
       release = (import ../../../packages/experimental/immich/release.nix).tag;
-      url = (serverEnv (withWorker release)).IMMICH_MACHINE_LEARNING_URL or "";
+      env = serverEnv (withWorker release);
+      url = env.IMMICH_CONFIG_MACHINE_LEARNING_URLS or "";
     in
     (
       evalFails (withWorker "v0.0.1")
+      && env.IMMICH_CONFIG_MACHINE_LEARNING_ENABLED or null == "true"
       && lib.hasPrefix "http://machine-learning.photos.svc." url
       && lib.hasSuffix ":3003" url
     )
@@ -319,7 +324,7 @@ in
         (serverEnv (withImport {
           fqdn = "ml.example.net";
           port = 3003;
-        })).IMMICH_MACHINE_LEARNING_URL or null;
+        })).IMMICH_CONFIG_MACHINE_LEARNING_URLS or null;
     in
     (
       url == "http://ml.example.net:3003"
@@ -341,8 +346,8 @@ in
       });
     in
     (
-      env.IMMICH_MACHINE_LEARNING_ENABLED or null == "false"
-      && !(env ? IMMICH_MACHINE_LEARNING_URL)
+      env.IMMICH_CONFIG_MACHINE_LEARNING_ENABLED or null == "false"
+      && !(env ? IMMICH_CONFIG_MACHINE_LEARNING_URLS)
       && evalFails (immichCluster {
         modules = [
           worker
@@ -422,17 +427,17 @@ in
       )
       && lib.hasInfix "out.extensions" (builtins.head partial)
       && builtins.length outside == 1
-      && lib.hasInfix "extension vchord version 2.0.0, which is outside the required range: at least 0.3 and below 2 (VECTORCHORD_VERSION_RANGE" (
+      && lib.hasInfix "extension vchord version 2.0.0, which is outside the required range: at least 0.4 and below 2 ([K5908] VECTORCHORD_VERSION_RANGE" (
         builtins.head outside
       )
       &&
         withVchord {
           name = "vchord";
-          version = "0.2.9";
+          version = "0.3.0";
         } != [ ]
       &&
         builtins.any
-          (lib.hasInfix "extension vchord has version 0.5.0-rc1, which is not dot-separated numbers such as 1.1.1, so Kix cannot check whether it is at least 0.3 and below 2")
+          (lib.hasInfix "extension vchord has version 0.5.0-rc1, which is not dot-separated numbers such as 1.1.1, so Kix cannot check whether it is at least 0.4 and below 2")
           (withVchord {
             name = "vchord";
             version = "0.5.0-rc1";
@@ -442,7 +447,7 @@ in
       &&
         withVchord {
           name = "vchord";
-          version = "0.5.3";
+          version = "0.4.3";
         } == [ ]
       &&
         withVchord {
@@ -453,7 +458,8 @@ in
     || throw "immich database assertion: ${builtins.toJSON { inherit partial outside; }}";
 
   # With smtp wired, the config file carries the server and sender, and the
-  # login reaches the file at start from the secret.
+  # login reaches the file at start from the secret. Without a login the file
+  # sets an empty one, which overrides a login saved in Immich's database.
   immich-mail =
     let
       c = immichMailCluster { };
@@ -482,6 +488,8 @@ in
       && env.IMMICH_CONFIG_FILE == "/run/immich/immich-config.json"
       && lib.hasInfix "SMTP_USERNAME" args
       && plain.notifications.smtp.transport.secure == false
+      && plain.notifications.smtp.transport.username == ""
+      && plain.notifications.smtp.transport.password == ""
       && plain.notifications.smtp.from == "me@example.org"
       && !(
         serverEnv (immichMailCluster {
@@ -492,7 +500,8 @@ in
     || throw "immich mail: ${builtins.toJSON smtp}, env ${builtins.toJSON env}";
 
   # STARTTLS with a login, a password in settings, and a setting the smtp
-  # dependency owns each fail the build.
+  # dependency owns, in settings or as an environment variable, each fail
+  # the build.
   immich-mail-refusals =
     !(evalFails (immichMailCluster { }))
     && evalFails (immichMailCluster {
@@ -506,5 +515,11 @@ in
     }))
     && evalFails (immichMailCluster {
       config.settings.notifications.smtp.transport.host = "mail";
+    })
+    && evalFails (immichMailCluster {
+      config.env.IMMICH_CONFIG_NOTIFICATIONS_SMTP_TRANSPORT_IGNORE_CERT = "true";
+    })
+    && evalFails (immichMailCluster {
+      config.env.IMMICH_CONFIG_NOTIFICATIONS_SMTP_TRANSPORT_PASSWORD = "pw";
     });
 }

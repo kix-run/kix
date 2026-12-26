@@ -19,6 +19,9 @@
 #   holds nothing but nodes, so a `world` rule can leave it out.
 # - `podStartsBeforePolicy`: a new pod runs for a moment before the platform
 #   applies its egress policy.
+# - `policySkipsOwnNode`: the platform applies no policy to traffic between a
+#   pod and the node it runs on. The Kubernetes page on network policies says
+#   that this traffic is always allowed.
 #
 # `network` is the cluster's `cluster.network`.
 
@@ -35,6 +38,7 @@
   podRangeHoldsOnlyPods,
   nodeRangeHoldsOnlyNodes,
   podStartsBeforePolicy ? false,
+  policySkipsOwnNode ? false,
 }:
 {
   package = kix.mkImport {
@@ -49,6 +53,7 @@
           podRangeHoldsOnlyPods
           nodeRangeHoldsOnlyNodes
           podStartsBeforePolicy
+          policySkipsOwnNode
           ;
       };
       inherit network;

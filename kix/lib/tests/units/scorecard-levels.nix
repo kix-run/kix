@@ -690,8 +690,6 @@ in
   scorecard-levels-removed-rule-says-what-replaced-it =
     let
       noPrivileged.levels."security.noPrivileged" = "error";
-      volume.levels."reliability.volumeHasSource" = "warning";
-      helm.levels."library.helmConnectionsUnverified" = "off";
       unsafeGrants.exceptions = [
         (exception {
           rule = "architecture.noUnsafeGrants";
@@ -704,16 +702,6 @@ in
       "podSecurity.approve"
     ] noPrivileged
     && builtins.elem "K5880" (ids noPrivileged)
-    && refuses [
-      "`reliability.volumeHasSource` names a rule that was removed"
-      "validation.volumeHasSource"
-    ] volume
-    && builtins.elem "K4515" (ids volume)
-    && refuses [
-      "`library.helmConnectionsUnverified` names a warning that was removed"
-      "removed this warning"
-    ] helm
-    && builtins.elem "K9719" (ids helm)
     && refuses [ "`architecture.noUnsafeGrants` names a rule that was removed" ] unsafeGrants
     && builtins.elem "K5880" (ids unsafeGrants);
 

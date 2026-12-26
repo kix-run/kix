@@ -192,7 +192,7 @@ let
       })
     );
   defaultConfig = {
-    image.tag = "v2.15.0";
+    image.tag = "v3.0.0";
     extraArgs = [ ];
   };
 
@@ -527,10 +527,10 @@ in
     in
     (
       failedAssertions defaultConfig == [ ]
-      && failedAssertions (defaultConfig // { image.tag = "v2.15.3"; }) == [ ]
+      && failedAssertions (defaultConfig // { image.tag = "v3.0.3"; }) == [ ]
       && builtins.length latest == 1
-      && lib.hasPrefix "image.tag \"latest\" is not a v2.15 release" (builtins.head latest)
-      && lib.hasInfix "the CRDs and RBAC in kix/packages/experimental/external-secrets are from v2.15.0" (
+      && lib.hasPrefix "image.tag \"latest\" is not a v3.0 release" (builtins.head latest)
+      && lib.hasInfix "the CRDs and RBAC in kix/packages/experimental/external-secrets are from v3.0.0" (
         builtins.head latest
       )
       && builtins.length generic == 1
@@ -802,8 +802,8 @@ in
           good = clusterWith { config.extraArgs = [ "--unsafe-allow-generic-targets=false" ]; };
         };
         otherMinor = {
-          bad = clusterWith { config.image.tag = "v2.16.0"; };
-          good = clusterWith { config.image.tag = "v2.15.1"; };
+          bad = clusterWith { config.image.tag = "v3.1.0"; };
+          good = clusterWith { config.image.tag = "v3.0.1"; };
         };
       };
       wrong = builtins.attrNames (lib.filterAttrs (_: c: !(evalFails c.bad) || evalFails c.good) cases);

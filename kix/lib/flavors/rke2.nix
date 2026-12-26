@@ -46,6 +46,7 @@ let
       };
 
   intents = import ./k3s-family-intents.nix { inherit lib; };
+  corednsIntents = import ./coredns-intents.nix { inherit lib config; };
   inherit (intents) apiserver tcp inKubeSystem;
 
   # Non-bootstrap charts whose `helm-install` Jobs run on the pod network
@@ -115,6 +116,8 @@ in
           binding = lib.mkDefault "absent";
         })
       ];
+      # Override to "absent" when `rke2-coredns` is disabled in the RKE2 server
+      # config.
       dns.binding = lib.mkDefault "shadowable";
       storageClasses.binding = lib.mkDefault "absent";
       loadBalancer.binding = lib.mkDefault "absent";
@@ -194,6 +197,11 @@ in
               plural = "volumesnapshots";
               version = "v1";
               crdScope = "Namespaced";
+              # The snapshot-controller package declares the same rule.
+              readiness = {
+                path = "/status/readyToUse";
+                equals = "true";
+              };
             }
           ];
         };
@@ -202,10 +210,6 @@ in
 
     networkPolicy.platformIntents = lib.mkIf config.networkPolicy.enable (
       {
-        rke2-coredns-autoscaler-egress = inKubeSystem { "k8s-app" = "kube-dns-autoscaler"; } {
-          egress = [ apiserver ];
-        };
-
         rke2-snapshot-controller-egress =
           inKubeSystem { "app.kubernetes.io/name" = "rke2-snapshot-controller"; }
             {
@@ -277,7 +281,13 @@ in
               ];
             };
       }
-      // intents.coredns "rke2"
+      // corednsIntents "rke2"
+      # The autoscaler is part of the rke2-coredns chart.
+      // lib.optionalAttrs (config.cluster.roles.dns.binding != "absent") {
+        rke2-coredns-autoscaler-egress = inKubeSystem { "k8s-app" = "kube-dns-autoscaler"; } {
+          egress = [ apiserver ];
+        };
+      }
       // intents.metricsServer {
         prefix = "rke2";
         selector.app = "rke2-metrics-server";

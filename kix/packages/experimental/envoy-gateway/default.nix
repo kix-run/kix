@@ -64,14 +64,21 @@
 #   };
 # A route from another namespace then cannot attach to the listener.
 #
-# Policies: `clientTrafficPolicy` and `securityPolicy` are the specs of an
-# Envoy Gateway ClientTrafficPolicy and SecurityPolicy that the package
-# targets at the Gateway. The first holds the TLS minimum version, whose
-# X-Forwarded-For the Gateway believes, HTTP/2, and headers added to every
-# response, such as Strict-Transport-Security. The second holds a
-# source-address allow-list. `httpsRedirect` answers every request on the
-# HTTP listeners with a redirect to HTTPS. Access logs go to the proxies'
-# stdout as JSON unless `proxySpec.telemetry.accessLog` says otherwise.
+# Policies: `clientTrafficPolicy`, `backendTrafficPolicy`, and
+# `securityPolicy` are the specs of an Envoy Gateway ClientTrafficPolicy,
+# BackendTrafficPolicy, and SecurityPolicy that the package targets at the
+# Gateway. The first holds the TLS minimum version, whose X-Forwarded-For
+# the Gateway believes, HTTP/2, and headers added to every response, such as
+# Strict-Transport-Security. The second holds the time limits of a request
+# to a backend, and the third a source-address allow-list.
+# `httpsClientTrafficPolicy` holds what differs on the HTTPS listeners. The
+# package writes it merged over `clientTrafficPolicy`, as a second
+# ClientTrafficPolicy, because Envoy Gateway applies only the most specific
+# ClientTrafficPolicy to a listener. `httpsRedirect` answers every request
+# on the HTTP listeners with a redirect to HTTPS, except on the listeners in
+# `httpsRedirectExcept`, which serve plain HTTP. Access logs go to the
+# proxies' stdout as JSON unless `proxySpec.telemetry.accessLog` says
+# otherwise.
 #
 # The proxy Service: `proxySpec.provider.kubernetes.envoyService` sets its
 # `type`, `labels`, and `annotations`, which is where a load balancer's
@@ -86,7 +93,9 @@
 # outside the cluster and every pod, reach the proxies on their listener
 # ports. The proxies reach every pod in
 # the cluster, because HTTPRoutes name their backends at runtime, which
-# includes the controller's xDS and Wasm ports. kix.expose admits the
+# includes the controller's xDS and Wasm ports. With `backendNamespaces`,
+# they reach only the cluster's DNS, those two ports of the controller, and
+# the pods in the listed namespaces. kix.expose admits the
 # proxies to each exposed backend through `out.podSelector`.
 #
 # `out` (the gateway contract, kix.contracts.gateway):
@@ -100,6 +109,10 @@
 #   out.public        false when the proxy Service is a ClusterIP, so the
 #                     Gateway cannot be reached from outside the cluster,
 #                     and true otherwise.
+#   out.backendNamespaces
+#                     the namespaces whose pods the proxies can reach, from
+#                     which kix.expose refuses a route the proxies cannot
+#                     serve, or null when no policy limits them.
 #   out.version       the Envoy Gateway version the controller runs.
 #   out.crds.<Kind>   the envoy-gateway-controller instance's CRD handles for Envoy
 #                     Gateway's policy kinds.
@@ -114,10 +127,10 @@
 # and request errors and latency to the site's own objectives. The
 # controller's alerts are the envoy-gateway-controller package's.
 #
-# Escape hatches: `proxySpec` (the EnvoyProxy spec), `clientTrafficPolicy`
-# and `securityPolicy` (the policies' specs), `listeners` and `addresses`
-# (the Gateway's), the CRD handles on `out.crds`, and the instance's
-# `partsOverlays`.
+# Escape hatches: `proxySpec` (the EnvoyProxy spec), `clientTrafficPolicy`,
+# `httpsClientTrafficPolicy`, `backendTrafficPolicy`, and `securityPolicy`
+# (the policies' specs), `listeners` and `addresses` (the Gateway's), the
+# CRD handles on `out.crds`, and the instance's `partsOverlays`.
 #
 # Limits: under network policy, the proxies reach only pods in the
 # cluster. A Backend with an FQDN or IP outside the cluster, and an
@@ -309,6 +322,80 @@ in
         to `"1.2"`); `tls.alpnProtocols = [ "http/1.1" ]` disables HTTP/2; and
         `headers.lateResponseHeaders` adds response headers across all routes on
         the Gateway.
+
+        While `trustedCIDRs` is set, Envoy passes on the `X-Forwarded-Proto`
+        header that a client sends, also from addresses outside those ranges,
+        so a client can make a plain HTTP request look like an HTTPS one to
+        the application. To prevent that, set the header to `http` here
+        (`headers.earlyRequestHeaders.set`) and to `https` in
+        `httpsClientTrafficPolicy`.
+
+        With `path.escapedSlashesAction = "KeepUnchanged"` or
+        `path.disableMergeSlashes = true`, a route or policy that closes or
+        protects `/admin` no longer covers `/%2Fadmin` or `//admin`, which
+        many applications serve as `/admin`.
+      '';
+    };
+
+    httpsClientTrafficPolicy = lib.mkOption {
+      type = lib.types.attrsOf lib.types.anything;
+      default = { };
+      example = lib.literalExpression ''
+        {
+          headers.earlyRequestHeaders.set = [
+            {
+              name = "X-Forwarded-Proto";
+              value = "https";
+            }
+          ];
+        }
+      '';
+      description = ''
+        `ClientTrafficPolicy` `spec` fields that differ on the Gateway's HTTPS
+        listeners. When non-empty, the package creates a second
+        `ClientTrafficPolicy`, `<instance>-https`, attached to every active
+        HTTPS listener. Envoy Gateway applies only that policy to those
+        listeners, so Kix fills it with the settings of `clientTrafficPolicy`
+        and puts the fields set here on top. Set only the differences.
+
+        Header changes under `headers.earlyRequestHeaders` and
+        `headers.lateResponseHeaders` are combined: the HTTPS listeners keep
+        every header change of `clientTrafficPolicy`, except for the headers
+        named here. Any other list set here, such as `tls.ciphers` or
+        `trustedCIDRs`, replaces the list in `clientTrafficPolicy`.
+
+        Kix rejects `targetRef`, `targetRefs`, and `targetSelectors`, and
+        fails evaluation when the Gateway has no active HTTPS listener.
+      '';
+    };
+
+    backendTrafficPolicy = lib.mkOption {
+      type = lib.types.attrsOf lib.types.anything;
+      default = { };
+      example = lib.literalExpression ''
+        {
+          timeout.http = {
+            requestTimeout = "0s";
+            streamIdleTimeout = "60s";
+          };
+        }
+      '';
+      description = ''
+        Envoy Gateway `BackendTrafficPolicy` `spec` fields
+        (`gateway.envoyproxy.io/v1alpha1`) applied to every route on this
+        `Gateway` unless overridden by a route-level policy, such as time
+        limits, retries, and load balancing. When non-empty, the package
+        creates a `BackendTrafficPolicy` attached to this `Gateway`. Kix
+        rejects `targetRef`, `targetRefs`, and `targetSelectors`.
+
+        Without a time limit here or on the route, Envoy ends a request after
+        15 seconds, even while the backend is still sending its answer.
+        `timeout.http.requestTimeout` changes that limit, and `"0s"` removes
+        it. `timeout.http.streamIdleTimeout` ends a request once no data has
+        passed in either direction for that long. The example gives the
+        limits ingress-nginx has by default: long answers complete, and a
+        request ends after 60 seconds of silence. A request timeout on a
+        route (`timeouts.request`) takes precedence over `requestTimeout`.
       '';
     };
 
@@ -351,7 +438,38 @@ in
         HTTP listener and sets `allowedRoutes.namespaces.from = "Same"` on
         HTTP listeners so routes from other namespaces attach only to HTTPS
         listeners. Requires at least one HTTP listener and one active HTTPS
-        listener.
+        listener. `httpsRedirectExcept` leaves listeners out.
+      '';
+    };
+
+    httpsRedirectExcept = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "devices" ];
+      description = ''
+        Names of HTTP listeners that `httpsRedirect` leaves out, for clients
+        that support only plain HTTP. These listeners keep the
+        `allowedRoutes` set in `listeners` and serve the routes that attach
+        to them. A listener can share port 80 with a redirected one when the
+        two have different `hostname` values: Envoy uses the listener with
+        the most specific hostname that matches the request.
+
+        Give each of these listeners a `hostname` that no HTTPS listener
+        matches. A route from `kix.expose` attaches to every listener that
+        accepts its host. A listener without a `hostname`, also one on
+        another port, therefore serves every application on the Gateway over
+        plain HTTP, as far as its `allowedRoutes` admits them.
+
+        Requests on these listeners are not encrypted, and
+        `clientTrafficPolicy.tls.clientValidation` does not check them for a
+        client certificate. `securityPolicy` and the header settings of
+        `clientTrafficPolicy` do apply. Applications receive
+        `X-Forwarded-Proto: http`, but with `trustedCIDRs` a client can forge
+        that header unless you set it (see `clientTrafficPolicy`).
+
+        Kix fails evaluation when a name is not an HTTP listener in
+        `listeners`, when `httpsRedirect` is `false`, or when the list leaves
+        no HTTP listener to redirect.
       '';
     };
 
@@ -377,6 +495,32 @@ in
         Clients need `"world"` when they reach the Gateway through a router
         that rewrites their source to an address other than a pod or node
         IP, as some VPN subnet routers do.
+      '';
+    };
+
+    backendNamespaces = lib.mkOption {
+      type = lib.types.nullOr (lib.types.listOf lib.types.str);
+      default = null;
+      example = [
+        "shop"
+        "blog"
+      ];
+      description = ''
+        Namespaces whose pods the network policy allows the proxies to reach.
+        With a list, the proxies reach only those pods, the cluster's DNS, and
+        the Envoy Gateway controller. When `null`, they reach every pod in the
+        cluster.
+
+        List the namespace of every Service that a route on this Gateway
+        names, and of every other in-cluster Service the proxies call, such as
+        an external authorization server, a rate limit service, or a telemetry
+        collector. The Gateway's own namespace is not included unless you
+        list it. `kix.expose` fails evaluation for an application in a
+        namespace that is not listed. Kix does not check other routes: Envoy
+        answers their requests with status 503.
+
+        This option has no effect when the cluster does not enforce egress
+        network policy.
       '';
     };
 
@@ -427,12 +571,22 @@ in
             && out ? namespace
             && out ? proxyImage
             && out ? proxyLabels
+            && out ? controlPlane
             && out ? serviceAccount
             && out ? infraManagerRules
             && out ? version
             && (out.crds or { }) ? EnvoyProxy
           then
-            out
+            # A controller that does not watch this namespace never sees
+            # the Gateway, which then never becomes Programmed.
+            if out.watchNamespaces or null != null && !(builtins.elem ns out.watchNamespaces) then
+              scope.fail {
+                dependency = "envoyGateway";
+                message = "this envoy-gateway instance is in namespace '${ns}', which the envoy-gateway-controller instance does not watch (its `watchNamespaces` is ${builtins.toJSON out.watchNamespaces}). The controller would never see this Gateway.";
+                fix = "Add \"${ns}\" to `watchNamespaces` on the envoy-gateway-controller instance.";
+              }
+            else
+              out
           else
             scope.fail {
               dependency = "envoyGateway";
@@ -524,7 +678,7 @@ in
           ) unknownListenerIssuers;
 
         # Listeners with the certificate filled in, and, with httpsRedirect,
-        # the HTTP ones closed to routes of other namespaces.
+        # the redirected HTTP ones closed to routes of other namespaces.
         withCertificate =
           l:
           if issuers != { } && needsCertificate l then
@@ -543,12 +697,10 @@ in
             }
           else
             l;
-        withRedirect =
+        redirects =
           l:
-          if config.httpsRedirect && l.protocol == "HTTP" then
-            l // { allowedRoutes.namespaces.from = "Same"; }
-          else
-            l;
+          config.httpsRedirect && l.protocol == "HTTP" && !(builtins.elem l.name config.httpsRedirectExcept);
+        withRedirect = l: if redirects l then l // { allowedRoutes.namespaces.from = "Same"; } else l;
         # Raised by whichever of the listeners and the Certificates is read
         # first.
         certificatesChecked =
@@ -565,7 +717,10 @@ in
           map (l: withRedirect (withCertificate l)) config.listeners
         );
         httpListeners = builtins.filter (l: l.protocol == "HTTP") activeListeners;
-        hasHttps = builtins.any (l: l.protocol == "HTTPS") activeListeners;
+        httpsListeners = builtins.filter (l: l.protocol == "HTTPS") activeListeners;
+        hasHttps = httpsListeners != [ ];
+        redirectedListeners = builtins.filter redirects activeListeners;
+        unknownExcepted = lib.subtractLists (map (l: l.name) httpListeners) config.httpsRedirectExcept;
 
         # A policy's spec, with the target the package owns.
         policySpec =
@@ -590,6 +745,62 @@ in
               ];
             }
             spec;
+
+        # Combine two sets of header changes (an Envoy Gateway
+        # HTTPHeaderFilter). A header that `overrides` names loses its changes
+        # in `base`, whatever the list or the case of the name, because Envoy
+        # Gateway keeps the first change it finds for a header and compares
+        # names without case (translateHeaderModifier in
+        # internal/gatewayapi/clienttrafficpolicy.go).
+        mergeHeaderChanges =
+          base: overrides:
+          let
+            headerOf =
+              change:
+              let
+                header =
+                  if builtins.isString change then
+                    change
+                  else
+                    change.name or change.write.header.name or change.remove or null;
+              in
+              if header == null then null else lib.toLower header;
+            overridden = builtins.filter (h: h != null) (
+              map headerOf (lib.concatLists (builtins.attrValues overrides))
+            );
+            kept = lib.mapAttrs (
+              _: builtins.filter (change: !(builtins.elem (headerOf change) overridden))
+            ) base;
+          in
+          lib.filterAttrs (_: changes: changes != [ ]) (
+            lib.zipAttrsWith (_: lib.concatLists) [
+              kept
+              overrides
+            ]
+          );
+
+        # The whole policy of the HTTPS listeners. Envoy Gateway applies the
+        # policy with the listener's `sectionName` and ignores the Gateway's
+        # (ProcessClientTrafficPolicies in the same file).
+        httpsClientTrafficSpec =
+          let
+            base = policySpec "clientTrafficPolicy" config.clientTrafficPolicy;
+            overrides = policySpec "httpsClientTrafficPolicy" config.httpsClientTrafficPolicy;
+            merged = lib.recursiveUpdate base overrides;
+            headerChanges = lib.genAttrs [
+              "earlyRequestHeaders"
+              "lateResponseHeaders"
+            ] (field: mergeHeaderChanges (base.headers.${field} or { }) (overrides.headers.${field} or { }));
+          in
+          merged
+          // {
+            targetRefs = lib.concatMap (
+              target: map (l: target // { sectionName = l.name; }) httpsListeners
+            ) base.targetRefs;
+          }
+          // lib.optionalAttrs (merged ? headers) {
+            headers = merged.headers // builtins.intersectAttrs merged.headers headerChanges;
+          };
         # Envoy runs unprivileged, so the controller moves a listener port
         # below 1024 up by 10000, unless proxySpec sets
         # useListenerPortAsContainerPort (servicePortToContainerPort in
@@ -861,7 +1072,9 @@ in
         # HTTPRoutes name their backends at runtime, on any port, so the
         # graph cannot see the proxies' upstream connections. The `pods`
         # target reaches every pod, including the controller's xDS and Wasm
-        # ports, and leaves out the nodes and the API server.
+        # ports, and leaves out the nodes and the API server. A list of
+        # namespaces needs a rule for the controller, which can run in
+        # another namespace.
         proxyEgress = kix.operandPolicy {
           inherit scope;
           name = "${name}-proxy-egress";
@@ -870,9 +1083,30 @@ in
           egress = [
             netpol.dnsEgressRule
           ]
-          ++ (netpol.translateIntentRules {
-            intents.backends.egress = [ { to = "pods"; } ];
-          }).egressRules;
+          ++ (
+            if config.backendNamespaces == null then
+              (netpol.translateIntentRules {
+                intents.backends.egress = [ { to = "pods"; } ];
+              }).egressRules
+            else
+              [
+                (netpol.mkServiceEgressRule {
+                  selector = controller.controlPlane.podSelector;
+                  inherit (controller) namespace;
+                  sourceNamespace = ns;
+                  inherit (controller.controlPlane) ports;
+                })
+              ]
+              ++ map (
+                namespace:
+                netpol.mkServiceEgressRule {
+                  selector = { };
+                  inherit namespace;
+                  sourceNamespace = ns;
+                  ports = [ ];
+                }
+              ) (lib.unique config.backendNamespaces)
+          );
         };
 
         # One Certificate per HTTPS listener that names no Secret of its own.
@@ -898,6 +1132,32 @@ in
               spec = policySpec "clientTrafficPolicy" config.clientTrafficPolicy;
             };
 
+        httpsClientTrafficPolicy =
+          if config.httpsClientTrafficPolicy == { } then
+            null
+          else if !hasHttps then
+            scope.fail {
+              option = "httpsClientTrafficPolicy";
+              message = "`httpsClientTrafficPolicy` is set, but this Gateway has no HTTPS listener to apply it to. Kix omits HTTPS listeners that have neither `tls.certificateRefs` nor a `clusterIssuer` dependency.";
+              fix = "Configure an HTTPS listener with a certificate (`tls.certificateRefs` or `deps.clusterIssuer`), or remove `httpsClientTrafficPolicy`.";
+            }
+          else
+            scope.mkCR controller.crds.ClientTrafficPolicy {
+              name = "${name}-https";
+              labels = scope.selectorLabels;
+              spec = httpsClientTrafficSpec;
+            };
+
+        backendTrafficPolicy =
+          if config.backendTrafficPolicy == { } then
+            null
+          else
+            scope.mkCR controller.crds.BackendTrafficPolicy {
+              inherit name;
+              labels = scope.selectorLabels;
+              spec = policySpec "backendTrafficPolicy" config.backendTrafficPolicy;
+            };
+
         securityPolicy =
           if config.securityPolicy == { } then
             null
@@ -908,10 +1168,27 @@ in
               spec = policySpec "securityPolicy" config.securityPolicy;
             };
 
-        # Attached to the HTTP listeners by name, which admit routes of this
-        # namespace only, so no application route competes with it.
+        # Attached to the redirected HTTP listeners by name, which admit
+        # routes of this namespace only, so no application route competes
+        # with it.
         httpsRedirect =
-          if !config.httpsRedirect then
+          if unknownExcepted != [ ] then
+            scope.fail {
+              option = "httpsRedirectExcept";
+              message = "`httpsRedirectExcept` lists ${
+                lib.concatMapStringsSep ", " (n: "\"${n}\"") unknownExcepted
+              }, but this Gateway has no HTTP listener with that name. Its HTTP listeners: ${
+                if httpListeners == [ ] then "none" else lib.concatMapStringsSep ", " (l: l.name) httpListeners
+              }.";
+              fix = "Set `httpsRedirectExcept` to names of listeners in `listeners` with `protocol = \"HTTP\"`. Kix never redirects other listeners.";
+            }
+          else if config.httpsRedirectExcept != [ ] && !config.httpsRedirect then
+            scope.fail {
+              option = "httpsRedirectExcept";
+              message = "`httpsRedirectExcept` is set, but `httpsRedirect` is `false`, so this Gateway redirects no HTTP listener.";
+              fix = "Set `httpsRedirect = true`, or remove `httpsRedirectExcept`.";
+            }
+          else if !config.httpsRedirect then
             null
           else if httpListeners == [ ] || !hasHttps then
             scope.fail {
@@ -921,6 +1198,14 @@ in
               }. Kix omits HTTPS listeners that have neither `tls.certificateRefs` nor a `clusterIssuer` dependency.";
               fix = "Configure an HTTP listener and an HTTPS listener with a certificate (`tls.certificateRefs` or `deps.clusterIssuer`), or set `httpsRedirect = false`.";
             }
+          else if redirectedListeners == [ ] then
+            scope.fail {
+              option = "httpsRedirectExcept";
+              message = "`httpsRedirectExcept` lists every HTTP listener of this Gateway (${
+                lib.concatMapStringsSep ", " (l: l.name) httpListeners
+              }), so `httpsRedirect` has no HTTP listener to redirect from.";
+              fix = "Remove a listener from `httpsRedirectExcept`, or remove both `httpsRedirect` and `httpsRedirectExcept` to serve plain HTTP on every HTTP listener.";
+            }
           else
             scope.mkCR gatewayCrds.HTTPRoute {
               name = "${name}-https-redirect";
@@ -929,7 +1214,7 @@ in
                 parentRefs = map (l: {
                   name = self.gateway.out.name;
                   sectionName = l.name;
-                }) httpListeners;
+                }) redirectedListeners;
                 rules = [
                   {
                     filters = [
@@ -975,15 +1260,17 @@ in
               # The controller needs the Role to create the proxies, and the
               # proxies need their network policy to become ready.
               # The policies come first, so the Gateway never serves without
-              # an allow-list or a TLS floor it was given. Each listener
-              # names its Certificate's Secret, which already makes the
-              # Gateway wait for the Certificate.
+              # an allow-list, a TLS floor, or a time limit it was given.
+              # Each listener names its Certificate's Secret, which already
+              # makes the Gateway wait for the Certificate.
               requires =
                 builtins.attrValues self.infraRole
                 ++ builtins.filter (p: p != null) [
                   self.proxyIngress
                   self.proxyEgress
                   self.clientTrafficPolicy
+                  self.httpsClientTrafficPolicy
+                  self.backendTrafficPolicy
                   self.securityPolicy
                 ];
               spec = {
@@ -1019,6 +1306,15 @@ in
             # only. Any other type may be reachable from the internet,
             # whatever allow-list the Gateway carries.
             public = proxyServiceType != "ClusterIP";
+            backendNamespaces =
+              if
+                config.backendNamespaces != null
+                && scope.networkPolicyEnforcer != null
+                && scope.networkPolicyEnforced.egress
+              then
+                config.backendNamespaces
+              else
+                null;
             inherit (controller) version crds;
           };
         };

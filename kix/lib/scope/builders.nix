@@ -465,7 +465,15 @@ in
                 annotations = (args.annotations or { }) // rendered.serviceAccountAnnotations;
                 requires = (args.requires or [ ]) ++ [ identityProvider.root ];
               };
-          sealedArgs = withDerivedBy derivedBy (args // identityArgs);
+          # A LoadBalancer Service depends on the controller that serves its
+          # class, so a prune deletes the Service, and with it the load
+          # balancer, before that controller. The edge goes in `extraDeps`,
+          # because the warnings about `requires` are for what a package wrote.
+          classProvider = validators.loadBalancerClassProvider args;
+          classArgs = lib.optionalAttrs (classProvider != null) {
+            extraDeps = (args.extraDeps or [ ]) ++ [ classProvider.root ];
+          };
+          sealedArgs = withDerivedBy derivedBy (args // classArgs // identityArgs);
           accepted = checkAccept builder args;
           needs = checkNeeds builder args;
           # Check the reasons against the object only when it is emitted, as

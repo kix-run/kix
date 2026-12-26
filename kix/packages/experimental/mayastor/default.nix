@@ -436,9 +436,15 @@ in
           holdsData = true;
           # The io-engine on the node serves the pool; no pod is created for it.
           usesAtLeast = _: { };
-          readiness.condition = {
-            type = "PoolReady";
-            status = "True";
+          # Ready while Mayastor reports the pool Online. The operator writes
+          # PoolReady=False when it loses the pool's node and never writes it
+          # back to True once the pool is Online again, so the condition can
+          # stay False on a healthy pool. It refreshes `pool_status` on every
+          # check. A DiskPool's status has no observedGeneration.
+          readiness = {
+            path = "/status/pool_status";
+            equals = "Online";
+            observedGeneration = false;
           };
         };
 

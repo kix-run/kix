@@ -191,9 +191,9 @@
 #     (`nats stream restore`).
 #   - Scaling a JetStream cluster down leaves the removed servers in the
 #     metadata group until `nats server raft peer-remove` removes each.
-#   - Kix waits at most five minutes for a resource to become ready, so a
-#     server that needs more of its 15-minute startup budget, or a slow
-#     roll of many servers, fails the deploy.
+#   - `kix deploy` waits three minutes without progress for a resource, and
+#     five in total. For a server that needs more of its 15-minute startup
+#     budget, or a slow roll of many servers, pass `--timeout 15m`.
 #   - The routes on port 6222 take no credentials, as in upstream's chart.
 #     Network policy admits only the instance's own pods there; on a
 #     cluster without an enforcer, any pod can join the cluster as a route

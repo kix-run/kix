@@ -26,6 +26,7 @@ pub fn read_options() -> serde_saphyr::Options {
     let mut budget = serde_saphyr::Budget::default();
     budget.max_events = 16 * 1024 * 1024;
     budget.max_nodes = 16 * 1024 * 1024;
+    budget.max_documents = 16 * 1024 * 1024;
     budget.enforce_alias_anchor_ratio = false;
     let mut options = serde_saphyr::Options::default();
     options.budget = Some(budget);
@@ -70,6 +71,15 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+
+    /// A saved cluster is one document per object, and a cluster can have
+    /// thousands of them.
+    #[test]
+    fn a_file_can_hold_thousands_of_documents() {
+        let text = "---\nkind: ConfigMap\n".repeat(5000);
+        let docs: Vec<Value> = from_multiple(&text).unwrap();
+        assert_eq!(docs.len(), 5000);
+    }
 
     #[test]
     fn untagged_scalars_follow_yaml_1_2() {

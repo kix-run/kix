@@ -21,7 +21,7 @@
 #   kix deploy tailscale
 #
 # `scripts/kind-for-test.sh tailscale` creates such a cluster from
-# `cluster.kind.json`. It installs Cilium 1.20.5 with Helm and creates the
+# `cluster.kind.json`. It installs Cilium 1.20.6 with Helm and creates the
 # Secret with dummy credentials.
 #
 # With dummy credentials the operator exits on its first call to the

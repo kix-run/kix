@@ -1,5 +1,6 @@
 # clusters/test-consumers-cilium.nix: a platform cluster under Cilium
-# default deny that grants consumer `acme` its web Service.
+# default deny that grants consumer `acme` its web Service, and keeps the
+# consumer's pods from loosening their own namespace.
 #
 # The grant makes the netpol plugin write the CiliumNetworkPolicy
 # `kix-consumer-acme-web` in `platform`. It admits pods from every namespace
@@ -20,6 +21,37 @@
 #           --image=curlimages/curl -- -sS -m 5 -o /dev/null -w '%{http_code}\n' \
 #           http://web.platform.svc.cluster.local:8080
 #         acme-one gets 200. stranger times out.
+#
+# The platform also stops a consumer's own pods from loosening their
+# namespace. In the same kind cluster:
+#
+# Check:  kubectl -n acme-one create quota limits --hard=pods=2
+#         kubectl -n acme-one create rolebinding all \
+#           --clusterrole=cluster-admin --serviceaccount=acme-one:default
+#         pod="--as=system:serviceaccount:acme-one:default"
+#         Kubernetes refuses each of these, and names `consumers-cilium`:
+#         kubectl $pod label ns acme-one pod-security.kubernetes.io/enforce=privileged
+#         kubectl $pod label ns acme-one kix.run/consumer-
+#         kubectl $pod label ns acme-one kix.run/consumer=other --overwrite
+#         kubectl $pod patch ns acme-one --subresource=status --type merge \
+#           -p '{"metadata":{"labels":{"pod-security.kubernetes.io/enforce":"privileged"}}}'
+#         kubectl $pod -n acme-one patch quota limits --type merge \
+#           -p '{"spec":{"hard":{"pods":"99"}}}'
+#         kubectl $pod -n acme-one delete quota limits
+#         These still work:
+#         kubectl $pod -n acme-one create configmap own --from-literal=a=b
+#         kubectl -n acme-one patch quota limits --type merge \
+#           -p '{"spec":{"hard":{"pods":"3"}}}'
+#         So does a patch from an account that may patch in the whole
+#         cluster but not update, as a deploy account can be:
+#         kubectl create serviceaccount deployer
+#         kubectl create clusterrole patcher --verb=get,patch --resource=resourcequotas
+#         kubectl create clusterrolebinding patcher --clusterrole=patcher \
+#           --serviceaccount=default:deployer
+#         kubectl --as=system:serviceaccount:default:deployer -n acme-one \
+#           patch quota limits --type merge -p '{"spec":{"hard":{"pods":"4"}}}'
+#         And the namespace can be deleted:
+#         kubectl delete namespace acme-one
 
 { kix, packages }:
 

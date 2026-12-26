@@ -30,6 +30,7 @@ fn current(mut baseline: Baseline) -> Baseline {
     baseline.active = Some(Record {
         name: "c-old".into(),
         identity_hash: Some("old".into()),
+        phase: crate::manifest::lifecycle::PHASE_ACTIVE.into(),
         ..Default::default()
     });
     baseline

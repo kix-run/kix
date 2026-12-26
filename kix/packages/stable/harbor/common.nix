@@ -9,11 +9,14 @@
 rec {
   name = scope.instanceName;
   ns = scope.namespaceName;
-  release = "2.15.5";
+  release = "2.16.0";
   tag = "v${release}";
 
-  # Every component serves /metrics on this port when metrics are on.
+  # Every component serves /metrics on this port when metrics are on. For
+  # the registry, the `metrics` container in its pod does.
   metricsPort = 8001;
+  # The registry's debug listener, on loopback in the registry pod.
+  registryDebugPort = 8002;
   registryUser = "harbor_registry_user";
 
   # Service names, shared by the Service builders and the alert selectors.
@@ -33,7 +36,7 @@ rec {
     "csrfKey" # CSRF_KEY, 32 characters
     "registryHttpSecret" # REGISTRY_HTTP_SECRET, signs the registry's upload state
     "registryPassword" # core and jobservice log in to the registry with it
-    "tokenPrivateKey" # RSA private key (PEM) that signs registry bearer tokens
+    "tokenPrivateKey" # RSA private key (PKCS #1 PEM) that signs registry bearer tokens
   ];
 
   sel = s: ''namespace="${ns}",service="${s}"'';
@@ -170,7 +173,7 @@ rec {
             }; this package reads its `username` and `password` keys.";
             fix = "Wire a database whose out.credentials declares both.";
           };
-      redisServer = kix.contracts.redis.helpers.requirePlaintext scope redis;
+      redisServer = redis;
       valkeySecret = redisServer.out.credentials or null;
 
       # A pod template annotation that changes with a Secret's content,
@@ -230,16 +233,20 @@ rec {
       # registry's `sentinelMasterSet`, as harbor-helm writes them for an
       # external Sentinel.
       redisSentinel = kix.contracts.redis.helpers.usesSentinel redisServer;
+      # For a server with TLS, `rediss` in the URL and the registry's
+      # `enableTLS`. Harbor checks the certificate against the public CAs and
+      # caBundle.
+      redisTls = redisServer.out.tls or false;
       redisAddr =
         if redisSentinel then
           "${redisServer.out.host}:${redisServer.out.sentinel.port}"
         else
           "${redisServer.out.host}:${redisServer.out.port}";
+      redisScheme =
+        (if redisTls then "rediss" else "redis") + lib.optionalString redisSentinel "+sentinel";
       redisUrl =
         db:
-        "${
-          if redisSentinel then "redis+sentinel" else "redis"
-        }://${lib.optionalString redisAuth ":$(REDIS_PASSWORD)@"}${redisAddr}${lib.optionalString redisSentinel "/${redisServer.out.sentinel.primarySet}"}/${toString db}";
+        "${redisScheme}://${lib.optionalString redisAuth ":$(REDIS_PASSWORD)@"}${redisAddr}${lib.optionalString redisSentinel "/${redisServer.out.sentinel.primarySet}"}/${toString db}";
       redisPasswordRef = var: valkeySecret.out.keyRef "password" // { name = var; };
       redisPasswordEnv = lib.optional redisAuth (redisPasswordRef "REDIS_PASSWORD");
       valkeyChecksum = checksumOf "valkey-password" valkeySecret;
@@ -378,6 +385,14 @@ rec {
       };
       registryCtlProbe = lib.recursiveUpdate probeBase { httpGet.path = "/api/health"; };
       jobserviceProbe = lib.recursiveUpdate probeBase { httpGet.path = "/api/v1/stats"; };
+      # nginx answers this path itself, so a registry that is down does not
+      # restart the proxy in front of its metrics.
+      registryMetricsProbe = lib.recursiveUpdate probeBase {
+        httpGet = {
+          path = "/healthz";
+          port = metricsPort;
+        };
+      };
       exporterProbe = lib.recursiveUpdate probeBase {
         httpGet = {
           path = "/";

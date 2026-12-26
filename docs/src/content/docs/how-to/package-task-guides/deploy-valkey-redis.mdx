@@ -22,12 +22,17 @@ the applications that use it run:
 <Snippet {...valkeyInstance} />
 
 The `valkeyPassword` dependency is required and auth is always on. It
-resolves to a `secret` or `secret-ref` instance in Valkey's namespace that
-declares the key `password`. The inline password in the example is for local
-development. For a deployed environment, give the secret a SOPS `source` with
-`keys = [ "password" ]`, or point a `secret-ref` instance at a Secret managed
-outside Kix. When the password of a `secret-ref` changes, the pods do not
-restart on their own; use reloader's `withReloadOn` to roll them. The password
+resolves to a secret instance in Valkey's namespace that declares the key
+`password`. The inline password in the example is for local development. For a
+deployed environment, use the source your cluster already has:
+
+- a `secret` with a SOPS `source` and `keys = [ "password" ]`
+- an `external-secret`, which reads the password from a secret store such as
+  Vault
+- a `secret-ref`, for a Secret that something outside Kix creates
+
+When the password of an `external-secret` or a `secret-ref` changes, the pods do
+not restart on their own; use reloader's `withReloadOn` to roll them. The password
 is used byte for byte, so a trailing newline in the Secret is part of it, and
 clients must send it too. An empty password stops the pod from starting.
 
@@ -63,10 +68,103 @@ the package sets itself or relies on, such as `port`, `bind`, the password,
 replication, and `rename-command`, are refused, and so is a value with a line
 break.
 
+A Valkey that copies all data from another server, such as a new replica or an
+instance you fill from an old Redis, ignores `maxmemory` until the copy is
+done. If the data does not fit into `resources.limits.memory`, Kubernetes
+kills the pod. Before you move data from an old server, set the limit to about
+twice the memory the old server uses.
+
 When the cluster has a `prometheus` provider, each pod also runs a
 redis_exporter sidecar, and the instance gets a ServiceMonitor and alerts.
 The sidecar is part of the pod template, so adding the first provider, or
 setting `metrics.enabled = false`, restarts every pod.
+
+## Know what a restart or a lost pod costs
+
+A deploy that changes the pods, such as a new Valkey version, restarts them.
+A standalone Valkey is down while its one pod restarts.
+
+With Sentinel on, the pods restart one at a time. Before the primary's pod
+stops, it hands its role to a replica that has all the data, and the next pod
+restarts only once this one is in sync. No confirmed write is lost. Clients
+lose their connection or get an error for about a second, and must then ask
+Sentinel for the primary again. Three pods with little data take about a
+minute to restart. Valkey 8 has no such handover, so on a Valkey 8 image a
+restart can lose the last writes.
+
+Losing the primary without a warning is different. Valkey confirms a write
+before the replicas have it, so when a node fails, the last writes can be
+lost. More can be lost when the primary comes back, for example after its node
+was frozen or cut off from the network. It takes itself for the primary until
+Sentinel makes it a replica, about 10 seconds later. A client that kept its
+connection goes on writing to it, and all those writes are lost.
+
+A primary that crashes does not come back as the primary while another pod can
+take over. Its pod waits until Sentinel has promoted the other one, which takes
+about 5 seconds, and then starts as a replica.
+
+A client also needs DNS to find the new primary. When the lost node ran one of the
+cluster's DNS pods, some lookups get no answer until the cluster stops using that
+DNS pod. In our tests Valkey had a new primary after about 5 seconds, and clients
+went on writing after 10 to 42 seconds. Give a client a time limit for each
+attempt, and let it try again for at least a minute.
+
+Do not delete the primary's pod with `--force`. That cuts its handover short, and
+writes can then fail for about 30 seconds.
+
+When every pod stopped, for example in a power cut, Valkey takes writes again
+once more than half of the pods run. The pods first tell each other which one
+was the primary last, because a pod that had been away for a while has old data.
+
+Sentinel promotes a pod only when it has copied the primary's data since it
+started. So when every pod stopped and the last primary does not come back, for
+example because its node is lost, Valkey has no primary until you choose one.
+Do that before you give the lost pod a new, empty volume: it would start as the
+primary without data, and the other pods would copy that. Look at the data of
+the pods, and allow Sentinel to promote the one to keep:
+
+```sh
+kubectl -n cache exec valkey-1 -c valkey -- valkey-cli CONFIG SET replica-priority 100
+```
+
+Sentinel tries again about every 20 seconds. Writes that this pod did not have
+are lost.
+
+Sentinel also refuses a pod whose data may be too old: one that lost the primary
+more than 30 seconds before Sentinel saw that the primary was gone. That happens
+when Sentinel itself restarts after the primary failed. The alert
+`ValkeyPrimaryCount` fires, and the log of the `sentinel` container says
+`-failover-abort-no-good-slave`. If the old primary comes back, nothing has to be
+done. If it does not, allow 10 minutes, on every pod that runs:
+
+```sh
+kubectl -n cache exec valkey-0 -c valkey -- \
+  valkey-cli -p 26379 --user sentinel-admin SENTINEL SET primary down-after-milliseconds 60000
+```
+
+The limit is ten times this value. After the failover, run the command again with
+`3000`, the package's default, because Sentinel now also waits a minute before it
+calls a primary lost.
+
+A cache can live with that. When Valkey holds data you cannot fetch again,
+such as the messages of a queue, let the primary refuse writes while no
+replica is up to date:
+
+```nix title="cluster.nix"
+instances.queue.valkey.config = {
+  sentinel.enabled = true;
+  settings = {
+    min-replicas-to-write = 1;
+    min-replicas-max-lag = 5;
+  };
+};
+```
+
+A returning primary then has no replica and refuses writes, so at most the
+last seconds before the failure are lost. The price is that every write fails
+with `NOREPLICAS` while no replica is up to date, for example when only one
+pod runs. That is why the package leaves both settings off. Check that your
+clients try a refused write again before you set them.
 
 ## Connect an application
 
@@ -83,10 +181,8 @@ Applications take it as their `redis` dependency and read these fields:
 A package checks the dependency with
 `deps.redis.assertions = dep: kix.contracts.redis.assertions who dep;`.
 
-A consumer must run in Valkey's namespace, because Kubernetes resolves a
-`secretKeyRef` only in the pod's own namespace. Dependency injection does not
-offer a Valkey instance to a consumer in another namespace, and an explicit
-`ref` to one fails evaluation.
+An application in Valkey's namespace gets the instance by itself. An
+application in another namespace names it, see the next section.
 
 With Sentinel on, the Service also routes to replicas, which refuse writes. A
 client that writes asks Sentinel at `out.host` and `out.sentinel.port` for the
@@ -112,6 +208,91 @@ deps.redis = {
     };
 };
 ```
+
+## Connect an application in another namespace
+
+One Valkey can serve applications in several namespaces. Each of them names the
+instance with a `ref`, and has the password in a secret in its own namespace,
+because Kubernetes lets a pod read only the Secrets of its own namespace:
+
+```nix title="cluster definition"
+{ ref, ... }:
+{
+  instances.cache = {
+    valkey.package = packages.valkey;
+    valkey-password = {
+      package = packages.secret;
+      aliases = [ "valkeyPassword" ];
+      config.source = ./secrets/valkey.sops.yaml;
+      config.keys = [ "password" ];
+    };
+  };
+  instances.shop = {
+    worker = {
+      package = import ./packages/worker.nix;
+      deps.redis = ref.cache.valkey;
+    };
+    valkey-password = {
+      package = packages.secret;
+      aliases = [ "valkeyPassword" ];
+      config.source = ./secrets/valkey.sops.yaml;
+      config.keys = [ "password" ];
+    };
+  };
+}
+```
+
+The two secrets hold the same password. They can come from any source, also from
+two different ones: a SOPS file as here, an `external-secret` in each namespace
+that reads the same entry of your secret store, or a `secret-ref`.
+
+The package takes the address from `redis` and the password from its own
+`valkeyPassword` dependency:
+
+```nix title="packages/worker.nix"
+env = kix.mkEnvVars {
+  REDIS_HOST = redis.out.host;
+  REDIS_PORT = redis.out.port;
+  SENTINEL_PORT = redis.out.sentinel.port;
+  SENTINEL_PRIMARY = redis.out.sentinel.primarySet;
+  REDIS_PASSWORD = valkeyPassword.out.keyRef "password";
+};
+```
+
+- **Network policies:** Kix writes the rules on both sides, for Valkey and for
+  Sentinel, as for any other dependency.
+- **`redis.out.credentials`:** a package that reads the password from there works
+  only in Valkey's namespace, and the build stops when it is wired from another
+  one. `betterdb`, `harbor`, `immich`, and `n8n` do this. Give each of them a
+  Valkey in its own namespace.
+- **Access:** all applications share one password, and each can read and delete
+  the data of the others. Give an application its own Valkey when that matters.
+
+## Change the password
+
+Every client and every pod of Valkey needs the new password. Without
+preparation, clients fail from the moment the first side changes until the last
+one has. To avoid that, let Valkey accept two passwords for a while. Add the key
+`second-password` to Valkey's own secret, and declare it in `keys`. Then deploy
+three times:
+
+| Deploy | `password` | `second-password` | What to do |
+|---|---|---|---|
+| 1 | old | new | Change only Valkey's secret |
+| 2 | new | old | Change Valkey's secret, and the secret of every application in another namespace |
+| 3 | new | remove the key | Change only Valkey's secret |
+
+Wait after each deploy until all Valkey pods are Ready. Do not leave out the
+first deploy: the pods restart one at a time, and a pod that already uses the new
+password can copy data only from a primary that accepts it.
+
+An application that reads `redis.out.credentials` uses the key `password` of
+Valkey's secret, so it changes with deploy 2 as well. Before deploy 3, check that
+the pods of every application have restarted since the password changed. A pod
+that still has the old password is refused from then on.
+
+With Sentinel on, each deploy restarts the pods one at a time, as described above.
+A standalone Valkey is down for a moment at each of the three.
 
 ## Use a Redis server outside the cluster
 

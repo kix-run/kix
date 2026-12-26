@@ -20,9 +20,11 @@
 //! When the Active build is read from the cluster, the failed and kept builds
 //! are read from the same sweep.
 
+use std::borrow::Borrow;
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use std::collections::HashMap;
 
@@ -140,14 +142,11 @@ impl Baseline {
     /// Both the plan display and prune ordering need a manifest for any object
     /// that exists only in a failed or kept closure.
     pub fn manifests(&self) -> Vec<Value> {
-        apply::baseline_manifests(
-            &self.active_manifests,
-            &[
-                self.failed.closures.as_slice(),
-                self.kept.closures.as_slice(),
-            ]
-            .concat(),
-        )
+        let closures = self.failed.closures.iter().chain(&self.kept.closures);
+        apply::baseline_manifests(self.active_manifests.iter().collect(), closures.flatten())
+            .into_iter()
+            .cloned()
+            .collect()
     }
 
     /// Return an iterator over the manifests of every build the cluster ran
@@ -704,14 +703,14 @@ pub struct LiveClosures {
 
 impl LiveClosures {
     fn of(
-        objects: &[DynamicObject],
+        objects: &[impl Borrow<DynamicObject>],
         manifests: &[Value],
         tenancy: &Tenancy,
         active_hash: Option<&str>,
     ) -> Self {
         let mut by_hash: HashMap<String, Vec<Value>> = HashMap::new();
         for (obj, manifest) in objects.iter().zip(manifests) {
-            let named = tenancy.records_naming(obj);
+            let named = tenancy.records_naming(obj.borrow());
             if named.iter().any(|h| Some(h.as_str()) == active_hash) {
                 continue;
             }
@@ -1100,7 +1099,7 @@ async fn of_live(
         report(PlanEvent::OlderBuildsLeftOut(sweep.other_builds));
     }
     let tenancy = sweep.tenancy;
-    let objects: Vec<DynamicObject> = sweep
+    let objects: Vec<Arc<DynamicObject>> = sweep
         .managed
         .into_iter()
         .filter(|obj| lifecycle::lifecycle_of_live(obj).prunable())
@@ -1108,7 +1107,7 @@ async fn of_live(
     let applied = AppliedHashes::of(tenancy.own_records(), tenancy.revisions());
     let built = new.manifests_by_hash();
     let mut manifests = owned_view::kix_owned_manifests_against(
-        objects.iter().cloned(),
+        objects.iter().map(|o| DynamicObject::clone(o)),
         &built,
         &applied,
         &tenancy.manager_of(cluster),

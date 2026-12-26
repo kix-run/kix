@@ -920,4 +920,33 @@ in
       && lib.hasPrefix "Set spec.replicas = 1" (builtins.head problems).fix
     )
     || throw "shared claim fix: ${builtins.toJSON problems}";
+
+  # One replica above `none` is reported. Two are not, and neither is a
+  # workload scaled to zero.
+  replica-placement-single-replica-warning =
+    let
+      warned =
+        replicas:
+        let
+          cluster = mkCluster [
+            multiNode
+            (atLevel "node")
+            { instances.appns.web.package = pkg { inherit replicas; }; }
+          ];
+        in
+        builtins.any (
+          w: w.rule == "library.singleReplica"
+        ) cluster.instances.appns.web._diagnostics.warnings;
+      got = map warned [
+        0
+        1
+        2
+      ];
+    in
+    got == [
+      false
+      true
+      false
+    ]
+    || throw "singleReplica warnings for 0, 1 and 2 replicas: ${builtins.toJSON got}";
 }

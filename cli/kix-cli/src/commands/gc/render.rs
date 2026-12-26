@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::sync::Arc;
 
 use miette::{IntoDiagnostic, Result};
 
@@ -11,7 +12,7 @@ use crate::output;
 use kix::cluster::activation::{Record, RetentionPolicy, RetireReason};
 use kix::cluster::inventory::HeldObject;
 use kix::cluster::migrate::DataHeld;
-use kix::manifest::types::{ResourceId, to_manifest_value};
+use kix::manifest::types::ResourceId;
 
 use super::plan::{GarbageEntry, RecordRetirement};
 
@@ -53,7 +54,7 @@ pub(super) fn print_held(held: &[HeldObject], cluster: &str) {
 /// Print objects that name no Activation record, and state whether
 /// `--include unattributed` judges them against `compared`.
 pub(super) fn print_unattributed(
-    objects: &[kube::api::DynamicObject],
+    objects: &[Arc<kube::api::DynamicObject>],
     included: bool,
     compared: &str,
 ) {
@@ -68,7 +69,7 @@ pub(super) fn print_unattributed(
     );
     let mut ids: Vec<ResourceId> = objects
         .iter()
-        .map(|o| ResourceId::from_value(&to_manifest_value(o)))
+        .map(|o| kix::cluster::drift::resource_id(o))
         .collect();
     ids.sort();
     for rid in &ids {
@@ -86,7 +87,11 @@ pub(super) fn print_unattributed(
 
 /// Print the copies of Kix objects that other programs made, and state
 /// whether `--include copies` includes them.
-pub(super) fn print_copies(objects: &[kube::api::DynamicObject], included: bool, compared: &str) {
+pub(super) fn print_copies(
+    objects: &[Arc<kube::api::DynamicObject>],
+    included: bool,
+    compared: &str,
+) {
     println!();
     println!(
         "{} {} object(s) carry Kix's labels, but Kix never wrote them (another \
@@ -96,7 +101,7 @@ pub(super) fn print_copies(objects: &[kube::api::DynamicObject], included: bool,
     );
     let mut ids: Vec<ResourceId> = objects
         .iter()
-        .map(|o| ResourceId::from_value(&to_manifest_value(o)))
+        .map(|o| kix::cluster::drift::resource_id(o))
         .collect();
     ids.sort();
     for rid in &ids {

@@ -1181,6 +1181,7 @@ mod tests {
                 "/nix/store/x",
                 Some("h1"),
                 None,
+                None,
                 "r1",
                 &Default::default(),
             )
@@ -1198,6 +1199,7 @@ mod tests {
                 "/nix/store/y",
                 Some("h2"),
                 Some(HERE),
+                None,
                 "r2",
                 &Default::default(),
             )

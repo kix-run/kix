@@ -18,7 +18,7 @@ design source is `kix-oss-handoff/design/kix-oss.pen.json`, frames `mJBvI`
 | Tokens (`--kix-*`), the mapping onto Starlight's `--sl-*`, and all Markdown, aside, table, card, steps, file tree and layout styles | `src/styles/kix.css` (replaces `lagoon.css`) |
 | Fonts | `@fontsource-variable/inter-tight`, `@fontsource-variable/jetbrains-mono` in `customCss`; Geist removed |
 | Expressive Code settings | `ec.config.mjs` (Starlight's `<Code>` needs them in their own file); theme `src/lib/kix-night.theme.json`; line numbers via `@expressive-code/plugin-line-numbers` |
-| Tables wrapped in a scrolling `div.kix-table` | `src/lib/rehype-table-wrap.mjs`, registered in `astro.config.mjs` → `markdown.rehypePlugins` |
+| Tables wrapped in a scrolling `div.kix-table` | `src/lib/rehype-table-wrap.mjs`, registered in `astro.config.mjs` → `markdown.processor` |
 | Header (logo, search trigger, version, GitHub, theme, Install the CLI, topic tabs) | `src/components/Header.astro`, `SiteTitle.astro`, `ThemeToggle.astro` |
 | Mobile menu footer (version + theme) | `src/components/ThemeSelect.astro` |
 | Left sidebar | `src/components/Sidebar.astro` |

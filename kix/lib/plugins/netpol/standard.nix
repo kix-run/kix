@@ -25,6 +25,7 @@
 let
   inherit (import ../../core/error.nix { inherit lib; }) fail;
   inherit (import ./interface.nix { inherit lib; }) checkEntities defaultDnsPeers;
+  inherit (import ./public-ranges.nix { inherit lib; }) publicRanges;
   kixKeys = (import ../../core/annotations.nix).keys;
 
   linkLocal4 = "169.254.0.0/16";
@@ -63,6 +64,7 @@ let
   # Return a NetworkPolicy port from a Service port or an intent port: the
   # pod port (`targetPort`, or `port` when unset), as a number when it is
   # one. A named port is valid in both directions of a NetworkPolicy.
+  # `endPort` makes it the range from the port to `endPort`.
   portOf =
     p:
     let
@@ -75,7 +77,8 @@ let
       {
         port = number;
         protocol = p.protocol or "TCP";
-      };
+      }
+      // lib.optionalAttrs (p ? endPort) { inherit (p) endPort; };
 
   portsOf = ports: builtins.filter (p: p != null) (map portOf ports);
 
@@ -136,6 +139,7 @@ let
       excludesPodsFromWorld = selectsPods && podRangeHoldsOnlyPods;
       seesServiceAddress = platform.ipBlockSeesServiceAddress;
       podStartsBeforePolicy = platform.podStartsBeforePolicy or false;
+      policySkipsOwnNode = platform.policySkipsOwnNode or false;
 
       # Build a NetworkPolicy. `selector` is the matchLabels of the pods it
       # selects, and `ingress` and `egress` are rules from these builders.
@@ -176,12 +180,14 @@ let
               // lib.optionalAttrs (ingress != [ ]) { ingress = strip ingress; }
               // lib.optionalAttrs (egress != [ ]) { egress = strip egress; };
           # Where the platform applies policy after a pod starts, every policy
-          # that isolates egress is open for that moment.
+          # that isolates egress is open for that moment. Where it applies no
+          # policy between a pod and its own node, every policy is open there.
           ids = lib.unique (
             builtins.concatMap (r: r._widened or [ ]) (ingress ++ egress)
             ++ lib.optional (
               podStartsBeforePolicy && builtins.elem "Egress" (spec.policyTypes or [ ])
             ) "pod-start-egress-open"
+            ++ lib.optional policySkipsOwnNode "own-node-open"
           );
           annotations =
             (extraArgs.annotations or { })
@@ -387,6 +393,17 @@ let
               lib.optional selectsPods "world-ingress-pods" ++ lib.optional selectsNodes "world-ingress-nodes";
         };
 
+      # Every public address. The cluster's declared ranges are left out on
+      # every platform, also where `world` keeps the node and pod subnets for
+      # the private endpoints in them, because this rule never means those.
+      internet = map (r: { ipBlock = r; }) (
+        publicRanges (
+          lib.optional (podCidr != null) podCidr
+          ++ nodeCidrs
+          ++ lib.optional (serviceCidr != null) serviceCidr
+        )
+      );
+
       apiServerSide =
         direction:
         if direction == "egress" then
@@ -578,6 +595,11 @@ let
                   apiServerEgressRule
                 else if target == "world" then
                   mkExternalEgressRule { entities = rule.entities or [ "world" ]; }
+                else if target == "internet" then
+                  mkRule {
+                    direction = "egress";
+                    peers = internet;
+                  }
                 else if target == "dns" then
                   dnsEgressRule
                 # Pods in every namespace. Cilium's `cluster` entity, which
@@ -606,7 +628,7 @@ let
                 else
                   fail {
                     message = "unknown egress intent target '${toString target}'.";
-                    fix = "Set `to` to \"apiserver\", \"world\", \"dns\", \"pods\", \"all-pods\", or \"node-local\".";
+                    fix = "Set `to` to \"apiserver\", \"world\", \"internet\", \"dns\", \"pods\", \"all-pods\", or \"node-local\".";
                   };
             in
             if target == "dns" || !(rule ? ports) then base else withPorts base rule.ports;

@@ -69,7 +69,7 @@
 #     };
 #   };
 #
-# `out` (the `s3Bucket` contract, `kix.contracts.experimental.s3Bucket`):
+# `out` (the `s3Bucket` contract, `kix.contracts.s3Bucket`):
 #   out.url, out.host, out.port   Garage's S3 endpoint, carrying an edge to
 #                                 the Job, so a consumer starts after its
 #                                 bucket exists
@@ -119,7 +119,7 @@
 }:
 let
   name = scope.instanceName;
-  contract = kix.contracts.experimental.s3Bucket;
+  contract = kix.contracts.s3Bucket;
 
   # Garage's rules (`is_valid_bucket_name` in
   # src/model/bucket_alias_table.rs): 3 to 63 lowercase letters, digits,

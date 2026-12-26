@@ -9,7 +9,7 @@
 rec {
   # The upstream release: meta.version, the default image.tag, and the CRD
   # tag in crds/sources.txt (kix-lib test external-secrets-sources-match-release).
-  release = "v2.15.0";
+  release = "v3.0.0";
 
   name = scope.instanceName;
   ns = scope.namespaceName;

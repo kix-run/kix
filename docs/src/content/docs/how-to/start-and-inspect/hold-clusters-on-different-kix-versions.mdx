@@ -1,6 +1,6 @@
 ---
 title: "Keep clusters on different versions of Kix"
-description: "Upgrade staging before production by adding a second Kix library input to flake.nix and mapping clusters to inputs in kix.toml."
+description: "Upgrade staging before production, or try a coming version on one cluster, by adding a second Kix library input to flake.nix and mapping clusters to inputs in kix.toml."
 ---
 
 import Command from '../../../../components/Command.astro';
@@ -9,7 +9,9 @@ By default, every cluster in a project uses the `kix` input in `flake.nix`, so
 `kix upgrade` upgrades all clusters together. To upgrade `staging` first and
 keep `prod` on its current version until you are ready, add a second Kix library
 input to `flake.nix` and map each cluster to an input in the `[versions]` table
-of `kix.toml`.
+of `kix.toml`. The same table lets one cluster
+[try a coming version](#try-a-coming-version-on-one-cluster) while the others
+stay on a release.
 
 :::note[Helpful background]
 - [Upgrade a project to a new version of Kix](/docs/how-to/start-and-inspect/upgrade-a-project-to-a-new-kix/): preview release notes, fix build errors one minor release at a time, and acknowledge changes to stored data.
@@ -38,6 +40,7 @@ assigned to it:
 
 ```nix title="flake.nix"
 {
+  inputs.nixpkgs.url    = "github:NixOS/nixpkgs/nixpkgs-unstable";
   inputs.kix.url        = "github:kix-run/kix/v0.12.3";
   inputs.kix-stable.url = "github:kix-run/kix/v0.12.3";
 
@@ -60,8 +63,9 @@ kix-stable = ["prod"]
 ```
 
 Version numbers stay in `flake.nix` and `flake.lock`. Once `[versions]` is set
-in `kix.toml`, every cluster in `flake.nix` must appear under one input, and
-`kix` must always pin the newest version of Kix in the project.
+in `kix.toml`, every cluster in `flake.nix` must appear under one input. The
+input `kix` is the project's default: commands that name no cluster, such as
+`kix doctor`, run its version.
 
 Track both files in Git so Kix sees them during evaluation:
 
@@ -200,6 +204,90 @@ or `kix.toml` when moving a cluster, along with `kix-upgrade.json`) and deploy
 `prod`:
 
 <Command commands={["kix deploy prod"]} cwd="my-project/" />
+
+## Try a coming version on one cluster
+
+To try a [nightly build](/docs/how-to/start-and-inspect/install-and-run-the-kix-cli/#try-a-nightly-build)
+or a prerelease on one cluster, give it an input of its own. `kix` stays on a
+release, so the other clusters, CI, and commands such as `kix doctor` do not
+change.
+
+:::caution[Every version of Kix involved must be newer than 0.14]
+Kix 0.14 and older refuse a project in which another input pins a newer version
+than `kix`. They stop with `Input ... must pin the newest version in the
+project` and change nothing. Before you start, check three things:
+
+- Every input in `[versions]` pins Kix 0.15.0 or later.
+- Every person who works on the project has Kix 0.15.0 or later on `PATH` (run
+  `kix self upgrade`).
+- So does every CI job and every other tool that runs Kix for the project.
+:::
+
+Add the input to `flake.nix`, and move the cluster to it in `kix.toml` (the
+version numbers are examples):
+
+```nix title="flake.nix (excerpt)"
+  inputs.kix.url      = "github:kix-run/kix/v0.15.0";
+  inputs.kix-next.url = "github:kix-run/kix/v0.16.0-nightly.202702010317";
+```
+
+```toml title="kix.toml"
+[versions]
+kix      = ["prod"]
+kix-next = ["staging"]
+```
+
+Lock the new input, review what changes, and deploy only that cluster:
+
+<Command
+  commands={[
+    "kix upgrade kix-next",
+    "kix plan staging",
+    "kix deploy staging",
+  ]}
+  cwd="my-project/"
+/>
+
+To move to a later nightly build, name it:
+`kix upgrade kix-next --to 0.16.0-nightly.202702080317`.
+
+When the release is out, run `kix upgrade` to move `kix` to it, and then
+`kix upgrade staging --to kix` to move the cluster back to the default input.
+
+Nightly builds are deleted after 90 days. After that, a machine that has not
+installed the build cannot run commands for `staging`, and `kix upgrade` cannot
+build the old version to compare with. Move to a newer build before then.
+
+## Go back to the older version
+
+In the project, going back is an edit: move the cluster to its old input in
+`kix.toml`, and remove the input you no longer need from `flake.nix` and
+`kix.toml`. You can also revert the commit.
+
+If the newer version has already deployed the cluster, the edit is not enough.
+Once Kix 0.16 or a nightly build of it has deployed a cluster, Kix 0.15 refuses
+to change that cluster, because it may not understand what the newer version
+stored there. Only the minor version counts, so Kix 0.16.0 can follow a nightly
+build of 0.16.0. You have two ways out:
+
+- **Go forward.** Stay on the newer version until its release is out, and move
+  the cluster to the release.
+- **Go back once, on purpose.** Deploy with the older version, and name the
+  exact version that deployed the cluster last:
+
+  <Command
+    commands={["KIX_ALLOW_DOWNGRADE=0.16.0-nightly.202702010317 kix deploy staging"]}
+    cwd="my-project/"
+  />
+
+  This works for `kix deploy` and `kix rollback`. It does not work with
+  `--operator` or `--offline`, or for `kix gc`. It also does not undo changes to
+  stored data: a database that a newer package version has upgraded may not run
+  with the older one. Read the release notes that `kix upgrade` prints before you
+  deploy.
+
+See [`kix deploy`](/docs/reference/cli/deploy/) for the message Kix shows when
+it refuses.
 
 ## Keep or remove the second input
 

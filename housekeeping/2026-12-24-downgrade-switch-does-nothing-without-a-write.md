@@ -1,0 +1,3 @@
+# 2026-12-24 · `kix deploy` (`cli/kix-cli/src/commands/deploy`) · `KIX_ALLOW_DOWNGRADE` has no effect when the build already matches the cluster.
+
+Seen on kind. Kix 0.15 had deployed a bundle built with 0.14.1, so every object matched the 0.14.1 build. `KIX_ALLOW_DOWNGRADE=<version> kix deploy platform` with 0.14.1 said the deploy could proceed and that the record would note the downgrade. It then printed "Nothing to apply" and wrote nothing, so the next plain `kix deploy` with 0.14.1 was still blocked. When the deploy has an object to write, the switch works and 0.14.1 can deploy normally afterwards.

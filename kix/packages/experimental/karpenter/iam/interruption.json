@@ -1,0 +1,15 @@
+{
+  "Statement": [
+    {
+      "Action": [
+        "sqs:DeleteMessage",
+        "sqs:GetQueueUrl",
+        "sqs:ReceiveMessage"
+      ],
+      "Effect": "Allow",
+      "Resource": "${KarpenterInterruptionQueue.Arn}",
+      "Sid": "AllowInterruptionQueueActions"
+    }
+  ],
+  "Version": "2012-10-17"
+}

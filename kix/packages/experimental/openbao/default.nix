@@ -39,12 +39,21 @@
 #     };
 #   };
 #
-# Upgrades. 2.7.2 to 2.7.3 is a patch release. Upstream's 2.7.3 release
-# notes name no upgrade step. The first deploy restarts each pod once. On
-# kind, 2.7.2 started on the Raft volumes that 2.7.3 had written, and 2.7.3
-# started again on those volumes after the rollback. Both times the static
-# seal unsealed the pods, the reconcile Job completed, and the
-# ExternalSecret read the stored value.
+# Upgrades. 2.7.3 to 2.7.4 is a patch release that changes how policies
+# match. Before it checks `allowed_parameters`, `denied_parameters`, or
+# `required_parameters`, OpenBao 2.7.4 converts each request parameter to
+# the type its API declares: `token_policies=admin` becomes the list
+# `["admin"]`, `token_ttl=1h` becomes the number 3600, and a deprecated name
+# such as `policies` on an auth role becomes `token_policies`. A rule
+# written for the old form no longer matches, so a `denied_parameters` rule
+# can stop refusing requests without an error. The package's own policies
+# use none of these keys.
+#
+# The first deploy restarts each pod once. On kind, 2.7.3 started on the
+# Raft volumes that 2.7.4 had written, and 2.7.4 started again on those
+# volumes after the rollback. Each time the static seal unsealed the pods,
+# the reconcile Job completed, and the ExternalSecret read a new value. A
+# Raft snapshot taken before the upgrade also restored on 2.7.3.
 #
 # Going back is not supported by upstream. Its upgrade guide says that
 # replacing the binary "will not cleanly downgrade OpenBao" and that the
@@ -52,8 +61,9 @@
 # data before an upgrade, so take a Raft snapshot first. Going back means
 # deploying the previous version of this package. Upstream's HA guide says
 # not to fail over from a newer OpenBao to an older one. A deploy replaces
-# the pods in order, so the peers run two versions for a while. We did not
-# test that mixed state.
+# the pods in order, so the peers run two versions for a while. On kind,
+# three pods ran 2.7.3 and 2.7.4 together for a few seconds while they
+# upgraded and again while they went back, and they kept their data.
 #
 # Unseal. With `seal.type = "static"` OpenBao unseals itself on every start
 # with the key in `unsealKey`. Anyone who can read that Secret and a Raft
@@ -211,13 +221,14 @@ in
     defaultAliases = [ "openbao" ];
     network.intents.tokenReview.egress = [ { to = "apiserver"; } ];
     # OpenBao's docs support the three most recent Kubernetes minor releases
-    # (website/content/partials/kubernetes-supported-versions.mdx at v2.7.3).
+    # (website/content/partials/kubernetes-supported-versions.mdx at v2.7.4).
+    # Kubernetes 1.38.0 came out the day before OpenBao 2.7.4.
     # The package uses only v1 APIs and Kubernetes TokenReview, and no
     # version is known to fail, so no hard range is set. Move `supported`
     # with `release`.
     k8s.supported = {
-      minVersion = "1.35";
-      maxVersion = "1.37";
+      minVersion = "1.36";
+      maxVersion = "1.38";
       source = "the supported Kubernetes versions in OpenBao's documentation";
     };
   };
@@ -285,7 +296,7 @@ in
     image = kix.options.image {
       repository = "quay.io/openbao/openbao";
       tag = release;
-      digest = "sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9";
+      digest = "sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908";
       description = "Image of the server and of the reconcile Job, which runs its `bao` CLI.";
     };
 

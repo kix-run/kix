@@ -1,0 +1,11 @@
+{
+  "Statement": [
+    {
+      "Action": "eks:DescribeCluster",
+      "Effect": "Allow",
+      "Resource": "arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}",
+      "Sid": "AllowAPIServerEndpointDiscovery"
+    }
+  ],
+  "Version": "2012-10-17"
+}

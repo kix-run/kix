@@ -11,7 +11,15 @@ import customResourceOwnReadiness from '/src/snippets/how-to/composition/custom-
 import widget from '/src/command-output/how-to/application-custom-resource-readiness/widget.json';
 
 Use a readiness declaration when a custom resource's controller does not set a
-standard `Ready` or `Available` condition. Declare the controller's convention
+standard `Ready` or `Available` condition. Without a declaration, Kix reads only
+these two conditions:
+
+- If the status has one of them, Kix waits until one is `True`.
+- If the status has neither, Kix counts the resource as ready, whichever other
+  conditions the controller writes. Kix therefore does not wait for a controller
+  that has not written its status yet.
+
+Declare the controller's convention
 on the CRD or CRD reference, then create resources through its typed builder:
 
 <Snippet {...customResourceReadiness} />
@@ -36,6 +44,26 @@ Kix then waits until `status.conditions` holds an entry with that `type` and
 `status`. Use this form for operators such as StackGres (`Bootstrapped`) and
 for Gateway API kinds (`Accepted` on a GatewayClass, `Programmed` on a
 Gateway), which never set `Ready` or `Available`.
+
+Some controllers write a value that you cannot know in advance, such as an
+address, once the resource works. For these, set `present = true` in place of
+`equals`: with `readiness = { path = "/status/address"; present = true; };`, Kix
+waits until `status.address` exists and is not `null` or empty.
+
+Some kinds have no `status.conditions`, but a list whose items each have their
+own `conditions`. A Gateway API policy, for example, reports `Accepted` in
+`status.ancestors` for each Gateway it applies to. For these, use
+`everyCondition`: with `readiness = { everyCondition = { path = "/status/ancestors"; type = "Accepted"; status = "True"; }; };`,
+Kix waits until the list has an item and every item has the condition. If the
+controller writes no item, the deploy waits until its time limit. This happens,
+for example, when a policy names a Gateway that does not exist.
+
+When the Gateway itself requires the policy, the two would wait for each other.
+Add `dependentsWaitFor = "existence";` beside the rule. Kix then deploys the
+Gateway once it has applied the policy, waits for the policy's readiness
+afterwards, and fails the deploy when the policy is rejected. See
+[`kix.run/readiness`](/docs/reference/annotations-crds-and-receipts/#kixrunreadiness)
+for what a rejected policy leaves in place.
 
 Keep this declaration in the package that owns or imports the CRD. Every custom
 resource created through `widgetCrd.out.mkCR` then receives the same readiness
@@ -68,18 +96,20 @@ readiness = {
 ```
 
 A `failed` entry is a condition (`type`, `status`, and an optional `reason`
-that narrows the match) or a status field (`path` and `equals`, for a
-controller that reports a phase such as `Failed`). Declare only states the
-controller does not leave on its own. A `Ready=False` that the controller
-retries, or a `Pending` while it waits for something else, is not one of
-them: declaring it would fail deploys that would have succeeded.
+that narrows the match), the same condition in any item of a list
+(`anyCondition`, with the `path` of the list), or a status field (`path` and
+`equals`, for a controller that reports a phase such as `Failed`). Declare only
+states the controller does not leave on its own. A `Ready=False` that the
+controller retries, or a `Pending` while it waits for something else, is not
+one of them: declaring it would fail deploys that would have succeeded.
 
 A condition entry is read as the controller's verdict on the spec, and the
-failure message says to change the object. A `path` entry is read as a
-runtime outcome, such as a backup that failed or a storage claim that was
-lost, unless it sets `rejected = true`. Give a runtime outcome a `hint` that
-says what to do next, and name in `message` the status fields to quote (one
-JSON pointer or a list):
+failure message says to change the object. A `path` entry is read as a runtime
+outcome, such as a backup that failed or a storage claim that was lost, unless
+it sets `rejected = true`. Give a runtime outcome a `hint` that says what to do
+next. An `anyCondition` entry takes a `hint` too, beside `anyCondition`, for a
+rejection that has another remedy than a change to the object. Name in
+`message` the status fields to quote (one JSON pointer or a list):
 
 ```nix
 failed = [
@@ -161,7 +191,7 @@ how to restart:
 
 <Snippet {...customResourceGenerationField} />
 
-`pendingRestart` takes the two shapes of a `failed` entry: a condition (`type`,
+`pendingRestart` takes two of the shapes of a `failed` entry: a condition (`type`,
 `status`, and an optional `reason`) or a status field (`path`, `equals`, and an
 optional `message` that names the status fields to quote). Kix reads it only
 once the resource is ready and its status describes the current spec. When the
@@ -183,6 +213,27 @@ A stopped KubeVirt VirtualMachine behaves the same way: it has no running
 guest, so its `status.observedGeneration` stops advancing, and Kix would wait on
 it after every edit. `observedGeneration = false` is the safe declaration for a
 stopped VM.
+
+## Watch readiness after the deploy
+
+A custom resource can stop being ready long after the deploy that created it.
+When the cluster has a `kube-state-metrics` instance, Kix configures it to
+report the ready condition of each custom resource, with no setting to add:
+
+```text
+kix_custom_resource_ready{group="cert-manager.io",kind="Certificate",namespace="app",name="web",type="Ready"} 1
+```
+
+The value is 1 when the condition has the declared status, and 0 otherwise. An
+alert on one kind reads:
+
+```text
+kix_custom_resource_ready{kind="Certificate"} == 0
+```
+
+Kix ships no alert on this series. Only kinds whose rule is a `condition` are
+reported. See [Readiness as a metric](/docs/reference/secrets-crds-and-rbac/#readiness-as-a-metric)
+for the labels and the cases that give no series.
 
 ## Check the generated custom resource
 

@@ -352,6 +352,7 @@ rec {
     }:
     let
       importDef = instCfg.package;
+      targetNamespace = importDef.namespace or null;
 
       # Report an error about this import, naming it in the record's
       # `instance` field.
@@ -362,12 +363,11 @@ rec {
           let
             importScope = mkImportScope {
               inherit (clusterConfig) clusterDomain;
-              inherit
-                instanceName
-                namespaceName
-                namespaceResource
-                clusterLabels
-                ;
+              inherit instanceName clusterLabels;
+              # The address and the network policy follow the object this
+              # import stands for, which can be in another namespace.
+              namespaceName = if targetNamespace == null then namespaceName else targetNamespace;
+              namespaceResource = if targetNamespace == null then namespaceResource else targetNamespace;
             };
 
             depArgNames = builtins.attrNames (

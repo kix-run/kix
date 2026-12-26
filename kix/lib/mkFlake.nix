@@ -7,9 +7,8 @@
 # the copy a command reads is evaluated. `[versions]` names the clusters each
 # Kix input builds. The outputs read only the input `kix`, and the CLI swaps in
 # a cluster's own input before it evaluates, so `onItsLibrary` fails a cluster
-# evaluated with another input's library. A library older than the tag
-# `flake.lock` records is held back (`heldBack`) and skips arguments it does
-# not know.
+# evaluated with another input's library. Every version of Kix in a project
+# reads the same flake.nix, and each refuses an argument it does not know.
 
 {
   inputs,
@@ -40,7 +39,7 @@
   ],
 
   # Arguments this library does not know. `unknownArguments` below refuses
-  # them unless a newer version of Kix in the same project may read them.
+  # them with a message that says what to do.
   ...
 }@arguments:
 
@@ -80,10 +79,7 @@ let
   versions = settings.versions or null;
   inputOf =
     name:
-    lib.findFirst (
-      # A newer version of Kix may write an entry that is not a list.
-      input: builtins.isList versions.${input} && builtins.elem name versions.${input}
-    ) null (builtins.attrNames versions);
+    lib.findFirst (input: builtins.elem name versions.${input}) null (builtins.attrNames versions);
 
   # Return `cluster` when this library is the input that `[versions]` names
   # for it. The flake's outputs read only the input `kix`, and Kix replaces
@@ -119,86 +115,7 @@ let
     else
       cluster;
 
-  # The release tag that flake.lock records for the input `kix`, or null
-  # when the project has no lock or `kix` names no tag. Replacing the input
-  # for one evaluation does not change the file, so this is the newest
-  # version of Kix in the project.
-  lockedKixTag =
-    let
-      lockFile = if self == null then null else "${self}/flake.lock";
-      lock =
-        if lockFile != null && builtins.pathExists lockFile then
-          builtins.fromJSON (builtins.readFile lockFile)
-        else
-          { };
-      node = lock.nodes.${lock.root or "root"}.inputs.kix or null;
-      ref = if builtins.isString node then lock.nodes.${node}.original.ref or null else null;
-    in
-    if ref == null then null else lib.removePrefix "refs/tags/" ref;
-
   libraryVersion = import ./library-version.nix;
-
-  # Split a Kix version such as `0.12.3` or `0.12.0-rc.1` into its three
-  # numbers and the parts of its pre-release label. Return null for text
-  # that is not a version, such as a branch name.
-  parseVersion =
-    text:
-    let
-      match = builtins.match "([0-9]+)\\.([0-9]+)\\.([0-9]+)(-([0-9A-Za-z.-]+))?" text;
-      pre = builtins.elemAt match 4;
-    in
-    if match == null then
-      null
-    else
-      {
-        numbers = map lib.toIntBase10 (lib.take 3 match);
-        pre = if pre == null then null else lib.splitString "." pre;
-      };
-
-  # Compare two parts of a pre-release label as semantic versioning does:
-  # numbers by value, and a number before a word.
-  comparePart =
-    a: b:
-    let
-      number = part: builtins.match "[0-9]+" part != null;
-    in
-    if number a && number b then
-      lib.compare (lib.toIntBase10 a) (lib.toIntBase10 b)
-    else if number a then
-      -1
-    else if number b then
-      1
-    else
-      lib.compare a b;
-
-  # Whether the version `a` is older than `b`. A pre-release is older than
-  # its release.
-  olderVersion =
-    a: b:
-    let
-      numbers = lib.compareLists lib.compare a.numbers b.numbers;
-    in
-    if numbers != 0 then
-      numbers < 0
-    else if a.pre == null then
-      false
-    else if b.pre == null then
-      true
-    else
-      lib.compareLists comparePart a.pre b.pre < 0;
-
-  # Whether this library is an older version of Kix than the release the
-  # project's input `kix` pins, which holds some clusters back on it
-  # (`[versions]`). Every version reads the same flake.nix, so an older one
-  # skips the arguments it does not know. The library of `kix` is the
-  # newest and checks them. A `kix` input on a branch names no release, so
-  # every library checks its arguments.
-  heldBack =
-    let
-      newest = if lockedKixTag == null then null else parseVersion (lib.removePrefix "v" lockedKixTag);
-      own = if libraryVersion == null then null else parseVersion libraryVersion;
-    in
-    versions != null && newest != null && own != null && olderVersion own newest;
 
   unknownArguments = builtins.attrNames (
     removeAttrs arguments [
@@ -429,10 +346,12 @@ let
         # Kix reads this to name the library release in its
         # messages and to compare it with its own version. Kix shows the
         # stack frames of an error that sit under `projectRoot`, the
-        # project's own files, and hides the rest.
+        # project's own files, and hides the rest. It reads only the text, and
+        # with string context `nix eval` would copy the whole project into
+        # the store to print it.
         kixLibrary = {
           inherit (kix) version;
-          projectRoot = if self == null then null else toString self;
+          projectRoot = if self == null then null else builtins.unsafeDiscardStringContext (toString self);
         };
         # The library and package set the flake's builder uses, in the shape
         # a cluster function receives them. A project that merges these
@@ -474,7 +393,7 @@ let
   # the whole set.
   checked =
     outputs:
-    if unknownArguments != [ ] && !heldBack then
+    if unknownArguments != [ ] then
       fail {
         message = "Unknown `mkFlake` argument ${
           lib.concatMapStringsSep ", " (a: "`${a}`") unknownArguments

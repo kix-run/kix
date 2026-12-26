@@ -70,9 +70,9 @@
 # routes that the previous one left behind. Traefik 3.8 needs Gateway API
 # v1.7.0, so a platform import of an older bundle is refused [K3665]. Going
 # back is a deploy of the previous package version. Both directions between
-# 3.8.0 and 3.8.2 were tested on kind with two HTTPRoutes serving traffic:
-# the Gateway stayed Programmed, and both routes returned 200 after each
-# deploy.
+# 3.8.2 and 3.8.3 were tested on kind with HTTPRoutes and a TLSRoute. Since
+# 3.8.3, Traefik rejects a listener or a BackendTLSPolicy whose options hold
+# a `traefik.io/` key it does not know. 3.8.2 ignored every such key.
 #
 # Escape hatches: `extraArgs`, `env`, `service.spec`, `service.annotations`,
 # and the instance's `partsOverlays`.
@@ -97,7 +97,7 @@
 }:
 
 let
-  release = "v3.8.2";
+  release = "v3.8.3";
 
   # Traefik's GatewayClass controller, pkg/provider/kubernetes/gateway/kubernetes.go.
   controllerName = "traefik.io/gateway-controller";
@@ -168,12 +168,12 @@ in
     scope = "cluster";
     # Traefik's docs say it supports the latest three Kubernetes minor
     # versions (docs/content/includes/kubernetes-requirements.md). Nothing is
-    # known to fail outside that range, so Kix only warns. Kubernetes v1.37
-    # is the newest minor release at Traefik 3.8.2. Move `supported`
+    # known to fail outside that range, so Kix only warns. Kubernetes v1.38
+    # is the newest minor release at Traefik 3.8.3. Move `supported`
     # with `release`.
     k8s.supported = {
-      minVersion = "1.35";
-      maxVersion = "1.37";
+      minVersion = "1.36";
+      maxVersion = "1.38";
       source = "the Kubernetes requirements in Traefik's docs";
     };
     network.intents = {
@@ -201,7 +201,7 @@ in
     image = kix.options.image {
       repository = "docker.io/library/traefik";
       tag = release;
-      digest = "sha256:941d9c397e4e3a22376d0c7d188c441375f42ff6314330a67ab9ea5a21c32968";
+      digest = "sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09";
       description = "Image of Traefik.";
     };
     replicas = lib.mkOption {
@@ -214,7 +214,7 @@ in
         node = 2;
         zone = 2;
       };
-      defaultText = lib.literalMD "1, 2, 2, or 3 for the cluster's availability level `none`, `pod`, `node`, or `zone`";
+      defaultText = lib.literalMD "1 at availability `none`, otherwise 2";
       description = "Traefik replicas. Every replica serves traffic and writes Gateway status.";
     };
     listeners = lib.mkOption {
@@ -288,6 +288,19 @@ in
         selector, status Service, and experimental channel, `--configFile`,
         and every flag of the other Kubernetes providers. Traefik reads flag
         names in any case.
+      '';
+    };
+    terminationGracePeriodSeconds = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 30;
+      description = ''
+        Seconds Kubernetes waits for a Traefik pod to stop before it kills it.
+        After `SIGTERM`, each entrypoint accepts new connections for
+        `transport.lifeCycle.requestAcceptGraceTimeout` (`0s` by default),
+        then lets open requests finish for `transport.lifeCycle.graceTimeOut`
+        (`10s` by default). A cloud load balancer keeps sending connections to
+        a stopping pod for a while, so raise the first with `extraArgs` and
+        keep this value above the sum of both.
       '';
     };
     env = kix.options.env // {
@@ -664,10 +677,7 @@ in
                 metadata.labels = selectorLabels;
                 spec = {
                   serviceAccount = self.serviceAccount;
-                  # Traefik drains open connections for
-                  # entryPoints.<name>.transport.lifeCycle.graceTimeOut,
-                  # 10s by default.
-                  terminationGracePeriodSeconds = 30;
+                  inherit (config) terminationGracePeriodSeconds;
                   securityContext = {
                     runAsNonRoot = true;
                     runAsUser = 65532;

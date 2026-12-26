@@ -66,12 +66,14 @@ use crate::cluster::inventory::SharedOrphan;
 use crate::cluster::inventory::{Live, LiveObjects};
 use crate::cluster::kubernetes_version;
 use crate::cluster::migrate::{
-    DataHeld, MigrationPair, detect_migration_pairs, replaces_losing_data,
+    DataHeld, MigrationPair, builds_going_back, detect_migration_pairs, replaces_losing_data,
+    with_older_data,
 };
 use crate::cluster::ops::ResourceIo;
 use crate::cluster::ops::{
     Cluster, DryRun, Force, KubeResources, RecordConfig, kept_orphans_revision,
 };
+use crate::cluster::platform_grant::{self, ConsumerBuild};
 use crate::cluster::preview::{DryRunAnswer, DryRunOutcome, PruneAnswer};
 use crate::cluster::revision::RevisionSet;
 use crate::cluster::scheduler::{
@@ -121,6 +123,11 @@ struct Changes {
     /// The orphans that need the migration write. The run writes it to the
     /// ones it keeps.
     orphan_migrations: Vec<ResourceId>,
+    /// The objects the run takes over ([`decide::Adopted`]), or `None` when
+    /// the plan did not read the cluster.
+    adopts: Option<Vec<decide::Adopted>>,
+    /// The objects whose data the run takes back to an older version.
+    older_data: Vec<MigrationPair>,
 }
 
 /// Where a plan runs: a connection to the cluster, its discovery read
@@ -190,6 +197,10 @@ pub struct CheckedPlan {
     /// run that changes no object has no record to write. A plan made with
     /// `--only` never makes its record current, so it counts as named.
     record_current: bool,
+    /// Whether the last deploy of the current record's build ended well
+    /// ([`Record::ended_well`]). A plan made with `--only` counts as if it
+    /// did, because it checks only its own part.
+    ended_well: bool,
     /// The Kix cluster the check found its records and shared orphans by.
     /// The run finalizes its record and prunes under it.
     cluster: String,
@@ -224,6 +235,11 @@ pub struct CheckedPlan {
     /// A run of the plan first gives records an older Kix wrote revisions
     /// ([`crate::cluster::revision::convert`]).
     converts: bool,
+    /// The objects the run takes over, sorted, or `None` when the plan did
+    /// not read the cluster.
+    adopts: Option<Vec<super::document::Adoption>>,
+    /// The objects whose data the run takes back to an older version.
+    older_data: Vec<MigrationPair>,
 }
 
 /// What [`CheckedPlan::run`] passes to the engine about the migration write.
@@ -237,13 +253,24 @@ pub enum Work {
     /// It writes and prunes nothing, but it reports Jobs whose last run
     /// failed, or reads Jobs the plan could not read.
     JobsOnly,
-    /// It changes no object, but the cluster's current record does not name
-    /// this build, so the run makes this build's record current. The objects
+    /// It changes no object, but the run checks the whole build and makes
+    /// its record current ([`CheckedPlan::unproven`] says why). The objects
     /// on the cluster already match the build, as after a failed deploy that
     /// applied everything.
     RecordOnly,
     /// It writes or prunes.
     Changes,
+}
+
+/// Why a run checks the whole build although it writes no object
+/// ([`CheckedPlan::unproven`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unproven {
+    /// The cluster's current record does not name this build.
+    NotActive,
+    /// It does, but the last deploy of the build failed, was stopped, or
+    /// deployed only a part of it.
+    Unfinished,
 }
 
 /// What a deploy of a [`CheckedPlan`] does ([`CheckedPlan::start`]).
@@ -287,8 +314,9 @@ async fn supersede(client: &Client, names: &[String]) -> usize {
 
 /// What the checks a command makes when it connects read from the new
 /// build: the binding check ([`binding::check`]), the name check
-/// ([`binding::check_name`]), and the Kubernetes version check
-/// ([`kubernetes_version::check`]).
+/// ([`binding::check_name`]), the Kubernetes version check
+/// ([`kubernetes_version::check`]), and the check of a consumer's build
+/// against its platform's grant ([`platform_grant::check`]).
 #[derive(Debug, Clone)]
 pub struct TargetChecks {
     cluster: String,
@@ -296,6 +324,7 @@ pub struct TargetChecks {
     kubernetes_uid: Option<String>,
     kubernetes_version: Option<String>,
     kubernetes_version_from: Option<String>,
+    consumer: Option<ConsumerBuild>,
 }
 
 impl TargetChecks {
@@ -307,17 +336,21 @@ impl TargetChecks {
             kubernetes_uid: graph.kubernetes_uid.clone(),
             kubernetes_version: graph.kubernetes_version.clone(),
             kubernetes_version_from: graph.kubernetes_version_from.clone(),
+            consumer: ConsumerBuild::of(graph),
         }
     }
 
     /// Refuse to deploy the build to the Kubernetes cluster behind `client`
     /// when it belongs to another one, when it would deploy a cluster that
-    /// Kix 0.6 named `cluster` under a new name, or when it was checked
-    /// against a Kubernetes version that cluster does not run.
+    /// Kix 0.6 named `cluster` under a new name, when it was checked
+    /// against a Kubernetes version that cluster does not run, or when it is
+    /// outside what its platform grants it. Pass `report` the event for a
+    /// grant that could not be checked.
     pub async fn run(
         &self,
         client: &Client,
         connection: &binding::Connection,
+        report: &dyn Fn(PlanEvent<'_>),
     ) -> Result<(), PlanError> {
         binding::check(
             client,
@@ -339,11 +372,43 @@ impl TargetChecks {
             self.kubernetes_version_from.as_deref(),
         )
         .await
-        .map_err(|e| PlanError::KubernetesVersion(Box::new(e)))
+        .map_err(|e| PlanError::KubernetesVersion(Box::new(e)))?;
+        check_grant(client, &self.cluster, self.consumer.as_ref(), report).await
     }
 }
 
+/// Refuse a build of `cluster` that is outside what its platform grants it, or
+/// that drops the platform ([`platform_grant::check`]), and pass `report` the
+/// event for a grant that could not be checked. `consumer` is `None` for a
+/// build that is no consumer's.
+async fn check_grant(
+    client: &Client,
+    cluster: &str,
+    consumer: Option<&ConsumerBuild>,
+    report: &dyn Fn(PlanEvent<'_>),
+) -> Result<(), PlanError> {
+    let unchecked = platform_grant::check(client, cluster, consumer)
+        .await
+        .map_err(|e| PlanError::Grant(Box::new(e)))?;
+    if let Some(unchecked) = &unchecked {
+        report(PlanEvent::GrantUnchecked(unchecked));
+    }
+    Ok(())
+}
+
 impl CheckedPlan {
+    /// Return the objects a run of the plan takes over, sorted, or `None`
+    /// when the plan did not read the cluster.
+    pub fn adopts(&self) -> Option<&[super::document::Adoption]> {
+        self.adopts.as_deref()
+    }
+
+    /// Return the objects whose data the run takes back to an older version
+    /// ([`crate::cluster::migrate::goes_back`]).
+    pub fn older_data(&self) -> &[MigrationPair] {
+        &self.older_data
+    }
+
     /// Return the flags that the plan was made and checked with.
     pub fn flags(&self) -> &PlanFlags {
         &self.flags
@@ -567,12 +632,7 @@ impl CheckedPlan {
     /// [`LastRuns`], so this cannot be asked before the plan has read the
     /// cluster.
     pub fn work(&self, last_runs: &LastRuns) -> Work {
-        let writes = self
-            .plan
-            .nodes()
-            .iter()
-            .any(|n| n.action.written().is_some());
-        if writes
+        if self.writes_objects()
             || !self.orphans.is_empty()
             || self.migrations.count() > 0
             || !self.migrations.releases.is_empty()
@@ -583,9 +643,57 @@ impl CheckedPlan {
         match last_runs {
             LastRuns::Read { failed } if !failed.is_empty() => Work::JobsOnly,
             LastRuns::Unreadable => Work::JobsOnly,
-            LastRuns::Read { .. } if !self.record_current => Work::RecordOnly,
+            LastRuns::Read { .. } if self.unproven().is_some() => Work::RecordOnly,
             LastRuns::Read { .. } => Work::Nothing,
         }
+    }
+
+    /// Return why a run of the plan checks the whole build although it
+    /// writes no object, or `None` when it writes one or when the cluster's
+    /// current record says that a deploy of this build ended well.
+    pub fn unproven(&self) -> Option<Unproven> {
+        if self.writes_objects() {
+            None
+        } else if !self.record_current {
+            Some(Unproven::NotActive)
+        } else if !self.ended_well {
+            Some(Unproven::Unfinished)
+        } else {
+            None
+        }
+    }
+
+    /// Take from `current`, the cluster's current record, whether the last
+    /// deploy of its build ended well. A plan made with `--offline` learns it
+    /// only once the command connects.
+    pub fn note_last_deploy(&mut self, current: &Record) {
+        self.ended_well = !self.flags.only.is_empty() || current.ended_well();
+    }
+
+    /// Return whether the plan writes an object of the build.
+    fn writes_objects(&self) -> bool {
+        self.plan
+            .nodes()
+            .iter()
+            .any(|n| n.action.written().is_some())
+    }
+
+    /// Return whether a run of the plan checks the whole build
+    /// ([`DeployPlan::checks_build`]): it writes or deletes something, or
+    /// nothing says that the build's objects are ready.
+    fn checks_build(&self) -> bool {
+        let prunes = self.flags.prune_first || self.flags.prune == PrunePolicy::Delete;
+        let deletes = prunes
+            && self
+                .orphans
+                .iter()
+                .any(|rid| self.prior.keep.never_pruned(rid).is_none());
+        self.flags.only.is_empty()
+            && (self.writes_objects()
+                || deletes
+                || self.migrations.count() > 0
+                || self.converts
+                || self.unproven().is_some())
     }
 
     /// Return whether a deploy of the plan writes to the cluster, and so
@@ -740,13 +848,14 @@ impl CheckedPlan {
     /// guarded client, and the finalize commits the deploy on `lock`. The
     /// caller releases it. The prune follows the flags the check used.
     pub async fn run(
-        self,
+        mut self,
         target: Target,
         lock: Arc<Lock>,
         receipt: Option<Value>,
         config: SchedulerConfig,
         observer: Arc<dyn DeployObserver>,
     ) -> Result<DeployResult, DeployError> {
+        self.plan.checks_build = self.checks_build();
         let ending = self.ending();
         let only = self.applied_instances();
         let force = self.force();
@@ -1098,7 +1207,8 @@ pub struct Replanned {
 
 /// Return the stateful migrations of `checked`, the plan of `new_manifests`
 /// against `baseline`: objects that hold data and leave the build for
-/// another, and replaces that delete data.
+/// another, replaces that delete data, and objects whose data goes back to
+/// an older version.
 fn migration_pairs(
     checked: &CheckedPlan,
     new_manifests: &[Value],
@@ -1125,8 +1235,9 @@ fn migration_pairs(
             .collect();
         pairs.retain(|pair| written.contains(&pair.target));
     }
-    pairs.extend(replaces_losing_data(
-        checked.plan.nodes().iter().map(|n| &n.action),
+    pairs.extend(with_older_data(
+        replaces_losing_data(checked.plan.nodes().iter().map(|n| &n.action)),
+        checked.older_data().iter().cloned(),
     ));
     pairs
 }
@@ -1185,7 +1296,7 @@ impl<'a> Planner<'a> {
                 let client = session.client().clone();
                 let connection = session.connection().clone();
                 TargetChecks::of(new_graph)
-                    .run(&client, &connection)
+                    .run(&client, &connection, self.report)
                     .await?;
                 if let Some(settle) = &self.settle {
                     self.take_back(&client, new_graph, settle).await?;
@@ -1236,7 +1347,12 @@ impl<'a> Planner<'a> {
         let baseline = Baseline::of_cluster(&client, build, self.report).await?;
         let ledger = ledger_for(&client, &baseline, graph, new_manifests).await?;
         let head = read_head(&client, cluster).await?;
-        let live = read_live(&client, &listed_ids(new_manifests, Some(&ledger))).await?;
+        let live = read_live(
+            &client,
+            &listed_ids(new_manifests, Some(&ledger)),
+            &made_ids(new_manifests),
+        )
+        .await?;
         let mut checked = self
             .check(
                 graph,
@@ -1394,7 +1510,9 @@ impl<'a> Planner<'a> {
     /// which talks to the Kubernetes cluster of `connection`.
     /// The baseline is [`Baseline::of_record`]. The rollback command makes
     /// its own target checks before this, because a rollback must not be
-    /// refused for a Kubernetes upgrade during an incident.
+    /// refused for a Kubernetes upgrade during an incident. A consumer's
+    /// rollback is still held to its platform's grant, because the platform
+    /// may have given the namespace of the earlier build to something else.
     pub async fn rollback(
         &self,
         build: InstallableBuild,
@@ -1404,6 +1522,15 @@ impl<'a> Planner<'a> {
         connection: binding::Connection,
     ) -> Result<Planned, PlanError> {
         let cluster = build.graph().cluster_name.clone();
+        check_grant(
+            &client,
+            &cluster,
+            ConsumerBuild::of(build.graph())
+                .map(ConsumerBuild::rolled_back)
+                .as_ref(),
+            self.report,
+        )
+        .await?;
         refuse_older_operator(&client, &cluster).await?;
         let baseline = Baseline::of_record(records, &cluster, current, self.report).await?;
         self.planned(build, baseline, Some((client, connection)))
@@ -1431,7 +1558,12 @@ impl<'a> Planner<'a> {
         let read = match client {
             Some((client, connection)) => {
                 let head = read_head(&client, &new_graph.cluster_name).await?;
-                let live = read_live(&client, &listed_ids(&new_manifests, ledger.as_ref())).await?;
+                let live = read_live(
+                    &client,
+                    &listed_ids(&new_manifests, ledger.as_ref()),
+                    &made_ids(&new_manifests),
+                )
+                .await?;
                 Some((client, connection, live, head))
             }
             None => None,
@@ -1486,9 +1618,14 @@ impl<'a> Planner<'a> {
             None => None,
         };
         let live = match client {
-            Some(client) => {
-                Some(read_live(client, &listed_ids(&new_manifests, ledger.as_ref())).await?)
-            }
+            Some(client) => Some(
+                read_live(
+                    client,
+                    &listed_ids(&new_manifests, ledger.as_ref()),
+                    &made_ids(&new_manifests),
+                )
+                .await?,
+            ),
             None => None,
         };
         self.check(
@@ -1529,6 +1666,8 @@ impl<'a> Planner<'a> {
             orphan_manifests: Vec::new(),
             migrations: Migrations::default(),
             orphan_migrations: Vec::new(),
+            adopts: None,
+            older_data: builds_going_back(new_manifests, &baseline.active_manifests),
         }
     }
 
@@ -1591,6 +1730,8 @@ impl<'a> Planner<'a> {
             consumed: Some(ledger.taken_in().to_vec()),
             orphan_manifests,
             orphan_migrations: decided.orphan_migrations,
+            adopts: Some(decided.adopts),
+            older_data: decided.older_data,
             migrations: Migrations {
                 objects: decided.migrations.into_iter().collect(),
                 renamed: decided.renamed.into_iter().collect(),
@@ -1639,6 +1780,8 @@ impl<'a> Planner<'a> {
             orphan_manifests,
             mut migrations,
             orphan_migrations,
+            adopts,
+            mut older_data,
         } = match (ledger, read) {
             (Some(ledger), Some((_, live))) => self.decided(new_manifests, ledger, live)?,
             _ => self.changes(new_manifests, baseline),
@@ -1732,7 +1875,7 @@ impl<'a> Planner<'a> {
         let orphan_markers = import_markers(&[&orphan_manifests, &baseline_manifests], &orphans);
         let prior = {
             let manifests =
-                crate::cluster::apply::baseline_manifests(&baseline_manifests, &[orphan_manifests]);
+                crate::cluster::apply::baseline_manifests(baseline_manifests, orphan_manifests);
             match ledger {
                 Some(ledger) => ledger.prior(manifests),
                 None => Prior::of_build(manifests),
@@ -1783,9 +1926,39 @@ impl<'a> Planner<'a> {
 
         pkg_diff.replaces =
             super::document::Replaced::of_changes(plan.nodes().iter().map(|n| &n.action));
+        // A deploy with `--only` adopts only the objects it writes, and
+        // takes only their data back to an older version.
+        let written: HashSet<ResourceId> = plan
+            .nodes()
+            .iter()
+            .filter_map(|n| match &n.action {
+                ChangeAction::Apply(m) | ChangeAction::Replace(m, _) => {
+                    Some(ResourceId::from_value(m))
+                }
+                ChangeAction::Skip(_) | ChangeAction::Orphan(_) => None,
+            })
+            .collect();
+        older_data.retain(|pair| written.contains(&pair.target));
+        let adopts = adopts.map(|adopts| {
+            adopts
+                .into_iter()
+                .filter(|a| written.contains(&a.id))
+                .map(|a| super::document::Adoption {
+                    group: a.id.group,
+                    kind: a.id.kind,
+                    namespace: a.id.namespace,
+                    name: a.id.name,
+                    uid: a.uid,
+                    managers: a.managers,
+                })
+                .collect()
+        });
         let record_current = partial
             || activation_name.is_none()
             || baseline.active().map(|a| &a.name) == activation_name.as_ref();
+        // The current record names this build or none, or the build is
+        // checked anyway.
+        let ended_well = partial || baseline.active().is_none_or(Record::ended_well);
         Ok(CheckedPlan {
             flags: self.flags.clone(),
             build_hashes: crate::cluster::revision::convert::BuildHashes::of(new_manifests),
@@ -1801,6 +1974,7 @@ impl<'a> Planner<'a> {
             record: record.cloned(),
             consumed_failed,
             record_current,
+            ended_well,
             cluster: cluster.to_string(),
             prior,
             revisions,
@@ -1810,6 +1984,8 @@ impl<'a> Planner<'a> {
             force: force.into_iter().map(|rid| (rid, None)).collect(),
             migrations,
             converts: ledger.is_some_and(Ledger::converts),
+            adopts,
+            older_data,
         })
     }
 }
@@ -1888,6 +2064,11 @@ pub(crate) async fn refuse_older_operator(client: &Client, cluster: &str) -> Res
         Ok(Some(refusal)) => Err(PlanError::OperatorWithoutRevisions(Box::new(refusal))),
         Err(e) => Err(PlanError::OperatorFeatures(Box::new(e))),
     }
+}
+
+/// Return the objects the build makes ([`lifecycle::made_by`]).
+fn made_ids(new_manifests: &[Value]) -> Vec<ResourceId> {
+    lifecycle::made_by(new_manifests).collect()
 }
 
 /// Return the objects a plan lists on the cluster: those `new_manifests`
@@ -2037,13 +2218,23 @@ fn select_only(
 }
 
 /// List each kind of `ids` on the cluster behind `client`, once.
-async fn read_live(client: &Client, ids: &[ResourceId]) -> Result<LiveObjects, PlanError> {
+async fn read_live(
+    client: &Client,
+    ids: &[ResourceId],
+    made: &[ResourceId],
+) -> Result<LiveObjects, PlanError> {
     let discovery = discovery::discover_available(client)
         .await
         .map_err(|e| PlanError::Discovery(Box::new(e)))?;
-    LiveObjects::list(client, &discovery, ids)
+    let mut live = LiveObjects::list(client, &discovery, ids)
         .await
-        .map_err(|e| PlanError::ReadLive(Box::new(e)))
+        .map_err(|e| PlanError::ReadLive(Box::new(e)))?;
+    // An object made without Kix's label is not in the listing. The plan
+    // reads each one the build makes, so it shows the deploy taking it over.
+    live.read_unlabelled(client, &discovery, made)
+        .await
+        .map_err(|e| PlanError::ReadLive(Box::new(e)))?;
+    Ok(live)
 }
 
 fn manifests_of(graph: &StoreGraph) -> Vec<Value> {
@@ -2244,7 +2435,7 @@ fn declared_crd(manifest: &Value) -> Option<String> {
 mod tests {
     use super::*;
     use crate::cluster::fake_api::FakeApi;
-    use crate::manifest::lifecycle::{PHASE_ACTIVE, PHASE_SUPERSEDED};
+    use crate::manifest::lifecycle::{PHASE_ACTIVE, PHASE_DEGRADED, PHASE_SUPERSEDED};
     use crate::manifest::types::CLUSTER_SCOPED;
     use serde_json::json;
 
@@ -2318,6 +2509,28 @@ mod tests {
         ResourceId::new("", kind, ns, name)
     }
 
+    /// An object of the build this account may not GET may exist without
+    /// Kix's label, so it reads as unread, which stops a plan, and names
+    /// its resource.
+    #[tokio::test]
+    async fn an_object_the_plan_may_not_get_is_unread() {
+        let api = FakeApi::new([]);
+        api.fail_next("/api/v1/namespaces/app/configmaps/hidden", 1, 403);
+        let hidden = rid("ConfigMap", "app", "hidden");
+        let live = read_live(
+            &api.client(),
+            std::slice::from_ref(&hidden),
+            std::slice::from_ref(&hidden),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            live.get(&hidden),
+            crate::cluster::inventory::Live::Unread
+        ));
+        assert_eq!(live.forbidden_resource(&hidden), Some("configmaps"));
+    }
+
     /// An add-on API that does not answer stops the plan only when the plan
     /// must read an object of its group. Objects of every other kind are
     /// read as usual.
@@ -2328,7 +2541,7 @@ mod tests {
         let config_map = rid("ConfigMap", "app", "c");
         let job = ResourceId::new("batch", "Job", "app", "j");
 
-        let live = read_live(&api.client(), std::slice::from_ref(&config_map))
+        let live = read_live(&api.client(), std::slice::from_ref(&config_map), &[])
             .await
             .unwrap();
         assert!(matches!(
@@ -2336,7 +2549,7 @@ mod tests {
             crate::cluster::inventory::Live::Absent
         ));
 
-        let err = read_live(&api.client(), &[config_map, job])
+        let err = read_live(&api.client(), &[config_map, job], &[])
             .await
             .unwrap_err()
             .to_string();
@@ -2496,6 +2709,7 @@ mod tests {
         baseline.failed.consumed = vec!["rec-failed".to_string()];
         baseline.active = current.map(|name| crate::cluster::activation::Record {
             name: name.to_string(),
+            phase: crate::manifest::lifecycle::PHASE_ACTIVE.to_string(),
             ..Default::default()
         });
         crate::plan::fixtures::plan(&baseline, &build, crate::plan::fixtures::flags(&[])).unwrap()
@@ -2713,6 +2927,38 @@ mod tests {
         }
     }
 
+    /// A run checks the whole build unless it writes and deletes nothing over
+    /// a record whose last deploy ended well. One with `--only` never does.
+    #[test]
+    fn a_run_checks_the_build_unless_the_last_deploy_proved_it() {
+        let good = unchanged_plan;
+        assert!(!good().checks_build());
+
+        // An orphan counts only when the run deletes it.
+        let mut orphan = good();
+        orphan.orphans = vec![rid("ConfigMap", "app", "old")];
+        assert!(!orphan.checks_build());
+        orphan.flags.prune = PrunePolicy::Delete;
+        assert!(orphan.checks_build());
+
+        assert!(plan_over(Some("rec-other")).checks_build());
+        assert!(plan_over(None).checks_build());
+
+        let unfinished = |phase: &str, since: Option<&str>| Record {
+            phase: phase.into(),
+            unfinished_since: since.map(str::to_string),
+            ..Default::default()
+        };
+        let mut checked = good();
+        checked.note_last_deploy(&unfinished(PHASE_ACTIVE, Some("2026-11-25T10:00:00Z")));
+        assert_eq!(checked.unproven(), Some(Unproven::Unfinished));
+        assert!(checked.checks_build());
+        checked.note_last_deploy(&unfinished(PHASE_DEGRADED, None));
+        assert!(checked.checks_build());
+        checked.flags.only = vec!["app/web".into()];
+        assert!(!checked.checks_build());
+    }
+
     /// A Job whose last run failed, or a Job Kix could not read, gives the
     /// run work to do. The run starts and its finalize supersedes the failed
     /// records, so `start` leaves them alone.
@@ -2732,6 +2978,96 @@ mod tests {
                 crate::manifest::lifecycle::PHASE_FAILED
             );
         }
+    }
+
+    /// Give platform `prod` a current record that grants consumer `acme` the
+    /// namespaces `namespaces`.
+    fn platform_granting(namespaces: Value) -> Value {
+        json!({
+            "apiVersion": keys::API_VERSION,
+            "kind": "Activation",
+            "metadata": {
+                "name": "prod-1",
+                "labels": {
+                    "app.kubernetes.io/managed-by": "kix",
+                    keys::CLUSTER_LABEL: "prod",
+                },
+            },
+            "spec": { "instances": {}, "consumers": { "acme": {
+                "interface": "/nix/store/x.json",
+                "sha256": "aa",
+                "grant": { "namespaces": namespaces },
+            } } },
+            "status": { "phase": crate::manifest::lifecycle::PHASE_ACTIVE },
+        })
+    }
+
+    /// The `bundle-test` build as consumer `acme` of platform `prod`, holding
+    /// only the objects in a namespace.
+    fn consumer_graph() -> StoreGraph {
+        let mut graph = crate::plan::fixtures::bundle_test();
+        let own = graph.activation_path.clone();
+        graph.resources.retain(|path, node| {
+            let id = ResourceId::from_value(&node.manifest);
+            *path == own || id.namespace != crate::manifest::types::CLUSTER_SCOPED
+        });
+        graph.resources.get_mut(&own).unwrap().manifest["spec"]["interfaces"] = json!({
+            "prod": { "consumer": "acme", "path": "kix-interface/prod.json", "sha256": "aa" }
+        });
+        graph
+    }
+
+    /// The checks read the platform's record each time they run, so a build
+    /// that `kix plan` accepted is refused at deploy once the platform has
+    /// narrowed the grant.
+    #[tokio::test]
+    async fn a_grant_narrowed_after_the_plan_refuses_the_deploy() {
+        let checks = TargetChecks::of(&consumer_graph());
+        let connection = binding::Connection::Context {
+            name: Some("prod".into()),
+            server: None,
+        };
+        let api = FakeApi::new([platform_granting(json!({ "*": {} }))]);
+        let silent = |event: PlanEvent<'_>| panic!("{event:?}");
+        checks
+            .run(&api.client(), &connection, &silent)
+            .await
+            .unwrap();
+
+        api.patch_object("Activation", "prod-1", |record| {
+            *record = platform_granting(json!({ "acme-*": {} }));
+        });
+        let err = checks
+            .run(&api.client(), &connection, &silent)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, PlanError::Grant(_)), "{err}");
+    }
+
+    /// A platform whose record says nothing about the grant, as one that an
+    /// older Kix built, does not stop the deploy. The command shows a
+    /// warning.
+    #[tokio::test]
+    async fn a_platform_that_records_no_grant_is_reported() {
+        let mut record = platform_granting(json!({}));
+        record["spec"]["consumers"]["acme"]
+            .as_object_mut()
+            .unwrap()
+            .remove("grant");
+        let api = FakeApi::new([record]);
+        let events = std::sync::Mutex::new(Vec::new());
+        let report = |event: PlanEvent<'_>| events.lock().unwrap().push(format!("{event:?}"));
+        check_grant(
+            &api.client(),
+            "acme-prod",
+            ConsumerBuild::of(&consumer_graph()).as_ref(),
+            &report,
+        )
+        .await
+        .unwrap();
+        let events = events.into_inner().unwrap();
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert!(events[0].starts_with("GrantUnchecked"), "{events:?}");
     }
 
     /// Run [`Planner::note_unbound`] for the `bundle-test` build,

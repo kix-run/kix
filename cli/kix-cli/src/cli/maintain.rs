@@ -26,8 +26,7 @@ pub struct GcArgs {
     pub operator: bool,
 
     /// How long to wait for each deleted object to be gone while no
-    /// finalizer is removed, up to 5m per object (e.g. "5m", "300s", or bare
-    /// seconds; default 3m)
+    /// finalizer is removed (e.g. "5m", "300s", or bare seconds; default 3m)
     #[arg(long, value_parser = super::deploy::validate_timeout, conflicts_with = "operator")]
     pub timeout: Option<String>,
 

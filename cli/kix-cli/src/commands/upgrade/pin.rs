@@ -50,6 +50,19 @@ fn remains(current: Option<&Version>) -> String {
     }
 }
 
+/// Return the release that `flake.nix` in `dir` names for the input `input`
+/// when `flake.lock` does not hold the input yet. Return `None` for an input
+/// the lock holds, and for one that names no release tag.
+pub fn first_lock(dir: &Path, input: &str) -> Result<Option<Version>, PinError> {
+    let lock = kix::flake_lock::read(dir).map_err(|e| e.to_string())?;
+    if kix::flake_lock::input(&lock, input).is_ok() {
+        return Ok(None);
+    }
+    crate::commands::select_builder_for(dir)?;
+    kix::runtime::runtime().map_err(|e| e.to_string())?;
+    kix::pin_library::written_release(dir, input).map_err(|e| PinError::Other(e.to_string()))
+}
+
 /// Work out how to pin the Kix library input `input` of the project in
 /// `dir`, now pinned to `current`, to `version`, before Kix installs that
 /// version or changes a file.

@@ -497,7 +497,7 @@ in
       && !builds (clusterWith {
         instances.web.op = {
           approve.hostNetwork = true;
-          platformIntents.x = { };
+          optional = true;
         };
       })
     )

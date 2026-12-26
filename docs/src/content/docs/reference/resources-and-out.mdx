@@ -46,10 +46,11 @@ configMap = scope.mkResource {
 | `labels` | attrset | `{ }` | Additional labels merged onto the cluster and instance labels (`clusterLabels // instanceLabels // labels`). |
 | `annotations` | attrset | `{ }` | Additional `metadata.annotations` merged with Kix system annotations. |
 | `outputs` | attrset | `{ }` | Custom fields merged onto the returned resource's `.out` surface. Setting a key to `null` suppresses an auto-derived `.out` field. |
-| `requires` | list of resources | `[ ]` | Explicit deployment dependencies that are not already referenced via `.out` string interpolation inside the manifest. |
-| `extraDeps` | list of resources | `[ ]` | Escape-hatch dependencies used when a dependency does not appear in the manifest and `requires` is not applicable. |
+| `requires` | list of resources or dependencies | `[ ]` | Explicit deployment dependencies that are not already referenced via `.out` string interpolation inside the manifest. A dependency that `build` receives, such as `requires = [ database ];`, stands for the main resource of that instance. |
+| `extraDeps` | list of resources or dependencies | `[ ]` | Escape-hatch dependencies used when a dependency does not appear in the manifest and `requires` is not applicable. |
 | `extra` | attrset | `{ }` | Top-level manifest fields for kinds that place configuration outside `spec` (such as `rules`, `roleRef`, `subjects`, `webhooks`, or `provisioner`). |
 | `whenRemoved` | `"keep"` or `null` | `null` | When set to `"keep"`, Kix leaves the object on the cluster after it is removed from the build; `kix deploy --prune`, the Kix operator, and `kix gc` never delete it (see [`whenRemoved`](#whenremoved)). Omitted from the rendered manifest. |
+| `dataVersion` | string or `null` | `null` | Version of the software whose data the object holds or uses, for software that cannot go back to an older version. A deploy or rollback to a lower version stops until you pass `--accept-migrations` (see [`dataVersion`](#dataversion)). Written as the `kix.run/data-version` annotation. |
 | `ownership.cede` | list of strings | `[ ]` | Field paths ceded to in-cluster controllers during Server-Side Apply. Paths are dot-separated and can select list items with `[*]`, `[<index>]`, or `[<key>=<value>, ...]` (see [`kix.run/cede-fields`](/docs/reference/annotations-crds-and-receipts/#kixruncede-fields)). |
 | `factBehavior` | `{ endpoint?: "conduct" \| "terminate" }` | `{ }` | Overrides how the network-policy engine treats endpoints on custom resources (`"conduct"` forwards traffic to backing pods; `"terminate"` stops at the resource). |
 | `accept` | list of `{ rule; container?; reason; }` | `[ ]` | Scorecard findings to accept on this resource, each with a `reason` (see [`accept`](#accept)). Omitted from the rendered manifest. |
@@ -71,6 +72,27 @@ helmChartConfig = scope.mkCR helmChartConfigCrd {
 - After the object is removed from the build (whether the package drops it or you remove the instance), `kix deploy --prune`, the Kix operator, and `kix gc` leave it on the cluster. Text plans and `kix gc` list it under `Kept on the cluster`, and JSON plans give its `prune` entry the fate `kept_declared`. Delete the object with `kubectl` when you no longer need it.
 - Kix reads `whenRemoved` from the previous build (or its deployed revision), so removing `whenRemoved` and the object in the same change still keeps it on the cluster. To let `kix deploy --prune` or `kix gc` delete it later, deploy once without `whenRemoved` while keeping the object in the build, then remove the object in a later deploy.
 - Kix records `whenRemoved: keep` in the object's [`PackageInstanceRevision`](/docs/reference/annotations-crds-and-receipts/#packageinstancerevision) entry, so deploys from another machine, deploys by the Kix operator, and `kix gc` all preserve the object.
+
+### `dataVersion`
+
+Some software cannot open its data again after a newer version has used it. Set `dataVersion` on the object that runs such software, so that a rollback or a deploy of an older definition stops before it applies the older version. Pass it to `scope.mkResource`, `scope.mkClusterResource`, or `scope.mkCR`:
+
+```nix
+statefulSet = scope.mkResource {
+  apiVersion = "apps/v1";
+  kind = "StatefulSet";
+  name = "valkey";
+  # Valkey 9.1 refuses a data file that 9.2 has written.
+  dataVersion = kix.image.minorVersion config.image;
+  # ...
+};
+```
+
+- Give only the part of the version that decides whether an older release can read the data. Use [`kix.image.minorVersion`](/docs/reference/composition-helpers/#image-and-pin-helpers) when patch releases share a data format, `kix.image.version` when no downgrade is supported, or an option that sets the data format, such as Kafka's `metadataVersion`.
+- The value is numbers separated by dots, with an optional suffix after a `-`, such as `"9.2"` or `"4.4-IV2"`. Any other value fails the build. `null` means that the version is not known, and Kix then leaves the annotation out.
+- Kix compares the numbers part by part, so `9.10` is newer than `9.9`. When the numbers are equal, it compares suffixes that are the same word followed by one number, such as `IV1` and `IV2`, and treats other suffixes as not comparable.
+- Kix compares the build with the live object, so the check also works after a failed deploy that had already applied the newer version. It does not stop when the live object or the build has no `dataVersion`, or when the object no longer exists. A build made before the package set `dataVersion` therefore does not stop a rollback.
+- Kix writes the value on the object itself and never on its pod template, so a new value does not restart pods by itself. If an operator copies annotations from its custom resource to the pods, configure it to leave out `kix.run/data-version`.
 
 ### Rules on `extra`
 
@@ -208,8 +230,10 @@ proxies = scope.createdPods {
   - Condition check: `{ condition = { type = "Ready"; status = "True"; }; }`
   - Field equality: `{ path = "/status/phase"; equals = "Running"; }`
   - Field non-equality: `{ path = "/status/currentRevision"; notEquals = ""; }`
+  - Field presence: `{ path = "/status/address"; present = true; }`, ready once the field holds a value that is not `null` or empty
+  - Condition in every entry of a list: `{ everyCondition = { path = "/status/ancestors"; type = "Accepted"; status = "True"; }; }`
 
-  The optional keys `failed`, `observedGeneration`, and `pendingRestart` sit beside the rule (see [`kix.run/readiness`](/docs/reference/annotations-crds-and-receipts/#kixrunreadiness)). A custom resource whose ready state depends on its own spec passes `readiness` to `scope.mkCR`, which replaces the kind's rule for that resource and is validated the same way.
+  The optional keys `failed`, `observedGeneration`, `pendingRestart`, and `dependentsWaitFor` sit beside the rule (see [`kix.run/readiness`](/docs/reference/annotations-crds-and-receipts/#kixrunreadiness)). A custom resource whose ready state depends on its own spec passes `readiness` to `scope.mkCR`, which replaces the kind's rule for that resource and is validated the same way.
 
 ---
 
@@ -341,6 +365,8 @@ service = scope.mkResource (
 ```
 
 When a `Service` has `spec.type = "LoadBalancer"`, Kix verifies that the cluster includes a package providing the `"loadBalancer"` role, or that `spec.loadBalancerClass` is wrapped with `kix.providedLoadBalancerClass { class = "..."; by = providerDep; }`.
+
+When the package that provides the role sets [`meta.loadBalancerClass`](/docs/reference/package-anatomy/#summary-of-meta-fields) (as `experimental/aws-load-balancer-controller` does), a `Service` with that `spec.loadBalancerClass` depends on the provider. Kix deploys the provider first and, with `--prune`, deletes it only after the `Service` is gone. A `Service` without `spec.loadBalancerClass` gets the warning `library.loadBalancerClassMissing`.
 
 ### `scope.mkServiceRef`
 

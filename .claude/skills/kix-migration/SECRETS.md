@@ -63,6 +63,18 @@ superuserSecret = scope.mkSecretRef {
 
 `requires` is also the right place to re-add a dep edge when you had to `unsafeDiscardStringContext` a name (because `mkSecretRef`'s `name` flows through `builtins.toFile`, which forbids store-path context).
 
+**Gotcha 3: Kix cannot see an address inside the Secret.** If a pod reads a URL or host from a Secret that Kix does not build, Kix derives no network policy for that connection, and no warning says so. Under default deny the connection is blocked. State the connection where the pod reads the key:
+
+```nix
+# CloudNativePG writes the database URL to Secret/<cluster>-app.
+# `postgres` is the cnpg-cluster dependency.
+env = databaseUrl.out.mkEnv {
+  DATABASE_URL = kix.facts.connect (builtins.getContext postgres.out.fqdn) "uri";
+};
+```
+
+If the pod can take the host from `postgres.out.fqdn` and only the password from the Secret, do that instead: Kix then sees the address.
+
 ## Secret `out` API (same for both)
 
 ```nix

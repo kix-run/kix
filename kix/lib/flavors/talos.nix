@@ -16,6 +16,7 @@ let
     inherit lib kix;
     inherit (config) clusterDomain;
   };
+  corednsIntents = import ./coredns-intents.nix { inherit lib config; };
 in
 {
   cluster.provider = lib.mkDefault "talos";
@@ -25,6 +26,7 @@ in
       binding = lib.mkDefault "exclusive";
       provider = lib.mkDefault "flannel";
     };
+    # Override to "absent" when the Talos machine config disables CoreDNS.
     dns.binding = lib.mkDefault "shadowable";
     storageClasses.binding = lib.mkDefault "absent";
     loadBalancer.binding = lib.mkDefault "absent";
@@ -53,4 +55,8 @@ in
       namespace = "kube-system";
     };
   };
+
+  # Without these intents, network policy blocks the CoreDNS that Talos
+  # installs, and no pod resolves names.
+  networkPolicy.platformIntents = lib.mkIf config.networkPolicy.enable (corednsIntents "talos");
 }

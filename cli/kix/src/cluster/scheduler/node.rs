@@ -50,6 +50,9 @@ impl NodeCtx {
 }
 
 pub(super) enum NodeOutcome {
+    /// Applied, with dependents that wait for no more than that. The wait for
+    /// readiness is still to come ([`wait_released`]).
+    Applied(Box<Applied>),
     Ready {
         apply_action: ApplyAction,
     },
@@ -75,6 +78,20 @@ pub(super) enum NodeOutcome {
         message: String,
     },
     Cancelled,
+}
+
+/// What the wait for readiness needs to know about a finished apply.
+pub(super) struct Applied {
+    changes: Changes,
+    /// The node's outcome once the object is ready.
+    done: NodeOutcome,
+}
+
+impl Applied {
+    /// Whether the apply changed the object.
+    pub(super) fn changed(&self) -> bool {
+        self.changes.applied_at.is_some()
+    }
 }
 
 /// A step of a node that failed: what it reports, and the detail the
@@ -343,10 +360,32 @@ async fn apply_node(
         return Ok(done);
     }
     let import_target = entry.meta.import_target.as_ref();
-    if import_target.is_none() && readiness::is_immediate(rid.group_kind(), &manifest) {
+    if import_target.is_none()
+        && readiness::is_immediate(rid.group_kind(), &manifest, entry.declares_readiness)
+    {
         return Ok(done);
     }
+    if entry.releases_dependents_early {
+        return Ok(NodeOutcome::Applied(Box::new(Applied { changes, done })));
+    }
     Ok(wait_applied(ctx, entry, &node, &rid, changes, done).await)
+}
+
+/// Wait for the readiness of the object of `entry`, whose dependents did not
+/// wait for it. `applied` is `None` for an object the plan leaves unchanged.
+pub(super) async fn wait_released(
+    ctx: &NodeCtx,
+    entry: &PlanNodeEntry,
+    applied: Option<Box<Applied>>,
+    inputs_changed: &[ResourceId],
+) -> NodeOutcome {
+    match (applied, &entry.id) {
+        (Some(applied), NodeId::Resource(rid)) => {
+            let Applied { changes, done } = *applied;
+            wait_applied(ctx, entry, &entry.id, rid, changes, done).await
+        }
+        _ => execute_node(ctx, entry, true, inputs_changed).await,
+    }
 }
 
 /// Fill in the secret values `manifest` refers to, when it has any.
@@ -562,7 +601,9 @@ async fn check_unchanged(
     if ctx.dry_run {
         return unchanged;
     }
-    if entry.meta.import_target.is_none() && readiness::is_immediate_kind(rid.group_kind()) {
+    if entry.meta.import_target.is_none()
+        && readiness::is_immediate_kind(rid.group_kind(), entry.declares_readiness)
+    {
         return unchanged;
     }
     match wait_live(ctx, entry, rid, inputs_changed).await {

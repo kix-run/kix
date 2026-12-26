@@ -11,6 +11,7 @@ mod ssa;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
 use crate::manifest::fixed::{FixedChange, FixedFields, Stored};
@@ -218,6 +219,36 @@ pub(crate) fn changed(
     ChangeAction::Replace(manifest.clone(), ReplaceReason::Rerun(reason))
 }
 
+/// Return how a deploy of `manifest` changes the same object of an older
+/// build, `old` ([`changed`]).
+fn changed_from(manifest: &Value, old: &Value) -> ChangeAction {
+    let fixed = FixedFields::of(old).map(|f| f.stored());
+    let deployed = Deployed::Object {
+        rerun_hash: manifest_rerun_hash(old),
+        fixed: fixed.as_ref(),
+    };
+    changed(manifest, deployed, false)
+}
+
+/// Return the replaces a deploy of the build `new` makes for a fixed field
+/// when the cluster runs the build `old`. A comparison that reads the cluster
+/// uses [`crate::plan::fixed_replaces`].
+pub fn fixed_replaces_between_builds(
+    new: &[impl Borrow<Value>],
+    old: &[impl Borrow<Value>],
+) -> Vec<ChangeAction> {
+    let old: HashMap<ResourceId, &Value> = old
+        .iter()
+        .map(Borrow::borrow)
+        .map(|m| (ResourceId::from_value(m), m))
+        .collect();
+    new.iter()
+        .map(Borrow::borrow)
+        .filter_map(|m| Some(changed_from(m, old.get(&ResourceId::from_value(m))?)))
+        .filter(|action| action.replace_reason().is_some_and(|r| r.fixed().is_some()))
+        .collect()
+}
+
 /// Detect changes by diffing two sets of stamped manifests locally.
 ///
 /// Matches resources by Kubernetes identity ([`ResourceId`]) and compares
@@ -261,12 +292,7 @@ pub(crate) fn detect_changes(
             }
             Some(old) => {
                 matched_old_ids.insert(rid);
-                let fixed = FixedFields::of(old).map(|f| f.stored());
-                let deployed = Deployed::Object {
-                    rerun_hash: manifest_rerun_hash(old),
-                    fixed: fixed.as_ref(),
-                };
-                actions.push(changed(manifest, deployed, false));
+                actions.push(changed_from(manifest, old));
             }
             None => {
                 actions.push(changed(manifest, Deployed::Nothing, false));
@@ -295,15 +321,12 @@ pub(crate) fn detect_changes(
 ///
 /// Provides manifests for orphans originating from failed deploys so they can
 /// be topologically sorted for pruning and rendered in plan output.
-pub(crate) fn baseline_manifests(active: &[Value], failed: &[Vec<Value>]) -> Vec<Value> {
-    let mut seen: HashSet<ResourceId> = active.iter().map(ResourceId::from_value).collect();
-    let mut out = active.to_vec();
-    for closure in failed {
-        for manifest in closure {
-            if seen.insert(ResourceId::from_value(manifest)) {
-                out.push(manifest.clone());
-            }
-        }
-    }
-    out
+pub(crate) fn baseline_manifests<M: Borrow<Value>>(
+    mut active: Vec<M>,
+    failed: impl IntoIterator<Item = M>,
+) -> Vec<M> {
+    let id = |m: &M| ResourceId::from_value(m.borrow());
+    let mut seen: HashSet<ResourceId> = active.iter().map(id).collect();
+    active.extend(failed.into_iter().filter(|m| seen.insert(id(m))));
+    active
 }

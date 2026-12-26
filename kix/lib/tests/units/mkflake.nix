@@ -125,8 +125,7 @@ in
     || throw "kixLib does not follow the builder";
 
   # An argument this library does not know fails, as a typing mistake
-  # should. A library that an older version of Kix in the project runs
-  # skips it, because the newest version may read it.
+  # should, also in a project with several versions of Kix.
   mkflake-unknown-argument-fails =
     let
       flake =
@@ -145,16 +144,8 @@ in
         };
       builds = self: (builtins.tryEval (builtins.attrNames (flake self).legacyPackages)).success;
     in
-    (
-      !builds null
-      && !builds ./projects/versions-newest
-      # A `kix` input on a branch or on an older release does not make
-      # this library the older one.
-      && !builds ./projects/versions-branch
-      && !builds ./projects/versions-older
-      && builds ./projects/versions-held-back
-    )
-    || throw "an unknown mkFlake argument is refused unless the library is held back";
+    (!builds null && !builds ./projects/versions-newest && !builds ./projects/versions-older)
+    || throw "an unknown mkFlake argument is accepted";
 
   mkflake-unknown-builder-fails =
     !(builtins.tryEval (projectFlake "unknown-builder").legacyPackages.test-system.kixConfig.builder)

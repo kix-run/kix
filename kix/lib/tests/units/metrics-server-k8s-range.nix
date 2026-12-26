@@ -19,26 +19,46 @@ let
       availability = "none";
     }).meta;
 
-  refusals =
+  check =
     k8sVersion:
-    map (a: a.message) (
-      builtins.filter (a: !a.assertion) (
-        (metaLib.checkMetaStatic {
-          packageMeta = meta;
-          instanceName = "metrics-server";
-          namespaceName = "metrics-server";
-          clusterConfig = { inherit k8sVersion; };
-          resolvedDepMeta = { };
-          resolutionIndex.byKey = { };
-        }).assertions
-      )
-    );
+    metaLib.checkMetaStatic {
+      packageMeta = meta;
+      instanceName = "metrics-server";
+      namespaceName = "metrics-server";
+      clusterConfig = { inherit k8sVersion; };
+      resolvedDepMeta = { };
+      resolutionIndex.byKey = { };
+    };
+  refusals = v: map (a: a.message) (builtins.filter (a: !a.assertion) (check v).assertions);
+  warnings = v: map (w: w.message) (check v).warnings;
+  found =
+    lib.genAttrs
+      [
+        "1.30"
+        "1.33"
+        "1.34"
+        "1.37"
+      ]
+      (v: {
+        refusals = refusals v;
+        warnings = warnings v;
+      });
 in
 {
-  # The compatibility matrix says 1.34 and later, with no upper bound, so
-  # 1.33 is refused and 1.34, 1.37, and a cluster with no version are
-  # accepted.
+  # The compatibility matrix says 1.34 and later, with no upper bound, and
+  # no older version is known to fail. So 1.30 and 1.33 build with a warning
+  # that names the matrix, and 1.34, 1.37, and a cluster with no version
+  # build without one.
   metrics-server-k8s-range =
-    (refusals "1.33" != [ ] && refusals "1.34" == [ ] && refusals "1.37" == [ ] && refusals null == [ ])
-    || throw "metrics-server-k8s-range: 1.33 ${builtins.toJSON (refusals "1.33")}, 1.34 ${builtins.toJSON (refusals "1.34")}, 1.37 ${builtins.toJSON (refusals "1.37")}";
+    (
+      builtins.all (v: v.refusals == [ ]) (builtins.attrValues found)
+      && builtins.length found."1.30".warnings == 1
+      && builtins.length found."1.33".warnings == 1
+      && lib.hasInfix "Compatibility Matrix" (builtins.head found."1.33".warnings)
+      && found."1.34".warnings == [ ]
+      && found."1.37".warnings == [ ]
+      && refusals null == [ ]
+      && warnings null == [ ]
+    )
+    || throw "metrics-server-k8s-range: ${builtins.toJSON found}";
 }

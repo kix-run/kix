@@ -1775,26 +1775,6 @@ fn pinning_lists_kix_toml_when_the_kix_line_was_deleted() {
     );
 }
 
-#[test]
-fn the_old_input_name_and_the_kix_setting_are_refused() {
-    let s = Setup::new();
-    let url = format!("{}?ref=refs/tags/v9.1.0", s.library);
-    s.write("flake.nix", &project_flake(&[("kixpkgs", &url)]));
-    lock_flake(&s.project);
-    let (code, out) = s.upgrade(&["--to", "9.3.0"]);
-    assert_eq!(code, 1, "{out}");
-    assert!(
-        out.starts_with("[K9179] flake.nix names the Kix library input kixpkgs"),
-        "{out}"
-    );
-
-    s.pin_to("9.1.0");
-    s.write("kix.toml", "kix = \"9.1\"\n");
-    let (code, out) = s.upgrade(&["--to", "9.3.0"]);
-    assert_ne!(code, 0, "{out}");
-    assert!(out.contains("[K4476]"), "{out}");
-}
-
 /// A project on Kix 9.1.0 whose `[versions]` table puts `east` on the input
 /// `kix` and `west` on the input `kix-stable`.
 fn two_versions(s: &Setup) {
@@ -1848,14 +1828,6 @@ fn a_named_input_moves_to_the_version_kix_is_on() {
     let (code, out) = s.upgrade(&["--to", "9.2.0"]);
     assert_eq!(code, 0, "{out}");
 
-    // An input may not pass `kix`.
-    let (code, out) = s.upgrade(&["kix-stable", "--to", "9.3.0"]);
-    assert_eq!(code, 1, "{out}");
-    assert!(
-        out.contains("Cannot upgrade input `kix-stable` to Kix 9.3.0: input `kix` pins Kix 9.2.0, and `kix` must pin the newest version in the project."),
-        "{out}"
-    );
-
     let (code, out) = s.upgrade(&["kix-stable"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.starts_with("Upgrading Kix 9.1.0 -> 9.2.0\n"), "{out}");
@@ -1879,6 +1851,38 @@ fn a_named_input_moves_to_the_version_kix_is_on() {
     let (code, out) = s.upgrade(&["kix-stable"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("Already on Kix 9.2.0"), "{out}");
+}
+
+/// One cluster tries a newer version while `kix`, the project's default, and
+/// every other cluster stay where they are.
+#[test]
+fn an_input_may_pin_a_newer_version_than_kix() {
+    let s = Setup::new();
+    s.releases(vec![]);
+    two_versions(&s);
+    let (code, out) = s.upgrade(&["kix-stable", "--to", "9.3.0"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(locked_tag(&s, "kix"), "refs/tags/v9.1.0");
+    assert_eq!(locked_tag(&s, "kix-stable"), "refs/tags/v9.3.0");
+    assert_eq!(s.state()["clusters"], serde_json::json!(["west"]));
+
+    // Without `--to`, the input would go back to the version of `kix`.
+    let (code, out) = s.upgrade(&["kix-stable"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("`kix-stable` pins Kix 9.3.0, which is newer than Kix 9.1.0 on input `kix`.\nNo project files were modified.\nNext: pass a version with `kix upgrade kix-stable --to <version>`."),
+        "{out}"
+    );
+
+    // Moving the cluster back is an edit, because `kix upgrade` moves to
+    // newer versions only.
+    let (code, out) = s.upgrade(&["west", "--to", "kix"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("Next: to go back to Kix 9.1.0, move `\"west\"` from `kix-stable` to `kix` in kix.toml [versions] yourself."),
+        "{out}"
+    );
+    assert!(!out.contains("kix upgrade kix`"), "{out}");
 }
 
 #[test]
@@ -1991,6 +1995,43 @@ fn a_new_input_is_locked_by_upgrading_it() {
     let (code, out) = s.upgrade(&["kix-stable"]);
     assert_eq!(code, 0, "{out}");
     assert_eq!(locked_tag(&s, "kix-stable"), "refs/tags/v9.1.0");
+}
+
+#[test]
+fn the_first_lock_of_an_input_keeps_the_tag_flake_nix_names() {
+    let s = Setup::new();
+    s.releases(vec![]);
+    let url = |version: &str| format!("{}?ref=refs/tags/v{version}", s.library);
+    s.write("flake.nix", &project_flake(&[("kix", &url("9.1.0"))]));
+    let (code, out) = s.upgrade(&["--to", "9.2.0"]);
+    assert_eq!(code, 0, "{out}");
+    let flake = project_flake(&[("kix", &url("9.2.0")), ("kix-stable", &url("9.1.0"))]);
+    s.write("flake.nix", &flake);
+    s.write(
+        "kix.toml",
+        "[versions]\nkix = [\"east\"]\nkix-stable = [\"west\"]\n",
+    );
+    std::fs::remove_file(s.project.join("kix-upgrade.json")).ok();
+
+    let (code, out) = s.upgrade(&["kix-stable", "--dry-run"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("would pin input `kix-stable` to Kix 9.1.0"),
+        "{out}"
+    );
+    let (code, out) = s.upgrade(&["kix-stable"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("Pinned input `kix-stable` to Kix 9.1.0 (updated flake.lock)"),
+        "{out}"
+    );
+    assert_eq!(s.read("flake.nix"), flake);
+    assert_eq!(locked_tag(&s, "kix-stable"), "refs/tags/v9.1.0");
+
+    // Once the input is locked, the command moves it to the version of `kix`.
+    let (code, out) = s.upgrade(&["kix-stable"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(locked_tag(&s, "kix-stable"), "refs/tags/v9.2.0");
 }
 
 #[test]

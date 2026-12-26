@@ -20,7 +20,7 @@
 #                          the class of each pod's claim with several
 #                          replicas, when `storage.storageClassName` is null
 #   s3Bucket (optional)    the `s3Bucket` contract
-#                          (kix.contracts.experimental.s3Bucket), such as a
+#                          (kix.contracts.s3Bucket), such as a
 #                          garage-bucket instance. Loki stores its chunks and
 #                          TSDB index in the bucket from the day
 #                          `bucketFrom` names, and keeps its retention and
@@ -455,8 +455,10 @@
 #   LokiRetentionStale            warning   the same for retention runs and
 #                                           `compactor.apply_retention_interval`,
 #                                           when `compactor.retention_enabled`
-#   LokiChunkFlushFailing         warning   chunks fail to reach the volume
-#                                           or the bucket
+#   LokiChunkFlushFailing         warning   most chunk writes to the volume or
+#                                           the bucket fail for 30 minutes
+#   LokiChunkFlushStuck           warning   some of them keep failing for 2
+#                                           hours
 #   LokiIndexUploadFailing        warning   index tables fail to reach the
 #                                           bucket, with a bucket
 #   LokiWALCheckpointFailing      warning   write-ahead log checkpoints fail
@@ -473,8 +475,9 @@
 #   LokiRulerRemoteWriteBehind    warning   recorded series not sent for
 #                                           10 minutes, with recording rules
 # With several pods, LokiPodDown, LokiDiskNearlyFull, LokiPodDiskFull,
-# LokiMemoryNearLimit, and LokiRulerNoAlertmanager fire per pod and name
-# it; a write needs two live ingesters, so one pod's trouble is a warning.
+# LokiChunkFlushFailing, LokiChunkFlushStuck, LokiMemoryNearLimit, and
+# LokiRulerNoAlertmanager fire per pod and name it; a write needs two live
+# ingesters, so one pod's trouble is a warning.
 # The disk rules read Loki's own gauge of the volume, which also works on
 # hostPath-backed claims where the kubelet reports no volume stats. Loki
 # updates that gauge only while `ingester.wal.disk_full_threshold` is above
@@ -669,7 +672,7 @@ in
 
   options = import ./options.nix { inherit lib kix release; };
 
-  deps.s3Bucket.assertions = kix.contracts.experimental.s3Bucket.assertions;
+  deps.s3Bucket.assertions = kix.contracts.s3Bucket.assertions;
 
   build = [
     (
@@ -776,25 +779,13 @@ in
         # `out.url` carries, such as garage-bucket's. A URL inside the
         # cluster with no edge would get no egress at all, so it is refused.
         storeWorldPort =
-          let
-            url = bucket.out.url;
-            # The s3Bucket contract parses the URL with the same function.
-            parsed = kix.endpoints.parseUrl url;
-          in
           if !onBucket then
             null
-          else if !kix.endpoints.isClusterHost clusterConfig.clusterDomain parsed.host then
-            parsed.port
-          # Without egress enforcement, or with an edge Kix derives the
-          # policy from, nothing more is needed.
-          else if builtins.hasContext url || !kix.endpoints.egressEnforced scope then
-            null
           else
-            scope.fail {
-              id = "K0607";
-              dependency = "s3Bucket";
-              message = "deps.s3Bucket has url \"${url}\", a host inside the cluster that no Kix instance provides. This cluster blocks outgoing traffic that no network policy allows, and Kix cannot write a policy for a host it does not run.";
-              fix = "Connect deps.s3Bucket to an in-cluster bucket instance managed by Kix (such as garage-bucket), or point kix.mkImport's out.url at an S3 endpoint outside the cluster.";
+            kix.contracts.s3Bucket.helpers.worldPort {
+              inherit scope;
+              inherit (clusterConfig) clusterDomain;
+              dep = bucket;
             };
 
         # Loki parses flags with Go's flag package (pkg/util/cfg/flag.go

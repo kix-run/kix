@@ -140,6 +140,18 @@ pub fn plan(dir: &Path, input: &str, version: &Version) -> Result<Plan, PinLibra
     decide(dir, &locks, &flake, input, version)
 }
 
+/// Return the release that `flake.nix` in `dir` names for the input `input`,
+/// or `None` when it names no release tag. Nix reads the file, so this also
+/// works for an input that `flake.lock` does not hold yet.
+pub fn written_release(dir: &Path, input: &str) -> Result<Option<Version>, PinLibraryError> {
+    let locks = read_locks(dir)?;
+    let original = crate::flake_lock::input(&locks, input).ok();
+    Ok(match original.map(crate::flake_lock::from_original) {
+        Some(Ok(crate::flake_lock::ProjectKix::Release(v))) => Some(v),
+        _ => None,
+    })
+}
+
 /// Return the lock that `flake.nix` in `dir` gives now, without writing it.
 fn read_locks(dir: &Path) -> Result<Value, PinLibraryError> {
     let read_error = |e| PinLibraryError::Read(Box::new(e));
@@ -1025,14 +1037,6 @@ mod tests {
     #[test]
     fn the_input_must_be_a_direct_input_named_kix_that_kix_can_tag() {
         let mut locks = lock_with(github(None));
-        locks["nodes"]["root"]["inputs"] = json!({ "kixpkgs": "kix" });
-        assert!(matches!(
-            plan_for(&locks, ""),
-            Err(PinLibraryError::Input {
-                error: InputError::OldName { version: None },
-                ..
-            })
-        ));
         locks["nodes"]["root"]["inputs"] = json!({ "nixpkgs": "nixpkgs" });
         assert_eq!(
             plan_for(&locks, "").unwrap_err().to_string(),

@@ -145,9 +145,9 @@ impl Rec {
     }
 }
 
-fn revision(slot: Slot, objects: &[(ResourceId, String)]) -> Revision {
+fn revision_of(cluster: &str, slot: Slot, objects: &[(ResourceId, String)]) -> Revision {
     Revision::new(RevisionSpec::new(
-        CLUSTER,
+        cluster,
         slot,
         objects
             .iter()
@@ -158,16 +158,26 @@ fn revision(slot: Slot, objects: &[(ResourceId, String)]) -> Revision {
 
 /// Return the tenancy of Kix cluster `a` that `recs` give.
 fn tenancy(recs: &[Rec]) -> Tenancy {
+    tenancy_with(recs, &[])
+}
+
+/// Return the tenancy of Kix cluster `a` that `recs` give, on a Kubernetes
+/// cluster where each Kix cluster of `others` has its record too.
+fn tenancy_with(recs: &[Rec], others: &[(&str, Rec)]) -> Tenancy {
     let mut heads = BTreeMap::new();
     let mut records = Vec::new();
     let mut revisions = Vec::new();
-    for rec in recs {
+    let all = recs
+        .iter()
+        .map(|rec| (CLUSTER, rec))
+        .chain(others.iter().map(|(cluster, rec)| (*cluster, rec)));
+    for (cluster, rec) in all {
         let slot = Slot::Instance {
             namespace: "d".into(),
             name: rec.name.into(),
             lifecycle: None,
         };
-        let mut instance = revision(slot, &rec.objects);
+        let mut instance = revision_of(cluster, slot, &rec.objects);
         instance.applied = rec.applied.iter().cloned().collect();
         instance.fixed = rec
             .fixed
@@ -181,8 +191,9 @@ fn tenancy(recs: &[Rec]) -> Tenancy {
                 (hash.clone(), stored)
             })
             .collect();
-        let cluster_level = revision(Slot::ClusterLevel, &[]);
-        let kept = (!rec.kept.is_empty()).then(|| revision(Slot::KeptOrphans, &rec.kept));
+        let cluster_level = revision_of(cluster, Slot::ClusterLevel, &[]);
+        let kept =
+            (!rec.kept.is_empty()).then(|| revision_of(cluster, Slot::KeptOrphans, &rec.kept));
         let map = RevisionMap {
             instances: [(format!("d/{}", rec.name), instance.name.clone())].into(),
             cluster_level: cluster_level.name.clone(),
@@ -194,7 +205,7 @@ fn tenancy(recs: &[Rec]) -> Tenancy {
                 "kind": RECORD_KIND,
                 "metadata": {
                     "name": rec.name,
-                    "labels": { (keys::CLUSTER_LABEL): CLUSTER },
+                    "labels": { (keys::CLUSTER_LABEL): cluster },
                     "annotations": { (keys::IDENTITY_HASH): format!("rec-{}", rec.name) },
                 },
                 "status": { "phase": rec.phase, "revisions": map.to_value() },
@@ -204,7 +215,7 @@ fn tenancy(recs: &[Rec]) -> Tenancy {
         if rec.current {
             let status: HeadStatus =
                 serde_json::from_value(json!({ "current": rec.name, "generation": 1 })).unwrap();
-            heads.insert(CLUSTER.to_string(), status);
+            heads.insert(cluster.to_string(), status);
         }
         revisions.extend([instance, cluster_level]);
         revisions.extend(kept);
@@ -1337,4 +1348,217 @@ fn another_groups_record_and_instance_kinds_follow_the_rule() {
         ["act: skip unchanged", "pi: apply reverts drift on pi"]
     );
     assert_eq!(decided.orphans, [rid("Activation", "gone")]);
+}
+
+/// Return the live ConfigMap `name` that `kubectl create` made, with uid
+/// `uid` and no mark of Kix.
+fn made_by_hand(name: &str, uid: &str) -> DynamicObject {
+    serde_json::from_value(json!({
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": name,
+            "namespace": "d",
+            "uid": uid,
+            "managedFields": [{
+                "manager": "kubectl-create",
+                "operation": "Update",
+                "apiVersion": "v1",
+                "fieldsV1": { "f:data": { "f:k": {} } },
+            }],
+        },
+        "data": { "k": "1" },
+    }))
+    .unwrap()
+}
+
+/// Return each adoption as `name uid managers`.
+fn adopted(decided: &Decided) -> Vec<String> {
+    decided
+        .adopts
+        .iter()
+        .map(|a| format!("{} {} {}", a.id.name, a.uid, a.managers.join(",")))
+        .collect()
+}
+
+/// An object of the build that a person made without Kix's label, and
+/// that no Kix cluster deploys, is applied as any other and listed as
+/// adopted, with its uid and the managers that made it. So is one that
+/// carries the label and that no record names. One the build makes that
+/// is not there yet is created, and adopts nothing.
+#[test]
+fn an_object_made_outside_kix_is_adopted() {
+    let ledger = ledger(&[Rec::new("cur", PHASE_ACTIVE, true)]);
+    let new = [
+        manifest("made", "1"),
+        manifest("labelled", "1"),
+        manifest("absent", "1"),
+    ];
+    let mut labelled = made_by_hand("labelled", "u2");
+    labelled.metadata.labels = Some(
+        [(
+            "app.kubernetes.io/managed-by".to_string(),
+            "kix".to_string(),
+        )]
+        .into(),
+    );
+    let live = LiveObjects::of([labelled], []).with_unlabelled([made_by_hand("made", "u1")]);
+    let made: HashSet<ResourceId> = new.iter().map(ResourceId::from_value).collect();
+    let decided = decide(&new, &made, &live, &ledger, false, true).unwrap();
+    assert_eq!(
+        shown(&decided),
+        [
+            "made: apply intended",
+            "labelled: apply intended",
+            "absent: apply intended"
+        ]
+    );
+    assert_eq!(
+        adopted(&decided),
+        ["labelled u2 kubectl-create", "made u1 kubectl-create"]
+    );
+}
+
+/// A first deploy, with no record on the cluster yet, adopts what was made
+/// before it, such as a Namespace made to hold a Secret.
+#[test]
+fn a_first_deploy_adopts_what_was_made_before_it() {
+    let ledger = ledger(&[]);
+    let decided = decide_cli(
+        &[manifest("made", "1")],
+        vec![made_by_hand("made", "u1")],
+        &ledger,
+    );
+    assert_eq!(adopted(&decided), ["made u1 kubectl-create"]);
+}
+
+/// An object a record of this Kix cluster names is its own, and an object
+/// another Kix cluster's record names is that cluster's: neither is
+/// adopted.
+#[test]
+fn an_object_a_kix_cluster_deploys_is_not_adopted() {
+    let ours = ledger(&[Rec::new("cur", PHASE_ACTIVE, true).applied("web", "1")]);
+    let decided = decide_cli(&[manifest("web", "2")], vec![live("web", "1")], &ours);
+    assert!(decided.adopts.is_empty());
+
+    let theirs = Ledger::of(
+        &tenancy_with(
+            &[Rec::new("cur", PHASE_ACTIVE, true)],
+            &[("b", Rec::new("b-cur", PHASE_ACTIVE, true).names("web", "1"))],
+        ),
+        true,
+    )
+    .unwrap();
+    let other = decide_cli(
+        &[manifest("web", "1")],
+        vec![made_by_hand("web", "u1")],
+        &theirs,
+    );
+    assert!(other.adopts.is_empty(), "Kix cluster b deploys it");
+}
+
+/// An object that is being deleted is created again once it is gone, so
+/// nothing is taken over.
+#[test]
+fn an_object_being_deleted_is_not_adopted() {
+    let ledger = ledger(&[]);
+    let mut going = made_by_hand("made", "u1");
+    going.metadata.deletion_timestamp = Some(k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(
+        "2026-01-01T00:00:00Z".parse().unwrap(),
+    ));
+    let decided = decide_cli(&[manifest("made", "1")], vec![going], &ledger);
+    assert!(decided.adopts.is_empty());
+}
+
+/// Kix's own definitions are shared by every Kix cluster and named by no
+/// revision, so they are never adopted.
+#[test]
+fn kix_own_definitions_are_not_adopted() {
+    let ledger = ledger(&[]);
+    let crd = json!({
+        "apiVersion": "apiextensions.k8s.io/v1",
+        "kind": "CustomResourceDefinition",
+        "metadata": { "name": keys::ACTIVATIONS_CRD },
+    });
+    let live: DynamicObject = serde_json::from_value(json!({
+        "apiVersion": "apiextensions.k8s.io/v1",
+        "kind": "CustomResourceDefinition",
+        "metadata": { "name": keys::ACTIVATIONS_CRD, "uid": "u1" },
+    }))
+    .unwrap();
+    let decided = decide_cli(&[crd], vec![live], &ledger);
+    assert!(decided.adopts.is_empty());
+}
+
+/// Whoever makes an object chooses its field managers, so an `Apply` entry
+/// under this Kix cluster's manager does not make an object no record
+/// names its own, with Kix's label or without it.
+#[test]
+fn a_forged_kix_entry_does_not_hide_an_adoption() {
+    let ledger = ledger(&[Rec::new("cur", PHASE_ACTIVE, true)]);
+    let mut labelled = live("labelled", "1");
+    labelled.metadata.uid = Some("u-labelled".into());
+    let mut bare = live("bare", "1");
+    bare.metadata.labels = None;
+    bare.metadata.uid = Some("u-bare".into());
+    let decided = decide_cli(
+        &[manifest("labelled", "1"), manifest("bare", "1")],
+        vec![labelled, bare],
+        &ledger,
+    );
+    let shown: Vec<String> = adopted(&decided)
+        .into_iter()
+        .map(|a| a.split(' ').take(2).collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(shown, ["bare u-bare", "labelled u-labelled"]);
+}
+
+/// An older Kix's record listed no objects: the hash the object carries is
+/// the only link to it, and anyone who can write the object can copy one.
+/// So only a record this Kix cluster still deploys by keeps an object from
+/// being adopted. Once a deploy supersedes the record, the object is
+/// adopted unless a revision names it.
+#[test]
+fn a_copied_hash_of_a_superseded_record_does_not_hide_an_adoption() {
+    let records = [
+        legacy_record("cur", CLUSTER, PHASE_ACTIVE, &[]),
+        legacy_record("sup", CLUSTER, lifecycle::PHASE_SUPERSEDED, &[]),
+    ];
+    let tenancy = Tenancy::fixture(&records, CLUSTER);
+    let adopts = |notes: &str| {
+        let obj = noted("web", "1", notes);
+        Adopted::of(&manifest("web", "1"), &id("web"), &obj, &tenancy).is_some()
+    };
+    assert!(!adopts("rec-cur"));
+    assert!(adopts("rec-sup"));
+}
+
+/// A live object with a newer data version than the build is one whose data
+/// goes back. An object that is being deleted is created again, so its
+/// version does not count.
+#[test]
+fn a_live_object_with_a_newer_data_version_goes_back() {
+    let at = |name: &str, version: &str| {
+        let mut m = manifest(name, version);
+        m["metadata"]["annotations"][keys::DATA_VERSION] = json!(version);
+        m
+    };
+    let live_at = |name: &str, version: &str| {
+        let mut obj = live(name, version);
+        obj.metadata
+            .annotations
+            .get_or_insert_default()
+            .insert(keys::DATA_VERSION.into(), version.into());
+        obj
+    };
+    let mut going = live_at("going", "9.2");
+    going.metadata.deletion_timestamp =
+        serde_json::from_value(json!("2026-01-01T00:00:00Z")).unwrap();
+    let decided = decide_cli(
+        &[at("store", "9.1"), at("newer", "9.3"), at("going", "9.1")],
+        vec![live_at("store", "9.2"), live_at("newer", "9.2"), going],
+        &ledger(&[Rec::new("cur", PHASE_ACTIVE, true)]),
+    );
+    let back: Vec<&ResourceId> = decided.older_data.iter().map(|p| &p.target).collect();
+    assert_eq!(back, [&id("store")]);
 }

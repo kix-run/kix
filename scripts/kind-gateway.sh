@@ -9,8 +9,16 @@
 #     namespace, and the controller can create workloads only there
 #   - the public Gateway redirects HTTP to HTTPS, serves the certificate
 #     the ClusterIssuer signed, and adds Strict-Transport-Security
+#   - the listener left out of the redirect serves plain HTTP on the same
+#     port, and there a forged X-Forwarded-Proto becomes http
 #   - a forged X-Forwarded-For from a source outside the trusted range does
 #     not change the client address the proxy records
+#   - the HTTPS listeners set X-Forwarded-Proto to https, keep the
+#     Gateway's X-Forwarded-Host, and pass on neither header from a client
+#   - an answer that takes longer than Envoy's 15 seconds completes, and a
+#     request with no data for longer than the idle limit ends
+#   - the proxies reach the pods in the namespaces the public Gateway
+#     lists, and not a pod in another namespace
 #   - a route from a namespace the tenant listener does not admit is
 #     refused, and a route from the admitted namespace attaches
 #   - the private Gateway's Service has the fixed cluster IP, answers a
@@ -72,6 +80,10 @@ echo "== the public Gateway"
 check "HTTP redirects to HTTPS" is \
   "$(node curl -s -m 10 -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Host: files.envoy.test' "http://$WORKER:$HTTP/x")" \
   "301 https://files.envoy.test/x"
+# The deploy does not wait for the proxies to load a new route.
+for _ in $(seq 20); do [ "$(code -H 'Host: files.plain.test' "http://$WORKER:$HTTP/")" = 503 ] || break; sleep 3; done
+check "the listener left out of the redirect serves plain HTTP" is \
+  "$(code -H 'Host: files.plain.test' "http://$WORKER:$HTTP/")" 200
 check "HTTPS serves the application" is \
   "$(code --resolve "files.envoy.test:$HTTPS:$WORKER" "https://files.envoy.test:$HTTPS/")" 200
 # The Certificate the package wrote for the listener `https`, and the name
@@ -97,8 +109,82 @@ CLIENT=$(printf '%s' "$LOG" | sed -n 's/.*"downstream_remote_address":"\([^":]*\
 check "the access log records the request" test -n "$CLIENT"
 check "a forged X-Forwarded-For does not become the client address" test "$CLIENT" != "203.0.113.99"
 
+for ns in tenant-a outside; do k create namespace "$ns" --dry-run=client -o yaml | k apply -f - >/dev/null; done
+
+echo "== headers and time limits"
+# A server that answers with a request header, or after a delay. Kix does not
+# manage its namespace, and Cilium refuses traffic no policy admits, so it
+# brings a policy that admits every client.
+deploy_probe() { # namespace
+  cat <<EOF | k apply -n "$1" -f - >/dev/null
+apiVersion: v1
+kind: Pod
+metadata: { name: probe, labels: { app: probe } }
+spec:
+  containers:
+    - name: probe
+      image: registry.k8s.io/e2e-test-images/agnhost:2.53
+      args: [ netexec, --http-port=8080 ]
+      readinessProbe: { httpGet: { path: /healthz, port: 8080 } }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: probe }
+spec:
+  podSelector: { matchLabels: { app: probe } }
+  policyTypes: [ Ingress ]
+  ingress: [ {} ]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: probe }
+spec:
+  selector: { app: probe }
+  ports: [ { port: 80, targetPort: 8080 } ]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: probe }
+spec:
+  parentRefs:
+    - { name: envoy-gateway, namespace: edge, sectionName: https }
+    - { name: envoy-gateway, namespace: edge, sectionName: plain }
+  hostnames: [ probe-$1.envoy.test, probe-$1.plain.test ]
+  rules: [ { backendRefs: [ { name: probe, port: 80 } ] } ]
+EOF
+  k -n "$1" wait pod/probe --for=condition=Ready --timeout=120s >/dev/null
+}
+deploy_probe tenant-a; deploy_probe outside
+probe() { # path, further curl arguments
+  local path=$1; shift
+  node curl -sk -m 60 --resolve "probe-tenant-a.envoy.test:$HTTPS:$WORKER" "$@" "https://probe-tenant-a.envoy.test:$HTTPS$path"
+}
+for _ in $(seq 20); do [ "$(probe /healthz -o /dev/null -w '%{http_code}')" = 200 ] && break; sleep 3; done
+policy() { # name
+  k -n edge get clienttrafficpolicy "$1" -o jsonpath='{.status.ancestors[*].conditions[?(@.type=="Accepted")].status}'
+}
+check "the Gateway's ClientTrafficPolicy is accepted" is "$(policy envoy-gateway)" True
+check "the HTTPS listeners' ClientTrafficPolicy is accepted for both" is "$(policy envoy-gateway-https)" "True True"
+check "a forged X-Forwarded-Proto does not reach the application" is \
+  "$(probe '/header?key=X-Forwarded-Proto' -H 'X-Forwarded-Proto: http')" https
+check "a forged X-Forwarded-Proto becomes http on a plain HTTP listener" is \
+  "$(node curl -s -m 10 -H 'Host: probe-tenant-a.plain.test' -H 'X-Forwarded-Proto: https' "http://$WORKER:$HTTP/header?key=X-Forwarded-Proto")" http
+check "a forged X-Forwarded-Host does not reach the application" is \
+  "$(probe '/header?key=X-Forwarded-Host' -H 'X-Forwarded-Host: forged.example.com')" "probe-tenant-a.envoy.test:$HTTPS"
+check "an answer that takes 20 seconds completes" is \
+  "$(probe '/shell?cmd=sleep%2020' -o /dev/null -w '%{http_code}')" 200
+check "a request with no data for 30 seconds ends" is \
+  "$(probe '/shell?cmd=sleep%2045' -o /dev/null -w '%{http_code}')" 504
+
+echo "== the namespaces the proxies reach"
+check "the route from outside is accepted" is \
+  "$(k -n outside get httproute probe -o jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}')" True
+check "the node reaches the pod in outside" is \
+  "$(code "http://$(k -n outside get pod probe -o jsonpath='{.status.podIP}'):8080/healthz")" 200
+check "the proxies do not reach the pod in outside" is \
+  "$(code -H 'Host: probe-outside.plain.test' -m 30 "http://$WORKER:$HTTP/healthz")" 503
+
 echo "== the tenant listener"
-k create namespace tenant-a --dry-run=client -o yaml | k apply -f - >/dev/null
 route() { # namespace
   cat <<EOF | k apply -f - >/dev/null
 apiVersion: gateway.networking.k8s.io/v1

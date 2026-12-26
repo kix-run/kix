@@ -43,6 +43,9 @@ kix.buildCluster {
         binding = "absent";
         provider = null;
       };
+      # kind skips its CoreDNS, so the flavour declares no network policy for
+      # it. The instance runs on the policies its own package declares.
+      cluster.roles.dns.binding = "absent";
       networkPolicy.enable = true;
 
       namespaces.monitoring = { };

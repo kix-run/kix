@@ -53,6 +53,8 @@ let
     (warning "k8sVersionOutsideWindow" "The cluster's Kubernetes version is outside the range this version of Kix supports")
     (warning "packageDeprecated" "An instance uses a deprecated package")
     (warning "noDnsInstance" "The cluster declares no DNS instance, so Kix does not wait for DNS to be ready before deploying workloads")
+    (warning "consumerPodSecurityUnset" "The platform sets no Pod Security level for some namespaces of a consumer, so the consumer chooses it")
+    (warning "consumerQuotaAvoidable" "The platform sets a quota for a consumer's CPU or memory limits without a `min` and `default` in `limitRange`, so a pod can run without a limit and the quota does not count it")
     (warning "optionalDependencyInOtherNamespace" "Kix skipped an optional dependency whose only match is in another namespace")
     (warning "redundantRequires" "A resource lists a dependency in `requires` that its manifest already references")
     (warning "duplicateRequires" "A resource lists the same dependency more than once in `requires`")
@@ -66,17 +68,20 @@ let
     (warning "capabilityUnset" "An availability capability (`multiNode` or `availabilityZones`) is unset in `cluster.capabilities`")
     (warning "requiredCapabilityUnset" "An instance requires a `cluster.capabilities` setting that is unset")
     (warning "spreadWithoutDisruptionBudget" "A workload sets custom `topologySpreadConstraints` with no matching PodDisruptionBudget")
-    (warning "singleReplica" "A Deployment or StatefulSet runs fewer than 2 replicas at `node` or `zone` availability")
+    (warning "singleReplica" "A Deployment or StatefulSet runs 1 replica at `node` or `zone` availability")
     (warning "spreadMayNotSchedule" "A multi-replica workload uses required pod anti-affinity or a `DoNotSchedule` spread constraint while `cluster.capabilities.multiNode` is unset")
     (warning "metricsApiUnverified" "A workload requires `metrics.k8s.io` while `cluster.roles.metricsApi.binding` is unset")
     (warning "loadBalancerUnverified" "A Service sets `type = \"LoadBalancer\"` while `cluster.roles.loadBalancer.binding` is unset")
+    (warning "loadBalancerClassMissing" "A Service sets `type = \"LoadBalancer\"` without the `loadBalancerClass` that the cluster's load balancer provider serves")
     (warning "hostNetworkUnfiltered" "A workload uses `hostNetwork`, so network policies do not filter its traffic")
     (warning "scrapeTargetsUnread" "A Prometheus or VictoriaMetrics scraper selects targets Kix does not read")
     (warning "scrapeTargetPartlyIsolated" "Another ingress policy isolates only a subset of pods in a scrape target")
     (warning "scrapeTargetUnreachable" "Kix writes no network policy rule that lets a monitoring server reach a scrape target")
     (warning "listenerSelectorUnverified" "An HTTPRoute uses a Gateway listener whose namespace label selector Kix cannot verify")
+    (warning "accessLimitIngressOnly" "An HTTPRoute has ingress-nginx annotations that limit access, which a Gateway ignores")
     (warning "routePolicyMissing" "Kix could not generate a network policy from the ingress controller or gateway to a route's backend")
     (warning "acmeSolverPolicyUnknown" "A `clusterIssuer` omits `out.http01SolverSelector`, so Kix could not generate an HTTP-01 solver network policy")
+    (warning "clusterIssuerUnused" "An Ingress serves plain HTTP although the instance has a `clusterIssuer`, because its load balancer runs outside the cluster and has no certificate")
     (warning "upstreamRbacResourceUnknown" "A Role or ClusterRole from a vendored upstream file or Helm chart names an unknown resource or subresource in a built-in API group")
   ];
 
@@ -173,14 +178,6 @@ rec {
       "security.noClusterAdmin" = byApproval "`cluster-admin` bindings and all-wildcard ClusterRoles";
       "architecture.noUnsafeGrants" = withUnsafe;
       "architecture.unsafeGrants" = withUnsafe;
-      "reliability.volumeHasSource" = {
-        id = "K4515";
-        now = "The always-on check `validation.volumeHasSource` now rejects pod volumes with no source and cannot be disabled or reconfigured.";
-      };
-      "library.helmConnectionsUnverified" = {
-        id = "K9719";
-        now = "Kix removed this warning because generated network policies already allow traffic to every `Service` a Helm chart workload references.";
-      };
     };
 
   # Return the names that replaced `name`, or [ ] for a name that was never

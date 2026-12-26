@@ -30,14 +30,16 @@
 # One instance per cluster: the CRDs, webhook configurations, and
 # ClusterRoles are cluster-scoped (`meta.conflictsWith`).
 #
-# Upgrades: a deploy moves a cluster from v1.21.2 to v1.21.3 in place, with
-# no step before it. The CRDs gain the optional `status.acme.ari.certID`
-# field, which objects written by v1.21.2 do not carry. The new images do
-# not trust the emSign ECC Root CA - G3 root, so an issuer whose server
-# chains to it fails after the upgrade. Going back to v1.21.2 is a deploy
-# of the old package over the new one: the CRDs drop the field and the
-# Certificates issued by v1.21.3 keep their Secrets. Checked on kind only;
-# upstream does not document downgrades for this release.
+# Upgrades: a deploy moves a cluster from v1.21.3 to v1.22.0 in place.
+# Existing certificates and keys stay as they are, except where v1.22.0
+# reads a Certificate differently: one whose `nameConstraints` changed
+# since it was issued, and one an Ingress or Gateway creates with duplicate
+# names or with spaces in `cert-manager.io/alt-names`, are issued again.
+# From the next issue on, `algorithm: ECDSA` without `size` gives a P-384
+# key (v1.21 gave P-256), and v1.21.3 does not accept that key. To go back,
+# deploy the older package with `image.tag = "v1.21.4"`, which does accept
+# it. Under v1.21.3, a Certificate with such a key is issued again with a
+# P-256 key, or stays not Ready with `rotationPolicy: Never`.
 #
 # Dependencies:
 #   prometheus (optional)          metrics Services, three ServiceMonitors,
@@ -136,15 +138,15 @@ in
     # cluster-issuer instance and that instance on this package, and the
     # annotation-ownership rule follows that chain.
     annotationDomains = [ "cert-manager.io" ];
-    # cert-manager v1.21 states support for Kubernetes 1.33 to 1.36 on its
-    # Supported Releases page (cert-manager.io/docs/releases), and its CI kind
-    # images (make/kind_images.sh) cover the same versions. The package uses
+    # cert-manager v1.22 states support for Kubernetes 1.34 to 1.38 on its
+    # Supported Releases page (cert-manager.io/docs/releases). Its CI kind
+    # images (make/kind_images.sh) cover 1.34 to 1.37. The package uses
     # only v1 APIs, and the one CEL rule in the CRDs uses only `has`, which
     # Kubernetes has served since before 1.33. No version is known to fail,
     # so none is refused. Move `supported` with `release`.
     k8s.supported = {
-      minVersion = "1.33";
-      maxVersion = "1.36";
+      minVersion = "1.34";
+      maxVersion = "1.38";
       source = "cert-manager's Supported Releases page";
     };
     network.intents = {
@@ -181,7 +183,7 @@ in
     image = kix.options.image {
       repository = "quay.io/jetstack/cert-manager-controller";
       tag = release;
-      digest = "sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc";
+      digest = "sha256:cf1702d844d598bb53e8a4dd4effe4f841b3794859283f82fb8f450dd0e46802";
       description = "Image of the controller. Its major.minor must match the vendored CRDs and RBAC; the other images follow its tag.";
     };
     # Each component held under 30 MiB on an idle kind cluster. The
@@ -223,7 +225,7 @@ in
       image = kix.options.image {
         repository = "quay.io/jetstack/cert-manager-webhook";
         tag = release;
-        digest = "sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458";
+        digest = "sha256:22153db422d5069ee492b77d62891e4b8b9ab9dd11f18eaee0ff24d4af89ee5b";
         tagText = "config.image.tag";
         description = "Image of the admission webhook.";
       };
@@ -257,7 +259,7 @@ in
       image = kix.options.image {
         repository = "quay.io/jetstack/cert-manager-cainjector";
         tag = release;
-        digest = "sha256:083d0e906f8eb44e255fe4ff817ae54e49f9ed82e22f1011bb4e9e4f4b8a641f";
+        digest = "sha256:bdadc8b553f396f148ad62586b573f8faf47a1e4fc4891114374e1ac387aa7ca";
         tagText = "config.image.tag";
         description = "Image of the CA injector.";
       };
@@ -285,7 +287,7 @@ in
     startupapicheck.image = kix.options.image {
       repository = "quay.io/jetstack/cert-manager-startupapicheck";
       tag = release;
-      digest = "sha256:1c519d4afca1413d1e4ccd78bdc756184418ab55a34569a3b3de39d32f9974e1";
+      digest = "sha256:311055fc234654f6a1fa2d2ab3056e4e50c78bd5bad8874122da53ff19cb151b";
       tagText = "config.image.tag";
       description = "Image of the API-check Job. Its pull policy follows the controller's.";
     };
@@ -293,7 +295,7 @@ in
     operandImages.acmesolver = kix.options.image {
       repository = "quay.io/jetstack/cert-manager-acmesolver";
       tag = release;
-      digest = "sha256:c8c1225bb2fe8ab37a330b77f0d8c2ee6a41210fcb54fc07ca606ab9a022b8b7";
+      digest = "sha256:e2ee200a9dbff9adc03965c64177513412deae42f7a5b838f75567b58c5b9cbb";
       tagText = "config.image.tag";
       description = "Image of the ACME HTTP-01 solver pods the controller launches (`--acme-http01-solver-image`).";
     };
