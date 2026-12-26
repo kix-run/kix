@@ -199,18 +199,18 @@ in
     ++ [
       {
         assertion = builtins.stringLength dbName <= 63;
-        message = "PostgreSQL database and role name \"${dbName}\" is ${toString (builtins.stringLength dbName)} bytes long, over PostgreSQL's 63-byte limit. DB Operator names both \"<namespace>-<instance>\", so Kix rejected this Database.";
+        message = "PostgreSQL database and role name \"${dbName}\" is ${toString (builtins.stringLength dbName)} bytes long, over PostgreSQL's 63-byte limit. DB Operator names both \"<namespace>-<instance>\".";
         fix = "Shorten the instance name or use a shorter namespace name so \"<namespace>-<instance>\" is at most 63 bytes.";
       }
       {
         assertion = taken == [ ];
-        message = "templates uses reserved Secret keys (${lib.concatStringsSep ", " taken}), so Kix rejected this Database. The credentials Secret already provides POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD, username, and password, and DB Operator reserves DB, USER, PASSWORD, CLICKHOUSE_DB, CLICKHOUSE_USER, and CLICKHOUSE_PASSWORD.";
+        message = "templates uses reserved Secret keys (${lib.concatStringsSep ", " taken}). The credentials Secret already provides POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD, username, and password, and DB Operator reserves DB, USER, PASSWORD, CLICKHOUSE_DB, CLICKHOUSE_USER, and CLICKHOUSE_PASSWORD.";
         fix = "Remove or rename ${lib.concatStringsSep ", " taken} in templates. Applications can read POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD, username, and password directly without adding a template.";
         option = "templates";
       }
       {
         assertion = unknownFields == [ ];
-        message = "templates references unsupported template fields (${lib.concatStringsSep "; " unknownFields}). DB Operator's admission webhook rejects unknown fields, so Kix rejected this Database.";
+        message = "templates references unsupported template fields (${lib.concatStringsSep "; " unknownFields}). DB Operator's admission webhook rejects unknown fields.";
         fix = "Use only supported fields (.Protocol, .Hostname, .Port, .Username, .Password, .Database) and functions (.Secret, .ConfigMap, .Query, .InstanceVar) in templates.";
         option = "templates";
       }
@@ -292,7 +292,7 @@ in
         else
           scope.fail {
             dependency = "dbInstance";
-            message = "deps.dbInstance is missing out.name, out.fqdn, out.port, or out.engine = \"postgres\" (for example, because it points directly at a PostgreSQL server instead of a db-operator-instance), so Kix rejected this Database.";
+            message = "deps.dbInstance is missing out.name, out.fqdn, out.port, or out.engine = \"postgres\" (for example, because it points directly at a PostgreSQL server instead of a db-operator-instance).";
             fix = "Point deps.dbInstance at the packages.experimental.db-operator-instance that registers your PostgreSQL server: deps.dbInstance = ref.<namespace>.<instance>.";
           };
 

@@ -123,46 +123,46 @@ let
     in
     if !builtins.isAttrs args then
       {
-        message = "`${call}` expects an attribute set `{ ... }`, but got a value of type `${builtins.typeOf args}`, so Kix rejected this cloud identity.";
+        message = "`${call}` expects an attribute set `{ ... }`, but got a value of type `${builtins.typeOf args}`.";
         fix = "Pass the fields in braces: `${call} { ${template} }`.";
       }
     else if unknown != [ ] then
       {
-        message = "`${call}` has no field ${quoted unknown}, so Kix rejected this cloud identity. Valid fields: ${quoted names}.";
+        message = "`${call}` has no field ${quoted unknown}. Valid fields: ${quoted names}.";
         fix = "Remove ${quoted unknown} from `${call} { ... }`, or replace it with a valid field (${quoted names}).";
       }
     else if missing != [ ] then
       {
-        message = "`${call}` is missing required field ${quoted missing}. Kix rejected this cloud identity because ${clouds.${cloud}} authentication requires it.";
+        message = "`${call}` is missing required field ${quoted missing}, which ${clouds.${cloud}} authentication requires.";
         fix = "Add ${
           lib.concatMapStringsSep " and " (f: "`${f} = \"...\";`") missing
         } to `${call} { ... }`.";
       }
     else if notText != [ ] then
       {
-        message = "`${call}` field ${quoted notText} must be a string, so Kix rejected this cloud identity.";
+        message = "`${call}` field ${quoted notText} must be a string.";
         fix = "Set ${quoted notText} to a quoted string, such as `\"...\"`.";
       }
     else if cloud == "aws" && !(matches roleArnPattern args.roleArn) then
       {
-        message = "`kix.cloudIdentity.aws` field `roleArn` is \"${args.roleArn}\", which is not a valid AWS IAM role ARN, so Kix rejected this cloud identity.";
+        message = "`kix.cloudIdentity.aws` field `roleArn` is \"${args.roleArn}\", which is not a valid AWS IAM role ARN.";
         fix = "Set `roleArn` to a full IAM role ARN with a 12-digit AWS account ID, such as `\"arn:aws:iam::111122223333:role/external-dns\"`.";
       }
     else if
       cloud == "gcp" && args ? serviceAccount && !(matches googleAccountPattern args.serviceAccount)
     then
       {
-        message = "`kix.cloudIdentity.gcp` field `serviceAccount` is \"${args.serviceAccount}\", which is not a valid Google Cloud service account email, so Kix rejected this cloud identity.";
+        message = "`kix.cloudIdentity.gcp` field `serviceAccount` is \"${args.serviceAccount}\", which is not a valid Google Cloud service account email.";
         fix = "Set `serviceAccount` to a `<name>@<project>.iam.gserviceaccount.com` email, such as `\"external-dns@my-project.iam.gserviceaccount.com\"`, or omit `serviceAccount` (`kix.cloudIdentity.gcp { }`) when granting IAM roles directly to the Kubernetes ServiceAccount.";
       }
     else if cloud == "azure" && !(matches guidPattern args.clientId) then
       {
-        message = "`kix.cloudIdentity.azure` field `clientId` is \"${args.clientId}\", which is not a valid GUID, so Kix rejected this cloud identity.";
+        message = "`kix.cloudIdentity.azure` field `clientId` is \"${args.clientId}\", which is not a valid GUID.";
         fix = "Set `clientId` to the 36-character GUID of your Azure managed identity or app registration, such as `\"00000000-0000-0000-0000-000000000000\"`.";
       }
     else if cloud == "azure" && args ? tenantId && !(matches guidPattern args.tenantId) then
       {
-        message = "`kix.cloudIdentity.azure` field `tenantId` is \"${args.tenantId}\", which is not a valid GUID, so Kix rejected this cloud identity.";
+        message = "`kix.cloudIdentity.azure` field `tenantId` is \"${args.tenantId}\", which is not a valid GUID.";
         fix = "Set `tenantId` to your 36-character Azure tenant ID (GUID), or omit `tenantId` to use the cluster's default tenant.";
       }
     else
@@ -216,12 +216,12 @@ let
           }
         else if (mechanism._type or null) != mechanismType then
           {
-            message = "`${providerName}` claims the `cloudIdentity` role, but its `out.cloudIdentity` is not a supported cloud identity mechanism, so Kix rejected it.";
+            message = "`${providerName}` claims the `cloudIdentity` role, but its `out.cloudIdentity` is not a supported cloud identity mechanism.";
             fix = "Remove `\"cloudIdentity\"` from `roles` on `${providerName}`, and use a built-in cloud flavor (`kix.flavors.eks`, `gke`, `gke-autopilot`, or `aks`) or a webhook module (`kix.modules.experimental.irsa-webhook` or `azure-workload-identity-webhook`) instead.";
           }
         else if mechanism.cloud != identity.cloud then
           {
-            message = "This instance uses `${call}`, but `${providerName}` configures this cluster for ${clouds.${mechanism.cloud}} with ${mechanism.description}. Kix rejected this cloud identity because this cluster can only issue ${clouds.${mechanism.cloud}} pod identities.";
+            message = "This instance uses `${call}`, but `${providerName}` configures this cluster for ${clouds.${mechanism.cloud}} with ${mechanism.description}. This cluster can only issue ${clouds.${mechanism.cloud}} pod identities.";
             fix = "To call ${clouds.${identity.cloud}} from this cluster, pass a Secret instance (`ref.<namespace>.<instance>`) instead. To use this cluster's ${clouds.${mechanism.cloud}} pod identities, change the dependency to `kix.cloudIdentity.${mechanism.cloud} { ... }` (and update the instance's `config` if needed). If the cluster itself runs on ${clouds.${identity.cloud}}, change the cluster flavor or `${providerName}`.";
           }
         else
@@ -298,7 +298,7 @@ let
               id = "K2669";
               message = "${subject} sets `hostNetwork: true` and uses ServiceAccount `${sa.out.name}`, which has a cloud identity${
                 lib.optionalString (identity.dependency != null) " from `deps.${identity.dependency}`"
-              }. ${identity.description} does not grant cloud identities to host-network pods, so they would run with the node's credentials. Kix rejected ${subject}.";
+              }. ${identity.description} does not grant cloud identities to host-network pods, so they would run with the node's credentials.";
               fix = "Use a separate ServiceAccount without a cloud identity, or remove `hostNetwork: true`.";
             }
           else
@@ -402,7 +402,7 @@ let
       problem = identityProblem {
         inherit dep cloud;
         unused = call: {
-          message = "${words.This} is set to `${call} { ... }`, but this instance does not authenticate with a cloud identity in its current configuration. Kix rejected the cloud identity.";
+          message = "${words.This} is set to `${call} { ... }`, but this instance does not authenticate with a cloud identity in its current configuration.";
           fix =
             "Set ${words.this} to a Secret instance (`ref.<namespace>.<instance>`), or remove it."
             + lib.optionalString (
@@ -415,12 +415,12 @@ let
             {
               message = "${words.This} is set to `${m.given} { ... }` (${m.givenCloud}), but this package works only with ${
                 lib.concatMapStringsSep " and " (c: clouds.${c}) supportedClouds
-              } (${m.givenCloud} is not supported yet). Kix rejected the cloud identity.";
+              } (${m.givenCloud} is not supported yet).";
               fix = "Set ${words.this} to `${m.wanted} { ... }` or a Secret instance (`ref.<namespace>.<instance>`) with ${m.wantedCloud} credentials.";
             }
           else
             {
-              message = "${words.This} is set to `${m.given} { ... }` (${m.givenCloud}), but this instance is configured to call ${m.wantedCloud}. Kix rejected the cloud identity.";
+              message = "${words.This} is set to `${m.given} { ... }` (${m.givenCloud}), but this instance is configured to call ${m.wantedCloud}.";
               fix = "Set ${words.this} to `${m.wanted} { ... }` or a Secret instance (`ref.<namespace>.<instance>`) with ${m.wantedCloud} credentials, or change this instance's `config` to use ${m.givenCloud}.";
             };
       };
@@ -470,7 +470,7 @@ let
       problem =
         if !(isIdentity dep) then
           {
-            message = "${words.This} accepts only a cloud identity (`kix.cloudIdentity.aws`, `gcp`, or `azure`) or `null`, but got ${depName}. Kix rejected it.";
+            message = "${words.This} accepts only a cloud identity (`kix.cloudIdentity.aws`, `gcp`, or `azure`) or `null`, but got ${depName}.";
             fix = "To authenticate with a Secret, pass it to ${secretGoesTo} instead. Otherwise, set ${words.this} to a cloud identity (such as `kix.cloudIdentity.aws { roleArn = \"...\"; }`) or remove it.";
           }
         else if !(args ? cloud) then
@@ -479,11 +479,11 @@ let
           identityProblem {
             inherit dep cloud;
             unused = call: {
-              message = "${words.This} is set to `${call} { ... }`, but this instance's pods read their cloud credentials from a Secret. Kix rejected the unused cloud identity.";
+              message = "${words.This} is set to `${call} { ... }`, but this instance's pods read their cloud credentials from a Secret.";
               fix = "To keep using the Secret, remove ${words.this}. To authenticate with this cloud identity instead, remove the Secret from ${secretGoesTo} and configure that instance to use pod credentials.";
             };
             mismatch = m: {
-              message = "${words.This} is set to `${m.given} { ... }` (${m.givenCloud}), but this instance's pods call ${m.wantedCloud}. Kix rejected the cloud identity.";
+              message = "${words.This} is set to `${m.given} { ... }` (${m.givenCloud}), but this instance's pods call ${m.wantedCloud}.";
               fix = "Set ${words.this} to `${m.wanted} { ... }`, or change the instance configured for ${m.wantedCloud} to use ${m.givenCloud}.";
             };
           };
@@ -551,7 +551,7 @@ let
       null
     else
       {
-        message = "This instance uses the pod credentials of `${holderName}` to call ${clouds.${cloud}}, but `${holderName}` has a cloud identity for ${clouds.${identityCloud}}, so Kix rejected this configuration.";
+        message = "This instance uses the pod credentials of `${holderName}` to call ${clouds.${cloud}}, but `${holderName}` has a cloud identity for ${clouds.${identityCloud}}.";
         fix = "Change the cloud identity on `${holderName}` to `kix.cloudIdentity.${cloud} { ... }`, configure this instance to use ${clouds.${identityCloud}}, or authenticate with separate credentials instead of pod credentials.";
       };
 

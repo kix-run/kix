@@ -1,0 +1,3 @@
+# 2026-12-18 · `cli/kix/src/cluster/readiness/declared.rs` · An unchanged custom resource fails at once on a declared failure that a dependency change in the same deploy may have fixed.
+
+`declared_failure` trusts a failure whose `observedGeneration` matches `metadata.generation`, whatever the time. When a deploy changes only what the custom resource depends on (a Secret, a CRD, an operator), the controller has not reconciled yet, so the old verdict still carries the current generation and `check_unchanged` fails the deploy on it. A crash-looping workload in the same position waits for its restart (`Changes::changed` and `terminal::Restarts`), but the declared-failure check reads only `applied_at`.

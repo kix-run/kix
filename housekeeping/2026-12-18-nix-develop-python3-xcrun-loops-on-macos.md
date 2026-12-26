@@ -1,0 +1,3 @@
+# 2026-12-18 · `flake.nix` dev shell · On macOS, `python3` inside `nix develop` loops in the Apple SDK's `xcrun` and never returns.
+
+In `nix develop` on macOS, `python3` resolves to `apple-sdk-14.4/usr/bin/xcrun python3`, which starts itself again without end. `nix develop --command scripts/change-records.py check` and `nix develop --command git commit` (the `private-names` pre-commit hook) hang and spawn hundreds of processes until killed. Outside the shell, the pre-commit `clippy-rust` hook then fails on an older system `rustc`. A commit works with the shell's `cargo`, `cargo-clippy`, and `rustc` directories put first on `PATH` and a Python of 3.11 or later for the scripts.

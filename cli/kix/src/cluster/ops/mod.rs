@@ -32,8 +32,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
-
 use async_trait::async_trait;
 use serde_json::Value;
 use thiserror::Error;
@@ -48,7 +46,7 @@ use super::cancel::CancelToken;
 use super::errors::FetchError;
 use super::errors::describe;
 use super::prune_guard::{PruneError, Pruned};
-use super::readiness::{Deletion, ImportTarget, ReadinessError, ReadinessResult, Stuck};
+use super::readiness::{Changes, Deletion, ImportTarget, ReadinessError, ReadinessResult, Stuck};
 use super::secrets::{HydrationResult, SecretError};
 use crate::build_source::SopsSources;
 
@@ -127,15 +125,18 @@ pub(crate) trait ResourceIo: Send + Sync + 'static {
     ) -> Result<ApplyResult, ReplaceError>;
 
     /// Wait for the object (or, for an import marker, the object it
-    /// describes) to be ready. `applied_at` is when this deploy changed the
-    /// object, or `None` when it left the object as it was; a declared
-    /// failure state the controller last reported before that time is not
-    /// trusted. `on_status` is called on every poll.
+    /// describes) to be ready. `changes.applied_at` is when this deploy
+    /// changed the object, or `None` when it left the object as it was. A
+    /// declared failure state the controller last reported before that time
+    /// is not trusted. `changes.changed` lists the objects this deploy
+    /// changed that the object depends on. When it lists any, a crash loop
+    /// waits for Kubernetes to restart the container instead of failing at
+    /// once. `on_status` is called on every poll.
     async fn wait_ready(
         &self,
         rid: &ResourceId,
         import_target: Option<&ImportTarget>,
-        applied_at: Option<DateTime<Utc>>,
+        changes: Changes,
         timeout: Duration,
         cancel: &CancelToken,
         on_status: OnStatus<'_>,

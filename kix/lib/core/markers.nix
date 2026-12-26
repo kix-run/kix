@@ -8,6 +8,11 @@
 #
 # A load-balancer-class marker records that an in-cluster provider serves a
 # Service's `spec.loadBalancerClass`.
+#
+# An RBAC source marker records that a resource name in a role's rules comes
+# from upstream: a role file vendored into a package's `rbac/` directory, or a
+# Helm chart. `core/resource.nix` leaves it out of the sealed file, so it
+# changes neither the manifest nor the resource's identity.
 { lib }:
 
 let
@@ -19,6 +24,7 @@ rec {
 
   untrackedRefName = "kix-untracked-ref";
   loadBalancerClassName = "kix-load-balancer-class";
+  rbacSourceName = "kix-rbac-source";
 
   # Built-in kinds (by API group) that cannot create other named objects and
   # therefore cannot be used as `by` targets or carry `by = "self"` references.
@@ -200,7 +206,39 @@ rec {
       p: isLoadBalancerClassPath p && builtins.readFile p == builtins.unsafeDiscardStringContext s
     ) (builtins.attrNames (builtins.getContext s));
 
-  isMarkerPath = p: isUntrackedRefPath p || isLoadBalancerClassPath p;
+  # Mark each resource name in `rules`, a list of RBAC policy rules, as one
+  # that comes from `source`: `{ file; }` for a role vendored from upstream,
+  # or `{ chart = true; }` for a role a Helm chart rendered. Only
+  # `scope.rbac.vendored` (`vocab/rbac.nix`) and the chart wrapper
+  # (`helm/wrap.nix`) call this.
+  markRbacSource =
+    source: rules:
+    let
+      ctx = builtins.getContext "${builtins.toFile rbacSourceName (builtins.toJSON source)}";
+      markRule =
+        rule:
+        if builtins.isAttrs rule && builtins.isList (rule.resources or null) then
+          rule
+          // {
+            resources = map (r: if builtins.isString r then builtins.appendContext r ctx else r) rule.resources;
+          }
+        else
+          rule;
+    in
+    if builtins.isList rules then map markRule rules else rules;
+
+  isRbacSourcePath = p: lib.hasPrefix rbacSourceName (pathName p);
+
+  # Return the source `markRbacSource` recorded on the resource name `s`, or
+  # null when `s` carries none.
+  rbacSourceOf =
+    s:
+    let
+      paths = builtins.filter isRbacSourcePath (builtins.attrNames (builtins.getContext s));
+    in
+    if !(builtins.isString s) || paths == [ ] then null else readMarker (builtins.head paths);
+
+  isMarkerPath = p: isUntrackedRefPath p || isLoadBalancerClassPath p || isRbacSourcePath p;
 
   # Decode a marker's JSON record, or return null for a bare string marker.
   readMarker =

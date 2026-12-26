@@ -395,14 +395,15 @@ pub fn run(args: &[OsString]) -> miette::Result<Outcome> {
         Decision::Install(wanted) => {
             let system = release::system().map_err(|e| miette!("{e}"))?;
             let req = Requirement::Exact(wanted.clone());
-            let installed = release::install(&req, &system, &release::Source::from_env(), &|v| {
-                eprintln!(
-                    "Installing Kix {} (this project uses {})",
-                    v.release(),
-                    wanted.release()
-                )
-            })
-            .map_err(|e| miette!("{e}"))?;
+            let installed =
+                release::install(&req, &system, &release::Source::from_env(), false, &|v| {
+                    eprintln!(
+                        "Installing Kix {} (this project uses {})",
+                        v.release(),
+                        wanted.release()
+                    )
+                })
+                .map_err(|e| miette!("{e}"))?;
             for warning in &installed.warnings {
                 eprintln!("warning: {warning}");
             }

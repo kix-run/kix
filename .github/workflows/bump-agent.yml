@@ -27,6 +27,11 @@ run-name: Bump ${{ inputs.package }} to ${{ inputs.target }}
 #   escalate when a run with Haiku or Sonnet fails, starts the workflow
 #            again with Opus.
 #
+# When the Claude API refuses to serve the agent, such as at the monthly
+# spend limit, the outcome is `api-refused`. Nothing was learned about the
+# package, so Opus does not try it, and bump-detect.yml may start the same
+# update again.
+#
 # Every job runs on a fresh GitHub-hosted VM, which is thrown away after the
 # job. The agent and verify jobs restore and save no Nix cache, so nothing
 # they build reaches another run.
@@ -249,6 +254,8 @@ jobs:
             NEWER_NOTE="Upstream has also released ${NEWER// /, }. Those are not the target, because the registry does not have all of their images yet. Do not move to them."
           fi
           export PKG_DIRS CHECK_MORE EXTRA NEWER_NOTE
+          # The agent may leave the checkout at another commit, so keep a copy.
+          cp .github/bump/api_refusal.py "$RUNNER_TEMP/"
           for file in brief review; do
             brief=$(<".github/bump/$file.md")
             for v in PKG_DIRS PKG_DIR1 OLD TARGET TAG GIT_URL EXTRA NEWER_NOTE BRANCH BASE CLUSTER KUBECONFIG REPORT OUTCOME NAME MINUTES REVIEW_MINUTES CHECK_MORE; do
@@ -269,14 +276,22 @@ jobs:
           # VM is thrown away after the job and holds no secrets.
           IS_SANDBOX: '1'
         run: |
-          # Each GitHub identity token lasts about five minutes. Claude Code
-          # rereads this file whenever it exchanges it for a new Claude API
-          # token, so keep a fresh one in it for the whole run.
+          # Each GitHub identity token lasts about five minutes, and the
+          # Claude API accepts each one only once, because it refuses a
+          # repeated `jti` as a replay. Claude Code rereads this file whenever
+          # it exchanges it for a new Claude API token, so keep a fresh one in
+          # it for the whole run, and fetch a new one before each Claude Code
+          # process starts.
           export ANTHROPIC_IDENTITY_TOKEN_FILE="$RUNNER_TEMP/gha-jwt"
+          # Write the file only when the request returned a token, so that a
+          # failed request leaves the previous token in place.
           fetch() {
-            curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com" \
-              | jq -r .value > "$ANTHROPIC_IDENTITY_TOKEN_FILE.new" \
+            local token
+            token=$(set -o pipefail
+              curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+                "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com" \
+                | jq -er .value) || return 1
+            printf '%s' "$token" > "$ANTHROPIC_IDENTITY_TOKEN_FILE.new" \
               && mv "$ANTHROPIC_IDENTITY_TOKEN_FILE.new" "$ANTHROPIC_IDENTITY_TOKEN_FILE"
           }
           fetch
@@ -300,6 +315,7 @@ jobs:
             && [ "$(tr -d '[:space:]' < "$RUNNER_TEMP/outcome" 2>/dev/null)" = upgraded ] \
             && ! grep -qiE '^Risk: *routine' "$RUNNER_TEMP/report.md"; then
             echo "The update is risky. Starting the second review."
+            fetch
             timeout --kill-after=60 "${REVIEW_MINUTES}m" \
               claude -p --model opus --dangerously-skip-permissions \
                 --output-format stream-json --verbose \
@@ -309,9 +325,12 @@ jobs:
             tail -n1 "$RUNNER_TEMP/review-transcript.jsonl" | jq -r "$DOLLARS"'"cost: \(.total_cost_usd | dollars), turns: \(.num_turns // "unknown")"' || true
             if [ "$review" != 0 ]; then
               echo needs-decision > "$RUNNER_TEMP/outcome"
+              why="exit status $review"
+              refusal=$(python3 "$RUNNER_TEMP/api_refusal.py" "$RUNNER_TEMP/review-transcript.jsonl")
+              [ -z "$refusal" ] || why="the Claude API refused to serve it: $refusal"
               # The backticks are literal text.
               # shellcheck disable=SC2016
-              printf '\n### Second review\n\nThe second review of this risky update did not finish (exit status %s). Nobody has checked the change records against upstream, so the outcome is `needs-decision` and not `upgraded`. Run the workflow again, or check the records by hand.\n' "$review" >> "$RUNNER_TEMP/report.md"
+              printf '\n### Second review\n\nThe second review of this risky update did not finish (%s). Nobody has checked the change records against upstream, so the outcome is `needs-decision` and not `upgraded`. Run the workflow again, or check the records by hand.\n' "$why" >> "$RUNNER_TEMP/report.md"
             fi
           fi
           kill "$refresher"
@@ -348,15 +367,25 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           outcome=$(tr -d '[:space:]' < "$RUNNER_TEMP/outcome" 2>/dev/null || true)
-          case "$outcome" in
-            upgraded|held|needs-decision|not-ready|blocked-on-kix) ;;
-            *)
-              echo "::error::the agent gave no valid outcome (got '$outcome')"
-              outcome=invalid
-              ;;
-          esac
+          # The agent can write its outcome and then be refused before it
+          # finishes, so a refusal replaces what it wrote.
+          refusal=$(python3 "$RUNNER_TEMP/api_refusal.py" "$RUNNER_TEMP/transcript.jsonl")
+          if [ -n "$refusal" ]; then
+            outcome=api-refused
+          else
+            case "$outcome" in
+              upgraded|held|needs-decision|not-ready|blocked-on-kix) ;;
+              *)
+                echo "::error::the agent gave no valid outcome (got '$outcome')"
+                outcome=invalid
+                ;;
+            esac
+          fi
           echo "$outcome" > "$out/outcome"
-          echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
+          {
+            echo "outcome=$outcome"
+            echo "refusal=$refusal"
+          } >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -364,6 +393,20 @@ jobs:
           name: bump-agent
           path: ${{ runner.temp }}/out
           retention-days: 14
+
+      # detect.py finds this step by its name. A failed run in which this
+      # step failed does not stop it from starting the same update again.
+      - name: Stop because the Claude API refused the run
+        if: always() && steps.collect.outputs.outcome == 'api-refused'
+        env:
+          REFUSAL: ${{ steps.collect.outputs.refusal }}
+        run: |
+          text="The Claude API refused to serve the agent, so $PACKAGE was not updated to $TARGET. The API's message: $REFUSAL"
+          next="Bump detect can start this update again on its next run. If the message names something to fix, such as a spend limit or a sign-in, fix it first."
+          printf '\n### The Claude API refused the run\n\n%s\n\n%s\n' "$text" "$next" >> "$GITHUB_STEP_SUMMARY"
+          # GitHub decodes percent codes in the text of an error.
+          echo "::error title=The Claude API refused the run::${text//%/%25} $next"
+          exit 1
 
   verify:
     needs: agent
@@ -631,10 +674,12 @@ jobs:
     # Opus. A run that ended with an outcome other than "upgraded" is not a
     # failure, and a failure while publishing is not the agent's. A run that
     # failed before it chose a model has no model output and is not retried,
-    # since the retry would fail the same way.
+    # since the retry would fail the same way. The same holds for a run the
+    # Claude API refused to serve.
     if: >-
       always()
       && (needs.agent.outputs.model == 'haiku' || needs.agent.outputs.model == 'sonnet')
+      && needs.agent.outputs.outcome != 'api-refused'
       && (needs.agent.result == 'failure'
           || needs.agent.outputs.outcome == 'invalid'
           || needs.verify.result == 'failure')

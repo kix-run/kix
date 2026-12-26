@@ -1,5 +1,5 @@
 //! A deploy refuses an object its plan does not show. Each build here is
-//! the `kix-enterprise-test` build changed after it was read, past
+//! the `bundle-test` build changed after it was read, past
 //! `StoreGraph::validate`, so the objects check alone stands between it
 //! and the cluster. The steps are the ones [`super::Planner`] takes.
 
@@ -17,10 +17,10 @@ use crate::eval::store_graph::{StoreGraph, store_hash};
 use crate::manifest::types::{self, ResourceId};
 use crate::manifest::{keys, lifecycle};
 
-const NS: &str = "kix-enterprise-test-data";
+const NS: &str = "bundle-test-data";
 
 pub(crate) fn build() -> StoreGraph {
-    super::fixtures::kix_enterprise_test()
+    super::fixtures::bundle_test()
 }
 
 /// Run the planner's objects check for a deploy of `new` over `old` with flags
@@ -154,7 +154,7 @@ fn a_second_activation_record_is_refused() {
     let mut new = build();
     let record = new.resources[&new.activation_path].manifest.clone();
     let mut second = record.clone();
-    second["metadata"]["name"] = json!("kix-enterprise-test-second");
+    second["metadata"]["name"] = json!("bundle-test-second");
     add(&mut new, &path("second", "Activation-second"), second);
     let refused = refused_writes(objects(None, &new, &[]));
     assert_eq!(refused.len(), 1, "{refused:?}");
@@ -407,7 +407,7 @@ fn a_package_instance_changed_alone_is_shown() {
         written,
         vec![(
             lifecycle::PACKAGE_INSTANCE_KIND,
-            "kix-enterprise-test-data/shop",
+            "bundle-test-data/shop",
             WriteChange::Modified
         )]
     );

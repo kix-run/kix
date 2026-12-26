@@ -8,7 +8,8 @@ import Command from '/src/components/Command.astro';
 `kix status` checks what Kix deployed. For every object of a Kix cluster's
 current deploy, it answers three questions: is the object on the cluster, does
 it still hold what Kix applied, and is it ready. It reads the Kubernetes
-cluster through your kubeconfig and works outside a project directory. Inside a
+cluster through your kubeconfig, or objects saved from a cluster
+(`--from-objects`), and works outside a project directory. Inside a
 project (or with `--flake`), if `CLUSTER` does not match any deploy record on
 the Kubernetes cluster, Kix evaluates `flake.nix` to look up the `name` set in
 that cluster's definition.
@@ -20,7 +21,8 @@ This page is hand-maintained. Check `cli/kix-cli/src/cli/observe.rs` and
 
 ```text
 kix status [CLUSTER] [--check presence|drift|readiness]... [--package <NAME>]
-           [-o text|json|yaml] [-v] [-q] [--context <CONTEXT>]
+           [--from-objects <PATH>]... [-o text|json|yaml] [-v] [-q]
+           [--context <CONTEXT>]
 ```
 
 | Argument or flag | Meaning |
@@ -28,6 +30,7 @@ kix status [CLUSTER] [--check presence|drift|readiness]... [--package <NAME>]
 | `[CLUSTER]` | Kix cluster to check: either its key in `flake.nix` or the name on its deploy records (`kix.run/cluster`). When omitted, Kix checks every Kix cluster with a current deploy in the selected Kubernetes context. |
 | `--check <CHECK>` | Run only this check: `presence`, `drift`, or `readiness`. Repeat it to run more than one. Without it, all three run. Every check reports a missing object. |
 | `--package <NAME>` | Show only this package, by instance name (`web`) or `namespace/instance` (`shop/web`). An error when no checked cluster has the package. The error lists the packages, or the five closest names when there are more than ten. |
+| `--from-objects <PATH>` | Read objects saved from a cluster instead of the cluster: a JSON or YAML file, a folder of them, or `-` for standard input. Repeatable. See [Read saved objects](#read-saved-objects). |
 | `-o`, `--output` | `text` (default), `json`, or `yaml`. Other formats are refused. |
 | `-v` | List every object, with or without a problem, and print the Kubernetes cluster ID. |
 | `-q`, `--quiet` | Print only the objects with a problem. |
@@ -56,6 +59,10 @@ not in the current deploy and are still being deleted (see
 [Objects being deleted](#objects-being-deleted)). It never reports other extra
 objects on the cluster, whether orphaned from an earlier deploy or created
 outside Kix. See [Objects Kix did not apply](/docs/reference/cli/diff/#objects-kix-did-not-apply).
+The JSON and YAML output also lists, without checking them, the kept orphans
+the current deploy record names and the objects that carry Kix's label but
+that Kix did not write (`kept_orphans` and `copies` in
+[JSON and YAML output](#json-and-yaml-output)).
 
 Imports and external references (`kix.mkImport`, `scope.mkCRDRef`,
 `scope.mkSecretRef`, and `scope.mkServiceRef`) represent objects managed
@@ -259,6 +266,10 @@ not fail the command:
   `APIService` is unavailable), Kix cannot tell whether objects in that API
   group are on the cluster, so it does not report them as missing. A warning
   at the end of the output names the unreachable API group versions.
+- **A kind the saved objects do not hold.** With
+  [`--from-objects`](#read-saved-objects), Kix cannot tell whether an object
+  of a kind the files hold none of is on the cluster, so it does not report
+  it as missing. A closing line names the kinds.
 - **No applied hash.** Kix has no recorded applied hash for the object (for
   example, if a deploy stopped after applying the object but before recording
   its hash). The next `kix deploy` reapplies the object and records its hash.
@@ -293,6 +304,65 @@ package index, so Kix finds their objects by following the legacy
 also missing, Kix cannot
 tell which objects the deploy made, says so, and exits `1`.
 
+## Read saved objects
+
+`kix status --from-objects <PATH>` reads objects saved from a Kubernetes
+cluster instead of the cluster. It runs the same checks on them and gives the
+same answers as a live read of the same objects. It makes no network call and
+reads no kubeconfig. Use it to:
+
+- check a cluster from a copy of its objects that someone sent you, without
+  access to the cluster;
+- review a cluster offline, or from an air-gapped network;
+- test against saved clusters in CI;
+- read a cluster as it was in a backup.
+
+`PATH` is a JSON or YAML file as `kubectl get -o json` or `-o yaml` writes
+it: a `List` of objects, one object, or several YAML documents. It can also be
+a folder, whose `.json`, `.yaml`, and `.yml` files Kix reads in name order,
+or `-` for standard input. Repeat the flag to read several. When two files
+hold the same object, the later one counts. For a large cluster, save a `List`
+as JSON: Kix reads it one object at a time, but has to hold a whole YAML file
+in memory to read it.
+
+Give `CLUSTER` as the name on its deploy records (`kix.run/cluster`). Kix
+does not evaluate `flake.nix` to look it up. Saved objects do not say the
+Kubernetes version, so the header and `kubernetes.version` leave it out.
+
+### What to save
+
+Save every object with its `metadata.managedFields`. Kix needs that field to
+tell the objects it deployed from copies, and to run the drift check. `kubectl
+get` leaves it out unless you pass `--show-managed-fields`, and Kix refuses
+files in which no object has it.
+
+Kix takes the files to hold every object of each kind they hold. An object of
+a kind the files hold none of is not checked (`present` is `unknown`, and
+`not_checked_reason` says why) rather than missing. So save each kind you
+want checked in full.
+
+| For | Save |
+| --- | --- |
+| Any answer | Kix's own kinds in every namespace: `activations`, `activationheads`, `packageinstancerevisions`, and `packageinstances` in group `kix.run`. Without them, Kix finds no deploy. |
+| The presence and drift checks | Every object of each kind the deploy made. Listing every kind with the label `app.kubernetes.io/managed-by=kix` covers them, as that is how Kix lists them on a live cluster. |
+| The readiness check | Nothing more. Readiness comes from each object's own status. |
+| Why a Deployment, StatefulSet, or DaemonSet is not ready | Its Pods, ReplicaSets, and ControllerRevisions, listed without a label selector. Without them, `not_ready_reason` gives the counts on the workload's status. |
+| `kubernetes.uid` | The `kube-system` Namespace. |
+
+For example, to save what every answer needs and read it back:
+
+<Command commands={[
+  "kubectl get activations.kix.run,activationheads.kix.run,packageinstancerevisions.kix.run,packageinstances.kix.run -A --show-managed-fields -o json > kix.json",
+  "kubectl get $(kubectl api-resources --verbs=list -o name | paste -sd, -) -A -l app.kubernetes.io/managed-by=kix --show-managed-fields -o json > labelled.json",
+  "kubectl get pods,replicasets,controllerrevisions -A --show-managed-fields -o json > workloads.json",
+  "kubectl get namespace kube-system -o json > kube-system.json",
+  "kix status --from-objects kix.json --from-objects labelled.json --from-objects workloads.json --from-objects kube-system.json",
+]} />
+
+A program that lists the cluster's objects itself can pass what it already
+listed, in one `List`, and read the answer with `-o json`. Each object in
+the answer carries its `uid`, so the answer joins with the objects listed.
+
 ## JSON and YAML output
 
 `-o json` and `-o yaml` print one document. Its JSON Schema is
@@ -302,7 +372,7 @@ fields and values they do not know.
 | Field | Meaning |
 | --- | --- |
 | `schema_version` | Version of the document's shape. |
-| `kubernetes` | The Kubernetes cluster read: `context`, `server` (the API server URL in the kubeconfig, or `null` when not set), `uid` (`null` when the account may not read the `kube-system` Namespace), and `version`. |
+| `kubernetes` | The Kubernetes cluster read: `context`, `server` (the API server URL in the kubeconfig, or `null` when not set), `uid` (`null` when the account may not read the `kube-system` Namespace, or the saved objects do not hold it), `version` (`null` for saved objects), and `from_objects` (the paths `--from-objects` read, as given; omitted for a live cluster). |
 | `checks` | The checks that ran: `presence`, `drift`, `readiness`. |
 | `unreadable` | Resource types the account may not list, such as `secrets`. |
 | `unavailable` | API group versions the API server cannot reach, such as `metrics.k8s.io/v1beta1`. Omitted when empty. |
@@ -315,7 +385,9 @@ fields and values they do not know.
 | `clusters[].failed_deploy` | The newest deploy that failed since `deploy`, or `null`: `name`, `identity_hash`, `failed_at`, `reason`, `packages` (objects present only in the failed build, in the same shape as `clusters[].packages`), and `summary` (counts for those objects, which are excluded from the cluster's `summary`). |
 | `clusters[].stopped_deploys[]` | Every `Failed` or `Partial` deploy record for the cluster, oldest first (see [Failed and partial deploys](#failed-and-partial-deploys)): `name`, `phase` (`Failed` or `Partial`), `identity_hash`, `stopped_at` (RFC 3339 timestamp or `null`), `reason` (failure message, or `null`), `only` (packages as `namespace/instance` applied with `--only`; empty for `Failed`), and `objects_written` (live objects that still carry changes from this deploy instead of the current deploy, or `null` when Kix cannot tell because the record lists no revisions, a named revision is missing, or the deploy stopped before recording applied hashes). |
 | `clusters[].lock` | Current [deploy lock](/docs/reference/cli/deploy/#the-deploy-lock) holder, or `null` when the cluster is unlocked or this account cannot read `activationheads.kix.run`: `holder` (run ID), `hint` (human-readable caller), `purpose` (`deploy`, `rollback`, `gc`, `migrate`, `repair`, or `teardown`), `activation` (record being deployed, or `null`), `renewed` (RFC 3339 timestamp from the holder's clock), `seconds_since_renewal` (measured by this machine's clock, or `null`), and `probably_dead` (`true` when `seconds_since_renewal` exceeds the 30-second lease). |
+| `clusters[].kept_orphans[]` | Objects that earlier deploys left on the cluster when they did not prune, as the current deploy record lists them. No check runs on them, and no `summary` counts them. Each entry has `kind`, `group`, `namespace`, `name`, `placement` (always `kept_orphan`), `instance` (`namespace/name` of the package instance that held it, or `null`), `present` (`yes`, `no`, or `unknown`), `uid`, and `resource_version`. Empty for a record from an older Kix. |
 | `clusters[].leaving[]` | Kix-managed objects of this Kix cluster that are not in the current deploy and are still being deleted. Each entry has `kind`, `group` (omitted for core `v1` kinds), `namespace` (`null` when cluster-scoped), `name`, `package` (`namespace/instance`, or `null`), `deleting_since` (`metadata.deletionTimestamp`), and `finalizers`. |
+| `copies[]` | Objects that carry the label `app.kubernetes.io/managed-by: kix` but that no Kix field manager wrote, so no deploy record holds them. Controllers and operators copy Kix's labels onto objects they make. Each entry has `kind`, `group`, `namespace`, `name`, and `uid`. Listed whichever cluster `kix status` names. |
 | `summary` | Counts over every cluster: `resources`, `ok`, `missing`, `changed`, `not_ready`, `deleting` (objects in the current deploy being deleted), `leaving` (objects in `leaving[]`, not counted in `resources`, and `0` on a package `summary`), `not_checked`, `failed_deploys` (Kix clusters where a deploy failed since the current deploy; `0` on a package `summary`), and `stopped_deploys` (`Failed` entries in `stopped_deploys[]` with `objects_written` greater than `0`; `Partial` entries are excluded, and package summaries always report `0`). Each cluster and package has the same object. `ok` counts only the objects that every selected check passed. An object with two problems counts under both. |
 
 Each entry of `resources[]`:
@@ -324,9 +396,16 @@ Each entry of `resources[]`:
 | --- | --- |
 | `kind`, `namespace`, `name` | The object. `namespace` is `null` for a cluster-scoped object. `kind` is `Unknown` when Kix cannot name a missing object. |
 | `group` | The kind's API group, such as `apps`. Omitted for core `v1` kinds. |
+| `uid`, `resource_version` | The live object's `metadata.uid` and `metadata.resourceVersion`, or `null` when it is not on the cluster. `uid` joins the object with what `kubectl get` lists. |
+| `placement` | `instance` for an object of a package instance, or `cluster_level` for one that belongs to no instance. |
+| `instance` | `namespace/name` of the object's package instance, or `null` for a cluster-level object. |
+| `lifecycle` | The lifecycle the object's package declares in its `meta`, such as `stateful`, or `null`. |
+| `records` | The names of the deploy records (`Activation` objects) that hold the object: the cluster's current deploy, and any failed or partial deploy, or deploy of another Kix cluster, that also names it. |
+| `needs` | The objects this one depends on, each with `kind`, `group`, `namespace`, `name`, and `role` (such as `controller`, or `null` when the record does not say). |
 | `hash` | Hash recorded for the object in the deployment record: a hash of the sent manifest (`spec.objects[].hash` on its [revision](/docs/reference/annotations-crds-and-receipts/#packageinstancerevision)) for deploys made by this version of Kix, or the build identity hash for deploys made by earlier versions. |
+| `applied_hash` | The hash of the fields Kix applied, as the deploy record holds it, which the drift check compares with the live object. `null` when no record holds one. |
 | `named` | `false` when Kix could not name a missing object. |
-| `present` | `yes`, `no`, `external` (an import marker that an earlier version of Kix applied to the cluster for an object managed outside Kix), `unknown` (the account may not list the kind, or its API group is unreachable), or `ambiguous` (no live object matches its identity hash, multiple API groups serve its kind, and an older deploy record lacks its API group; run `kix deploy <cluster> --reconcile` to record it). |
+| `present` | `yes`, `no`, `external` (an import marker that an earlier version of Kix applied to the cluster for an object managed outside Kix), `unknown` (the account may not list the kind, its API group is unreachable, or the saved objects hold none of its kind), or `ambiguous` (no live object matches its identity hash, multiple API groups serve its kind, and an older deploy record lacks its API group; run `kix deploy <cluster> --reconcile` to record it). |
 | `drift` | `null` when the drift check did not run or the object is gone. Otherwise `verdict` (`in_sync`, `changed`, `unstamped`, or `no_fieldset`), `foreign_owners` (other field managers, each with `manager`, `operation`, `subresource`, `time`, `paths`, and `unshared_paths`; `unshared_paths` lists the paths Kix does not co-own, which can conflict on deploy), and `unrecorded_scale` (a replica count changed through `/scale` that Kubernetes recorded no owner for). |
 | `ready` | `true` or `false` (always `false` while an object is being deleted). `null` when the readiness check did not run, when the object is gone, or when the object is not being deleted and has no readiness check (such as a ConfigMap, or a Service of a type other than `LoadBalancer`). |
 | `not_ready_reason` | Why the object is not ready, such as `0/1 ready, 0/1 updated`. |
@@ -334,6 +413,7 @@ Each entry of `resources[]`:
 | `deleting_since`, `finalizers` | When the object is being deleted, `deleting_since` is `metadata.deletionTimestamp` and `finalizers` lists any finalizers still on it. `deleting_since` is omitted when the object is not being deleted; `finalizers` is omitted when empty. |
 | `problems` | Any of `missing`, `changed`, `not_ready`, and `deleting` (`deleting` replaces `changed` and `not_ready`). Empty when the object is fine. |
 | `not_checked` | Whether a selected check could not run on the object. |
+| `not_checked_reason` | Why, when `not_checked` is `true`, such as `this account may not list Secret objects` or `the saved objects hold no Secret objects`. |
 
 ## Examples
 
@@ -342,6 +422,7 @@ Each entry of `resources[]`:
   "kix status shop --check drift --check presence",
   "kix status shop --package web -o json",
   "kix status --context prod -q",
+  "kix status shop --from-objects shop-objects.json -o json",
 ]} />
 
 ## Exit status
@@ -349,7 +430,7 @@ Each entry of `resources[]`:
 | Code | Meaning |
 | --- | --- |
 | `0` | Every selected check passed. Objects that were not checked do not count. |
-| `1` | Kix could not answer: no connection to the cluster, no current deploy for the named cluster, no Kix cluster deployed on the Kubernetes cluster, a `--package` that matches no package, or a record that lists no objects and whose own object is gone. |
+| `1` | Kix could not answer: no connection to the cluster, saved objects it cannot read, no current deploy for the named cluster, no Kix cluster deployed on the Kubernetes cluster, a `--package` that matches no package, or a record that lists no objects and whose own object is gone. |
 | `2` | An object is missing, changed, not ready, or being deleted (including objects outside the current deploy), a deploy has failed since the current deploy, or changes from any `Failed` deploy remain on the cluster. |
 
 An invalid command or flag exits `1`, so exit code `2` always means

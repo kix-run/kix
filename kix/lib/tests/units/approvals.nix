@@ -163,7 +163,7 @@ in
       exact == [ ]
       && says [ "hostPath /var/lib/agent (read-write)" ] readOnly
       && says [
-        "lists settings that this instance does not use or that `cluster.podSecurity` already allows. Kix stopped evaluation:\n  hostPath /var/lib\n"
+        "lists settings that this instance does not use or that `cluster.podSecurity` already allows:\n  hostPath /var/lib\n"
       ] readOnly
       && says [
         "Set:  instances.web.app.approve = { hostPath = [ \"/var/log\" { path = \"/var/lib/agent\"; write = true; } ]; };"
@@ -174,7 +174,7 @@ in
         "hostPath /var/lo"
       ] partial
       && says [
-        "This instance needs cluster approval for 1 setting, so Kix stopped evaluation:"
+        "This instance needs cluster approval for 1 setting:"
         "(no reason given)"
         "Set:  instances.web.app.approve = { hostPath = [ \"/var/log/pods\" { path = \"/var/lib/agent\"; write = true; } ]; };"
       ] none
@@ -200,7 +200,7 @@ in
     (
       builtins.length extra == 1
       && says [
-        "`approve` lists settings that this instance does not use or that `cluster.podSecurity` already allows. Kix stopped evaluation:\n  hostPID"
+        "`approve` lists settings that this instance does not use or that `cluster.podSecurity` already allows:\n  hostPID"
       ] extra
       && builtins.length allowed == 1
       && says [ "capabilities CHOWN" ] allowed
@@ -402,7 +402,7 @@ in
       failed { createdPods.privileged = true; } operator == [ ]
       && says [ "created pods:\n    privileged\n        the proxies program" ] wrongPlace
       && says [
-        "lists settings that this instance does not use or that `cluster.podSecurity` already allows. Kix stopped evaluation:\n  privileged"
+        "lists settings that this instance does not use or that `cluster.podSecurity` already allows:\n  privileged"
       ] wrongPlace
       &&
         labelOf "web" [
@@ -497,7 +497,7 @@ in
       && !builds (clusterWith {
         instances.web.op = {
           approve.hostNetwork = true;
-          platformIntents.x = { };
+          optional = true;
         };
       })
     )

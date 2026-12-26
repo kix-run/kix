@@ -140,7 +140,7 @@ pub fn web_resource(kind: &str, hash: &str, fields: Value) -> Value {
     v
 }
 
-pub use crate::eval::fixtures::kix_enterprise_test;
+pub use crate::eval::fixtures::bundle_test;
 
 /// Parse planning flags from `extra` as `kix deploy` does.
 pub fn flags(extra: &[&str]) -> PlanFlags {

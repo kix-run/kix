@@ -1,11 +1,15 @@
 # Derive topology spread and PodDisruptionBudgets from availability levels.
 #
-# The core resolves each instance's level, its ceilings, and the cluster's
-# failure domains (`cluster.topology.failureDomainKeys`). The workload
-# interceptor injects topology spread constraints before sealing and marks
-# the workloads it spread. The instance processor emits a
-# PodDisruptionBudget for each multi-replica workload without author-placed
-# spread, and warns when author-placed spread has no budget.
+# The core resolves each instance's level, its ceilings, the cluster's
+# failure domains (`cluster.topology.failureDomainKeys`), and each
+# workload's `replicasPerDomain`, and it checks the results, including
+# placement a package wrote itself. The workload interceptor injects
+# topology spread constraints before sealing when the workload has none,
+# gives a Deployment at `node` or `zone` a rollout that does not surge, and
+# marks the workloads that need spread. The instance processor emits a
+# PodDisruptionBudget for each of them that no budget of the instance
+# covers. Below `node` it emits none for placement the package wrote, and
+# warns instead.
 {
   config,
   lib,
@@ -19,25 +23,19 @@ let
   inherit (import ../../core/workload-kinds.nix { inherit lib; }) spreadKinds;
   inherit (config.cluster.topology) zoneKey hostKey failureDomainKeys;
 
-  isMultiReplica =
-    kind: spec:
-    builtins.elem kind spreadKinds && builtins.isInt (spec.replicas or null) && spec.replicas > 1;
-
-  # Build topology spread constraints for a workload. Deployments include
-  # `matchLabelKeys = [ "pod-template-hash" ]` so rolling updates only count
-  # the active revision, whereas StatefulSets update pods in place without
-  # that label.
-  mkConstraints =
-    kind: level: selector:
-    map (c: c // lib.optionalAttrs (kind == "Deployment") { matchLabelKeys = [ "pod-template-hash" ]; })
-      (
-        avail.spreadConstraints {
-          inherit level selector;
-          topology = {
-            inherit zoneKey hostKey failureDomainKeys;
-          };
-        }
-      );
+  # Return true when workload `kind` with `spec` at `level` needs spread
+  # and a PodDisruptionBudget: it runs more than one replica, or it leaves
+  # the count to an autoscaler at a level that limits replicas per node or
+  # zone. That limit needs no replica count.
+  needsSpread =
+    kind: level: spec:
+    let
+      replicas = spec.replicas or null;
+    in
+    builtins.elem kind spreadKinds
+    && (
+      if builtins.isInt replicas then replicas > 1 else replicas == null && avail.atLeast "node" level
+    );
 
   # Return true when a PodDisruptionBudget's non-empty selector matches the
   # workload's pod template labels.
@@ -51,22 +49,47 @@ let
 in
 {
   config = {
-    # Spread a multi-replica workload whose author placed no spread of their
-    # own, and mark it so the instance processor knows the spread is derived.
+    # Spread a workload that needs it and whose author placed no spread of
+    # their own, and mark it so the instance processor knows the spread is
+    # derived. A StatefulSet stops a pod before it starts its replacement,
+    # so only a Deployment needs a strategy that does not surge.
     hooks.workloadInterceptors.availability =
       ctx:
       let
+        kind = ctx.workloadKind;
+        level = ctx.availability.level;
         spec = ctx.workloadInput.spec or { };
+        spreads = needsSpread kind level spec;
+        # A null `topologySpreadConstraints` is the same as none.
         derive =
-          isMultiReplica ctx.workloadKind spec
+          spreads
           && failureDomainKeys != [ ]
-          && !((spec.template.spec or { }) ? topologySpreadConstraints);
+          && ((spec.template.spec or { }).topologySpreadConstraints or null) == null;
+        # The core refuses placement at `node` and `zone` that lets
+        # replicas share a node or zone, whoever wrote it.
+        limited = spreads && failureDomainKeys != [ ] && avail.atLeast "node" level;
       in
       {
         podSpec = lib.optionalAttrs derive {
-          topologySpreadConstraints = mkConstraints ctx.workloadKind ctx.availability.level ctx.selector;
+          topologySpreadConstraints = avail.spreadConstraints {
+            inherit level kind;
+            inherit (ctx) selector replicasPerDomain surge;
+            topology = {
+              inherit zoneKey hostKey failureDomainKeys;
+            };
+          };
         };
-        marks.derivedSpread = derive;
+        spec = lib.optionalAttrs (limited && kind == "Deployment") {
+          strategy = avail.noSurgeStrategy;
+        };
+        marks = {
+          derivedSpread = derive;
+          inherit spreads limited;
+          # The replicas one node may hold, which a drain may evict at once.
+          # At `zone` a node holds one, whatever a zone may hold.
+          perNode =
+            if level == "node" && ctx.replicasPerDomain != null then ctx.replicasPerDomain.count else 1;
+        };
       };
 
     hooks.instanceProcessors.availability =
@@ -75,21 +98,20 @@ in
         pdbs = builtins.filter (m: (m.kind or null) == "PodDisruptionBudget") (
           map (r: r.rawManifest or { }) ctx.allPartResources
         );
-        # The pod workloads that need spread: more than one replica on a
-        # cluster with more than one failure domain.
+        # The pod workloads that need spread, on a cluster with more than
+        # one failure domain.
         workloads =
           if failureDomainKeys == [ ] then
             [ ]
           else
-            builtins.filter (r: isMultiReplica (r.rawManifest.kind or null) (r.rawManifest.spec or { })) (
-              builtins.filter (r: r ? rawManifest) ctx.allPartResources
-            );
-        # A workload with spread constraints that the interceptor did not
-        # derive has placement its author chose.
+            builtins.filter (r: (ctx.marksOf r).spreads or false) ctx.allPartResources;
+        # A workload below `node` with spread constraints that the
+        # interceptor did not derive has placement its author chose.
         authorPlaced =
           r:
-          (r.rawManifest.spec.template.spec or { }) ? topologySpreadConstraints
-          && !((ctx.marksOf r).derivedSpread or false);
+          ((r.rawManifest.spec.template.spec or { }).topologySpreadConstraints or null) != null
+          && !((ctx.marksOf r).derivedSpread or false)
+          && !((ctx.marksOf r).limited or false);
         uncovered = builtins.filter (r: !(builtins.any (isCoveredBy r.rawManifest) pdbs)) workloads;
         mkPdb =
           r:
@@ -103,7 +125,7 @@ in
             kind = "PodDisruptionBudget";
             name = m.metadata.name;
             spec = {
-              maxUnavailable = 1;
+              maxUnavailable = (ctx.marksOf r).perNode;
               selector.matchLabels = m.spec.selector.matchLabels;
             };
           };

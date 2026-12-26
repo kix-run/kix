@@ -1,0 +1,208 @@
+# promtool unit tests for the alerts of the Loki that three.nix renders in
+# `logs`, which runs three replicas. They cover the rules about one pod
+# (LokiPodDown, LokiDiskNearlyFull, LokiPodDiskFull, LokiMemoryNearLimit,
+# LokiRulerNoAlertmanager), the outages that need two pods (LokiDown,
+# LokiIngestionRefusedDiskFull), and LokiRingMembersMissing. The
+# rules-cluster-loki-replicas check runs them from the rendered rules, so
+# the rule_files entry is <namespace>/<file> in the cluster's manifests. The healthy fixture fires none of them.
+rule_files:
+  - logs/loki-alerts-prometheusrule.yaml
+evaluation_interval: 1m
+tests:
+  # Three pods up, each seeing three active ingesters, with room on their
+  # volumes and memory.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="logs",service="loki",job="loki",pod="loki-0",instance="10.0.0.1:3100"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",service="loki",job="loki",pod="loki-1",instance="10.0.0.2:3100"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",service="loki",job="loki",pod="loki-2",instance="10.0.0.3:3100"}'
+        values: '1x40'
+      - series: 'loki_ring_members{namespace="logs",service="loki",job="loki",pod="loki-0",instance="10.0.0.1:3100",name="ingester",state="ACTIVE"}'
+        values: '3x40'
+      - series: 'loki_ring_members{namespace="logs",service="loki",job="loki",pod="loki-1",instance="10.0.0.2:3100",name="ingester",state="ACTIVE"}'
+        values: '3x40'
+      - series: 'loki_ring_members{namespace="logs",service="loki",job="loki",pod="loki-2",instance="10.0.0.3:3100",name="ingester",state="ACTIVE"}'
+        values: '3x40'
+      - series: 'loki_ingester_wal_disk_usage_percent{namespace="logs",service="loki",job="loki",pod="loki-0",instance="10.0.0.1:3100"}'
+        values: '0.2x40'
+      - series: 'process_resident_memory_bytes{namespace="logs",service="loki",job="loki",pod="loki-0",instance="10.0.0.1:3100"}'
+        values: '268435456x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: LokiDown
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: LokiPodDown
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: LokiPodDiskFull
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: LokiRingMembersMissing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: LokiDiskNearlyFull
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: LokiIngestionRefusedDiskFull
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: LokiMemoryNearLimit
+        exp_alerts: []
+
+  # loki-1 is scraped as down, and loki-2 is cut off from the others and
+  # sees only itself. The alerts name the pod, and loki-0 fires nothing.
+  # Two pods are up, so Loki still takes writes and LokiDown stays quiet.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="logs",service="loki",job="loki",pod="loki-0",instance="10.0.0.1:3100"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",service="loki",job="loki",pod="loki-1",instance="10.0.0.2:3100"}'
+        values: '0x40'
+      - series: 'up{namespace="logs",service="loki",job="loki",pod="loki-2",instance="10.0.0.3:3100"}'
+        values: '1x40'
+      - series: 'loki_ring_members{namespace="logs",service="loki",job="loki",pod="loki-0",instance="10.0.0.1:3100",name="ingester",state="ACTIVE"}'
+        values: '3x40'
+      - series: 'loki_ring_members{namespace="logs",service="loki",job="loki",pod="loki-2",instance="10.0.0.3:3100",name="ingester",state="ACTIVE"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: LokiPodDown
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: LokiPodDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: logs
+              service: loki
+              pod: loki-1
+            exp_annotations:
+              summary: A Loki pod is down.
+              description: "Prometheus has found pod loki-1 of Loki logs/loki down for 10 minutes. The other pods take writes and answer queries, but one more pod down refuses every push. Check the pod's events and log."
+      - eval_time: 15m
+        alertname: LokiDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: LokiRingMembersMissing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: LokiRingMembersMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: logs
+              service: loki
+              pod: loki-2
+            exp_annotations:
+              summary: "Loki's ring has fewer members than it has replicas."
+              description: "For 15 minutes pod loki-2 of Loki logs/loki has seen 1 active ingesters in its ring, of 3. A write needs two of the three ingesters that hold its stream, so one more lost pod refuses pushes. Check that every pod of statefulset/loki runs, and read the pods' logs for memberlist errors."
+
+  # Two pods down: Loki takes no writes.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="logs",service="loki",job="loki",pod="loki-0",instance="10.0.0.1:3100"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",service="loki",job="loki",pod="loki-1",instance="10.0.0.2:3100"}'
+        values: '0x40'
+      - series: 'up{namespace="logs",service="loki",job="loki",pod="loki-2",instance="10.0.0.3:3100"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: LokiDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: logs
+              service: loki
+            exp_annotations:
+              summary: Loki is down.
+              description: "Prometheus has scraped fewer than two running pods of Loki logs/loki for 10 minutes. A write needs two live ingesters, so Loki refuses every push, and senders hold or drop the logs. Check statefulset/loki and its pods' events."
+
+  # loki-1's ruler found no Alertmanager for team-a while loki-0's found
+  # one. loki-1 drops its share of the alerts, and the rule names it.
+  - interval: 1m
+    input_series:
+      - series: 'loki_prometheus_notifications_alertmanagers_discovered{namespace="logs",service="loki",job="loki",pod="loki-0",instance="10.0.0.1:3100",user="team-a"}'
+        values: '1x40'
+      - series: 'loki_prometheus_notifications_alertmanagers_discovered{namespace="logs",service="loki",job="loki",pod="loki-1",instance="10.0.0.2:3100",user="team-a"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: LokiRulerNoAlertmanager
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: logs
+              service: loki
+              pod: loki-1
+              user: team-a
+            exp_annotations:
+              summary: "Loki's ruler has discovered no Alertmanager endpoints."
+              description: "Pod loki-1 of Loki logs/loki's ruler has discovered no Alertmanager endpoints for tenant team-a for 15 minutes, so firing alerts are being dropped. Check the Loki pod logs for \"Error refreshing DNS targets\" and verify that the Alertmanager pods are Ready."
+
+  # loki-0's volume passes the nearly-full mark, then the refusal mark; its
+  # memory nears the limit. loki-1 stays below every mark until minute 31,
+  # then fills too, and with two pods full Loki refuses every push.
+  - interval: 1m
+    input_series:
+      - series: 'loki_ingester_wal_disk_usage_percent{namespace="logs",service="loki",job="loki",pod="loki-0",instance="10.0.0.1:3100"}'
+        values: '0.85x20 0.95x30'
+      - series: 'loki_ingester_wal_disk_usage_percent{namespace="logs",service="loki",job="loki",pod="loki-1",instance="10.0.0.2:3100"}'
+        values: '0.3x30 0.95x20'
+      - series: 'process_resident_memory_bytes{namespace="logs",service="loki",job="loki",pod="loki-0",instance="10.0.0.1:3100"}'
+        values: '1020054732x40'
+      - series: 'process_resident_memory_bytes{namespace="logs",service="loki",job="loki",pod="loki-1",instance="10.0.0.2:3100"}'
+        values: '268435456x40'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: LokiDiskNearlyFull
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: logs
+              service: loki
+              pod: loki-0
+            exp_annotations:
+              summary: "Loki's volume is nearly full."
+              description: "The volume of pod loki-0 of Loki logs/loki is 85% full; at 90% that pod refuses every push. Expand the PersistentVolumeClaim and check whether chunk flushes to the bucket are failing (LokiChunkFlushFailing). With S3 storage, the volume holds only the write-ahead log and working index files, so shortening retention frees little space."
+      - eval_time: 18m
+        alertname: LokiPodDiskFull
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: LokiIngestionRefusedDiskFull
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: LokiIngestionRefusedDiskFull
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: logs
+              service: loki
+            exp_annotations:
+              summary: "Loki refuses all pushes because its volumes are full."
+              description: "2 pods of Loki logs/loki have volumes at or above settings.ingester.wal.disk_full_threshold (90%). A write needs two ingesters that take it, so Loki refuses every push and senders hold or drop the logs. Expand the PersistentVolumeClaim and check whether chunk flushes to the bucket are failing (LokiChunkFlushFailing). With S3 storage, the volume holds only the write-ahead log and working index files, so shortening retention frees little space."
+      - eval_time: 30m
+        alertname: LokiPodDiskFull
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: logs
+              service: loki
+              pod: loki-0
+            exp_annotations:
+              summary: "A Loki pod refuses pushes because its volume is full."
+              description: "The volume of pod loki-0 of Loki logs/loki is 95% full, at or above settings.ingester.wal.disk_full_threshold (90%), so that pod refuses every push. The other pods take writes while two of them can. Expand the PersistentVolumeClaim and check whether chunk flushes to the bucket are failing (LokiChunkFlushFailing). With S3 storage, the volume holds only the write-ahead log and working index files, so shortening retention frees little space."
+      - eval_time: 20m
+        alertname: LokiMemoryNearLimit
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: logs
+              service: loki
+              pod: loki-0
+            exp_annotations:
+              summary: "Loki is near its memory limit."
+              description: "Pod loki-0 of Loki logs/loki uses 95% of its 1Gi memory limit. Unflushed chunks are held in memory; an OOM kill replays the write-ahead log on restart. Raise resources.limits.memory."

@@ -27,10 +27,7 @@ class ChecksStateTest(unittest.TestCase):
     # A bump changes a package folder and a change record. These are the
     # checks such a pull request gets: the CLI tests do not run for it.
     def test_a_package_only_bump_with_its_checks_green_has_passed(self):
-        runs = [
-            run(n)
-            for n in ("changelog", "change-kind", "lib-tests", "lint", "copy-pass")
-        ]
+        runs = [run(n) for n in ("changelog", "change-kind", "lib-tests", "lint")]
         self.assertEqual(self.state(runs), "passed")
 
     def test_checks_that_have_not_all_started_are_running(self):

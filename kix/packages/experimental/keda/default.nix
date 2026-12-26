@@ -173,6 +173,13 @@
 #   no spread or disruption budget for it and counts one pod against a
 #   ResourceQuota, whatever `minReplicaCount` says.
 #
+# Upgrades: KEDA keeps no data of its own. Its state is the custom
+# resources, the HorizontalPodAutoscalers it creates, and the `<instance>-certs`
+# Secret. A patch release of the same minor reads all of them, in both
+# directions. Going back one patch release was tested by deploying the
+# older package over the newer one. The operator kept the Secret, the
+# ScaledObjects, and their HorizontalPodAutoscalers, and went on scaling.
+#
 # root = the operator Deployment.
 
 {
@@ -185,13 +192,13 @@
 let
   # meta.version, the default tag of every image, and the tag in
   # crds/sources.txt and rbac/sources.txt.
-  release = "2.21.1";
+  release = "2.21.2";
 
   name = scope.instanceName;
   ns = scope.namespaceName;
 
   vendored = file: (builtins.fromJSON (builtins.readFile ./crds/${file})).spec;
-  vendoredRules = file: (builtins.fromJSON (builtins.readFile ./rbac/${file})).rules;
+  vendoredRules = file: (scope.rbac.vendored ./rbac/${file}).rules;
 
   # Each component's pods carry its own component label, so no Service
   # selects another component's pods.
@@ -354,7 +361,7 @@ in
     image = kix.options.image {
       repository = "ghcr.io/kedacore/keda";
       tag = release;
-      digest = "sha256:d09d92c0a310e3057a3c54df387b99abf2bf31352218dbe1adcb00e807886488";
+      digest = "sha256:23a924c8e5af169e337d6dd2615428b568e7512aeafb09cf292805ddd623a9f0";
       description = "Container image for the KEDA operator. Its major.minor version must match this package's KEDA release series. By default, `metricsServer.image.tag` and `webhooks.image.tag` match `image.tag`.";
     };
 
@@ -386,7 +393,7 @@ in
       image = kix.options.image {
         repository = "ghcr.io/kedacore/keda-metrics-apiserver";
         tag = release;
-        digest = "sha256:747e376b3e80dc4f72bf4f7043f47cc4cdb56f34b1aed9531789f474996e1c84";
+        digest = "sha256:312450410c89ef0e0aa0d3f93457f6ffa474d34931da2050d45e4ff63fe7c3ca";
         tagText = "config.image.tag";
         description = "Container image for the metrics API server. Defaults `tag` to `image.tag`, and its major.minor version must match this package's KEDA release series.";
       };
@@ -415,7 +422,7 @@ in
       image = kix.options.image {
         repository = "ghcr.io/kedacore/keda-admission-webhooks";
         tag = release;
-        digest = "sha256:5f4b0b0f7831b9f53738be85e99449a1747a5effa970305fe602455ab0f4fcd3";
+        digest = "sha256:6cdf87de6a64d0822bc575d6a630d77256ebc5ec64a8e4de3b3d021192ab8804";
         tagText = "config.image.tag";
         description = "Container image for the admission webhooks. Defaults `tag` to `image.tag`, and its major.minor version must match this package's KEDA release series.";
       };
@@ -831,9 +838,9 @@ in
                 apiVersion = "rbac.authorization.k8s.io/v1";
                 kind = "ClusterRole";
                 name = "${name}-${suffix}";
-                labels =
-                  lib.filterAttrs (k: _: lib.hasPrefix "rbac.authorization.k8s.io/" k)
-                    (builtins.fromJSON (builtins.readFile ./rbac/${file})).metadata.labels;
+                labels = lib.filterAttrs (
+                  k: _: lib.hasPrefix "rbac.authorization.k8s.io/" k
+                ) (scope.rbac.vendored ./rbac/${file}).metadata.labels;
                 extra.rules = vendoredRules file;
               }
             )

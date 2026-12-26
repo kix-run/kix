@@ -10,7 +10,7 @@ expression: stable
       "annotations": {
         "kix.run/depends-on": "60c4lpz9yyn0973vp3cfhqm6wgxd02rr,j9lq433adw9ryczn5g788xq3wzxgsz8c",
         "kix.run/fixed-fields": "{\"fields\":{\"spec.selector\":{\"hash\":\"d8f000470f9a0423\",\"owned\":\"deleted\"}},\"version\":1}",
-        "kix.run/identity-hash": "sb0wvcyik9d4bm5wilrjknzpx0wdmmsv",
+        "kix.run/identity-hash": "px1r4pm2j8gg22ywmnzqjzig7p2lx80l",
         "kix.run/package": "store",
         "kix.run/package-namespace": "fixture"
       },
@@ -29,6 +29,13 @@ expression: stable
           "app.kubernetes.io/instance": "store",
           "app.kubernetes.io/name": "store"
         }
+      },
+      "strategy": {
+        "rollingUpdate": {
+          "maxSurge": 0,
+          "maxUnavailable": 1
+        },
+        "type": "RollingUpdate"
       },
       "template": {
         "metadata": {
@@ -99,11 +106,10 @@ expression: stable
                   "app.kubernetes.io/name": "store"
                 }
               },
-              "matchLabelKeys": [
-                "pod-template-hash"
-              ],
               "maxSkew": 1,
-              "nodeTaintsPolicy": "Honor",
+              "minDomains": 2147483647,
+              "nodeAffinityPolicy": "Ignore",
+              "nodeTaintsPolicy": "Ignore",
               "topologyKey": "kubernetes.io/hostname",
               "whenUnsatisfiable": "DoNotSchedule"
             }
@@ -117,9 +123,9 @@ expression: stable
     "kind": "Deployment",
     "metadata": {
       "annotations": {
-        "kix.run/depends-on": "3bblchby5kbcjs82cbcffg680lh7r2c2,j9lq433adw9ryczn5g788xq3wzxgsz8c",
+        "kix.run/depends-on": "ikc6ibpif0nn9hjfz6nbv9jq7m49wrfv,j9lq433adw9ryczn5g788xq3wzxgsz8c",
         "kix.run/fixed-fields": "{\"fields\":{\"spec.selector\":{\"hash\":\"f64f4eb37fbc5a69\",\"owned\":\"deleted\"}},\"version\":1}",
-        "kix.run/identity-hash": "qbin10gm65l6i3sqzwydps84bb17n26x",
+        "kix.run/identity-hash": "hpgas2ylpmy5n525a29jk694r72is4sk",
         "kix.run/package": "web",
         "kix.run/package-namespace": "fixture"
       },
@@ -211,9 +217,9 @@ expression: stable
     "kind": "Activation",
     "metadata": {
       "annotations": {
-        "kix.run/built-via": "/nix/store/igacslcr646hn2mbcn1b26n082jqpy0x-kix-activation-test-cli-fixture.json",
-        "kix.run/depends-on": "5qcxl9k688iqmy70apdnxkr5wrya1i0c,p9n6bf7m8sl762vvrl3kclzrw283p11z",
-        "kix.run/identity-hash": "jmq9c27h54ywv4fkaslha8qn6c1yvxj3",
+        "kix.run/built-via": "/nix/store/3mfs4dl95m35zjvh1sx14qmsyki4p4n7-kix-activation-test-cli-fixture.json",
+        "kix.run/depends-on": "8yb8ss51v4k7fpawlkw142rya3zaj3k9,qr4lym0cpar40wm71hjasyr4zrbzlq93",
+        "kix.run/identity-hash": "dryn1mm600yrighjnm2rqrwvnzmz48vf",
         "kix.run/package": "_cluster",
         "kix.run/package-namespace": "_cluster"
       },
@@ -221,7 +227,7 @@ expression: stable
         "app.kubernetes.io/managed-by": "kix",
         "kix.run/cluster": "test-cli-fixture"
       },
-      "name": "test-cli-fixture-jmq9c27h54yw"
+      "name": "test-cli-fixture-dryn1mm600yr"
     },
     "spec": {
       "instances": {
@@ -237,8 +243,8 @@ expression: stable
     "kind": "PackageInstance",
     "metadata": {
       "annotations": {
-        "kix.run/depends-on": "3bblchby5kbcjs82cbcffg680lh7r2c2,cndc43wf4nm254aqvlj83bqrblca2g0j,j9lq433adw9ryczn5g788xq3wzxgsz8c",
-        "kix.run/identity-hash": "p9n6bf7m8sl762vvrl3kclzrw283p11z",
+        "kix.run/depends-on": "cndc43wf4nm254aqvlj83bqrblca2g0j,ikc6ibpif0nn9hjfz6nbv9jq7m49wrfv,j9lq433adw9ryczn5g788xq3wzxgsz8c",
+        "kix.run/identity-hash": "qr4lym0cpar40wm71hjasyr4zrbzlq93",
         "kix.run/inverse-deps": "PodDisruptionBudget/store",
         "kix.run/package": "_cluster",
         "kix.run/package-namespace": "_cluster",
@@ -262,8 +268,8 @@ expression: stable
     "kind": "PackageInstance",
     "metadata": {
       "annotations": {
-        "kix.run/depends-on": "j9lq433adw9ryczn5g788xq3wzxgsz8c,qbin10gm65l6i3sqzwydps84bb17n26x",
-        "kix.run/identity-hash": "5qcxl9k688iqmy70apdnxkr5wrya1i0c",
+        "kix.run/depends-on": "hpgas2ylpmy5n525a29jk694r72is4sk,j9lq433adw9ryczn5g788xq3wzxgsz8c",
+        "kix.run/identity-hash": "8yb8ss51v4k7fpawlkw142rya3zaj3k9",
         "kix.run/package": "_cluster",
         "kix.run/package-namespace": "_cluster",
         "kix.run/root": "web"
@@ -353,9 +359,9 @@ expression: stable
     "kind": "Service",
     "metadata": {
       "annotations": {
-        "kix.run/depends-on": "j9lq433adw9ryczn5g788xq3wzxgsz8c,sb0wvcyik9d4bm5wilrjknzpx0wdmmsv",
+        "kix.run/depends-on": "j9lq433adw9ryczn5g788xq3wzxgsz8c,px1r4pm2j8gg22ywmnzqjzig7p2lx80l",
         "kix.run/fixed-fields": "{\"fields\":{\"spec.clusterIP\":{\"hash\":\"74234e98afe7498f\",\"owned\":\"none\"}},\"version\":1}",
-        "kix.run/identity-hash": "3bblchby5kbcjs82cbcffg680lh7r2c2",
+        "kix.run/identity-hash": "ikc6ibpif0nn9hjfz6nbv9jq7m49wrfv",
         "kix.run/package": "store",
         "kix.run/package-namespace": "fixture"
       },

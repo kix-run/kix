@@ -43,7 +43,10 @@
 # Replicas follow the instance's availability: one at `none`, two from
 # `pod`, each scraping and storing everything, so one can restart while the
 # other serves. With two, the pods spread across the level's failure domain
-# and a PodDisruptionBudget lets one be down at a time.
+# and a PodDisruptionBudget lets one be down at a time. With
+# `extraSpec.shards` above 1, the spread counts each shard's replicas apart
+# (`additionalLabelSelectors = "OnShard"`), so the replicas of a shard stay
+# apart and the pods of different shards may share a node.
 #
 # Network policy: the netpol plugin derives the scrape egress from the
 # monitors this server selects and the Alertmanager egress from
@@ -55,9 +58,9 @@
 #
 # Upgrades: Prometheus promises a stable data model, rules, and HTTP API
 # within major version 3, and reads the data files an older 3.x release
-# wrote. A deploy moves a server from 3.13.5 to 3.16.0 in place, and the
+# wrote. A deploy moves a server from 3.16.0 to 3.17.0 in place, and the
 # operator restarts each pod on the new image. Upstream promises nothing
-# about going back. On kind, 3.13.5 read the data that 3.16.0 had written,
+# about going back. On kind, 3.16.0 read the data that 3.17.0 had written,
 # with no error. To go back, deploy the previous package version. Data
 # written with a feature flag or a setting that changes the file format,
 # such as `storage.tsdb.chunk_encoding.floats: xor2`, may not be readable by
@@ -73,7 +76,7 @@
   availability,
 }:
 let
-  release = "v3.16.0";
+  release = "v3.17.0";
   name = scope.instanceName;
   ns = scope.namespaceName;
 
@@ -104,7 +107,7 @@ in
     image = kix.options.image {
       repository = "quay.io/prometheus/prometheus";
       tag = release;
-      digest = "sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd";
+      digest = "sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438";
       pullPolicy = null;
     };
     resources = kix.options.resources {
@@ -237,12 +240,25 @@ in
         priorityClassName = priorityClass.out.name;
       }
       // lib.optionalAttrs (replicas > 1) {
-        topologySpreadConstraints = kix.availability.spreadConstraints {
-          level = availability;
-          selector = serverPodSelector;
-          topology = clusterConfig.cluster.topology;
-        };
+        topologySpreadConstraints = map (
+          c:
+          c
+          # Each shard is a StatefulSet of its own, whose pods the operator
+          # labels `operator.prometheus.io/shard`. `OnShard` has the operator
+          # add that label to the selector, so a shard's replicas stay apart
+          # and the pods of different shards may share a node.
+          // lib.optionalAttrs sharded { additionalLabelSelectors = "OnShard"; }
+        ) spread;
       };
+
+      spread = kix.availability.spreadConstraints {
+        level = availability;
+        selector = serverPodSelector;
+        topology = clusterConfig.cluster.topology;
+      };
+      sharded = (config.extraSpec.shards or 1) > 1;
+      # The label the operator gives the pods of shard 0.
+      shardZero = lib.optionalAttrs sharded { "operator.prometheus.io/shard" = "0"; };
 
       spec = kix.mergeGuarded {
         inherit scope;
@@ -260,6 +276,32 @@ in
         ++ lib.optional (alertmanager != null) [ "alerting" ]
         ++ lib.optional (priorityClass != null) [ "priorityClassName" ];
       } baseSpec config.extraSpec;
+
+      # The spread as the operator renders it for shard 0, checked as Kix
+      # checks the StatefulSets it renders.
+      placementProblems = kix.availability.operandProblems {
+        level = availability;
+        what = "The Prometheus `${name}`";
+        option = "extraSpec";
+        inherit replicas;
+        podSpec = {
+          topologySpreadConstraints = map (
+            c:
+            removeAttrs c [ "additionalLabelSelectors" ]
+            // {
+              labelSelector.matchLabels = c.labelSelector.matchLabels // shardZero;
+            }
+          ) (spec.topologySpreadConstraints or [ ]);
+        }
+        // lib.getAttrs (builtins.filter (n: spec ? ${n}) [
+          "affinity"
+          "schedulerName"
+        ]) spec;
+        podLabels = serverPodSelector // shardZero;
+        namespace = ns;
+        topology = clusterConfig.cluster.topology;
+        zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+      };
 
       inherit (scope.rbac)
         group
@@ -309,9 +351,13 @@ in
           ];
       };
 
-      prometheus = scope.mkCR prometheusOperator.out.crds.Prometheus {
-        inherit name spec;
-      };
+      prometheus =
+        if placementProblems != [ ] then
+          scope.fail placementProblems
+        else
+          scope.mkCR prometheusOperator.out.crds.Prometheus {
+            inherit name spec;
+          };
 
       # The operator creates the server pods, so no workload policy is
       # derived for them. Kubernetes service discovery needs the API server;

@@ -157,6 +157,12 @@
 # package sets (POD_NAME, NATS_USER, NATS_PASSWORD, AUTH_USER, and
 # AUTH_PASSWORD).
 #
+# Upgrades: nats-server 2.15.4 reads the JetStream store and Raft state
+# that 2.15.3 wrote, checked on kind for standalone and clustered
+# instances. Going back to 2.15.3 is a deploy of the older package, and
+# 2.15.3 read the streams, consumers, and key-value buckets 2.15.4 had
+# written. Upstream's release notes name no one-way change within 2.15.
+#
 # Limits:
 #   - Switching `clustered` on an instance that holds data loses its
 #     JetStream streams, which is why the mode is a choice of its own. A
@@ -185,9 +191,9 @@
 #     (`nats stream restore`).
 #   - Scaling a JetStream cluster down leaves the removed servers in the
 #     metadata group until `nats server raft peer-remove` removes each.
-#   - Kix waits at most five minutes for a resource to become ready, so a
-#     server that needs more of its 15-minute startup budget, or a slow
-#     roll of many servers, fails the deploy.
+#   - `kix deploy` waits three minutes without progress for a resource, and
+#     five in total. For a server that needs more of its 15-minute startup
+#     budget, or a slow roll of many servers, pass `--timeout 15m`.
 #   - The routes on port 6222 take no credentials, as in upstream's chart.
 #     Network policy admits only the instance's own pods there; on a
 #     cluster without an enforcer, any pod can join the cluster as a route
@@ -219,7 +225,7 @@
 }:
 
 let
-  release = "v2.15.3";
+  release = "v2.15.4";
 
   name = scope.instanceName;
 
@@ -273,6 +279,13 @@ in
     # alias, and one in another namespace names it with
     # `deps.nats = ref.<namespace>.<instance>`.
     defaultAliases = [ "nats" ];
+    # nats-server states no Kubernetes support range. Upstream's Helm
+    # chart, which this package follows, tests on Kubernetes 1.35 and 1.36.
+    k8s.supported = {
+      minVersion = "1.35";
+      maxVersion = "1.36";
+      source = "the Kubernetes versions in the test workflow of upstream's Helm chart (nats-io/k8s .github/workflows/test.yaml)";
+    };
   };
 
   # The mode is a choice the cluster author makes, because NATS cannot
@@ -289,7 +302,7 @@ in
       {
         assertion = config.clustered || !multi;
         option = "clustered";
-        message = "`clustered` is `false` (1 standalone server), which conflicts with availability level `${availability}` (multiple replicas). Kix stopped before changing the cluster, so any running server and its JetStream streams are untouched. Kix does not turn on `clustered` automatically because `nats-server` 2.15.3 cannot convert a standalone JetStream server in place: new pods cannot elect a leader while `${name}-0` runs standalone, `kix deploy` times out, and when `${name}-0` next restarts it marks its stored streams as orphaned and deletes them.";
+        message = "`clustered` is `false` (1 standalone server), which conflicts with availability level `${availability}` (multiple replicas). Kix has not changed the cluster, so any running server and its JetStream streams are untouched. Kix does not turn on `clustered` automatically because `nats-server` cannot convert a standalone JetStream server in place: new pods cannot elect a leader while `${name}-0` runs standalone, `kix deploy` times out, and when `${name}-0` next restarts it marks its stored streams as orphaned and deletes them.";
         fix = ''
           Choose one:
           - Keep one standalone server: set `instances.${scope.namespaceName}.${name}.availability = "none";`.
@@ -303,7 +316,7 @@ in
       {
         assertion = !config.clustered || multi;
         option = "clustered";
-        message = "`clustered` is `true` (3 or more servers), which conflicts with availability level `none` (1 replica). Kix stopped before changing the cluster, so any running servers and their JetStream streams are untouched. Kix does not turn off `clustered` automatically because `nats-server` 2.15.3 cannot convert a JetStream cluster to a standalone server in place: `${name}-0` refuses to load multi-replica streams and fails its health check, leaving the pod unready while stream files remain on the volumes.";
+        message = "`clustered` is `true` (3 or more servers), which conflicts with availability level `none` (1 replica). Kix has not changed the cluster, so any running servers and their JetStream streams are untouched. Kix does not turn off `clustered` automatically because `nats-server` cannot convert a JetStream cluster to a standalone server in place: `${name}-0` refuses to load multi-replica streams and fails its health check, leaving the pod unready while stream files remain on the volumes.";
         fix = ''
           Choose one:
           - Run a NATS cluster: set `instances.${scope.namespaceName}.${name}.availability` to `"pod"`, `"node"`, or `"zone"`, or raise `cluster.availability.default`.
@@ -316,7 +329,7 @@ in
       {
         assertion = config.clustered || n == 1;
         option = "replicas";
-        message = "`replicas` is ${toString n}, but standalone mode (`clustered = false`) runs 1 server pod. Kix stopped before changing the cluster.";
+        message = "`replicas` is ${toString n}, but standalone mode (`clustered = false`) runs 1 server pod.";
         fix = ''
           Choose one:
           - Run one standalone server: remove `replicas` or set `replicas = 1;`.
@@ -326,7 +339,7 @@ in
       {
         assertion = !config.clustered || (n >= 3 && lib.mod n 2 == 1);
         option = "replicas";
-        message = "`replicas` is ${toString n}, but `clustered = true` requires an odd number of at least 3. Clustered JetStream needs at least 3 servers to form a majority quorum, and an even count tolerates no more server failures than the next lower odd count. Kix stopped before changing the cluster.";
+        message = "`replicas` is ${toString n}, but `clustered = true` requires an odd number of at least 3. Clustered JetStream needs at least 3 servers to form a majority quorum, and an even count tolerates no more server failures than the next lower odd count.";
         fix = "Set `replicas` to an odd number of at least 3 (such as `3`, which tolerates 1 lost server, or `5`, which tolerates 2).";
       }
     ];
@@ -341,7 +354,7 @@ in
     image = kix.options.image {
       repository = "docker.io/library/nats";
       tag = "${lib.removePrefix "v" release}-alpine";
-      digest = "sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a";
+      digest = "sha256:fa092d225d8f01cf6a2e8dd0cb51f2dc9457a4cabc47996c18eb1c0bd79aa523";
       description = "Container image for `nats-server`.";
     };
 

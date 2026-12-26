@@ -13,7 +13,6 @@ on:
       - Change kind
       - Changelog
       - CLI tests
-      - Copy pass
       - CRD vendoring check
       - Docs site
       - Documentation captures

@@ -1,3 +1,5 @@
 # 2026-12-16 · `web/` · The site's routing lives in two hand-copied scripts, and they drift apart.
 
 `web/public/_worker.js` (Cloudflare Pages) and `web/bunny/middleware.mjs` (bunny.net) each decide which paths get a Markdown twin, where downloads redirect, and which legacy docs paths redirect. Each has its own copy of the code and its own test file. They had already drifted: the Bunny copy sent downloads to `kix-run/kix-releases` after the Worker moved to `kix-run/kix`. And because Bunny rewrites the request before its cache, with no fallback, a path rule that the Worker survived returned 404 for `/docs/llms.txt` to any client sending `Accept: text/markdown`. kix.run is served by Bunny now (`server: BunnyCDN`), so the Worker copy may be dead code that pages.yml still builds and deploys.
+
+They drifted again on 2026-12-19: the nightly builds taught only the Worker to send nightly downloads to `kix-run/kix-nightly`, so kix.run sent them to `kix-run/kix`, where they returned 404, until the Bunny copy got the same rule.

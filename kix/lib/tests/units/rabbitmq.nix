@@ -14,6 +14,7 @@
   manifests,
   ofKind,
   byName,
+  dataVersionsOf,
   evalFails,
   multiZone,
   singleNode,
@@ -343,7 +344,7 @@ in
       spread = zone.override.statefulSet.spec.template.spec.topologySpreadConstraints;
     in
     (
-      lib.hasPrefix "docker.io/library/rabbitmq:4.4.1-management@sha256:" one.spec.image
+      lib.hasPrefix "docker.io/library/rabbitmq:4.4.2-management@sha256:" one.spec.image
       && one.spec.replicas == 1
       && one.spec.persistence.storage == "10Gi"
       &&
@@ -440,6 +441,87 @@ in
           ;
       }
     }";
+
+  # The spread left after extraSpec is checked as Kix checks the
+  # StatefulSets it renders: an override that empties it is refused at
+  # `node` ([K3077]), and three replicas on two zones at `zone` ([K1040]).
+  rabbitmq-cluster-placement-checked =
+    let
+      twoZones = {
+        cluster.capabilities.multiNode = true;
+        cluster.capabilities.availabilityZones = [
+          "a"
+          "b"
+        ];
+      };
+      emptied = rabbitmq {
+        clusterConfig.extraSpec.override.statefulSet.spec.template.spec.topologySpreadConstraints = [ ];
+      };
+    in
+    (
+      !evalFails (rabbitmq { })
+      && evalFails emptied
+      && !evalFails (rabbitmq {
+        modules = [ (lib.recursiveUpdate twoZones { cluster.availability.default = "pod"; }) ];
+        clusterConfig.extraSpec.override.statefulSet.spec.template.spec.topologySpreadConstraints = [ ];
+      })
+      && evalFails (rabbitmq {
+        modules = [ twoZones ];
+      })
+      && !evalFails (rabbitmq {
+        modules = [ multiZone ];
+      })
+      && !evalFails (rabbitmq {
+        modules = [ twoZones ];
+        clusterConfig.replicas = 1;
+      })
+      # The override's replica count would replace `replicas`, which the
+      # spread and the zone check read.
+      && evalFails (rabbitmq {
+        clusterConfig = {
+          replicas = 1;
+          extraSpec.override.statefulSet.spec.replicas = 3;
+        };
+      })
+    )
+    || throw "rabbitmq-cluster placement: a loosened spread, an over-full zone, or an override replica count built";
+
+  # A strategic-merge directive in the StatefulSet override can delete the
+  # spread while the values Kix reads still hold one, so at `node` any `$`
+  # key there is refused. Below `node` it builds.
+  rabbitmq-cluster-override-directives =
+    let
+      deleting = {
+        "$patch" = "delete";
+        topologyKey = "kubernetes.io/hostname";
+        whenUnsatisfiable = "DoNotSchedule";
+        maxSkew = 1;
+        minDomains = 2147483647;
+        nodeTaintsPolicy = "Ignore";
+        nodeAffinityPolicy = "Ignore";
+        labelSelector.matchLabels."app.kubernetes.io/name" = "rabbitmq";
+      };
+      withOverride =
+        modules: statefulSet:
+        rabbitmq {
+          inherit modules;
+          clusterConfig = {
+            replicas = 3;
+            extraSpec.override.statefulSet = statefulSet;
+          };
+        };
+    in
+    (
+      evalFails (withOverride [ ] { spec.template.spec.topologySpreadConstraints = [ deleting ]; })
+      && evalFails (withOverride [ ] { spec.template.spec."$retainKeys" = [ "containers" ]; })
+      && !evalFails (withOverride [ ] { spec.template.metadata.annotations.a = "b"; })
+      && !evalFails (
+        withOverride [ { cluster.availability.default = "pod"; } ] {
+          spec.template.spec.topologySpreadConstraints = [ deleting ];
+        }
+      )
+    )
+    || throw "rabbitmq-cluster: a strategic-merge directive in the override built at node, or a plain override was refused";
 
   # extraSpec cannot set a path an option owns; another path passes.
   rabbitmq-cluster-extra-spec-locks =
@@ -701,4 +783,21 @@ in
       && rulesOf { operatorConfig.metrics.enabled = false; } == null
     )
     || throw "rabbitmq-operator alerts: ${builtins.toJSON (builtins.attrNames rules)}";
+
+  # The RabbitmqCluster carries the major.minor of its image.
+  rabbitmq-data-version =
+    let
+      got = dataVersionsOf (
+        ms (rabbitmq {
+          clusterConfig.image = {
+            tag = "4.4.1-management";
+            digest = null;
+          };
+        })
+      );
+    in
+    got == {
+      "RabbitmqCluster/rabbitmq" = "4.4";
+    }
+    || throw "rabbitmq-data-version: ${builtins.toJSON got}";
 }

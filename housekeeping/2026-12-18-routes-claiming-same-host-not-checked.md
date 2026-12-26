@@ -1,0 +1,3 @@
+# 2026-12-18 · `kix/lib/vocab/expose.nix` · Nothing checks that two routes in a cluster claim the same host and path.
+
+Two `kix.expose` routes from different instances, or from different namespaces, can set the same `host` and path, for example when one sets `ingress.host` to the host another route derives. The build passes. ingress-nginx then refuses or merges the second Ingress at deploy, and a Gateway picks one HTTPRoute by its own precedence rules, so traffic goes to the wrong backend without any error. The always-on checks in `kix/lib/eval/validate.nix` compare resource names only, not route hosts and paths.

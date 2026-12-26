@@ -1,6 +1,6 @@
 ---
 name: crd-vendoring
-description: Maintain the CRDs and operator roles that Kix packages vendor from upstream. Use this skill when adding a package that ships CustomResourceDefinitions, bumping an operator's version, when the CRD vendoring check fails in CI, or when scripts/vendor-crds.py itself breaks. Owns the judgement the script cannot make and keeps the script small.
+description: Maintain the CRDs, operator roles, and cloud IAM policies that Kix packages vendor from upstream. Use this skill when adding a package that ships CustomResourceDefinitions or calls a cloud API, bumping an operator's version, when the CRD vendoring check fails in CI, or when scripts/vendor-crds.py itself breaks. Owns the judgement the script cannot make and keeps the script small.
 ---
 
 # CRD vendoring
@@ -26,14 +26,34 @@ The rules live in `discussions/146_crd_vendoring_and_upgrades.md`. Read
   or Role (`:` in a name becomes `_`), from `rbac/sources.txt`. Every URL
   there names the roles to take as `Kind/name`; other kinds are refused,
   because the package builds its own ServiceAccount and bindings. The
-  package feeds each file's `rules` to `scope.rbac.mkClusterRoleSet` or
-  `mkRoleSet` (kubevirt, cdi).
+  package loads each file with `scope.rbac.vendored ./rbac/<file>.json`
+  instead of `builtins.readFile` and passes its `rules` to
+  `scope.rbac.mkClusterRoleSet` or `mkRoleSet` (kubevirt, cdi).
+  `scope.rbac.vendored` accepts only files listed in `rbac/sources.txt` and
+  marks their rules as upstream. If an upstream rule names an unknown resource
+  or subresource in a built-in API group (such as a typo like `cronjob` or
+  `configmaps/status`), Kix leaves the rule unchanged and emits the
+  `library.upstreamRbacResourceUnknown` warning; reading the file with
+  `builtins.readFile` instead stops the build with `[K5209]`. Do not copy
+  vendored rules into the package to edit them.
+
+- A package whose software calls a cloud API vendors the IAM policies
+  upstream publishes for it under `<pkg>/iam/`, one JSON file per policy.
+  `iam/sources.txt` lists the URLs of plain JSON policies, and each keeps its
+  own file name (aws-load-balancer-controller). When upstream publishes them
+  inside another file, `iam/update.py` exposes
+  `policies() -> dict[str, dict]`, file name to document (karpenter reads
+  them from a CloudFormation template). The package fills in the names of the
+  account and the cluster in an `iam.nix` and publishes the result as
+  `out.iamPolicies`. A new permission in a release then shows as a diff, so
+  name it in the change record: users must update the role in the cloud before
+  they deploy.
 
 The script is `scripts/vendor-crds.py`, run as
 `uv run scripts/vendor-crds.py [pkg ...] [--check]` (in a plain shell:
 `nix shell nixpkgs#uv -c uv run --frozen scripts/vendor-crds.py`). It is
 deliberately dumb: fetch, keep the CustomResourceDefinition documents (or,
-under `rbac/`, the named roles), sort, write. CI runs `--check` on every pull request that touches a package.
+under `rbac/`, the named roles, and under `iam/`, the policy), sort, write. CI runs `--check` on every pull request that touches a package.
 
 ## 1. A new package that ships CRDs
 

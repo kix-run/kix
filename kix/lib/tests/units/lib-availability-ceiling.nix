@@ -136,7 +136,10 @@ in
     && builds [ multiZone ] {
       package = appPackage {
         replicas = 2;
-        availability.max = "pod";
+        availability = {
+          max = "pod";
+          reason = "The pods share a cache on their node.";
+        };
       };
     }
     || throw "a builder ceiling of none did not refuse two replicas, or refused a valid workload";
@@ -423,7 +426,10 @@ in
       pkg = min: {
         meta = {
           version = "test";
-          availability.max = "pod";
+          availability = {
+            max = "pod";
+            reason = "The pods share a cache on their node.";
+          };
         };
         build =
           {

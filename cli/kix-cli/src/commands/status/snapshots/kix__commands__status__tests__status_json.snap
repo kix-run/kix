@@ -50,7 +50,17 @@ expression: "serde_json::to_string_pretty(&doc).unwrap()"
               "kind": "Deployment",
               "namespace": "vault",
               "name": "vaultwarden",
+              "uid": "uid-vaultwarden",
+              "resource_version": "1",
+              "placement": "instance",
+              "instance": "vault/vaultwarden",
+              "lifecycle": null,
+              "records": [
+                "shop-7f3a2b1c0d9e"
+              ],
+              "needs": [],
               "hash": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+              "applied_hash": null,
               "named": true,
               "present": "yes",
               "drift": {
@@ -64,13 +74,24 @@ expression: "serde_json::to_string_pretty(&doc).unwrap()"
               "problems": [
                 "not_ready"
               ],
-              "not_checked": false
+              "not_checked": false,
+              "not_checked_reason": null
             },
             {
               "kind": "ConfigMap",
               "namespace": "vault",
               "name": "vaultwarden-env",
+              "uid": "uid-vaultwarden-env",
+              "resource_version": "1",
+              "placement": "instance",
+              "instance": "vault/vaultwarden",
+              "lifecycle": null,
+              "records": [
+                "shop-7f3a2b1c0d9e"
+              ],
+              "needs": [],
               "hash": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+              "applied_hash": null,
               "named": true,
               "present": "yes",
               "drift": {
@@ -82,13 +103,24 @@ expression: "serde_json::to_string_pretty(&doc).unwrap()"
               "not_ready_reason": null,
               "needed_by": [],
               "problems": [],
-              "not_checked": true
+              "not_checked": true,
+              "not_checked_reason": "Kix has no recorded applied hash for the object, so the drift check cannot run"
             },
             {
               "kind": "Secret",
               "namespace": "vault",
               "name": "vaultwarden-db",
+              "uid": null,
+              "resource_version": null,
+              "placement": "instance",
+              "instance": "vault/vaultwarden",
+              "lifecycle": null,
+              "records": [
+                "shop-7f3a2b1c0d9e"
+              ],
+              "needs": [],
               "hash": "ssssssssssssssssssssssssssssssss",
+              "applied_hash": null,
               "named": true,
               "present": "no",
               "drift": null,
@@ -100,13 +132,24 @@ expression: "serde_json::to_string_pretty(&doc).unwrap()"
               "problems": [
                 "missing"
               ],
-              "not_checked": false
+              "not_checked": false,
+              "not_checked_reason": null
             },
             {
               "kind": "Secret",
               "namespace": "vault",
               "name": "vaultwarden-admin",
+              "uid": null,
+              "resource_version": null,
+              "placement": "instance",
+              "instance": "vault/vaultwarden",
+              "lifecycle": null,
+              "records": [
+                "shop-7f3a2b1c0d9e"
+              ],
+              "needs": [],
               "hash": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+              "applied_hash": null,
               "named": true,
               "present": "unknown",
               "drift": null,
@@ -114,7 +157,8 @@ expression: "serde_json::to_string_pretty(&doc).unwrap()"
               "not_ready_reason": null,
               "needed_by": [],
               "problems": [],
-              "not_checked": true
+              "not_checked": true,
+              "not_checked_reason": "this account may not list Secret objects"
             }
           ]
         }
@@ -122,6 +166,7 @@ expression: "serde_json::to_string_pretty(&doc).unwrap()"
       "leaving": [],
       "failed_deploy": null,
       "stopped_deploys": [],
+      "kept_orphans": [],
       "lock": null,
       "summary": {
         "resources": 4,
@@ -137,6 +182,7 @@ expression: "serde_json::to_string_pretty(&doc).unwrap()"
       }
     }
   ],
+  "copies": [],
   "summary": {
     "resources": 4,
     "ok": 0,

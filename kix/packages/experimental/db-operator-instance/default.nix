@@ -53,7 +53,7 @@
 #
 # TLS: with `out.tls = true` on the server, the DbInstance sets
 # `endpoint.sslConnection` to enabled with skip-verify, because DB Operator
-# 2.48 takes no CA for a server and checks a certificate only against the
+# 2.49 takes no CA for a server and checks a certificate only against the
 # system roots of its image. `extraSpec.endpoint.sslConnection` replaces it.
 #
 # Network policy: the operator's controller dials the server. For a server
@@ -207,7 +207,7 @@ in
         else
           scope.fail {
             dependency = "postgres";
-            message = "deps.postgres sets out.external to ${builtins.toJSON external} instead of true or false, so Kix rejected this DbInstance.";
+            message = "deps.postgres sets out.external to ${builtins.toJSON external} instead of true or false.";
             fix = "Set out.external = true on kix.mkImport for a PostgreSQL server outside the cluster, or set out.external = false (or omit it) for a server in the cluster.";
           };
 
@@ -217,7 +217,7 @@ in
         else
           scope.fail {
             dependency = "postgres";
-            message = "deps.postgres sets out.port to \"${port}\", which is not a TCP port number, so Kix rejected this DbInstance.";
+            message = "deps.postgres sets out.port to \"${port}\", which is not a TCP port number.";
             fix = "Set out.port on deps.postgres to an integer or a numeric string, such as 5432 or \"5432\".";
           };
 

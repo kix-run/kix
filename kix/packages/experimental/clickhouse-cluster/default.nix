@@ -11,8 +11,11 @@
 # the macros and remote_servers that make `ON CLUSTER '{cluster}'` work,
 # and a PodDisruptionBudget. The scorecard cannot see any of those pods,
 # so the availability posture is this package's default and not a rule's
-# reminder: two replicas, spread over nodes by the operator's
-# ClickHouseAntiAffinity.
+# reminder: two replicas. Kix derives spread only for workloads it renders,
+# so the pod template carries `kix.availability.spreadConstraints` for the
+# instance's availability level: at `node` each node holds at most one
+# replica, at `zone` each zone, and a replica with no free node or zone
+# waits Pending.
 #
 # The operator's Service (`clickhouse-<name>`) is described with a
 # ServiceRef, so the addresses on `out` carry dependency context and the
@@ -83,10 +86,11 @@
   scope,
   lib,
   kix,
+  availability,
 }:
 let
   # ClickHouse versions have four parts, and the image tag is the version.
-  release = "26.8.65.19";
+  release = "26.8.72.6";
 
   name = scope.instanceName;
   passwordKey = "password";
@@ -132,7 +136,7 @@ in
     image = kix.options.image {
       repository = "docker.io/clickhouse/clickhouse-server";
       tag = release;
-      digest = "sha256:eecff5f5565942683ac41ad0a897b8eaf1dbd9fd27c17aee2a755c6a2e1b45f5";
+      digest = "sha256:6275ea735c8f48351064f4eb0e043f1ab7a7ce5b13fec2c6bdecc8b500391820";
     };
 
     clusterName = lib.mkOption {
@@ -186,7 +190,7 @@ in
     extraSpec = lib.mkOption {
       type = lib.types.attrsOf lib.types.anything;
       default = { };
-      description = "Merged over the ClickHouseInstallation spec the package builds.";
+      description = "Extra fields merged into the generated `ClickHouseInstallation` spec. Cannot override `templates.podTemplates` or fields that select another template (`defaults.templates.podTemplate`, `defaults.templates.hostTemplate`, `templates.hostTemplates`, and `useTemplates`), because the package's pod template enforces availability spread constraints.";
     };
 
     metrics = kix.options.monitor // {
@@ -247,7 +251,7 @@ in
 
         # Trim a name segment for the operator's per-replica Service name,
         # chi-{chi}-{cluster}-{shard}-{replica} with zero-based indexes
-        # (patterns.go in operator 0.27.4). It cuts the installation name to
+        # (patterns.go in operator 0.28.0). It cuts the installation name to
         # 60 characters and the cluster name to 15, then trims "-", "_", and
         # "." from both ends of each. A serviceTemplate could rename it, so
         # extraSpec may not define one.
@@ -345,20 +349,23 @@ in
             podTemplates = [
               {
                 name = "server";
-                podDistribution = [
-                  {
-                    type = "ClickHouseAntiAffinity";
-                    scope = "ClickHouseInstallation";
-                  }
-                ];
-                spec.containers = [
-                  {
-                    name = "clickhouse";
-                    image = kix.image.ref config.image;
-                    imagePullPolicy = config.image.pullPolicy;
-                    inherit (config) resources;
-                  }
-                ];
+                spec = {
+                  containers = [
+                    {
+                      name = "clickhouse";
+                      image = kix.image.ref config.image;
+                      imagePullPolicy = config.image.pullPolicy;
+                      inherit (config) resources;
+                    }
+                  ];
+                }
+                // lib.optionalAttrs (config.replicas > 1) {
+                  topologySpreadConstraints = kix.availability.spreadConstraints {
+                    level = availability;
+                    selector = podSelector;
+                    topology = clusterConfig.cluster.topology;
+                  };
+                };
               }
             ];
             volumeClaimTemplates = [
@@ -372,6 +379,20 @@ in
               }
             ];
           };
+        };
+
+        # The pod template is locked against extraSpec, so its spread is
+        # final here.
+        placementProblems = kix.availability.operandProblems {
+          level = availability;
+          what = "The ClickHouseInstallation `${name}`";
+          option = "replicas";
+          inherit (config) replicas;
+          podSpec = (builtins.head baseSpec.templates.podTemplates).spec;
+          podLabels = podSelector;
+          namespace = scope.namespaceName;
+          topology = clusterConfig.cluster.topology;
+          zones = clusterConfig.cluster.capabilities.availabilityZones or null;
         };
 
         netpol = if scope.networkPolicyEnforcer == null then null else scope.networkPolicyEnforcer.netpol;
@@ -402,6 +423,8 @@ in
             else
               "Set config.resources.limits.memory on this instance.";
         }
+      else if placementProblems != [ ] then
+        scope.fail placementProblems
       else
         {
           installation = clickhouseOperator.out.mkClickHouseInstallation scope {
@@ -444,6 +467,24 @@ in
                   "templates"
                   "podTemplates"
                 ]
+                # A pod template named elsewhere, a host template, or a
+                # ClickHouseInstallationTemplate could give the pods a
+                # template without the spread.
+                [
+                  "defaults"
+                  "templates"
+                  "podTemplate"
+                ]
+                [
+                  "defaults"
+                  "templates"
+                  "hostTemplate"
+                ]
+                [
+                  "templates"
+                  "hostTemplates"
+                ]
+                [ "useTemplates" ]
                 [
                   "templates"
                   "volumeClaimTemplates"

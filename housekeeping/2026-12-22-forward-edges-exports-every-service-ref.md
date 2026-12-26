@@ -1,0 +1,3 @@
+# 2026-12-22 · `kix/lib/scope/default.nix` (`forwardEdges`) · A package that forwards a server's `out` also exports every ServiceRef of that server as its own part.
+
+`scope.forwardEdges dep prerequisites` merges a marker for each `scope.mkServiceRef` in `dep.raw` into the attrset it returns. A server that publishes several Services, such as mariadb-cluster (primary, secondary, and internal), then gives its database package parts that nothing uses. `kix check` reports each one as `library.unreferencedResource`, five for a database on a server with replicas. mariadb-database uses `scope.augmentEdge` on `out.host` instead, and that is enough for the derived network policy.

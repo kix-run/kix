@@ -25,6 +25,7 @@
 let
   inherit (import ../../core/error.nix { inherit lib; }) fail;
   inherit (import ./interface.nix { inherit lib; }) checkEntities defaultDnsPeers;
+  inherit (import ./public-ranges.nix { inherit lib; }) publicRanges;
   kixKeys = (import ../../core/annotations.nix).keys;
 
   linkLocal4 = "169.254.0.0/16";
@@ -63,6 +64,7 @@ let
   # Return a NetworkPolicy port from a Service port or an intent port: the
   # pod port (`targetPort`, or `port` when unset), as a number when it is
   # one. A named port is valid in both directions of a NetworkPolicy.
+  # `endPort` makes it the range from the port to `endPort`.
   portOf =
     p:
     let
@@ -75,7 +77,8 @@ let
       {
         port = number;
         protocol = p.protocol or "TCP";
-      };
+      }
+      // lib.optionalAttrs (p ? endPort) { inherit (p) endPort; };
 
   portsOf = ports: builtins.filter (p: p != null) (map portOf ports);
 
@@ -136,6 +139,7 @@ let
       excludesPodsFromWorld = selectsPods && podRangeHoldsOnlyPods;
       seesServiceAddress = platform.ipBlockSeesServiceAddress;
       podStartsBeforePolicy = platform.podStartsBeforePolicy or false;
+      policySkipsOwnNode = platform.policySkipsOwnNode or false;
 
       # Build a NetworkPolicy. `selector` is the matchLabels of the pods it
       # selects, and `ingress` and `egress` are rules from these builders.
@@ -160,12 +164,12 @@ let
                 extraArgs.spec
               else
                 fail {
-                  message = "Network policy '${name}' gives a Cilium `spec` (with `endpointSelector`), and this cluster's network policy enforcer (${platform.provider}) writes a standard NetworkPolicy, so Kix rejected it.";
+                  message = "Network policy '${name}' gives a Cilium `spec` (with `endpointSelector`), and this cluster's network policy enforcer (${platform.provider}) writes a standard NetworkPolicy.";
                   fix = "Pass `selector`, `ingress`, and `egress` with rules from `scope.networkPolicyEnforcer.netpol` instead of `spec`.";
                 }
             else if extraArgs ? spec then
               fail {
-                message = "Network policy '${name}' sets both `selector` and `extraArgs.spec`, so Kix rejected it.";
+                message = "Network policy '${name}' sets both `selector` and `extraArgs.spec`.";
                 fix = "Remove `extraArgs.spec` and pass rules in `ingress` and `egress` alongside `selector`.";
               }
             else
@@ -176,12 +180,14 @@ let
               // lib.optionalAttrs (ingress != [ ]) { ingress = strip ingress; }
               // lib.optionalAttrs (egress != [ ]) { egress = strip egress; };
           # Where the platform applies policy after a pod starts, every policy
-          # that isolates egress is open for that moment.
+          # that isolates egress is open for that moment. Where it applies no
+          # policy between a pod and its own node, every policy is open there.
           ids = lib.unique (
             builtins.concatMap (r: r._widened or [ ]) (ingress ++ egress)
             ++ lib.optional (
               podStartsBeforePolicy && builtins.elem "Egress" (spec.policyTypes or [ ])
             ) "pod-start-egress-open"
+            ++ lib.optional policySkipsOwnNode "own-node-open"
           );
           annotations =
             (extraArgs.annotations or { })
@@ -250,7 +256,7 @@ let
         else
           fail {
             clusterOption = "cluster.network.apiServer.cidrs";
-            message = "A workload in this cluster needs network policy egress to the API server, and `cluster.network.apiServer.cidrs` is empty. A standard NetworkPolicy (${platform.provider}) can only reach the API server by address, so Kix stopped the build.";
+            message = "A workload in this cluster needs network policy egress to the API server, and `cluster.network.apiServer.cidrs` is empty. A standard NetworkPolicy (${platform.provider}) can only reach the API server by address.";
             fix =
               if seesServiceAddress then
                 "Set `cluster.network.apiServer.cidrs` to the address of the `kubernetes` Service as a /32 (`kubectl get service kubernetes -n default -o jsonpath='{.spec.clusterIP}'`), or set `cluster.network.serviceCidr` and Kix uses its first address."
@@ -302,7 +308,7 @@ let
         else if sources == [ ] then
           fail {
             clusterOption = "cluster.network.apiServer.sources";
-            message = "A workload in this cluster accepts calls from the API server (an admission webhook or an aggregated API), and `cluster.network.apiServer.sources` is empty. A standard NetworkPolicy (${platform.provider}) cannot name the API server, so Kix stopped the build.";
+            message = "A workload in this cluster accepts calls from the API server (an admission webhook or an aggregated API), and `cluster.network.apiServer.sources` is empty. A standard NetworkPolicy (${platform.provider}) cannot name the API server.";
             fix = "Set `cluster.network.apiServer.sources` to where the API server's calls come from: `{ cidr = \"...\"; }` for an address range, such as the control plane's subnets, or `{ namespace = \"...\"; podSelector = { ... }; }` for proxy pods.";
           }
         else
@@ -316,13 +322,13 @@ let
       nodesProblem =
         if !selectsNodes then
           fail {
-            message = "A network policy rule in this cluster names the nodes (`host`, `remote-node`, `cluster`, or a target on the host network), and on ${platform.provider} an ipBlock cannot match node addresses, so Kix stopped the build.";
+            message = "A network policy rule in this cluster names the nodes (`host`, `remote-node`, `cluster`, or a target on the host network), and on ${platform.provider} an ipBlock cannot match node addresses.";
             fix = "Remove the rule that names the nodes, or use a network policy enforcer that can match them, such as Cilium.";
           }
         else if nodeCidrs == [ ] then
           fail {
             clusterOption = "cluster.network.nodeCidrs";
-            message = "A network policy rule in this cluster names the nodes (`host`, `remote-node`, `cluster`, or a target on the host network), and `cluster.network.nodeCidrs` is empty. A standard NetworkPolicy (${platform.provider}) can only match the nodes by address, so Kix stopped the build.";
+            message = "A network policy rule in this cluster names the nodes (`host`, `remote-node`, `cluster`, or a target on the host network), and `cluster.network.nodeCidrs` is empty. A standard NetworkPolicy (${platform.provider}) can only match the nodes by address.";
             fix = "Set `cluster.network.nodeCidrs` to the address ranges of the cluster's nodes, such as the node subnets.";
           }
         else
@@ -386,6 +392,17 @@ let
             else
               lib.optional selectsPods "world-ingress-pods" ++ lib.optional selectsNodes "world-ingress-nodes";
         };
+
+      # Every public address. The cluster's declared ranges are left out on
+      # every platform, also where `world` keeps the node and pod subnets for
+      # the private endpoints in them, because this rule never means those.
+      internet = map (r: { ipBlock = r; }) (
+        publicRanges (
+          lib.optional (podCidr != null) podCidr
+          ++ nodeCidrs
+          ++ lib.optional (serviceCidr != null) serviceCidr
+        )
+      );
 
       apiServerSide =
         direction:
@@ -578,6 +595,11 @@ let
                   apiServerEgressRule
                 else if target == "world" then
                   mkExternalEgressRule { entities = rule.entities or [ "world" ]; }
+                else if target == "internet" then
+                  mkRule {
+                    direction = "egress";
+                    peers = internet;
+                  }
                 else if target == "dns" then
                   dnsEgressRule
                 # Pods in every namespace. Cilium's `cluster` entity, which
@@ -606,7 +628,7 @@ let
                 else
                   fail {
                     message = "unknown egress intent target '${toString target}'.";
-                    fix = "Set `to` to \"apiserver\", \"world\", \"dns\", \"pods\", \"all-pods\", or \"node-local\".";
+                    fix = "Set `to` to \"apiserver\", \"world\", \"internet\", \"dns\", \"pods\", \"all-pods\", or \"node-local\".";
                   };
             in
             if target == "dns" || !(rule ? ports) then base else withPorts base rule.ports;
@@ -666,7 +688,7 @@ let
         if (intent.scope or "namespaced") == "clusterwide" then
           fail {
             clusterOption = "networkPolicy.platformIntents.${intent.name}";
-            message = "Platform intent '${intent.name}' has `scope = \"clusterwide\"`, and this cluster's network policy enforcer (${platform.provider}) writes only namespaced NetworkPolicies, so Kix stopped the build.";
+            message = "Platform intent '${intent.name}' has `scope = \"clusterwide\"`, and this cluster's network policy enforcer (${platform.provider}) writes only namespaced NetworkPolicies.";
             fix = "Set `namespace` on the intent and remove `scope`, with one intent for each namespace the pods run in.";
           }
         else

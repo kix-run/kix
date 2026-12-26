@@ -1,0 +1,6 @@
++++
+kind = "security"
+packages = ["valkey"]
+cve = ["CVE-2026-125939", "CVE-2026-125940", "CVE-2026-125941", "CVE-2026-125943", "CVE-2026-125944", "CVE-2026-125945", "CVE-2026-125946", "CVE-2026-125947"]
++++
+`valkey` now runs Valkey 9.2.2 instead of 9.2.1. Upstream marks the release as a security release. Two of its fixes affect instances with `sentinel.enabled`. Before 9.2.2, a Sentinel hello message could disclose the primary's password, and a client that can publish to a monitored instance could forge a hello that pointed Sentinel at another address (CVE-2026-125944). A hostname with a newline in a hello could also inject lines into Sentinel's configuration (CVE-2026-125945). Sentinel now accepts a primary change from a Pub/Sub hello only when the new primary is a replica it already monitors that reports itself as primary. The other fixes cover the Lua script debugger, `RESTORE`, `FUNCTION RESTORE`, `HSETEX`, and `CLUSTER REPLICATE` inside a script. The data format does not change. The first deploy after you upgrade restarts the pods once, and the data carries over. A standalone instance is down while its pod restarts. To go back to 9.2.1, deploy the previous Kix version, which reopens these CVEs.

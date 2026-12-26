@@ -1,6 +1,6 @@
 # Check the resource names an RBAC rule grants against the resources each
-# built-in Kubernetes API group has. `scope.rbac` (`vocab/rbac.nix`) refuses
-# a name this file does not know.
+# built-in Kubernetes API group has. The cluster check in
+# `eval/validate-rbac.nix` runs it on every Role and ClusterRole.
 { lib }:
 
 let
@@ -11,8 +11,9 @@ let
 
   groupText = g: if g == "" then "the core API group" else "API group '${g}'";
 
-  # Return the error for a rule on `resource` in `apiGroup` that grants
-  # nothing, or null. The API server accepts such a rule, so the program
+  # Return `{ id; problem; fix; }` for a rule on `resource` in `apiGroup`
+  # that grants nothing, or null. `problem` does not name the role, which
+  # the caller does. The API server accepts such a rule, so the program
   # that relies on it fails at runtime with "forbidden". Only built-in
   # groups are checked. Kix cannot know every resource of a custom group,
   # because operators often create their own CRDs at runtime.
@@ -37,7 +38,6 @@ let
       otherGroups = builtins.filter (g: g != apiGroup && resourceData.groups.${g} ? ${base}) (
         builtins.attrNames resourceData.groups
       );
-      outcome = "Kix stopped the build. Kubernetes accepts unknown names in RBAC rules, so this rule would grant no permissions. Workloads that need it would fail at runtime with \"forbidden\".";
       list = xs: builtins.concatStringsSep ", " (map (x: "'${x}'") xs);
     in
     if known == null || lib.hasInfix "*" base then
@@ -45,7 +45,7 @@ let
     else if !(known ? ${base}) then
       {
         id = "K5209";
-        message = "In scope.rbac, '${resource}' is not a resource in ${groupText apiGroup}. ${outcome}";
+        problem = "'${resource}' is not a resource in ${groupText apiGroup}.";
         fix =
           if suggestion != null then
             "Use '${withSub suggestion}' instead of '${resource}'. RBAC rules use lowercase plural resource names."
@@ -55,7 +55,7 @@ let
                 groupText (builtins.head otherGroups)
               else
                 "API groups ${list otherGroups}"
-            }. Use that API group with scope.rbac.group (for example, scope.rbac.group \"${builtins.head otherGroups}\" [ \"${base}\" ])."
+            }. Move it to a rule in that API group (set apiGroups, or use scope.rbac.group \"${builtins.head otherGroups}\" [ \"${base}\" ])."
           else
             "Fix the spelling of '${resource}', move it to its own API group with scope.rbac.group, or remove the rule. RBAC rules use lowercase plural resource names (such as 'deployments'), as listed by `kubectl api-resources`.";
       }
@@ -70,7 +70,7 @@ let
     else
       {
         id = "K5209";
-        message = "In scope.rbac, '${resource}' is not a subresource in ${groupText apiGroup}: '${base}' has no '${sub}' subresource. ${outcome}";
+        problem = "'${resource}' is invalid because '${base}' has no '${sub}' subresource in ${groupText apiGroup}.";
         fix =
           "Fix the subresource name '${sub}', or remove the rule. "
           + (

@@ -6,10 +6,15 @@
 # and availabilityZones = [ ] are overridden here to say so.
 # Design: discussions/archive/145_availability_level.md (spread mechanism: archive/143).
 #
-# The descheduler instance restores zone spread once a zone returns: the
-# "movable" fixture has no volumes, so the descheduler may evict it. The
-# echo-server instances mount an emptyDir at /tmp, which the descheduler's
-# default protections never evict, so they stay where they are.
+# At `node` and `zone` each node or zone holds at most one replica, so a
+# replica pushed off a cordoned node waits Pending until the node returns,
+# and nothing needs moving back afterwards.
+#
+# The descheduler instance carries the alert rules that
+# test-spread.rules-test.yaml tests, and scripts/kind-spread.sh checks that a
+# cordon makes it evict nothing. The "movable" fixture has no volumes, so the
+# descheduler may evict it. The echo-server instances mount an emptyDir at
+# /tmp, which the descheduler's default protections never evict.
 #
 # Build:  kix build spread
 # Deploy: scripts/kind-spread.sh
@@ -36,16 +41,16 @@ kix.buildCluster {
       # test-spread.rules-test.yaml tests.
       instances.monitoring.prometheus-operator.package = packages.experimental.prometheus-operator;
 
-      # Short interval so scripts/kind-spread.sh sees a rebalance within
-      # minutes.
+      # Short interval so scripts/kind-spread.sh sees several runs while a
+      # node is cordoned.
       instances.descheduler.descheduler = {
         package = packages.experimental.descheduler;
         config.deschedulingInterval = "30s";
       };
 
       instances.echo = {
-        # cluster default, derived "zone": three replicas from the level,
-        # hard on the zone key, soft on hosts, plus a PDB.
+        # cluster default, derived "zone": three replicas from the level, at
+        # most one per zone and one per node, plus a PDB.
         zoned = {
           package = packages.echo-server;
         };
@@ -55,13 +60,13 @@ kix.buildCluster {
           package = packages.echo-server;
           availability = "none";
         };
-        # "node" on a zoned cluster: hard on hosts, soft on the zone.
+        # "node" on a zoned cluster: at most one per node, soft on the zone.
         pinned = {
           package = packages.echo-server;
           config.replicas = 3;
           availability = "node";
         };
-        # No volumes, so the descheduler may move it: three replicas from
+        # No volumes, so the descheduler may evict it: three replicas from
         # the level, one per zone.
         movable.package = {
           meta = {

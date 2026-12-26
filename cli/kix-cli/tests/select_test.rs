@@ -197,12 +197,12 @@ fn a_project_without_a_versioned_lock_is_refused_with_the_fix() {
         "flake.nix uses the Kix library without a version, so Kix cannot tell which version this project uses. To pin it, run `kix upgrade --to <version>` with the version of Kix this project uses now, then run `kix upgrade` to move to a newer version and review what changes.",
     );
 
-    let old = lock("v9.9.1").replace("{\"kix\":\"kix\"}", "{\"kixpkgs\":\"kix\"}");
-    assert!(old.contains("kixpkgs"), "{old}");
-    std::fs::write(s.project.join("flake.lock"), old).unwrap();
-    refused(
-        "[K9179] flake.nix names the Kix library input kixpkgs, and Kix now reads only an input named kix. Rename the input to kix in flake.nix, then run `kix upgrade --to 9.9.1` to record the version this project uses now, then run `kix upgrade` to move to a newer version and review what changes.",
-    );
+    let other = lock("v9.9.1").replace("{\"kix\":\"kix\"}", "{\"other\":\"kix\"}");
+    assert!(other.contains("other"), "{other}");
+    std::fs::write(s.project.join("flake.lock"), other).unwrap();
+    refused(&format!(
+        "flake.nix has no input named kix, so Kix cannot tell which Kix library this project uses. Add `inputs.kix.url = \"github:kix-run/kix/v{VERSION}\";` to flake.nix, then run `{running}`."
+    ));
 
     // A directory without flake.nix is no project, so the command runs here.
     let empty = s.project.join("empty");
@@ -243,59 +243,6 @@ fn a_development_library_runs_here_and_says_so() {
         .stderr(predicate::str::contains(
             "--override-input kix path:/src/kix",
         ));
-}
-
-#[test]
-fn the_kix_setting_in_kix_toml_is_refused() {
-    let s = Setup::new(VERSION);
-    std::fs::write(s.project.join("kix.toml"), "kix = \"0.9\"\n").unwrap();
-    s.kix()
-        .arg("--flake")
-        .arg(&s.project)
-        .args(["list", "clusters"])
-        .assert()
-        .code(1)
-        .stderr(
-            predicate::str::contains("[K4476]").and(predicate::str::contains(
-                "Delete the kix line from kix.toml, then run `kix upgrade --to 0.9` to record the version this project uses now, then run `kix upgrade`",
-            )),
-        );
-}
-
-/// A project set up for Kix 0.9 names its version in kix.toml and pins no
-/// version in flake.lock. Every command, `kix doctor` included, reports the
-/// kix.toml error first, because its steps also pin the lock.
-#[test]
-fn a_kix_09_project_gets_the_kix_setting_error_first() {
-    let s = Setup::new(VERSION);
-    let untagged = lock("v0").replace(",\"ref\":\"v0\"", "");
-    assert!(!untagged.contains("ref"), "{untagged}");
-    std::fs::write(s.project.join("flake.lock"), untagged).unwrap();
-    std::fs::write(s.project.join("kix.toml"), "kix = \"0.10.0-rc.3\"\n").unwrap();
-    let path = s.project.join("kix.toml");
-    let expected = format!(
-        "[K4476] {} sets kix = \"0.10.0-rc.3\", but Kix now takes this project's version from the Kix library tag in flake.lock. Run these steps with Kix 0.10 or later, because `kix upgrade` in Kix 0.9 writes the kix line back. Delete the kix line from kix.toml, then run `kix upgrade --to 0.10.0-rc.3` to record the version this project uses now, then run `kix upgrade` to move to a newer version and review what changes.",
-        path.display()
-    );
-    for command in [&["list", "clusters"][..], &["doctor"], &["upgrade"]] {
-        let out = s
-            .kix()
-            .arg("--flake")
-            .arg(&s.project)
-            .args(command)
-            .output()
-            .unwrap();
-        assert!(!out.status.success(), "{command:?}: {out:?}");
-        let text = String::from_utf8_lossy(&out.stdout).to_string()
-            + &String::from_utf8_lossy(&out.stderr);
-        // miette wraps long lines, so compare the words.
-        let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(
-            words(&text).contains(&words(&expected)),
-            "{command:?}: {text}"
-        );
-        assert!(!text.contains("without a version"), "{command:?}: {text}");
-    }
 }
 
 #[test]
@@ -1047,4 +994,139 @@ fn self_upgrade_moves_the_link_the_receipt_names() {
             .unwrap();
     assert_eq!(receipt["link"], serde_json::json!(link));
     assert_eq!(receipt["version"], "9.9.1");
+}
+
+/// Run `kix self verify` with `signer`'s key trusted and return its exit
+/// code, stdout and stderr.
+fn self_verify(s: &Setup, signer: &Signer, versions: &[&str]) -> (i32, String, String) {
+    let out = s
+        .kix()
+        .env("KIX_RELEASE_TEST_KEY", signer.public_hex())
+        .args(["self", "verify"])
+        .args(versions)
+        .output()
+        .unwrap();
+    (
+        out.status.code().unwrap(),
+        String::from_utf8(out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    )
+}
+
+#[test]
+fn self_verify_names_a_changed_binary_and_reinstall_restores_it() {
+    let s = Setup::new("9.9.1");
+    let signer = Signer::new();
+    publish(&s, &signer, "9.9.1", Signed::Yes);
+    self_install(&s, &signer, "9.9.1").success();
+
+    let (code, out, _) = self_verify(&s, &signer, &[]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out, "Kix 9.9.1 matches its signed release\n");
+
+    let kix = s.data.join("9.9.1/bin/kix");
+    common::write_executable(&kix, "#!/bin/sh\necho swapped\n");
+    std::fs::write(s.data.join("9.9.1/bin/extra"), "planted").unwrap();
+    let (code, out, err) = self_verify(&s, &signer, &["9.9.1"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("Kix 9.9.1 in"), "{out}");
+    assert!(out.contains("does not match its signed release"), "{out}");
+    assert!(out.contains("  changed  bin/kix\n"), "{out}");
+    assert!(out.contains("  added    bin/extra\n"), "{out}");
+    assert!(
+        err.contains("1 of 1 version of Kix failed the check"),
+        "{err}"
+    );
+
+    // Installing it again checks it rather than trusting the directory.
+    self_install(&s, &signer, "9.9.1")
+        .code(1)
+        .stderr(predicate::str::contains("changed  bin/kix"))
+        .stderr(predicate::str::contains(
+            "Run `kix self install --reinstall 9.9.1` to replace it with the signed release",
+        ));
+    assert_eq!(
+        std::fs::read_to_string(&kix).unwrap(),
+        "#!/bin/sh\necho swapped\n"
+    );
+
+    s.kix()
+        .env("KIX_RELEASE_TEST_KEY", signer.public_hex())
+        .args(["self", "install", "--reinstall", "9.9.1"])
+        .assert()
+        .success();
+    assert_eq!(std::fs::read_to_string(&kix).unwrap(), FAKE);
+    assert!(!s.data.join("9.9.1/bin/extra").exists());
+    assert!(leftovers(&s.data).is_empty());
+    let (code, out, _) = self_verify(&s, &signer, &[]);
+    assert_eq!(code, 0, "{out}");
+}
+
+#[test]
+fn self_verify_refuses_a_changed_record() {
+    let s = Setup::new("9.9.1");
+    let signer = Signer::new();
+    publish(&s, &signer, "9.9.1", Signed::Yes);
+    self_install(&s, &signer, "9.9.1").success();
+    let record = s.data.join("9.9.1/.kix-release");
+    let system = kix::release::system().unwrap();
+    let archive = record.join(format!("kix-{system}.tar.gz"));
+
+    // A swapped binary with a record rebuilt to match it: the new
+    // SHA256SUMS no longer matches its signature.
+    let good_sums = std::fs::read(record.join("SHA256SUMS")).unwrap();
+    std::fs::write(record.join("SHA256SUMS"), b"0000  other\n").unwrap();
+    let (code, out, _) = self_verify(&s, &signer, &[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("the signature of .kix-release/SHA256SUMS does not verify"),
+        "{out}"
+    );
+
+    // A changed archive no longer matches the signed SHA256SUMS.
+    std::fs::write(record.join("SHA256SUMS"), &good_sums).unwrap();
+    let good_archive = std::fs::read(&archive).unwrap();
+    std::fs::write(&archive, b"not the release").unwrap();
+    let (code, out, _) = self_verify(&s, &signer, &[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("does not match SHA256SUMS"), "{out}");
+    std::fs::write(&archive, &good_archive).unwrap();
+
+    // The signed record of another version does not pass for this one.
+    publish(&s, &signer, "9.9.2", Signed::Yes);
+    self_install(&s, &signer, "9.9.2").success();
+    std::fs::remove_dir_all(&record).unwrap();
+    copy_dir(&s.data.join("9.9.2/.kix-release"), &record);
+    let (code, out, _) = self_verify(&s, &signer, &["9.9.1"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("it is not a release of this version"), "{out}");
+}
+
+#[test]
+fn self_verify_says_a_version_without_a_record_cannot_be_checked() {
+    let s = Setup::new("9.9.1");
+    let signer = Signer::new();
+    s.fake("9.8.0");
+    let (code, out, _) = self_verify(&s, &signer, &[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("Kix 9.8.0 in")
+            && out.contains("has no copy of its signed release to check against"),
+        "{out}"
+    );
+    assert!(out.contains("kix self install --reinstall 9.8.0"), "{out}");
+
+    s.kix()
+        .args(["self", "verify", "9.7.0"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("Kix 9.7.0 is not installed"));
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+    }
 }

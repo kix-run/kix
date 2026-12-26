@@ -223,14 +223,14 @@ in
       refusal.id == "K0951"
       &&
         refusal.message
-        == "scope.mkCRD gadgets.example.com in app/gadgets does not set holdsData for example.com/Gadget, so Kix rejected this CRD declaration. Kix uses holdsData to flag resources that store data before deleting or replacing them."
+        == "scope.mkCRD gadgets.example.com in app/gadgets does not set holdsData for example.com/Gadget. Kix uses holdsData to flag resources that store data before deleting or replacing them."
       && lib.hasInfix "Add holdsData = true when deleting a Gadget loses data" refusal.fix
       && lib.hasInfix "Add holdsData = false when it does not" refusal.fix
     )
     || throw "missing holdsData message: ${builtins.toJSON refusal}";
 
-  # A custom `*.k8s.io` group, which earlier releases counted as built-in,
-  # refuses with its own change id.
+  # A custom `*.k8s.io` group must set holdsData, and the `*.k8s.io` groups
+  # Kix knows need not.
   holds-data-missing-in-custom-k8s-io-group =
     let
       refusal =
@@ -244,7 +244,7 @@ in
         } null;
     in
     (
-      (refusal "objectstorage.k8s.io").id == "K2286"
+      (refusal "objectstorage.k8s.io").id == "K0951"
       && refusal "snapshot.storage.k8s.io" == null
       && refusal "storage.k8s.io" == null
     )

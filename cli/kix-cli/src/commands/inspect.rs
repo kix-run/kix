@@ -706,7 +706,7 @@ mod tests {
     }
 
     fn bundle_fixture() -> PathBuf {
-        fixture("kix-bundle/tests/fixtures/kix-enterprise-test.kixbundle")
+        fixture("kix-bundle/tests/fixtures/bundle-test.kixbundle")
     }
 
     fn json_of(value: &impl Serialize) -> Value {
@@ -733,11 +733,15 @@ mod tests {
         let json = json_of(&summary(kind_of(&path).unwrap(), &path).unwrap());
         assert_eq!(json["check"]["passed"], json!(true), "{json}");
         assert_eq!(json["kind"], json!("bundle"));
-        assert_eq!(json["bundle"]["cluster"], json!("kix-enterprise-test"));
+        assert_eq!(json["bundle"]["cluster"], json!("bundle-test"));
         assert_eq!(json["bundle"]["objects"], json!(26));
-        assert_eq!(
-            json["bundle"]["packages"][0],
-            json!({"key": "kix-enterprise-test-data/shop", "version": "1.0.0"})
+        let shop = json!({"key": "bundle-test-data/shop", "version": "1.0.0"});
+        assert!(
+            json["bundle"]["packages"]
+                .as_array()
+                .unwrap()
+                .contains(&shop),
+            "{json}"
         );
         assert!(json.get("plan").is_none(), "{json}");
     }

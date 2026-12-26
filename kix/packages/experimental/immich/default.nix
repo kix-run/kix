@@ -50,9 +50,11 @@
 #
 # Escape hatches: `env` takes any server variable outside the groups the
 # package derives (database, valkey, machine learning, config file, ports,
-# and library path). `settings` is Immich's config file; a non-empty value
-# makes every setting in the admin UI read-only. `partsOverlays` patches
-# the rendered resources.
+# library path, and the settings that the oidc and smtp dependencies own).
+# `settings` is Immich's config file. A setting in it is read-only in the
+# admin UI, and every other setting keeps the value saved in the admin UI.
+# An `IMMICH_CONFIG_*` variable in `env` overrides both. `partsOverlays`
+# patches the rendered resources.
 #
 # Single sign-on: with `oidc` wired (an oidc-client instance, or a
 # kix.mkImport), Immich's OAuth login uses that client's issuer and its
@@ -60,7 +62,7 @@
 # (`oauth.autoLaunch`). Register a confidential client with the redirect URIs
 # `<public URL>/auth/login`, `<public URL>/user-settings`, and
 # `app.immich:///oauth-callback` for the mobile app. The settings go into
-# the config file, which turns the admin UI read-only. The client id and
+# the config file, so the admin UI shows them read-only. The client id and
 # secret reach the container as environment variables, and the container
 # writes them into a copy of the config file on a memory-backed volume at
 # start, so the ConfigMap holds no credential. Other OAuth keys, such as
@@ -84,8 +86,8 @@
 # Mail: with `smtp` wired, the package writes the server and the sender
 # (the server's `out.from`, or `mail.from`) into `notifications.smtp` of
 # the config file, and turns email notifications on. The login reaches the
-# file at start, like the OIDC client. Because the config file then exists,
-# the admin UI shows every setting read-only; set them in `settings`.
+# file at start, like the OIDC client. The admin UI shows these settings
+# read-only.
 # Immich's mailer uses STARTTLS only when the server offers it and would
 # then send the login in clear text, so a server with credentials must use
 # implicit TLS (`tls = "implicit"`, usually port 465). A server outside the
@@ -98,16 +100,19 @@
 #
 # Upgrades: the server migrates its database when it starts, and the
 # Recreate rollout stops the old pod first, so two releases never write the
-# database at once. Immich keeps breaking changes to major releases, and
+# database at once. A release that changes the vector index format, such as
+# 4.0, rebuilds the smart search and face indexes before it answers its
+# first request. Immich keeps breaking changes to major releases, and
 # it refuses to go back: a server older than the database's newest
-# migration stops at start with "Migration ... was already applied to this database
-# but is not in this version of Immich", and Immich's docs say downgrading
-# is not supported, even within a minor release. The FUTO Backups module
-# in the server keeps its own migrations, and a patch release can add some.
-# A server older than those still serves the library, but FUTO Backups
-# fails to start with "corrupted migrations: previously executed migration
-# ... is missing". To go back, restore a
-# database backup taken before the upgrade and deploy the older release.
+# migration stops at start with "Migration ... was already applied to this
+# database but is not in this version of Immich", and Immich's docs say
+# downgrading is not supported, even within a minor release. The FUTO
+# Backups module in the server keeps its own migrations, and a patch
+# release can add some. A server older than those still serves the library,
+# but FUTO Backups fails to start with "corrupted migrations: previously
+# executed migration ... is missing". To go back, restore a database backup
+# taken before the upgrade into an empty database, and deploy the older
+# release.
 
 {
   scope,
@@ -128,9 +133,9 @@ let
   requiredExtensions = [
     {
       name = "vchord";
-      minVersion = "0.3";
+      minVersion = "0.4";
       belowVersion = "2";
-      source = "VECTORCHORD_VERSION_RANGE in Immich's server/src/constants.ts";
+      source = "[K5908] VECTORCHORD_VERSION_RANGE in Immich's server/src/constants.ts";
     }
     "uuid-ossp"
     "cube"
@@ -151,6 +156,24 @@ let
       message = "deps.${depName} publishes no out.${field}.";
       fix = "An import standing in for it sets ${importFields.${depName}}.";
     });
+
+  # Immich also reads each setting of its config file from an environment
+  # variable, which overrides the file. Return the variable's name for a
+  # settings path: [ "oauth" "issuerUrl" ] gives IMMICH_CONFIG_OAUTH_ISSUER_URL.
+  configVariable =
+    path:
+    "IMMICH_CONFIG_"
+    + lib.concatMapStringsSep "_" (
+      key:
+      lib.toUpper (
+        lib.concatMapStrings (c: if c != lib.toLower c then "_${c}" else c) (lib.stringToCharacters key)
+      )
+    ) path;
+
+  # Immich rebuilds its vector indexes and migrates the database before it
+  # answers its first request. A restart rolls the rebuild back and the next
+  # start repeats it.
+  startupSeconds = 3600;
 
   mlFix = "Add an immich-machine-learning instance to this namespace, or a kix.mkImport aliased machineLearning whose out sets fqdn and port.";
 
@@ -258,9 +281,10 @@ in
       };
       description = ''
         Immich's configuration file (`IMMICH_CONFIG_FILE`), in Immich's own
-        JSON vocabulary, as the admin UI's export writes it. Empty leaves
-        every setting to the admin UI. A non-empty value makes the admin UI
-        read-only for all settings, and a change restarts the server.
+        JSON vocabulary, as the admin UI's export writes it. The admin UI
+        shows each setting in it read-only. Every other setting keeps the
+        value saved in the admin UI, or Immich's default. A change restarts
+        the server.
         `machineLearning.urls` and `machineLearning.enabled` are refused:
         they follow the `machineLearning` dependency. `oauth.clientSecret`
         is refused, because the ConfigMap would hold it; with
@@ -325,7 +349,6 @@ in
 
         oidcProviderInfo = kix.contracts.oidc.helpers.client {
           inherit scope oidc;
-          options = config.oidc;
         };
         oidcOn = oidcProviderInfo != null;
         oidcCredentials = oidcProviderInfo.credentials;
@@ -362,6 +385,11 @@ in
               port = relay.portNumber;
               secure = relay.tls == "implicit";
               ignoreCert = false;
+            }
+            # A login saved in the admin UI would otherwise go to this relay.
+            // lib.optionalAttrs (!mailLogin) {
+              username = "";
+              password = "";
             };
           };
         };
@@ -606,15 +634,25 @@ in
             (
               if machineLearning != null then
                 {
-                  vars.IMMICH_MACHINE_LEARNING_URL = mlUrl;
-                  names = [ "IMMICH_MACHINE_LEARNING_ENABLED" ];
+                  vars = {
+                    IMMICH_CONFIG_MACHINE_LEARNING_ENABLED = "true";
+                    IMMICH_CONFIG_MACHINE_LEARNING_URLS = mlUrl;
+                  };
+                  names = [
+                    "IMMICH_MACHINE_LEARNING_ENABLED"
+                    "IMMICH_MACHINE_LEARNING_URL"
+                  ];
                   from = "the optional machineLearning dependency";
                   fix = mlFix;
                 }
               else
                 {
-                  vars.IMMICH_MACHINE_LEARNING_ENABLED = "false";
-                  names = [ "IMMICH_MACHINE_LEARNING_URL" ];
+                  vars.IMMICH_CONFIG_MACHINE_LEARNING_ENABLED = "false";
+                  names = [
+                    "IMMICH_CONFIG_MACHINE_LEARNING_URLS"
+                    "IMMICH_MACHINE_LEARNING_ENABLED"
+                    "IMMICH_MACHINE_LEARNING_URL"
+                  ];
                   from = "the machineLearning dependency, and none is wired";
                   fix = "Without one the package turns machine learning off. ${mlFix}";
                 }
@@ -636,7 +674,7 @@ in
             (
               {
                 from = "the oidc dependency";
-                fix = "Wire another client through deps.oidc.";
+                fix = "Wire another client through deps.oidc, and set scopes and autoLogin in the oidc option.";
               }
               // (
                 if oidcOn then
@@ -645,6 +683,15 @@ in
                       OAUTH_CLIENT_ID = oidcCredentials.out.keyRef "clientId";
                       OAUTH_CLIENT_SECRET = oidcCredentials.out.keyRef "clientSecret";
                     };
+                    names = map configVariable (
+                      oidcOwnedSettings
+                      ++ [
+                        [
+                          "oauth"
+                          "clientSecret"
+                        ]
+                      ]
+                    );
                   }
                 else
                   {
@@ -658,24 +705,32 @@ in
             (
               {
                 from = "the smtp dependency";
-                fix = "Wire another mail server through deps.smtp.";
+                fix = "Wire another mail server through deps.smtp, or set the sender in mail.from.";
+                names =
+                  lib.optionals (!mailLogin) [
+                    "SMTP_USERNAME"
+                    "SMTP_PASSWORD"
+                  ]
+                  ++ lib.optionals (relay != null) (
+                    map configVariable (
+                      mailOwnedSettings
+                      ++ [
+                        [
+                          "notifications"
+                          "smtp"
+                          "transport"
+                          "password"
+                        ]
+                      ]
+                    )
+                  );
               }
-              // (
-                if mailLogin then
-                  {
-                    vars = {
-                      SMTP_USERNAME = relay.credentials.out.keyRef "username";
-                      SMTP_PASSWORD = relay.credentials.out.keyRef "password";
-                    };
-                  }
-                else
-                  {
-                    names = [
-                      "SMTP_USERNAME"
-                      "SMTP_PASSWORD"
-                    ];
-                  }
-              )
+              // lib.optionalAttrs mailLogin {
+                vars = {
+                  SMTP_USERNAME = relay.credentials.out.keyRef "username";
+                  SMTP_PASSWORD = relay.credentials.out.keyRef "password";
+                };
+              }
             )
             {
               vars.IMMICH_MEDIA_LOCATION = self.libraryMount.mountPath;
@@ -707,6 +762,12 @@ in
 
         libraryMount = kix.mount.pvc storage { mountPath = "/usr/src/app/upload"; };
         configMount = kix.mount.configMap self.configMap { mountPath = "/config"; };
+        # Immich's upgrade guide asks for a /cache mount: it holds data the
+        # server can download again.
+        cacheMount = kix.mount.emptyDir {
+          name = "cache";
+          mountPath = "/cache";
+        };
         tmpMount = kix.mount.emptyDir {
           name = "tmp";
           mountPath = "/tmp";
@@ -731,6 +792,7 @@ in
               # The package treats the library as ReadWriteOnce: a surge pod
               # scheduled on another node would fail with Multi-Attach.
               strategy.type = "Recreate";
+              progressDeadlineSeconds = startupSeconds + 60;
               selector.matchLabels = scope.selectorLabels;
               # Immich reads its config file and credentials once at start.
               # A secret-ref has no content hash, so a password rotated
@@ -826,7 +888,7 @@ in
                     livenessProbe = healthCheck;
                     readinessProbe = healthCheck;
                     startupProbe = healthCheck // {
-                      failureThreshold = 30;
+                      failureThreshold = startupSeconds / healthCheck.periodSeconds;
                     };
                     resources = config.resources;
                     securityContext = {
@@ -844,6 +906,7 @@ in
           ]
           |> kix.withMounts [
             self.configMount
+            self.cacheMount
             self.tmpMount
             self.runtimeConfigMount
           ]

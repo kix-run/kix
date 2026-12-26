@@ -21,6 +21,20 @@ Use the zone values your nodes actually carry. An empty list means the cluster
 is known to occupy one zone. Leave a capability unset only when the environment
 really is unknown; Kix warns when it cannot verify the derived level.
 
+For a cluster with one node, declare it:
+
+```nix title="cluster.nix"
+cluster.capabilities.multiNode = false;
+```
+
+When `multiNode` is unset (as in the `k3s`, `kubeadm`, `talos`, `rke2`, and
+`openshift` flavors), Kix assumes multiple nodes and places replicas on separate
+nodes. If the target cluster has only one usable node, `kix deploy` stops with
+`[K0073]` before applying any resources, because extra replicas would remain
+`Pending`. Availability `zone` requires at least two entries in
+`availabilityZones`; requesting `zone` when `availabilityZones` is unset, empty,
+or contains only one zone fails the build with `[K8462]`.
+
 Kix derives `cluster.availability.substrate` from these declarations. It also
 uses that value as `cluster.availability.default` unless you set another
 default.
@@ -66,6 +80,83 @@ The labels must exist on the nodes before a hard `node` or `zone` constraint
 can schedule its pods. `kix deploy` warns when a schedulable node lacks a label
 required by a hard constraint.
 
+`kix deploy` also warns (without blocking deployment) when a Deployment or
+StatefulSet requests more replicas than its `DoNotSchedule` spread constraint
+can place across usable nodes, zones, or custom topology domains. For Kix's
+derived constraints, which set `minDomains`, the warning reports how many
+replicas will stay `Pending`. For a custom `DoNotSchedule` constraint without
+`minDomains`, it warns that extra replicas share a domain. At `zone`, Kix also
+limits each node to one replica, so the replicas must fit the usable nodes as
+well as the zones. When counting usable
+nodes, Kix excludes nodes rejected by `nodeSelector`, required node affinity,
+or untolerated `NoSchedule` and `NoExecute` taints, while still counting
+cordoned or temporarily unready nodes.
+
+`kix deploy` also warns when live or `Pending` pods of a Deployment or
+StatefulSet already exceed the spread limit on a node or zone and use
+node-bound storage (a `local` or `hostPath` PersistentVolume, a
+PersistentVolume pinned to one node by required node affinity, or a `hostPath`
+volume). Because a recreated pod with node-bound storage can reschedule only
+onto its original node while a sibling pod still runs there, it would stay
+`Pending` and stall the rollout. Follow the warning's instructions to relocate
+excess pods before deploying.
+
+## Let a load-scaled workload share nodes
+
+At `node` availability, each node runs at most one replica of a Deployment or
+StatefulSet; at `zone`, each zone runs at most one, and each node at most one. When a workload scales with
+load and needs more replicas than the cluster has nodes or zones, set
+`replicasPerDomain` with a count and a reason:
+
+```nix title="cluster.nix"
+instances.shop.api = {
+  package = packages.api;
+  config.replicas = 12;
+  replicasPerDomain."Deployment/api" = {
+    count = 3;
+    reason = "Twelve replicas carry peak load on four nodes.";
+  };
+};
+```
+
+Key each entry by `<Kind>/<name>`, matching how Kix identifies workloads in
+diagnostics. At `node`, Kix also raises the workload's `PodDisruptionBudget` to
+`maxUnavailable = 3` so a node drain can evict all three replicas on a node. At
+`zone`, `count` sets the maximum replicas per zone while keeping at most 1
+replica per node and `maxUnavailable = 1` on the `PodDisruptionBudget`.
+Never set `replicasPerDomain` on a quorum store such as etcd, NATS, or Valkey
+with Sentinel, because losing one node would take down multiple quorum members
+at once. If every workload in an instance can safely share zones or nodes, lower
+`availability` on the instance to `"node"` or `"pod"` instead.
+
+At `zone` availability, `kix check` and `kix build` fail with `[K1040]` if a
+workload requests more replicas than the declared zones can hold, and the error
+message shows the `replicasPerDomain` count needed to fit them. An autoscaler
+whose maximum is above that limit fails the build with `[K3184]`. Lower its
+maximum, or set `availability` on the instance to `"node"`.
+
+## Check Pending replicas during a node drain
+
+When you drain a node, any evicted replica of a `node`-level workload stays
+`Pending` until a node with no other replica of that workload has room. If the
+cluster has only as many usable nodes as replicas, the pod waits until you
+uncordon the drained node. The drain itself succeeds because the
+`PodDisruptionBudget` allows one unavailable replica. Wait for the `Pending`
+pod to run again before draining another node; starting a second drain earlier
+blocks on the `PodDisruptionBudget`.
+
+<Command commands={[
+  "kubectl get pods -n shop -o wide",
+  "kubectl describe pod -n shop <pending-pod>",
+]} />
+
+The scheduler event on the `Pending` pod names the unmet topology spread
+constraint. If a pod stays `Pending` after all nodes are uncordoned and ready,
+the workload requests more replicas than the usable nodes can hold: add a node,
+lower the replica count, or set `replicasPerDomain`. Likewise, permanently
+removing a node when the cluster has no spare node leaves its evicted replica
+`Pending` until you add capacity.
+
 ## Inspect the result
 
 Evaluate the cluster and render the manifests to inspect the generated
@@ -77,13 +168,20 @@ constraints and budgets:
 ]} />
 
 Multi-replica Deployments and StatefulSets receive derived
-`topologySpreadConstraints` and a `PodDisruptionBudget`.
-A confirmed single-node cluster has no failure-domain keys, so Kix derives
-neither.
+`topologySpreadConstraints` and a `PodDisruptionBudget`. At `node` and `zone`,
+any Deployment without an explicit `spec.strategy` also receives `maxSurge = 0`
+and `maxUnavailable = 1`. On a confirmed single-node cluster,
+`cluster.topology.failureDomainKeys` is empty, so Kix skips all three.
+
+Workloads that define custom `topologySpreadConstraints` or pod anti-affinity
+keep their custom rules; at `node` and `zone`, those rules must enforce the same
+per-domain limit (or the build fails with `[K3077]`), and Kix still derives the
+`PodDisruptionBudget` and rollout strategy.
 
 :::note[Reference]
 See [`cluster.availability`](/docs/reference/cluster-configuration/#cluster-availability),
 [`cluster.topology`](/docs/reference/cluster-configuration/#cluster-topology), and the
 per-instance [`availability`](/docs/reference/instances-and-composition/#availability)
-field for the exact options.
+and [`replicasPerDomain`](/docs/reference/instances-and-composition/#replicasperdomain-and-surge)
+fields for the exact options.
 :::

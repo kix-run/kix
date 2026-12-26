@@ -49,7 +49,7 @@ let
     {
       message = "kix.${helper} received an invalid entry ${
         builtins.toJSON (if builtins.isFunction entry then "<function>" else entry)
-      }: it ${problem}. Kix stopped the build.";
+      }: it ${problem}.";
       inherit fix;
     };
 

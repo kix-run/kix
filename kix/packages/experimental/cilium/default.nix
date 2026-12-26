@@ -42,7 +42,8 @@
 #                               it the instance installs the chart.
 #
 # Policy enforcement follows networkPolicy.enable: "always" when Kix writes
-# allow rules, "default" otherwise. Under "always" the instance also writes
+# allow rules for every namespace, "default" otherwise, including when
+# networkPolicy.namespaces limits them to some namespaces. Under "always" the instance also writes
 # two CiliumClusterwideNetworkPolicies: cluster DNS for every pod, and
 # Cilium's health probes between nodes.
 #
@@ -54,6 +55,14 @@
 #
 # Escape hatch: `values`, Helm values merged over the delivery's defaults.
 # The none delivery writes no Cilium configuration and refuses them.
+#
+# Placement: in the chart delivery Kix renders the operator Deployment and
+# derives its spread and budget. In the helmChartConfig delivery the
+# environment renders the chart, so for the operator, Hubble Relay, and the
+# clustermesh-apiserver, each when it runs more than one replica, the
+# values carry the spread for the availability level, a budget of one pod,
+# and at `node` and `zone` a rollout without surge pods. Their final values
+# are checked as Kix checks the Deployments it renders.
 #
 # Restarts: the package sets `rollOutCiliumPods` and `operator.rollOutPods`
 # in both deliveries that configure Cilium. A change to `values` that
@@ -90,6 +99,11 @@
 # manifests directory), then `kix deploy --force-conflicts` takes the field
 # over. The first deploy restarts the agents once, because it turns on
 # `rollOutCiliumPods`.
+#
+# Upgrades, chart delivery: a deploy that moves `release` to another 1.20
+# patch release restarts the agent and Envoy pods on every node, and the
+# operator. Pods keep their IP addresses and identities. Going back works the
+# same way: deploy the Kix release that pins the older version.
 
 {
   scope,
@@ -101,13 +115,13 @@
 let
   rules = import ./netpol-rules.nix { inherit lib; };
 
-  release = "1.20.5";
+  release = "1.20.6";
 
   chart = scope.helm.fetchHelmChart {
     repo = "https://helm.cilium.io/";
     name = "cilium";
     version = release;
-    hash = "sha256-DHWS63UXns9G3T7CIUWRbwFkxEASFOoVr7WyMLHRGiE=";
+    hash = "sha256-9wOQctxbeOA4qmMn3rN/bnT5oKZZuaIRPpYWqrdQ1Go=";
   };
 
   # Return how the instance delivers Cilium's configuration, given its
@@ -121,16 +135,21 @@ let
     else
       "none";
 
+  # Return whether Kix writes allow rules for the pods of every namespace.
+  # The netpol module owns that decision and publishes it.
+  policesEveryPodOf =
+    clusterConfig: (clusterConfig.networkPolicy or { }).coversEveryNamespace or false;
+
   # Under "always" every endpoint without an allow rule loses its traffic,
-  # so the default follows whether Kix writes allow rules.
+  # so the default follows whether Kix writes allow rules for every pod.
   enforcementOf =
-    config: netpolEnabled:
-    config.values.policyEnforcementMode or (if netpolEnabled then "always" else "default");
+    config: policesEveryPod:
+    config.values.policyEnforcementMode or (if policesEveryPod then "always" else "default");
 in
 {
   meta = {
     name = "cilium";
-    warnings.enforcementWithoutPolicies.description = "Cilium enforces network policy on every pod while `networkPolicy.enable` is false";
+    warnings.enforcementWithoutPolicies.description = "Cilium enforces network policy on every pod while Kix does not generate policies for every namespace";
     # The chart version, which only the chart delivery deploys. In the other
     # deliveries the environment picks the Cilium version and
     # meta.compatibleWith still compares against this one.
@@ -169,6 +188,16 @@ in
         which its helm-controller merges over its own chart defaults. Must
         be empty when the platform-cilium dependency's out.helmChartConfig
         is null, because the instance then writes no Cilium configuration.
+
+        When configuring Cilium through a `HelmChartConfig`, the platform's
+        `helm-controller` renders the chart. For any of `operator`,
+        `hubble.relay`, and `clustermesh.apiserver` running more than 1 replica,
+        Kix sets `topologySpreadConstraints` for the availability level, enables
+        `podDisruptionBudget` (`maxUnavailable = 1`), and (at `"node"` and
+        `"zone"`) sets a `RollingUpdate` `updateStrategy` with `maxSurge = 0`.
+        At `"node"` and `"zone"`, overrides in `values` must still keep replicas
+        on separate nodes or zones (`[K3077]`) and must not allow surge pods
+        (`[K1335]`).
       '';
     };
 
@@ -214,7 +243,8 @@ in
         CiliumClusterwideNetworkPolicy `cilium-cluster-dns-egress`. Emitted
         only when the instance configures Cilium (chart or helmChartConfig
         delivery) and the effective `policyEnforcementMode` is "always",
-        which it is by default when networkPolicy.enable is true.
+        which is the default when `networkPolicy.enable` is `true` and
+        `networkPolicy.namespaces` is `null`.
 
         In that mode every pod in the cluster is in default deny, including
         the ones Kix never writes a policy for: a `kubectl run` debug pod,
@@ -222,6 +252,11 @@ in
         Kix writes DNS egress for the workloads it renders and for nothing
         else, so without this those pods cannot resolve a name, and the
         failure reads as a DNS outage rather than as a policy decision.
+
+        When `networkPolicy.namespaces` is set, `policyEnforcementMode`
+        defaults to `"default"` and Kix omits this policy. Under a listed
+        namespace's default-deny policy, a pod that no policy selects (such
+        as a `kubectl run` debug pod) cannot reach cluster DNS.
 
         Set it false to write that policy yourself.
       '';
@@ -239,20 +274,31 @@ in
     }:
     let
       netpolEnabled = (clusterConfig.networkPolicy or { }).enable or false;
+      policesEveryPod = policesEveryPodOf clusterConfig;
     in
     lib.optional
       (
         deliveryOf (deps.platform-cilium or null) != "none"
-        && enforcementOf config netpolEnabled == "always"
-        && !netpolEnabled
+        && enforcementOf config policesEveryPod == "always"
+        && !policesEveryPod
         && !(config.values.policyAuditMode or false)
       )
-      {
-        rule = "enforcementWithoutPolicies";
-        option = "values.policyEnforcementMode";
-        message = "values.policyEnforcementMode is \"always\", while networkPolicy.enable is false. Kix configured Cilium to enforce network policies on every pod and generated no pod network policies. Unless another tool installs network policies, Cilium will block all pod traffic (except cluster DNS when clusterDnsEgress is true).";
-        fix = "Set networkPolicy.enable = true in the cluster definition so Kix generates pod policies, set values.policyAuditMode = true to log without blocking traffic, or remove values.policyEnforcementMode.";
-      };
+      (
+        if netpolEnabled then
+          {
+            rule = "enforcementWithoutPolicies";
+            option = "values.policyEnforcementMode";
+            message = "values.policyEnforcementMode is \"always\" while networkPolicy.namespaces limits policy generation to listed namespaces. Kix configured Cilium to enforce network policy on every pod in the cluster, and generated no policies in unlisted namespaces. Unless another tool installs policies there, Cilium will block all pod traffic in unlisted namespaces (except cluster DNS when clusterDnsEgress is true).";
+            fix = "Remove values.policyEnforcementMode so Cilium enforces policies only on pods that a policy selects, set values.policyAuditMode = true to log drops without blocking traffic, or remove networkPolicy.namespaces so Kix generates policies in every namespace.";
+          }
+        else
+          {
+            rule = "enforcementWithoutPolicies";
+            option = "values.policyEnforcementMode";
+            message = "values.policyEnforcementMode is \"always\", while networkPolicy.enable is false. Kix configured Cilium to enforce network policies on every pod and generated no pod network policies. Unless another tool installs network policies, Cilium will block all pod traffic (except cluster DNS when clusterDnsEgress is true).";
+            fix = "Set networkPolicy.enable = true in the cluster definition so Kix generates pod policies, set values.policyAuditMode = true to log without blocking traffic, or remove values.policyEnforcementMode.";
+          }
+      );
 
   build =
     {
@@ -266,7 +312,7 @@ in
       binding = (clusterConfig.cluster.roles.cni or { }).binding or null;
       podCidr = clusterConfig.cluster.network.podCidr;
       forwardsFromPods = clusterConfig.cluster.network.loadBalancerForwardsFromPods;
-      netpolEnabled = (clusterConfig.networkPolicy or { }).enable or false;
+      policesEveryPod = policesEveryPodOf clusterConfig;
 
       environmentOut = if platform-cilium == null then { } else platform-cilium.out or { };
       # A missing key is an error below rather than the none delivery, so a
@@ -285,7 +331,7 @@ in
         "always"
         "never"
       ];
-      effectiveEnforcement = enforcementOf config netpolEnabled;
+      effectiveEnforcement = enforcementOf config policesEveryPod;
       effectiveAudit = config.values.policyAuditMode or false;
       # The chart's default IPAM mode.
       ipamMode = config.values.ipam.mode or "cluster-pool";
@@ -310,6 +356,19 @@ in
         operator = {
           replicas = operatorReplicas;
           rollOutPods = true;
+        }
+        # The chart's strategy surges, and its required hostname
+        # anti-affinity, like Kix's spread at `node` and `zone`, leaves a
+        # surge pod no node to run on. The rollout then replaces one pod at
+        # a time.
+        // lib.optionalAttrs (kix.availability.atLeast "node" availability) {
+          updateStrategy = {
+            type = "RollingUpdate";
+            rollingUpdate = {
+              maxSurge = 0;
+              maxUnavailable = 1;
+            };
+          };
         };
         rollOutCiliumPods = true;
       }
@@ -347,12 +406,140 @@ in
         }
       );
 
-      values = lib.recursiveUpdate (
+      # The Deployments the Cilium chart renders that can run more than one
+      # replica: `path` is where their values sit, `selector` the chart's
+      # Deployment selector, which every pod carries, and `runs` whether the
+      # values turn the Deployment on. The chart default for each is one
+      # replica, except the operator, which the package sets by level.
+      chartDeployments = [
+        {
+          what = "The cilium-operator Deployment";
+          path = [ "operator" ];
+          selector = {
+            "io.cilium/app" = "operator";
+            name = "cilium-operator";
+          };
+          runs = true;
+          defaultReplicas = operatorReplicas;
+        }
+        {
+          what = "The hubble-relay Deployment";
+          path = [
+            "hubble"
+            "relay"
+          ];
+          selector.k8s-app = "hubble-relay";
+          runs = (config.values.hubble.enabled or false) && (config.values.hubble.relay.enabled or false);
+          defaultReplicas = 1;
+        }
+        {
+          what = "The clustermesh-apiserver Deployment";
+          path = [
+            "clustermesh"
+            "apiserver"
+          ];
+          selector.k8s-app = "clustermesh-apiserver";
+          runs = config.values.clustermesh.useAPIServer or false;
+          defaultReplicas = 1;
+        }
+      ];
+      userValuesAt = d: lib.attrByPath d.path { } config.values;
+      finalReplicasOf = d: (userValuesAt d).replicas or d.defaultReplicas;
+
+      # In the helmChartConfig delivery the environment renders the chart,
+      # so Kix derives no spread, budget, or rollout for its Deployments.
+      # The values carry what the derivation would give each one that runs
+      # more than one replica: the spread for the availability level, a
+      # budget of one pod, and at `node` and `zone` a rollout that starts
+      # no surge pod. In the chart delivery Kix renders the Deployments and
+      # derives all three.
+      placementOf =
+        d:
+        lib.setAttrByPath d.path (
+          {
+            topologySpreadConstraints = kix.availability.spreadConstraints {
+              level = availability;
+              inherit (d) selector;
+              topology = clusterConfig.cluster.topology;
+              kind = "Deployment";
+            };
+            podDisruptionBudget = {
+              enabled = true;
+              maxUnavailable = 1;
+            };
+          }
+          // lib.optionalAttrs (kix.availability.atLeast "node" availability) {
+            updateStrategy = {
+              type = "RollingUpdate";
+              rollingUpdate = {
+                maxSurge = 0;
+                maxUnavailable = 1;
+              };
+            };
+          }
+        );
+      derivedPlacement = builtins.foldl' lib.recursiveUpdate { } (
+        map placementOf (
+          builtins.filter (
+            d: delivery == "helmChartConfig" && d.runs && finalReplicasOf d > 1
+          ) chartDeployments
+        )
+      );
+
+      values = lib.recursiveUpdate (lib.recursiveUpdate (
         if delivery == "chart" then chartValues else configureValues
-      ) config.values;
+      ) derivedPlacement) config.values;
+
+      # Each Deployment's final placement and rollout in the
+      # helmChartConfig delivery, after `values`, checked as Kix checks
+      # the Deployments it renders. The chart's default rollouts surge.
+      # With an external kvstore the chart rolls the clustermesh-apiserver
+      # out with `Recreate`.
+      problemsOf =
+        d:
+        let
+          final = lib.attrByPath d.path { } values;
+          recreates =
+            d.path == [
+              "clustermesh"
+              "apiserver"
+            ]
+            && (final.kvstoremesh.kvstoreMode or null) == "external";
+        in
+        kix.availability.operandProblems {
+          level = availability;
+          inherit (d) what;
+          option = "values.${lib.concatStringsSep "." d.path}";
+          replicas = final.replicas or 1;
+          podSpec = lib.filterAttrs (
+            n: v:
+            v != null
+            && builtins.elem n [
+              "topologySpreadConstraints"
+              "affinity"
+            ]
+          ) final;
+          podLabels = d.selector;
+          namespace = scope.namespaceName;
+          topology = clusterConfig.cluster.topology;
+          zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+          strategy =
+            if recreates then
+              { type = "Recreate"; }
+            else
+              {
+                type = "RollingUpdate";
+              }
+              // (final.updateStrategy or { });
+        };
+      operatorProblems = lib.optionals (delivery == "helmChartConfig") (
+        builtins.concatMap problemsOf (builtins.filter (d: d.runs) chartDeployments)
+      );
 
       checks =
-        if binding == null then
+        if operatorProblems != [ ] then
+          scope.fail operatorProblems
+        else if binding == null then
           scope.fail {
             clusterOption = "cluster.roles.cni.binding";
             message = "installs or uses Cilium as the pod network, but cluster.roles.cni.binding is unset, so Kix cannot tell whether the cluster already runs a CNI.";
@@ -457,7 +644,7 @@ in
           "DaemonSet/cilium" = [
             {
               rule = "architecture.consistentPortNames";
-              reason = "The Cilium 1.20.5 Helm chart names both the agent's health port and the operator's port 9234 \"health\", with no chart value to rename either.";
+              reason = "The Cilium 1.20.6 Helm chart names both the agent's health port and the operator's port 9234 \"health\", with no chart value to rename either.";
             }
           ];
         };

@@ -21,7 +21,7 @@
     description = "Job that reads and writes an S3 bucket through its s3Bucket dependency";
     owner = "app-team";
   };
-  deps.s3Bucket.assertions = kix.contracts.experimental.s3Bucket.assertions;
+  deps.s3Bucket.assertions = kix.contracts.s3Bucket.assertions;
   build =
     { self, s3Bucket, ... }:
     let

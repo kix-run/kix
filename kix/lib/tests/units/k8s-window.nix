@@ -59,9 +59,9 @@ let
       refuses = [ "1.24" ];
       warns = [
         "1.35"
-        "1.37.0"
+        "1.36.4"
       ];
-      accepts = [ "1.36.4" ];
+      accepts = [ "1.37.0" ];
     };
     "stable/victoria-metrics-operator" = {
       refuses = [ "1.24" ];
@@ -73,22 +73,22 @@ let
     "stable/cnpg-operator" = {
       refuses = [ "1.30" ];
       warns = [
-        "1.33"
-        "1.37"
+        "1.31"
+        "1.34"
       ];
       accepts = [
-        "1.34"
-        "1.36"
+        "1.35"
+        "1.37"
       ];
     };
     "experimental/cert-manager" = {
       warns = [
-        "1.32"
-        "1.37"
+        "1.33"
+        "1.39"
       ];
       accepts = [
-        "1.33"
-        "1.36"
+        "1.34"
+        "1.38"
       ];
     };
     "experimental/cilium" = {
@@ -98,6 +98,26 @@ let
       ];
       accepts = [
         "1.33"
+        "1.36"
+      ];
+    };
+    "experimental/datadog-agent" = {
+      warns = [
+        "1.18"
+        "1.38"
+      ];
+      accepts = [
+        "1.19"
+        "1.37"
+      ];
+    };
+    "experimental/datadog-operator" = {
+      warns = [
+        "1.18"
+        "1.37"
+      ];
+      accepts = [
+        "1.19"
         "1.36"
       ];
     };
@@ -157,14 +177,21 @@ let
         "1.33"
       ];
     };
+    "experimental/metrics-server" = {
+      warns = [ "1.33" ];
+      accepts = [
+        "1.34"
+        "1.37"
+      ];
+    };
     "experimental/openbao" = {
       warns = [
-        "1.34"
-        "1.38"
+        "1.35"
+        "1.39"
       ];
       accepts = [
-        "1.35"
-        "1.37"
+        "1.36"
+        "1.38"
       ];
     };
     "experimental/stackgres-operator" = {
@@ -184,12 +211,12 @@ let
     };
     "experimental/traefik" = {
       warns = [
-        "1.34"
-        "1.38"
+        "1.35"
+        "1.39"
       ];
       accepts = [
-        "1.35"
-        "1.37"
+        "1.36"
+        "1.38"
       ];
     };
     "experimental/cdi" = {
@@ -210,6 +237,16 @@ let
       accepts = [
         "1.35"
         "1.37"
+      ];
+    };
+    "experimental/vcluster" = {
+      warns = [
+        "1.33"
+        "1.37"
+      ];
+      accepts = [
+        "1.34"
+        "1.36"
       ];
     };
     "experimental/spegel" = {
@@ -241,11 +278,46 @@ let
         "1.34.0"
       ];
     };
+    "experimental/nats" = {
+      warns = [
+        "1.34"
+        "1.37"
+      ];
+      accepts = [
+        "1.35"
+        "1.36"
+      ];
+    };
+    "experimental/mariadb-operator" = {
+      warns = [ "1.30" ];
+      accepts = [
+        "1.31"
+        "1.37"
+      ];
+    };
     "experimental/n8n" = {
       refuses = [ "1.24" ];
       id = "K1269";
       accepts = [
         "1.25"
+        "1.37"
+      ];
+    };
+    "experimental/prometheus-operator" = {
+      refuses = [ "1.28" ];
+      id = "K5992";
+      accepts = [
+        "1.29"
+        "1.37"
+      ];
+    };
+    "experimental/percona-mongodb-operator" = {
+      warns = [
+        "1.33"
+        "1.38"
+      ];
+      accepts = [
+        "1.34"
         "1.37"
       ];
     };
@@ -257,10 +329,27 @@ let
         "1.37"
       ];
     };
+    "experimental/strimzi-kafka-operator" = {
+      warns = [
+        "1.31"
+        "1.36"
+      ];
+      accepts = [
+        "1.32"
+        "1.35"
+      ];
+    };
     "experimental/velero" = {
       warns = [ "1.17" ];
       accepts = [
         "1.18"
+        "1.37"
+      ];
+    };
+    "experimental/clickhouse-operator" = {
+      refuses = [ "1.24" ];
+      accepts = [
+        "1.25"
         "1.37"
       ];
     };
@@ -269,6 +358,14 @@ let
       id = "K3359";
       accepts = [
         "1.32"
+        "1.37"
+      ];
+    };
+    "experimental/tempo" = {
+      refuses = [ "1.24" ];
+      id = "K2763";
+      accepts = [
+        "1.25"
         "1.37"
       ];
     };
@@ -435,16 +532,16 @@ lib.mapAttrs' (
       about = builtins.filter (m: lib.hasInfix "Kubernetes" m);
     in
     (
-      about (messagesOn "1.36") == [ ]
-      && has "the upstream project supports or tests Kubernetes 1.36 only" (messagesOn "1.37")
-      && !(has "This version of Kix supports" (messagesOn "1.37"))
+      about (messagesOn "1.37") == [ ]
+      && has "the upstream project supports or tests Kubernetes 1.37 only" (messagesOn "1.36")
+      && !(has "This version of Kix supports" (messagesOn "1.36"))
       && has "Kubernetes ${window.minVersion} to ${window.maxVersion}" (messagesOn "1.38")
       && has "has not been tested on Kubernetes 1.38" (messagesOn "1.38")
       && has "Review the `kix plan` output before deploying" (
         map builtins.toJSON (clusterOn "1.38").diagnostics.warnings
       )
       && !(has "use a version of Kix" (map builtins.toJSON (clusterOn "1.38").diagnostics.warnings))
-      && has "upstream project supports or tests Kubernetes 1.36 only" (messagesOn "1.35")
+      && has "upstream project supports or tests Kubernetes 1.37 only" (messagesOn "1.35")
       && evalFails (clusterOn "1.24")
     )
     || throw "k8s-window-cluster-warnings: 1.36 ${builtins.toJSON (messagesOn "1.36")}, 1.37 ${builtins.toJSON (messagesOn "1.37")}, 1.38 ${builtins.toJSON (messagesOn "1.38")}";

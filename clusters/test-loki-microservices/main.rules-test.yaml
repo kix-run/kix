@@ -1,0 +1,448 @@
+# promtool unit tests for the alerts of the loki-microservices instance that
+# main.nix renders in `logs`: three ingesters, two pods of every other
+# component, and one compactor, scraped through one PodMonitor, so each
+# series carries `job="logs/loki"` and the component's `container`. They
+# cover the outages of a component (LokiDown, LokiComponentDown), the rules
+# about one pod (LokiPodDown, LokiRingMembersMissing, LokiDiskNearlyFull,
+# LokiPodDiskFull, LokiChunkFlushFailing, LokiChunkFlushStuck,
+# LokiMemoryNearLimit, LokiRulerNoAlertmanager), and the
+# outage of two ingester volumes (LokiIngestionRefusedDiskFull). The
+# rules-cluster-loki-microservices check runs them from the rendered rules,
+# so the rule_files entry is <namespace>/<file> in the cluster's manifests.
+# The healthy fixture fires none of them.
+rule_files:
+  - logs/loki-alerts-prometheusrule.yaml
+evaluation_interval: 1m
+tests:
+  # Every pod up, each pod with an ingester ring client seeing three
+  # active ingesters, with room on the ingesters' volumes and memory.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="logs",job="logs/loki",container="distributor",pod="loki-distributor-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="distributor",pod="loki-distributor-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="querier",pod="loki-querier-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="querier",pod="loki-querier-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="query-frontend",pod="loki-query-frontend-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="query-frontend",pod="loki-query-frontend-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="query-scheduler",pod="loki-query-scheduler-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="query-scheduler",pod="loki-query-scheduler-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="index-gateway",pod="loki-index-gateway-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="index-gateway",pod="loki-index-gateway-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="compactor",pod="loki-compactor-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="ruler",pod="loki-ruler-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="ruler",pod="loki-ruler-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="pattern-ingester",pod="loki-pattern-ingester-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="pattern-ingester",pod="loki-pattern-ingester-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-2"}'
+        values: '1x40'
+      - series: 'loki_ring_members{namespace="logs",job="logs/loki",container="distributor",pod="loki-distributor-0",name="ingester",state="ACTIVE"}'
+        values: '3x40'
+      - series: 'loki_ring_members{namespace="logs",job="logs/loki",container="distributor",pod="loki-distributor-1",name="ingester",state="ACTIVE"}'
+        values: '3x40'
+      - series: 'loki_ring_members{namespace="logs",job="logs/loki",container="querier",pod="loki-querier-0",name="ingester",state="ACTIVE"}'
+        values: '3x40'
+      - series: 'loki_ring_members{namespace="logs",job="logs/loki",container="querier",pod="loki-querier-1",name="ingester",state="ACTIVE"}'
+        values: '3x40'
+      - series: 'loki_ring_members{namespace="logs",job="logs/loki",container="ruler",pod="loki-ruler-0",name="ingester",state="ACTIVE"}'
+        values: '3x40'
+      - series: 'loki_ring_members{namespace="logs",job="logs/loki",container="ruler",pod="loki-ruler-1",name="ingester",state="ACTIVE"}'
+        values: '3x40'
+      - series: 'loki_ring_members{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-0",name="ingester",state="ACTIVE"}'
+        values: '3x40'
+      - series: 'loki_ring_members{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-1",name="ingester",state="ACTIVE"}'
+        values: '3x40'
+      - series: 'loki_ring_members{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-2",name="ingester",state="ACTIVE"}'
+        values: '3x40'
+      - series: 'loki_ingester_wal_disk_usage_percent{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-0"}'
+        values: '0.2x40'
+      - series: 'loki_ingester_wal_disk_usage_percent{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-1"}'
+        values: '0.2x40'
+      - series: 'loki_ingester_wal_disk_usage_percent{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-2"}'
+        values: '0.2x40'
+      - series: 'process_resident_memory_bytes{namespace="logs",job="logs/loki",container="querier",pod="loki-querier-0"}'
+        values: '268435456x40'
+      - series: 'loki_prometheus_notifications_alertmanagers_discovered{namespace="logs",job="logs/loki",container="ruler",pod="loki-ruler-0",user="team-a"}'
+        values: '1x40'
+      - series: 'loki_prometheus_notifications_alertmanagers_discovered{namespace="logs",job="logs/loki",container="ruler",pod="loki-ruler-1",user="team-a"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: LokiDown
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: LokiComponentDown
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: LokiPodDown
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: LokiRingMembersMissing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: LokiDiskNearlyFull
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: LokiPodDiskFull
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: LokiIngestionRefusedDiskFull
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: LokiMemoryNearLimit
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: LokiRulerNoAlertmanager
+        exp_alerts: []
+
+  # loki-ingester-1 is scraped as down, and loki-distributor-1 is cut off
+  # from the others and sees one ingester. loki-ingester-0's volume is
+  # past the threshold and loki-ingester-2's close to it, a querier is
+  # near its 1Gi limit, and ruler loki-ruler-1 found no Alertmanager. Two
+  # ingesters are up, so Loki still takes writes: LokiDown and
+  # LokiIngestionRefusedDiskFull stay quiet.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="logs",job="logs/loki",container="distributor",pod="loki-distributor-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="distributor",pod="loki-distributor-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="querier",pod="loki-querier-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="querier",pod="loki-querier-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="query-frontend",pod="loki-query-frontend-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="query-frontend",pod="loki-query-frontend-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="query-scheduler",pod="loki-query-scheduler-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="query-scheduler",pod="loki-query-scheduler-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="index-gateway",pod="loki-index-gateway-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="index-gateway",pod="loki-index-gateway-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="compactor",pod="loki-compactor-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="ruler",pod="loki-ruler-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="ruler",pod="loki-ruler-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="pattern-ingester",pod="loki-pattern-ingester-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="pattern-ingester",pod="loki-pattern-ingester-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-1"}'
+        values: '0x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-2"}'
+        values: '1x40'
+      - series: 'loki_ring_members{namespace="logs",job="logs/loki",container="distributor",pod="loki-distributor-0",name="ingester",state="ACTIVE"}'
+        values: '3x40'
+      - series: 'loki_ring_members{namespace="logs",job="logs/loki",container="distributor",pod="loki-distributor-1",name="ingester",state="ACTIVE"}'
+        values: '1x40'
+      - series: 'loki_ingester_wal_disk_usage_percent{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-0"}'
+        values: '0.95x40'
+      - series: 'loki_ingester_wal_disk_usage_percent{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-2"}'
+        values: '0.85x40'
+      - series: 'process_resident_memory_bytes{namespace="logs",job="logs/loki",container="querier",pod="loki-querier-0"}'
+        values: '1020054732x40'
+      - series: 'loki_prometheus_notifications_alertmanagers_discovered{namespace="logs",job="logs/loki",container="ruler",pod="loki-ruler-0",user="team-a"}'
+        values: '1x40'
+      - series: 'loki_prometheus_notifications_alertmanagers_discovered{namespace="logs",job="logs/loki",container="ruler",pod="loki-ruler-1",user="team-a"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: LokiPodDown
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: LokiPodDown
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "logs"
+              job: "logs/loki"
+              container: "ingester"
+              pod: "loki-ingester-1"
+            exp_annotations:
+              description: "Prometheus has found pod loki-ingester-1 (ingester) of Loki logs/loki down for 10 minutes. The component's other pods take its work, where it has others. Check the pod's events and log."
+              summary: "A Loki pod is down."
+      - eval_time: 15m
+        alertname: LokiDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: LokiRingMembersMissing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: LokiRingMembersMissing
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "logs"
+              job: "logs/loki"
+              container: "distributor"
+              pod: "loki-distributor-1"
+            exp_annotations:
+              description: "For 15 minutes pod loki-distributor-1 (distributor) of Loki logs/loki has seen 1 active ingesters in its ring, of 3. A push needs two of the three ingesters that hold its stream, so one more lost ingester refuses pushes. Check that every ingester runs, and read the pods' logs for memberlist errors."
+              summary: "Loki's ring has fewer ingesters than run."
+      - eval_time: 10m
+        alertname: LokiPodDiskFull
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "logs"
+              job: "logs/loki"
+              container: "ingester"
+              pod: "loki-ingester-0"
+            exp_annotations:
+              description: "The volume of pod loki-ingester-0 (ingester) of Loki logs/loki is 95% full, at or above settings.ingester.wal.disk_full_threshold (90%), so that ingester refuses every push. The others take writes while two of them can. Expand the PersistentVolumeClaim and check whether chunk flushes to the bucket are failing (LokiChunkFlushFailing). With S3 storage, the volume holds only the write-ahead log and working index files, so shortening retention frees little space."
+              summary: "A Loki ingester refuses pushes because its volume is full."
+      - eval_time: 20m
+        alertname: LokiDiskNearlyFull
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "logs"
+              job: "logs/loki"
+              container: "ingester"
+              pod: "loki-ingester-0"
+            exp_annotations:
+              description: "The volume of pod loki-ingester-0 (ingester) of Loki logs/loki is 95% full; at 90% that ingester refuses every push. Expand the PersistentVolumeClaim and check whether chunk flushes to the bucket are failing (LokiChunkFlushFailing). With S3 storage, the volume holds only the write-ahead log and working index files, so shortening retention frees little space."
+              summary: "A Loki ingester's volume is nearly full."
+          - exp_labels:
+              severity: "warning"
+              namespace: "logs"
+              job: "logs/loki"
+              container: "ingester"
+              pod: "loki-ingester-2"
+            exp_annotations:
+              description: "The volume of pod loki-ingester-2 (ingester) of Loki logs/loki is 85% full; at 90% that ingester refuses every push. Expand the PersistentVolumeClaim and check whether chunk flushes to the bucket are failing (LokiChunkFlushFailing). With S3 storage, the volume holds only the write-ahead log and working index files, so shortening retention frees little space."
+              summary: "A Loki ingester's volume is nearly full."
+      - eval_time: 20m
+        alertname: LokiIngestionRefusedDiskFull
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: LokiMemoryNearLimit
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "logs"
+              job: "logs/loki"
+              container: "querier"
+              pod: "loki-querier-0"
+            exp_annotations:
+              description: "Pod loki-querier-0 (querier) of Loki logs/loki uses 95% of its memory limit. A querier past it is killed in the middle of its queries; an ingester replays its write-ahead log on restart. Raise resources.limits.memory of that component."
+              summary: "A Loki pod is near its memory limit."
+      - eval_time: 20m
+        alertname: LokiRulerNoAlertmanager
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "logs"
+              job: "logs/loki"
+              pod: "loki-ruler-1"
+              user: "team-a"
+            exp_annotations:
+              description: "Ruler loki-ruler-1 of Loki logs/loki has discovered no Alertmanager endpoints for tenant team-a for 15 minutes, so firing alerts are being dropped. Check its log for \"Error refreshing DNS targets\" and verify that the Alertmanager pods are Ready."
+              summary: "Loki's ruler has discovered no Alertmanager endpoints."
+
+  # Two ingesters down, no distributor scraped at all, and no compactor:
+  # pushes stop. Two ingester volumes are full.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="logs",job="logs/loki",container="querier",pod="loki-querier-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="querier",pod="loki-querier-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="query-frontend",pod="loki-query-frontend-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="query-frontend",pod="loki-query-frontend-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="query-scheduler",pod="loki-query-scheduler-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="query-scheduler",pod="loki-query-scheduler-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="index-gateway",pod="loki-index-gateway-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="index-gateway",pod="loki-index-gateway-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="ruler",pod="loki-ruler-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="ruler",pod="loki-ruler-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="pattern-ingester",pod="loki-pattern-ingester-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="pattern-ingester",pod="loki-pattern-ingester-1"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-0"}'
+        values: '1x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-1"}'
+        values: '0x40'
+      - series: 'up{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-2"}'
+        values: '0x40'
+      - series: 'loki_ingester_wal_disk_usage_percent{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-0"}'
+        values: '0.95x40'
+      - series: 'loki_ingester_wal_disk_usage_percent{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-1"}'
+        values: '0.92x40'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: LokiDown
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "logs"
+              job: "logs/loki"
+              container: "distributor"
+            exp_annotations:
+              description: "Loki logs/loki has had too few distributor pods up for 10 minutes: no distributor means no push, fewer than 2 ingesters refuse every push, and no querier, query frontend, query scheduler, or index gateway fails every query. Check the component's workload and its pods' events."
+              summary: "Loki is down."
+          - exp_labels:
+              severity: "critical"
+              namespace: "logs"
+              job: "logs/loki"
+              container: "ingester"
+            exp_annotations:
+              description: "Loki logs/loki has had too few ingester pods up for 10 minutes: no distributor means no push, fewer than 2 ingesters refuse every push, and no querier, query frontend, query scheduler, or index gateway fails every query. Check the component's workload and its pods' events."
+              summary: "Loki is down."
+      - eval_time: 10m
+        alertname: LokiComponentDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: LokiComponentDown
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "logs"
+              job: "logs/loki"
+              container: "compactor"
+            exp_annotations:
+              description: "No compactor pod of Loki logs/loki has been up for 15 minutes. Without the compactor nothing compacts, retention waits, and delete requests are refused; without a ruler no rule runs; without a pattern ingester Grafana finds no log patterns. Pushes and queries go on. Check the component's StatefulSet and its pods' events."
+              summary: "A Loki component has no pod up."
+      - eval_time: 10m
+        alertname: LokiIngestionRefusedDiskFull
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "logs"
+              job: "logs/loki"
+            exp_annotations:
+              description: "2 ingester volumes of Loki logs/loki are at or above settings.ingester.wal.disk_full_threshold (90%), so Loki refuses every push, and senders hold or drop the logs. Expand the PersistentVolumeClaim and check whether chunk flushes to the bucket are failing (LokiChunkFlushFailing). With S3 storage, the volume holds only the write-ahead log and working index files, so shortening retention frees little space."
+              summary: "Loki refuses pushes because ingester volumes are full."
+
+  # The bucket times out for 8 minutes, and every chunk is written afterwards.
+  # ingester-0 and ingester-1 have other chunks to write. ingester-2 has only
+  # the refused one, so for those minutes all of its writes fail.
+  - interval: 1m
+    input_series:
+      - series: 'loki_ingester_chunks_flush_requests_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-0"}'
+        values: '0+4x5 47+4x3 65+4x2 74+4x47'
+      - series: 'loki_ingester_chunks_flush_failures_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-0"}'
+        values: '0x5 2x3 4x2 5x47'
+      - series: 'loki_ingester_chunks_flush_requests_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-1"}'
+        values: '0+4x5 47+4x3 53+4x2 64+4x47'
+      - series: 'loki_ingester_chunks_flush_failures_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-1"}'
+        values: '0x5 1x3 2x2 3x47'
+      - series: 'loki_ingester_chunks_flush_requests_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-2"}'
+        values: '0x5 1x3 2x2 3x2 4x44'
+      - series: 'loki_ingester_chunks_flush_failures_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-2"}'
+        values: '0x5 1x3 2x2 3x47'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: LokiChunkFlushFailing
+        exp_alerts: []
+      - eval_time: 36m
+        alertname: LokiChunkFlushFailing
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: LokiChunkFlushFailing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: LokiChunkFlushStuck
+        exp_alerts: []
+      - eval_time: 36m
+        alertname: LokiChunkFlushStuck
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: LokiChunkFlushStuck
+        exp_alerts: []
+
+  # The bucket refuses every write of ingester-1, for example because its
+  # network path is broken. The others write.
+  - interval: 1m
+    input_series:
+      - series: 'loki_ingester_chunks_flush_requests_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-0"}'
+        values: '0+4x70'
+      - series: 'loki_ingester_chunks_flush_failures_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-0"}'
+        values: '0x70'
+      - series: 'loki_ingester_chunks_flush_requests_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-1"}'
+        values: '0+4x9 40+1x60'
+      - series: 'loki_ingester_chunks_flush_failures_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-1"}'
+        values: '0x9 1+1x60'
+      - series: 'loki_ingester_chunks_flush_requests_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-2"}'
+        values: '0+4x70'
+      - series: 'loki_ingester_chunks_flush_failures_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-2"}'
+        values: '0x70'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: LokiChunkFlushFailing
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: LokiChunkFlushFailing
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "logs"
+              job: "logs/loki"
+              container: "ingester"
+              pod: "loki-ingester-1"
+            exp_annotations:
+              description: "For 30 minutes more than half of the chunk writes to the bucket have failed on pod loki-ingester-1 (ingester) of Loki logs/loki, 100% now. Loki tries them again. Until they succeed the chunks stay in memory and in the write-ahead log, so memory use grows. Check the pod's log for \"failed to flush\" and verify that the S3 endpoint is reachable and the bucket credentials have write access."
+              summary: "Loki fails to flush chunks to storage."
+
+  # The bucket refuses one chunk of ingester-1 for ever and takes the others.
+  # Each try hangs for its full 10 minutes, so it fails every 11 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'loki_ingester_chunks_flush_requests_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-1"}'
+        values: '0+4x170'
+      - series: 'loki_ingester_chunks_flush_failures_total{namespace="logs",job="logs/loki",container="ingester",pod="loki-ingester-1"}'
+        values: '0x9 1x10 2x10 3x10 4x10 5x10 6x10 7x10 8x10 9x10 10x10 11x10 12x10 13x10 14x10 15x10'
+    alert_rule_test:
+      - eval_time: 160m
+        alertname: LokiChunkFlushFailing
+        exp_alerts: []
+      - eval_time: 110m
+        alertname: LokiChunkFlushStuck
+        exp_alerts: []
+      - eval_time: 160m
+        alertname: LokiChunkFlushStuck
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "logs"
+              job: "logs/loki"
+              container: "ingester"
+              pod: "loki-ingester-1"
+            exp_annotations:
+              description: "Chunk writes to the bucket have kept failing for 2 hours on pod loki-ingester-1 (ingester) of Loki logs/loki, 1 in the last 15 minutes. Either the bucket refuses the same chunk every time, or it fails often. A refused chunk exists only in the ingesters that hold it, in memory and in the write-ahead log. Compare the labels in the pod's \"failed to flush\" log lines: the same stream again and again means a refused chunk, and the line gives the bucket's reason."
+              summary: "Loki keeps failing to flush some chunks."

@@ -326,7 +326,7 @@ rec {
             ]
             ++ map (u: "  ${u}") unset
             ++ [
-              "Kubernetes rejects pods in this namespace unless every container sets a ${p.resource} ${what}, so Kix stopped the build."
+              "Kubernetes rejects pods in this namespace unless every container sets a ${p.resource} ${what}."
             ]
             ++ lib.optional noDefaultLimit "Note: `cluster.defaultLimits.${p.resource} = \"none\"` removes default ${p.resource} limits from packages."
           );

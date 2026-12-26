@@ -35,7 +35,7 @@ kix upgrade --acknowledge <ID>...
 | Argument or flag | Default | Description |
 | --- | --- | --- |
 | `[NAME]` | `kix` | Optional. In projects with a `[versions]` table in [`kix.toml`](/docs/reference/kix-toml/#the-versions-table), an input name from `[versions]` (or `kix`) or a cluster name. Projects without `[versions]` accept only `kix` (or no name). |
-| `--to <VERSION or INPUT>` | `latest` for `kix`; the `kix` input's version for another input; `kix` for a cluster | When upgrading an input, sets the target version: an exact release (`0.10.2`), a full prerelease (`0.11.0-rc.1`), a minor series (`0.10`, choosing its newest release), or `latest` (the newest non-prerelease). Inputs with no locked version or no clusters are [pinned without building](#pin-a-project-that-has-no-version). When `NAME` is a cluster, `--to` names the target input, which must appear in `[versions]` (or be `kix`). |
+| `--to <VERSION or INPUT>` | `latest` for `kix`; the `kix` input's version for another input, or the tag in `flake.nix` when the input is not in `flake.lock` yet; `kix` for a cluster | When upgrading an input, sets the target version: an exact release (`0.10.2`), a full prerelease (`0.11.0-rc.1`), a minor series (`0.10`, choosing its newest release), or `latest` (the newest non-prerelease). Inputs with no locked version or no clusters are [pinned without building](#pin-a-project-that-has-no-version). When `NAME` is a cluster, `--to` names the target input, which must appear in `[versions]` (or be `kix`). |
 | `--dry-run` | `false` | Print what the upgrade would do and the release notes that apply, and change nothing. |
 | `--acknowledge <ID>...` | none | Acknowledge a change to stored data by its id or name, so that `kix deploy` goes ahead. Does nothing else. |
 
@@ -47,13 +47,15 @@ kix upgrade --acknowledge <ID>...
 | `kix upgrade kix-stable` | Upgrades the `kix-stable` input to match `kix` (or `--to <VERSION>`), and builds only the clusters under `kix-stable`. Also locks a new input not yet in `flake.lock`. |
 | `kix upgrade prod --to kix` | [Moves the cluster `prod`](#move-a-cluster-between-inputs) to the `kix` input in `kix.toml`. `--to` names an input in `[versions]` (or `kix`, the default when omitted). |
 
-An input other than `kix` cannot advance past `kix`. When `--to` names a newer
-version than `kix` pins, Kix changes nothing and exits `1`:
+An input other than `kix` may pin a newer version than `kix`, for example to
+[try a coming version on one cluster](/docs/how-to/start-and-inspect/hold-clusters-on-different-kix-versions/#try-a-coming-version-on-one-cluster).
+Name that version with `--to`. Without `--to`, Kix changes nothing and exits
+`1`, because the input would go back to the version of `kix`:
 
 ```text
-Cannot upgrade input `kix-stable` to Kix 9.3.0: input `kix` pins Kix 9.2.0, and `kix` must pin the newest version in the project.
+Cannot upgrade input `kix-next` without `--to`: `kix-next` pins Kix 9.3.0, which is newer than Kix 9.2.0 on input `kix`.
 No project files were modified.
-Next: run `kix upgrade` to upgrade `kix` first.
+Next: pass a version with `kix upgrade kix-next --to <version>`.
 ```
 
 If an earlier upgrade stopped unfinished (after a build failure or a pending
@@ -94,8 +96,9 @@ an input in `flake.nix` is not in `flake.lock` yet, when the input URL has no
 tag (such as `github:kix-run/kix`), or when the input tracks a branch or commit.
 With no previous release to build and compare against, `kix upgrade --to 0.10.0`
 (or `kix upgrade <input>`) pins the input without building. Plain `kix upgrade`
-pins `kix` to the newest release. Inputs in `[versions]` with no clusters are
-likewise pinned without building.
+pins `kix` to the newest release. For another input that is not in `flake.lock`
+yet, `kix upgrade <input>` keeps the release tag its URL names in `flake.nix`.
+Inputs in `[versions]` with no clusters are likewise pinned without building.
 
 Kix writes `v0.10.0` into the input's URL in `flake.nix` when needed, adding a
 tag or replacing a branch or commit, and creates or updates `flake.lock`
@@ -269,7 +272,9 @@ security, or upgrade notes, `--dry-run` prints
    and run `kix upgrade` again; the comparison then starts from the version
    the project is pinned to now.
 4. Compares the first build with the last, cluster by cluster, and prints the
-   objects added, removed, and changed. Clusters that changed the same way
+   objects added, removed, and changed. An object also counts as changed when
+   only the way Kix deploys it changed, such as its readiness rule
+   (`kix.run/readiness`). Run `kix plan` to see the field. Clusters that changed the same way
    are printed together, with `+`, `~`, and `-` for added, changed, and
    removed objects. A change is marked `[review: <Kind>]` when the object is a
    Secret, Role, ClusterRole, RoleBinding, ClusterRoleBinding,

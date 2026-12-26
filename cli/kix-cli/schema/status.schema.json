@@ -20,6 +20,13 @@
           ],
           "description": "The newest deploy that failed after `deploy`, or `null`. A failed\ndeploy leaves the previous record current, so `deploy` and\n`packages` describe that record."
         },
+        "kept_orphans": {
+          "description": "The objects that earlier deploys left on the cluster when they did not\nprune, as the current record lists them: objects a deploy without\n`--prune` left, and objects a package keeps when it is removed. They are not part of the\nbuild, no check runs on them, and `summary` does not count them.\nEmpty for a record an older Kix wrote, which lists whole builds.",
+          "items": {
+            "$ref": "#/$defs/KeptStatus"
+          },
+          "type": "array"
+        },
         "leaving": {
           "description": "Objects of this cluster that left its build and are still being\ndeleted, because a finalizer or a slow shutdown holds them.",
           "items": {
@@ -75,8 +82,45 @@
         "leaving",
         "failed_deploy",
         "stopped_deploys",
+        "kept_orphans",
         "lock",
         "summary"
+      ],
+      "type": "object"
+    },
+    "CopiedStatus": {
+      "description": "An object that carries Kix's labels and that Kix did not write.",
+      "properties": {
+        "group": {
+          "description": "The kind's API group. Left out for the core group.",
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "namespace": {
+          "description": "`null` for a cluster-scoped object.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "uid": {
+          "description": "The object's `metadata.uid`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "namespace",
+        "name",
+        "uid"
       ],
       "type": "object"
     },
@@ -220,6 +264,68 @@
       ],
       "type": "object"
     },
+    "KeptStatus": {
+      "description": "An object an earlier deploy left on the cluster when it did not prune.",
+      "properties": {
+        "group": {
+          "description": "The kind's API group. Left out for the core group.",
+          "type": "string"
+        },
+        "instance": {
+          "description": "`namespace/name` of the package instance that held the object\nbefore it left the build, or `null` when the record does not say.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "namespace": {
+          "description": "`null` for a cluster-scoped object.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "placement": {
+          "$ref": "#/$defs/Placement",
+          "description": "Always `kept_orphan`, so a program that reads objects from several\nlists of this document by `uid` can tell where each one belongs."
+        },
+        "present": {
+          "$ref": "#/$defs/Present",
+          "description": "`yes`, `no`, or `unknown` when Kix could not read its kind."
+        },
+        "resource_version": {
+          "description": "The live object's `metadata.resourceVersion`, or `null` when it is\nnot on the cluster.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "uid": {
+          "description": "The live object's `metadata.uid`, or `null` when it is not on the\ncluster.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "namespace",
+        "name",
+        "placement",
+        "instance",
+        "present",
+        "uid",
+        "resource_version"
+      ],
+      "type": "object"
+    },
     "Kubernetes": {
       "description": "The Kubernetes cluster `kix status` read.",
       "properties": {
@@ -229,6 +335,13 @@
             "string",
             "null"
           ]
+        },
+        "from_objects": {
+          "description": "The files and folders `kix status --from-objects` read instead of a\nlive cluster, as given, with `-` for standard input. Left out when\n`kix status` read a live cluster.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "server": {
           "description": "The URL of the context's API server in the kubeconfig, when known.",
@@ -245,7 +358,7 @@
           ]
         },
         "version": {
-          "description": "The version the API server reports, such as `v1.33.1`.",
+          "description": "The version the API server reports, such as `v1.33.1`. `null` when\n`kix status` read saved objects, which do not say it.",
           "type": [
             "string",
             "null"
@@ -356,6 +469,42 @@
       ],
       "type": "object"
     },
+    "NeedStatus": {
+      "description": "One object another object depends on.",
+      "properties": {
+        "group": {
+          "description": "The kind's API group. Left out for the core group.",
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "namespace": {
+          "description": "`null` for a cluster-scoped object.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "description": "How the object depends on it, such as `requires` or `controller`\n(the object manages it), or `null` when the record does not say.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "namespace",
+        "name",
+        "role"
+      ],
+      "type": "object"
+    },
     "ObjectsFrom": {
       "description": "Where Kix found the list of objects a deploy made.",
       "oneOf": [
@@ -448,6 +597,26 @@
       ],
       "type": "object"
     },
+    "Placement": {
+      "description": "Which part of a Kix cluster an object belongs to.",
+      "oneOf": [
+        {
+          "const": "instance",
+          "description": "A package instance, named in `instance`.",
+          "type": "string"
+        },
+        {
+          "const": "cluster_level",
+          "description": "The objects of the build that belong to no package instance, such as\nNamespaces.",
+          "type": "string"
+        },
+        {
+          "const": "kept_orphan",
+          "description": "An object an earlier deploy left on the cluster when it did not\nprune (`kept_orphans`).",
+          "type": "string"
+        }
+      ]
+    },
     "Present": {
       "description": "Whether an object is on the cluster.",
       "oneOf": [
@@ -533,6 +702,13 @@
     "ResourceStatus": {
       "description": "One object of the deploy.",
       "properties": {
+        "applied_hash": {
+          "description": "The hash of the fields Kix applied to the object, as the deploy\nrecord holds it. The drift check compares it with a hash of the same\nfields of the live object. `null` when no record holds one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "deleting_since": {
           "description": "When the object's delete started (RFC 3339), when it is being\ndeleted.",
           "type": [
@@ -566,9 +742,23 @@
           "description": "The hash the deploy record gives the object. For a deploy by this\nversion of Kix it is a hash of the manifest Kix sends for it. For a\ndeploy by an older Kix it is the object's identity hash annotation.",
           "type": "string"
         },
+        "instance": {
+          "description": "`namespace/name` of the package instance the object belongs to, or\n`null` for a cluster-level object. The same as the `name` of the\npackage that lists it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "kind": {
           "description": "The kind, or `Unknown` when Kix cannot name a missing object.",
           "type": "string"
+        },
+        "lifecycle": {
+          "description": "The lifecycle the object's package declares in its `meta`, such as\n`stateful`, or `null` when it declares none or the object belongs to\nno package.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "name": {
           "type": "string"
@@ -591,9 +781,23 @@
           },
           "type": "array"
         },
+        "needs": {
+          "description": "The objects this one depends on, from the deploy record. It can name\nobjects outside the deploy, such as an object another Kix cluster\ndeploys.",
+          "items": {
+            "$ref": "#/$defs/NeedStatus"
+          },
+          "type": "array"
+        },
         "not_checked": {
           "description": "Whether a selected check could not run on the object.",
           "type": "boolean"
+        },
+        "not_checked_reason": {
+          "description": "Why a check could not run, when `not_checked` is `true`, such as\n`this account may not list Secret objects` or, for saved objects,\n`the saved objects hold no Secret objects`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "not_ready_reason": {
           "description": "Why the object is not ready, such as `0/1 ready, 0/1 updated`.",
@@ -601,6 +805,10 @@
             "string",
             "null"
           ]
+        },
+        "placement": {
+          "$ref": "#/$defs/Placement",
+          "description": "`instance` for an object of a package instance, or `cluster_level`\nfor one that belongs to no instance."
         },
         "present": {
           "$ref": "#/$defs/Present"
@@ -618,13 +826,42 @@
             "boolean",
             "null"
           ]
+        },
+        "records": {
+          "description": "The deploy records (`Activation` objects) whose revisions name the\nobject, by name, sorted. It holds the cluster's `deploy` record, and\nany other record that also deploys the object: a failed or partial\ndeploy of this cluster, or a deploy of another Kix cluster.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "resource_version": {
+          "description": "The live object's `metadata.resourceVersion`, or `null` when it is\nnot on the cluster.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "uid": {
+          "description": "The live object's `metadata.uid`, or `null` when it is not on the\ncluster. It joins this object with what `kubectl get` lists.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "kind",
         "namespace",
         "name",
+        "uid",
+        "resource_version",
+        "placement",
+        "instance",
+        "lifecycle",
+        "records",
+        "needs",
         "hash",
+        "applied_hash",
         "named",
         "present",
         "drift",
@@ -632,7 +869,8 @@
         "not_ready_reason",
         "needed_by",
         "problems",
-        "not_checked"
+        "not_checked",
+        "not_checked_reason"
       ],
       "type": "object"
     },
@@ -693,6 +931,13 @@
           },
           "type": "array"
         },
+        "copies": {
+          "description": "Objects that carry Kix's `app.kubernetes.io/managed-by: kix` label\nbut that no Kix field manager wrote, so no deploy record holds them.\nControllers and operators copy Kix's labels onto the objects they\nmake, such as ReplicaSets, Pods, and Events of a labelled object they\ndo not own. Listed for every Kix cluster, whichever cluster\n`kix status` names, because a copy names none.",
+          "items": {
+            "$ref": "#/$defs/CopiedStatus"
+          },
+          "type": "array"
+        },
         "kubernetes": {
           "$ref": "#/$defs/Kubernetes"
         },
@@ -724,6 +969,7 @@
         "checks",
         "unreadable",
         "clusters",
+        "copies",
         "summary"
       ],
       "type": "object"

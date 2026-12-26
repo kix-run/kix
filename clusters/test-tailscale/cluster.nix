@@ -20,6 +20,10 @@
 #     --from-literal=client_id=<id> --from-literal=client_secret=<secret>
 #   kix deploy tailscale
 #
+# `scripts/kind-for-test.sh tailscale` creates such a cluster from
+# `cluster.kind.json`. It installs Cilium 1.20.6 with Helm and creates the
+# Secret with dummy credentials.
+#
 # With dummy credentials the operator exits on its first call to the
 # Tailscale API, which shows that its egress policy lets TCP 443 out, and
 # never becomes Ready.

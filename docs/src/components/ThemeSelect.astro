@@ -15,5 +15,8 @@ import ThemeToggle from './ThemeToggle.astro';
     display: flex;
     align-items: center;
     gap: 1rem;
+    /* Starlight hides its empty social icons box, which would otherwise leave
+       this at the start of the footer. */
+    margin-inline-start: auto;
   }
 </style>

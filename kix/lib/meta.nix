@@ -394,7 +394,7 @@ rec {
       scopeValue = packageMeta.scope or null;
       scopeAssertions = lib.optional (scopeValue != null && !(builtins.elem scopeValue scopeValues)) ({
         assertion = false;
-        message = "`meta.scope` is ${builtins.toJSON scopeValue}, which is not a valid package scope (`\"cluster\"` or `\"namespace\"`). Kix stopped evaluation.";
+        message = "`meta.scope` is ${builtins.toJSON scopeValue}, which is not a valid package scope (`\"cluster\"` or `\"namespace\"`).";
         fix = "Set `meta.scope` to `\"cluster\"` or `\"namespace\"`, or omit `meta.scope`.";
       });
 
@@ -402,10 +402,10 @@ rec {
       # cluster approves risk now, on the instance.
       removedKeyAssertions = map (a: a // { id = "K5880"; }) (
         lib.optional (packageMeta ? unsafe) (
-          failedAssertion "`meta.unsafe` was removed, so Kix stopped evaluation. Remove `meta.unsafe` from `meta`. Kix inspects rendered pods and RBAC resources directly, and the cluster approves privileged settings or `clusterAdmin` in `instances.<namespace>.<name>.approve` (or accepts `security.nonRoot` in `scorecard.exceptions`). Document reasons with `needs` on the resource builder (or `scope.createdPods` for pods created at runtime), and replace inline PersistentVolumeClaims with a `storage` dependency."
+          failedAssertion "`meta.unsafe` was removed. Remove `meta.unsafe` from `meta`. Kix inspects rendered pods and RBAC resources directly, and the cluster approves privileged settings or `clusterAdmin` in `instances.<namespace>.<name>.approve` (or accepts `security.nonRoot` in `scorecard.exceptions`). Document reasons with `needs` on the resource builder (or `scope.createdPods` for pods created at runtime), and replace inline PersistentVolumeClaims with a `storage` dependency."
         )
         ++ lib.optional (packageMeta ? podSecurity) (
-          failedAssertion "`meta.podSecurity` was removed, so Kix stopped evaluation. Remove `meta.podSecurity` from `meta`. Kix now derives each namespace's Pod Security level from `cluster.podSecurity` and the `instances.<namespace>.<name>.approve` entries of active instances in that namespace (or uses `namespaces.<name>.podSecurity` when set)."
+          failedAssertion "`meta.podSecurity` was removed. Remove `meta.podSecurity` from `meta`. Kix now derives each namespace's Pod Security level from `cluster.podSecurity` and the `instances.<namespace>.<name>.approve` entries of active instances in that namespace (or uses `namespaces.<name>.podSecurity` when set)."
         )
       );
 

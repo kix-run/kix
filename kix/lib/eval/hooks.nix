@@ -17,6 +17,7 @@ let
       "resources"
       "warnings"
       "podSpec"
+      "spec"
       "marks"
     ];
     instanceProcessors = [
@@ -31,6 +32,15 @@ let
   };
 
   defaultPriority = 1000;
+
+  # Workload `spec` fields an interceptor may not return in `spec`. Kix
+  # checks the selector against the pod template before the interceptors
+  # run, and pod fields go through `podSpec`.
+  specOwnedByPods = {
+    selector = null;
+    template = null;
+    jobTemplate = null;
+  };
 in
 
 rec {
@@ -75,8 +85,33 @@ rec {
             }
           else if channel == "workloadInterceptors" && result ? marks && !(builtins.isAttrs result.marks) then
             fail {
-              message = "hooks.${channel}.${name} returned `marks` of type ${builtins.typeOf result.marks}; `marks` must be an attribute set. Kix stopped evaluation.";
+              message = "hooks.${channel}.${name} returned `marks` of type ${builtins.typeOf result.marks}; `marks` must be an attribute set.";
               fix = "Return `marks` as an attribute set, or omit `marks`.";
+            }
+          else if
+            channel == "workloadInterceptors"
+            && result ? spec
+            && (
+              !(builtins.isAttrs result.spec)
+              || builtins.attrNames (builtins.intersectAttrs specOwnedByPods result.spec) != [ ]
+            )
+          then
+            let
+              forbidden =
+                if builtins.isAttrs result.spec then
+                  builtins.attrNames (builtins.intersectAttrs specOwnedByPods result.spec)
+                else
+                  [ ];
+            in
+            fail {
+              message =
+                if !(builtins.isAttrs result.spec) then
+                  "hooks.${channel}.${name} returned `spec` of type ${builtins.typeOf result.spec}; `spec` must be an attribute set."
+                else
+                  "hooks.${channel}.${name} returned disallowed key${
+                    lib.optionalString (builtins.length forbidden != 1) "s"
+                  } in `spec`: ${lib.concatMapStringsSep ", " (k: "`${k}`") forbidden}.";
+              fix = "Return `spec` as an attribute set of workload fields without `selector`, `template`, or `jobTemplate`. Return pod spec fields in `podSpec` instead.";
             }
           else if channel == "workloadInterceptors" && result ? marks then
             result // { marks.${name} = result.marks; }

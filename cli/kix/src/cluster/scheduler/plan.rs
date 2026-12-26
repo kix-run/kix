@@ -13,6 +13,7 @@ use super::super::graph::ResourceGraph;
 use super::super::inventory::{Live, LiveObjects};
 use super::super::readiness;
 use super::super::stream::{NodeId, NodeMeta, PlanNode, TransitionKind};
+use super::super::topology::scales;
 
 /// A single resource or synthetic node paired with the work
 /// the scheduler will perform on it.
@@ -31,6 +32,13 @@ pub struct PlanNodeEntry {
     /// `Skip` tag, and an unchanged one still runs a task that reports a
     /// failed last run.
     pub rerun: Option<Value>,
+    /// Whether the manifest has a `kix.run/readiness` rule. An unchanged node
+    /// carries no manifest, and an Ingress waits only when it has a rule.
+    pub declares_readiness: bool,
+    /// Whether the nodes that depend on this one wait only until it is
+    /// applied ([`readiness::dependents_wait_for_existence`]). The scheduler
+    /// then waits for its readiness once all of them are on the cluster.
+    pub releases_dependents_early: bool,
 }
 
 /// What reading the last runs of a plan's Jobs found
@@ -58,6 +66,11 @@ pub enum LastRuns {
 pub struct DeployPlan {
     pub(crate) nodes: Vec<PlanNodeEntry>,
     pub(crate) edges: Vec<(NodeId, NodeId)>,
+    /// Dependencies on an unchanged object that only has to exist
+    /// ([`needs_only_existence`]), written like `edges`. The dependent does
+    /// not wait for the object. Like any other dependency, the run still
+    /// checks that the object is ready, and a plan of some instances holds it.
+    pub(crate) existence_edges: Vec<(NodeId, NodeId)>,
     /// The controllers that the kind of each object names
     /// ([`super::super::graph::controllers_of`]), which a stuck delete before
     /// a recreate or an apply reports on.
@@ -67,6 +80,11 @@ pub struct DeployPlan {
     /// as in the operator, and the run judges them the same way when its
     /// prune starts.
     pub(crate) prune_deletes_data: Option<HashSet<ResourceId>>,
+    /// Whether the run checks the whole build: after its last write, it also
+    /// reads every unchanged object that nothing it wrote depends on, and
+    /// fails when one is not ready. The planner clears it for a run that
+    /// writes and deletes nothing over a build whose last deploy ended well.
+    pub(crate) checks_build: bool,
 }
 
 impl DeployPlan {
@@ -79,7 +97,7 @@ impl DeployPlan {
     /// Returns an error before applying anything if any import marker is
     /// malformed (see [`readiness::import_target_from_manifest`]).
     pub(crate) fn from_graph_and_changes(
-        graph: &ResourceGraph,
+        graph: &ResourceGraph<'_>,
         changes: &[ChangeAction],
     ) -> Result<Self, readiness::MalformedMarker> {
         let mut by_id: HashMap<ResourceId, &ChangeAction> = HashMap::new();
@@ -103,7 +121,7 @@ impl DeployPlan {
                 // Default to Skip if a graph node has no matching change action.
                 None | Some(ChangeAction::Orphan(_)) => ChangeAction::Skip(node.id.clone()),
             };
-            let rerun = wants_rerun(&node.manifest).then(|| node.manifest.clone());
+            let rerun = wants_rerun(node.manifest).then(|| node.manifest.clone());
             let kind = match &action {
                 ChangeAction::Replace(..) => TransitionKind::Replace,
                 ChangeAction::Apply(_) => TransitionKind::Apply,
@@ -112,9 +130,9 @@ impl DeployPlan {
             };
 
             let meta = NodeMeta {
-                package: keys::get(&node.manifest, keys::PACKAGE).map(|s| s.to_string()),
+                package: keys::get(node.manifest, keys::PACKAGE).map(|s| s.to_string()),
                 namespace: (node.id.namespace != CLUSTER_SCOPED).then(|| node.id.namespace.clone()),
-                import_target: readiness::import_target_from_manifest(&node.manifest)?,
+                import_target: readiness::import_target_from_manifest(node.manifest)?,
             };
 
             nodes.push(PlanNodeEntry {
@@ -123,37 +141,44 @@ impl DeployPlan {
                 action,
                 meta,
                 rerun,
+                declares_readiness: readiness::manifest_declares_readiness(node.manifest),
+                releases_dependents_early: readiness::dependents_wait_for_existence(node.manifest),
             });
         }
 
         // ResourceGraph edges point from dependent to predecessor.
         let mut edges = Vec::new();
+        let mut existence_edges = Vec::new();
         for idx in graph.graph.node_indices() {
             let dependent_id = NodeId::Resource(graph.graph[idx].id.clone());
             for pred_idx in graph
                 .graph
                 .neighbors_directed(idx, petgraph::Direction::Outgoing)
             {
-                let pred_id = NodeId::Resource(graph.graph[pred_idx].id.clone());
-                edges.push((dependent_id.clone(), pred_id));
+                let pred = &graph.graph[pred_idx].id;
+                let unchanged = matches!(by_id.get(pred), Some(ChangeAction::Skip(_)));
+                let edge = (dependent_id.clone(), NodeId::Resource(pred.clone()));
+                if unchanged && needs_only_existence(graph.graph[idx].manifest, pred) {
+                    existence_edges.push(edge);
+                } else {
+                    edges.push(edge);
+                }
             }
         }
 
         // The graph holds the build's manifests, so their annotations are
         // the build's edges.
-        let manifests: Vec<Value> = graph
-            .graph
-            .node_weights()
-            .map(|n| n.manifest.clone())
-            .collect();
+        let manifests: Vec<&Value> = graph.graph.node_weights().map(|n| n.manifest).collect();
         Ok(DeployPlan {
             nodes,
             edges,
+            existence_edges,
             controllers: super::super::graph::controllers_of(
                 &manifests,
                 &crate::cluster::edges::Edges::of_build(&manifests),
             ),
             prune_deletes_data: None,
+            checks_build: false,
         })
     }
 
@@ -264,7 +289,7 @@ impl DeployPlan {
         together: impl Fn(&NodeId) -> &'a [NodeId],
     ) -> Vec<PlanNodeEntry> {
         let mut predecessors: HashMap<&NodeId, Vec<&NodeId>> = HashMap::new();
-        for (dependent, predecessor) in &self.edges {
+        for (dependent, predecessor) in self.edges.iter().chain(&self.existence_edges) {
             predecessors.entry(dependent).or_default().push(predecessor);
         }
         let mut kept: HashSet<NodeId> = HashSet::new();
@@ -288,9 +313,11 @@ impl DeployPlan {
                 .into_iter()
                 .partition(|n| kept.contains(&n.id));
         self.nodes = nodes;
-        self.edges.retain(|(dependent, predecessor)| {
-            kept.contains(dependent) && kept.contains(predecessor)
-        });
+        for edges in [&mut self.edges, &mut self.existence_edges] {
+            edges.retain(|(dependent, predecessor)| {
+                kept.contains(dependent) && kept.contains(predecessor)
+            });
+        }
         left
     }
 
@@ -334,6 +361,16 @@ pub(super) struct SchedulerState {
     /// before their dependents run; every other unchanged node is ready
     /// without a task.
     checked: HashSet<NodeId>,
+    /// For each node that depends on something this deploy changed, the
+    /// objects it changed, reached directly or through other nodes. Each list
+    /// is sorted by kind, namespace, and name.
+    inputs_changed: HashMap<NodeId, Vec<ResourceId>>,
+    /// Nodes whose dependents run although the node is not ready yet
+    /// ([`PlanNodeEntry::releases_dependents_early`]).
+    released: HashSet<NodeId>,
+    /// Nodes this run put on the cluster, ready or not. An unchanged node is
+    /// on the cluster without being listed.
+    on_cluster: HashSet<NodeId>,
 }
 
 impl SchedulerState {
@@ -363,6 +400,12 @@ impl SchedulerState {
                 .or_default()
                 .push(pred.clone());
         }
+        for (dep, pred) in &plan.existence_edges {
+            predecessors
+                .entry(dep.clone())
+                .or_default()
+                .push(pred.clone());
+        }
         let checked = if check_unchanged {
             checked_unchanged(&entries, &predecessors)
         } else {
@@ -376,6 +419,69 @@ impl SchedulerState {
             enqueued: HashSet::new(),
             terminal: HashSet::new(),
             checked,
+            inputs_changed: HashMap::new(),
+            released: HashSet::new(),
+            on_cluster: HashSet::new(),
+        }
+    }
+
+    /// Let the dependents of `id` run before `id` is ready. From then on, a
+    /// failure of `id` cancels none of them.
+    pub(super) fn release_dependents(&mut self, id: &NodeId) {
+        self.promote_dependents(id);
+        self.released.insert(id.clone());
+    }
+
+    /// Return whether every dependent of `id` is on the cluster, so the
+    /// controller has what it needs to judge `id`.
+    pub(super) fn dependents_exist(&self, id: &NodeId) -> bool {
+        let exists = |d: &NodeId| {
+            self.node_entry(d).kind == TransitionKind::Skip || self.on_cluster.contains(d)
+        };
+        self.dependents
+            .get(id)
+            .is_none_or(|dependents| dependents.iter().all(exists))
+    }
+
+    /// Record that the object of `id` is on the cluster.
+    pub(super) fn mark_on_cluster(&mut self, id: &NodeId) {
+        self.on_cluster.insert(id.clone());
+    }
+
+    /// Return the objects this deploy changed that `id` depends on,
+    /// directly or through other nodes, sorted by kind, namespace, and name.
+    /// The list is complete once every predecessor of `id` has passed its
+    /// changes on ([`SchedulerState::pass_on_changes`]).
+    pub(super) fn inputs_changed(&self, id: &NodeId) -> Vec<ResourceId> {
+        self.inputs_changed.get(id).cloned().unwrap_or_default()
+    }
+
+    /// Pass on to every dependent of `id` the changes `id` depends on, and
+    /// `id` itself when this deploy changed it (`changed`). Call it when
+    /// `id` finishes ready, before its dependents run.
+    pub(super) fn pass_on_changes(&mut self, id: &NodeId, changed: bool) {
+        let mut passed = self.inputs_changed(id);
+        if changed && let NodeId::Resource(rid) = id {
+            passed.push(rid.clone());
+        }
+        if passed.is_empty() {
+            return;
+        }
+        let Some(dependents) = self.dependents.get(id) else {
+            return;
+        };
+        for dependent in dependents {
+            let list = self.inputs_changed.entry(dependent.clone()).or_default();
+            list.extend(passed.iter().cloned());
+            list.sort_by(|a, b| {
+                (&a.kind, &a.namespace, &a.name, &a.group).cmp(&(
+                    &b.kind,
+                    &b.namespace,
+                    &b.name,
+                    &b.group,
+                ))
+            });
+            list.dedup();
         }
     }
 
@@ -446,6 +552,9 @@ impl SchedulerState {
 
     /// Promote every dependent of `id` whose last predecessor is now ready.
     pub(super) fn promote_dependents(&mut self, id: &NodeId) {
+        if self.released.contains(id) {
+            return;
+        }
         let deps = self.dependents.get(id).cloned().unwrap_or_default();
         for dep in deps {
             let Some(count) = self.pending_preds.get_mut(&dep) else {
@@ -464,6 +573,9 @@ impl SchedulerState {
     /// cancelled node IDs so the caller can emit events.
     pub(super) fn cascade_cancel(&mut self, id: &NodeId) -> Vec<NodeId> {
         let mut cancelled = Vec::new();
+        if self.released.contains(id) {
+            return cancelled;
+        }
         let mut queue: VecDeque<NodeId> = self
             .dependents
             .get(id)
@@ -485,6 +597,20 @@ impl SchedulerState {
         }
         cancelled
     }
+}
+
+/// Return whether `dependent` needs `dependency` to exist but not to be
+/// ready. An autoscaler needs that of the workload it scales. Waiting for the
+/// workload to be ready would block the repair of an autoscaler that asked
+/// for more pods than the cluster can hold: the workload becomes ready only
+/// once the autoscaler's new maximum is applied.
+fn needs_only_existence(dependent: &Value, dependency: &ResourceId) -> bool {
+    scales(
+        dependent,
+        &dependency.kind,
+        &dependency.name,
+        Some(&dependency.namespace),
+    )
 }
 
 /// Return whether the plan reads the live object of `entry` to learn whether
@@ -519,7 +645,8 @@ pub(super) fn runs_task(entry: &PlanNodeEntry) -> bool {
 
 /// Return the unchanged nodes that a node with a task depends on, directly
 /// or through other unchanged nodes. An unchanged object that nothing in the
-/// deploy depends on cannot mislead anything, so it is not read. An
+/// deploy depends on is not read here. A run that checks the whole build
+/// reads it after the last write ([`DeployPlan::checks_build`]). An
 /// unchanged Job under `kix.run/rerun` runs a task of its own, so the walk
 /// does not go past it, but it is in the set so that what depends on it
 /// waits for a run still in progress.

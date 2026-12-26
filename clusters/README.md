@@ -69,6 +69,10 @@ Nix never reads it, so it does not change what the cluster builds.
 `scripts/kind-for-test.sh <key>` creates the kind cluster it describes and
 prints the deploy command. Its header lists the fields.
 
+`test-rook-ceph.nix` has no `.kind.json`, because it must not run on kind: Ceph
+takes over disks, and a kind node shares the `/dev` of the machine it runs on.
+Its header describes the virtual machines it needs.
+
 Supporting files in this directory:
 
 - `<cluster>.rules-test.yaml`: alert-rule unit tests for the cluster file

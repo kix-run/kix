@@ -1,7 +1,8 @@
 # Tests for kix/packages/experimental/clickhouse-keeper, clickhouse-cluster, and
 # clickhouse: the contract's replicas and replicaHosts fields, the refusals of an even Keeper
 # quorum, of a cluster with no memory limit, and of a user field in the
-# operator's removed k8s_secret_ syntax, the health check's
+# operator's removed k8s_secret_ syntax, Keeper's and the servers'
+# placement at availability `node`, the health check's
 # addresses for each replica, Keeper's metrics endpoint, and the alert
 # rules of the operator, Keeper, and both server packages and what each
 # rule is gated on, and clickhouse-database's refusal of the removed
@@ -17,6 +18,7 @@
   manifests,
   ofKind,
   byName,
+  dataVersionsOf,
   evalFails,
   kixKeys,
   kixlib,
@@ -178,6 +180,131 @@ in
       && evalFails (withReplicas 4)
     )
     || throw "clickhouse-keeper: an even replica count rendered, or an odd one was refused";
+
+  # At `node` each Keeper replica gets a node of its own, through the hard
+  # hostname spread and no anti-affinity rule of its own, and the operator's
+  # budget lets one replica go at a time. One replica gets no spread.
+  clickhouse-keeper-placement =
+    let
+      keeperOf = cluster: builtins.head (ofKind "ClickHouseKeeperInstallation" (manifests cluster));
+      podSpecOf = cluster: (builtins.head (keeperOf cluster).spec.templates.podTemplates).spec;
+      three = replicated { };
+      one = replicated { keeperConfig.replicas = 1; };
+      spec3 = podSpecOf three;
+      hostSpread = builtins.filter (
+        c: c.topologyKey == "kubernetes.io/hostname"
+      ) spec3.topologySpreadConstraints;
+    in
+    (
+      builtins.length hostSpread == 1
+      && (builtins.head hostSpread).whenUnsatisfiable == "DoNotSchedule"
+      && (builtins.head hostSpread).maxSkew == 1
+      && (builtins.head hostSpread) ? minDomains
+      && !(spec3 ? affinity)
+      && (builtins.head (keeperReplicas three)).pdbMaxUnavailable == 1
+      && !((podSpecOf one) ? topologySpreadConstraints)
+    )
+    || throw "clickhouse-keeper placement: ${builtins.toJSON spec3}";
+
+  # At `node` each ClickHouse server replica gets a node of its own through
+  # the hard hostname spread, with no podDistribution rule of the
+  # operator's. One replica gets no spread.
+  clickhouse-cluster-placement =
+    let
+      templateOf =
+        cluster:
+        builtins.head (builtins.head (ofKind "ClickHouseInstallation" (manifests cluster)))
+          .spec.templates.podTemplates;
+      two = templateOf (replicated { });
+      one = templateOf (replicated {
+        clusterConfig.replicas = 1;
+      });
+      hostSpread = builtins.filter (
+        c: c.topologyKey == "kubernetes.io/hostname"
+      ) two.spec.topologySpreadConstraints;
+    in
+    (
+      builtins.length hostSpread == 1
+      && (builtins.head hostSpread).whenUnsatisfiable == "DoNotSchedule"
+      && !(two ? podDistribution)
+      && !(one.spec ? topologySpreadConstraints)
+    )
+    || throw "clickhouse-cluster placement: ${builtins.toJSON two}";
+
+  # At `zone` each Keeper and server replica needs a zone of its own: three
+  # Keeper replicas on two zones, or three servers, are refused ([K1040]).
+  clickhouse-zone-fit =
+    let
+      zones = names: {
+        cluster.capabilities.multiNode = true;
+        cluster.capabilities.availabilityZones = names;
+      };
+      two = zones [
+        "a"
+        "b"
+      ];
+      three = zones [
+        "a"
+        "b"
+        "c"
+      ];
+    in
+    (
+      evalFails (replicated {
+        modules = [ two ];
+      })
+      && !evalFails (replicated {
+        modules = [ two ];
+        keeperConfig.replicas = 1;
+      })
+      && evalFails (replicated {
+        modules = [ two ];
+        keeperConfig.replicas = 1;
+        clusterConfig.replicas = 3;
+      })
+      && !evalFails (replicated {
+        modules = [ three ];
+      })
+    )
+    || throw "clickhouse zone fit: more replicas than zones built, or a fitting count was refused";
+
+  # extraSpec cannot name a pod template other than the package's, which
+  # carries the spread: the operator would fall back to its own default
+  # template, with no spread.
+  clickhouse-templates-locked =
+    let
+      node = {
+        cluster.capabilities.multiNode = true;
+        cluster.availability.default = "node";
+      };
+      at =
+        keeperConfig: clusterConfig:
+        replicated {
+          modules = [ node ];
+          inherit keeperConfig clusterConfig;
+        };
+    in
+    (
+      !evalFails (at { } { })
+      && evalFails (at { } { extraSpec.defaults.templates.podTemplate = "elsewhere"; })
+      && evalFails (at { extraSpec.defaults.templates.podTemplate = "elsewhere"; } { })
+      && evalFails (
+        at { } {
+          extraSpec = {
+            templates.hostTemplates = [
+              {
+                name = "h";
+                spec.templates.podTemplate = "elsewhere";
+              }
+            ];
+            defaults.templates.hostTemplate = "h";
+          };
+        }
+      )
+      && evalFails (at { } { extraSpec.useTemplates = [ { name = "no-spread"; } ]; })
+      && evalFails (at { extraSpec.useTemplates = [ { name = "no-spread"; } ]; } { })
+    )
+    || throw "clickhouse templates: an extraSpec that names another pod template built";
 
   # Both server packages publish the version the image tag names, and
   # refuse a tag that names none.
@@ -595,4 +722,42 @@ in
           ;
       }
     }";
+
+  # The Keeper installation and the single server, which embeds a Keeper, carry
+  # the major.minor of their image. The operator copies the annotations of an
+  # installation to its pods, and its config leaves this one out.
+  clickhouse-data-version =
+    let
+      got = {
+        keeper = dataVersionsOf (
+          manifests (replicated {
+            keeperConfig.image.tag = "26.8.72.6";
+          })
+        );
+        bare = dataVersionsOf (
+          manifests (bare {
+            config.image.tag = "26.3.1.2";
+          })
+        );
+        excluded =
+          let
+            configs = map (m: m.data."config.yaml") (
+              builtins.filter (m: (m.data or { }) ? "config.yaml") (
+                ofKind "ConfigMap" (manifests (replicated { }))
+              )
+            );
+          in
+          (builtins.fromJSON (builtins.head configs)).annotation.exclude;
+      };
+    in
+    got == {
+      keeper = {
+        "ClickHouseKeeperInstallation/keeper" = "26.8";
+      };
+      bare = {
+        "StatefulSet/ch" = "26.3";
+      };
+      excluded = [ kixKeys.dataVersion ];
+    }
+    || throw "clickhouse-data-version: ${builtins.toJSON got}";
 }

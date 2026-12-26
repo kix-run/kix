@@ -39,7 +39,7 @@ let
     };
 
   mayastorParams = lib.types.submodule {
-    freeformType = lib.types.attrsOf lib.types.str;
+    freeformType = lib.types.attrsOf (lib.types.nullOr lib.types.str);
     options = {
       repl = lib.mkOption {
         type = lib.types.strMatching "[1-9][0-9]*";
@@ -408,7 +408,26 @@ in
         };
       }
     '';
-    description = "StorageClasses of Mayastor volumes, keyed by class name. `parameters.repl` is required.";
+    description = ''
+      StorageClasses for Mayastor volumes, keyed by class name.
+      `parameters.repl` is required; setting any other parameter to `null`
+      omits it from the StorageClass. At availability `zone`, Kix sets
+      `parameters.nodeSpreadTopologyKey` to `cluster.topology.zoneKey` on
+      each class with two or more replicas that sets no topology parameter,
+      placing each replica of a volume in a different zone. Set
+      `parameters.nodeSpreadTopologyKey` to another node label key to spread
+      replicas by that label, or to `null` to disable zone spreading.
+      Kubernetes cannot update `parameters` in place, so Kix deletes and
+      recreates the StorageClass when `parameters` changes; existing volumes
+      keep the placement rules they were created with.
+    '';
+  };
+
+  nodeLabels.image = kix.options.image {
+    repository = "docker.io/library/python";
+    tag = "3.13-slim";
+    digest = "sha256:9d2e5553305c7c7b0097999bb17187c69b921ccd6bc9d40e4bb5ebe652c00285";
+    description = "Image of the `<instance>-node-labels` Job, which copies replica-spread labels from Kubernetes Nodes to Mayastor for each pool node. Must provide `python3`.";
   };
 
   volumeSnapshotClasses = lib.mkOption {

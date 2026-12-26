@@ -8,15 +8,16 @@
 # `mkCronJob`) first shape the pod template in `shapeWorkload`.
 # `mkHelmWorkload` enters with the object a chart rendered. `sealWorkload` is
 # the only place that adds dependencies to a workload before its seal: edge
-# analysis, the DNS dependency, the workload interceptors, their `podSpec`
-# fields, and the `requires` splice, in that order.
+# analysis, the DNS dependency, the workload interceptors, their `spec` and
+# `podSpec` fields, and the `requires` splice, in that order.
 #
 # Each sealed resource keeps what the build needs outside its manifest under
 # `_build`. This file adds `builtBy`, `needs`, `accept`, and `cloudIdentity`
-# in `sealWith`, and `injectedResources`, `hookMarks`, and `availability` in
-# `sealWorkload`. Add a field with `_build // { ... }`, never by replacing the
-# record. `emitFor` gives a hook its `ctx.emit`, which writes
-# `kix.run/derived-by`, and the package builders refuse that annotation.
+# in `sealWith`, and `injectedResources`, `hookMarks`, `availability`,
+# `replicasPerDomain`, and `surge` in `sealWorkload`. Add a field with
+# `_build // { ... }`, never by replacing the record. `emitFor` gives a hook
+# its `ctx.emit`, which writes `kix.run/derived-by`, and the package
+# builders refuse that annotation.
 
 { lib, k8s }:
 
@@ -106,7 +107,7 @@ in
         if (args.annotations or { }) ? ${key} || (args.extra.metadata.annotations or { }) ? ${key} then
           fail {
             id = "K9375";
-            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets the `${key}` annotation. Kix reserves this annotation for resources it generates automatically (such as network policies and PodDisruptionBudgets), so Kix rejected this resource.";
+            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets the `${key}` annotation. Kix reserves this annotation for resources it generates automatically (such as network policies and PodDisruptionBudgets).";
             fix = "Remove `${key}` from `annotations` and `extra.metadata.annotations`. If this resource selects pods created at runtime by an operator or controller, set the `${kixKeys.operandOf}` annotation (or use `kix.operandPolicy` with `operandOf`) instead.";
           }
         else
@@ -162,7 +163,7 @@ in
         else
           fail {
             id = "K5421";
-            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets `${first}` automatically and does not accept it as an argument, so Kix rejected this resource.";
+            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets `${first}` automatically and does not accept it as an argument.";
             fix = fixes.${first};
           };
 
@@ -249,13 +250,13 @@ in
         if !(args ? needs) then
           { }
         else if !(workloadKinds.isPodKind args) && !isRbac then
-          refuse "${subject} sets `needs`, which applies only to Kubernetes workloads and Pods (`Deployment`, `StatefulSet`, `DaemonSet`, `Job`, `CronJob`, `Pod`, `ReplicaSet`, and `ReplicationController`; got ${args.kind or "this kind"}). Kix rejected this resource." "Remove `needs` from this resource. Move it to the workload builder whose pods use these settings, or call `scope.createdPods` in `build` for pods an operator creates at runtime."
+          refuse "${subject} sets `needs`, which applies only to Kubernetes workloads and Pods (`Deployment`, `StatefulSet`, `DaemonSet`, `Job`, `CronJob`, `Pod`, `ReplicaSet`, and `ReplicationController`; got ${args.kind or "this kind"})." "Remove `needs` from this resource. Move it to the workload builder whose pods use these settings, or call `scope.createdPods` in `build` for pods an operator creates at runtime."
         else if !(builtins.isAttrs needs) then
-          refuse "${subject}: `needs` must be an attribute set of reasons, got ${builtins.typeOf needs}. Kix rejected this resource." "Set `needs` to an attribute set mapping each pod setting to a reason, such as `needs = { hostPath = \"<reason>\"; };`."
+          refuse "${subject}: `needs` must be an attribute set of reasons, got ${builtins.typeOf needs}." "Set `needs` to an attribute set mapping each pod setting to a reason, such as `needs = { hostPath = \"<reason>\"; };`."
         else if unknown != [ ] then
-          refuse "${subject} sets unknown key `needs.${builtins.head unknown}`. Kix rejected this resource. Allowed keys for this resource: ${builtins.concatStringsSep ", " allowed}." "Use an allowed `needs` key, or remove `needs.${builtins.head unknown}`."
+          refuse "${subject} sets unknown key `needs.${builtins.head unknown}`. Allowed keys for this resource: ${builtins.concatStringsSep ", " allowed}." "Use an allowed `needs` key, or remove `needs.${builtins.head unknown}`."
         else if badValues != [ ] then
-          refuse "${subject}: `needs.${builtins.head badValues}` must be a non-empty reason string (or, for settings with values, a non-empty attribute set of non-empty reason strings). Kix rejected this resource." "Set `needs.${builtins.head badValues}` to a non-empty string explaining why the pods need this setting${lib.optionalString (builtins.elem (builtins.head badValues) podSecurity.keyedControls) ", or map each value to its reason with `{ \"<value>\" = \"<reason>\"; }`"}."
+          refuse "${subject}: `needs.${builtins.head badValues}` must be a non-empty reason string (or, for settings with values, a non-empty attribute set of non-empty reason strings)." "Set `needs.${builtins.head badValues}` to a non-empty string explaining why the pods need this setting${lib.optionalString (builtins.elem (builtins.head badValues) podSecurity.keyedControls) ", or map each value to its reason with `{ \"<value>\" = \"<reason>\"; }`"}."
         else
           needs;
 
@@ -276,7 +277,7 @@ in
           refuse =
             message: fix:
             fail {
-              message = "scope.createdPods: ${message} Kix stopped the build.";
+              message = "scope.createdPods: ${message}";
               inherit fix;
             };
           topKeys = if builtins.isAttrs args then builtins.attrNames args else [ ];
@@ -382,7 +383,7 @@ in
           fail {
             message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets `needs` for ${builtins.concatStringsSep ", " stale}, but its pod spec does not use ${
               if builtins.length stale == 1 then "it" else "them"
-            }. Kix rejected this resource.";
+            }.";
             fix = "Remove the unused `needs` entries, or guard them with `lib.optionalAttrs` under the same option condition that enables the pod setting.";
           };
 
@@ -395,7 +396,7 @@ in
           null
         else
           fail {
-            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets `needs.clusterAdmin`, but this resource does not bind `cluster-admin` or grant `*` on `apiGroups`, `resources`, and `verbs`. Kix rejected this resource.";
+            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets `needs.clusterAdmin`, but this resource does not bind `cluster-admin` or grant `*` on `apiGroups`, `resources`, and `verbs`.";
             fix = "Remove `needs.clusterAdmin`.";
           };
 
@@ -464,7 +465,15 @@ in
                 annotations = (args.annotations or { }) // rendered.serviceAccountAnnotations;
                 requires = (args.requires or [ ]) ++ [ identityProvider.root ];
               };
-          sealedArgs = withDerivedBy derivedBy (args // identityArgs);
+          # A LoadBalancer Service depends on the controller that serves its
+          # class, so a prune deletes the Service, and with it the load
+          # balancer, before that controller. The edge goes in `extraDeps`,
+          # because the warnings about `requires` are for what a package wrote.
+          classProvider = validators.loadBalancerClassProvider args;
+          classArgs = lib.optionalAttrs (classProvider != null) {
+            extraDeps = (args.extraDeps or [ ]) ++ [ classProvider.root ];
+          };
+          sealedArgs = withDerivedBy derivedBy (args // classArgs // identityArgs);
           accepted = checkAccept builder args;
           needs = checkNeeds builder args;
           # Check the reasons against the object only when it is emitted, as
@@ -590,7 +599,7 @@ in
           fail {
             message = "${subject} sets `serviceAccount` to ${
               if builtins.isString sa then "the string \"${sa}\"" else "a value of type `${builtins.typeOf sa}`"
-            }, but `serviceAccount` expects a built ServiceAccount resource. Kix stopped the build.";
+            }, but `serviceAccount` expects a built ServiceAccount resource.";
             fix = "Pass a ServiceAccount resource as `serviceAccount` (for example, `serviceAccount = self.sa;`), or pass the account name as `serviceAccountName`.";
           };
 
@@ -660,6 +669,9 @@ in
           workloadCeiling,
           # Why the workload cannot run above `workloadCeiling`, or null.
           workloadCeilingReason,
+          # The builder call's checked `replicasPerDomain` and `surge`
+          # arguments (`placementArgsOf`), each null when unset.
+          placementArgs,
           # Credential egress of the pod's cloud identity
           # (`cloudIdentityLib.forPod`).
           cloudIdentityEgress,
@@ -729,6 +741,16 @@ in
             kind = workloadKind;
             name = builtins.unsafeDiscardStringContext (workloadInput.name or "?");
           };
+          # The workload's `replicasPerDomain` and `surge`: the instance's
+          # entry for the object, or else the builder call's argument.
+          placement = availabilityLib.placementOf (
+            placementArgs
+            // {
+              inherit availability;
+              kind = workloadKind;
+              name = workloadInput.name or workloadInput.metadata.name or "?";
+            }
+          );
           ceilingWarnings = lib.optional capped {
             rule = "library.availabilityCapped";
             object = workloadObject;
@@ -770,6 +792,7 @@ in
               packageMeta = peekedPackageMeta;
               cluster = clusterCtx;
               availability = workloadAvailability;
+              inherit (placement) replicasPerDomain surge;
             }
           ) workloadInterceptors;
           interceptorRequires = builtins.concatMap (r: r.requires or [ ]) interceptorResults;
@@ -782,12 +805,28 @@ in
           # interceptor fields; an earlier interceptor wins conflicts between
           # interceptors.
           interceptorPodSpec = builtins.foldl' (acc: r: (r.podSpec or { }) // acc) { } interceptorResults;
+          # Workload spec fields from the interceptors, such as a Deployment's
+          # `strategy`, merged the same way below `spec`.
+          interceptorSpec = builtins.foldl' (acc: r: (r.spec or { }) // acc) { } interceptorResults;
+          # An author value that only restates the Kubernetes default (null,
+          # `{ }`, or a `RollingUpdate` strategy with no `rollingUpdate`)
+          # leaves a field an interceptor sets to the interceptor.
+          restatesDefault =
+            name: value:
+            value == null || value == { } || (name == "strategy" && value == { type = "RollingUpdate"; });
+          overInterceptor =
+            fromInterceptors: author:
+            fromInterceptors
+            // lib.filterAttrs (
+              name: value: !(fromInterceptors ? ${name} && restatesDefault name value)
+            ) author;
+          specWithInterceptors = overInterceptor interceptorSpec workloadInput.spec;
           # The path below `spec` to the pod spec.
           podSpecPath = builtins.tail (workloadKinds.templatePathOf workloadKind) ++ [ "spec" ];
           mergeAt =
             path: obj:
             if path == [ ] then
-              interceptorPodSpec // obj
+              overInterceptor interceptorPodSpec obj
             else
               obj
               // {
@@ -798,7 +837,10 @@ in
           # read, which can recurse through ConfigMap and Service references.
           patchedInput = workloadInput // {
             spec =
-              if interceptorPodSpec == { } then workloadInput.spec else mergeAt podSpecPath workloadInput.spec;
+              if interceptorPodSpec == { } then
+                specWithInterceptors
+              else
+                mergeAt podSpecPath specWithInterceptors;
           };
           # Preserve dependency order: author requirements, interceptor
           # requirements, then DNS. kix.run/depends-on retains list order, so
@@ -837,6 +879,7 @@ in
             # The resolved level and ceiling the core availability checks
             # read after sealing.
             availability = workloadAvailability;
+            inherit (placement) replicasPerDomain surge;
           };
         };
 
@@ -873,9 +916,13 @@ in
           }
         else if (a.max or null) == null then
           null
-        else if !builtins.isString (a.reason or "") then
+        else if a ? reason && !availabilityLib.isReason a.reason then
           fail {
-            message = "${subject} availability.reason must be a string, got ${builtins.typeOf a.reason}.";
+            message =
+              if builtins.isString a.reason then
+                "${subject} availability.reason cannot be empty or whitespace."
+              else
+                "${subject} availability.reason must be a string, got ${builtins.typeOf a.reason}.";
             fix = "Set availability.reason to a sentence explaining why this workload cannot run at a higher level, for example `availability.reason = \"Only one pod can write to the SQLite database at a time.\";`.";
           }
         else
@@ -884,6 +931,58 @@ in
             inherit fail;
             what = "${subject} availability.max";
           };
+
+      # Validate the `replicasPerDomain` and `surge` arguments of a call to
+      # `builder` for a workload of `kind`, and return them, each null when
+      # unset. Only a Deployment or a StatefulSet takes `replicasPerDomain`,
+      # and only a Deployment takes `surge`, because a StatefulSet stops a
+      # pod before it starts its replacement.
+      placementArgsOf =
+        builder: kind: attrs:
+        let
+          subject = "${kind} '${attrs.name or attrs.metadata.name or "?"}'";
+          workloadObject = {
+            inherit kind;
+            name = builtins.unsafeDiscardStringContext (attrs.name or attrs.metadata.name or "?");
+          };
+          takenBy = {
+            replicasPerDomain = [
+              "Deployment"
+              "StatefulSet"
+            ];
+            surge = [ "Deployment" ];
+          };
+          argument =
+            name: check:
+            if !(attrs ? ${name}) then
+              null
+            else if !(builtins.elem kind takenBy.${name}) then
+              fail {
+                object = workloadObject;
+                message = "${builder} for ${subject} sets `${name}`, which is supported only on ${
+                  lib.concatStringsSep " and " takenBy.${name}
+                } workloads.";
+                fix = "Remove `${name}` from the ${builder} call for ${subject}.";
+              }
+            else
+              check {
+                value = attrs.${name};
+                what = "the `${name}` argument of ${builder} for ${subject}";
+                object = workloadObject;
+                inherit fail;
+              };
+        in
+        {
+          replicasPerDomain = argument "replicasPerDomain" availabilityLib.checkReplicasPerDomain;
+          surge = argument "surge" availabilityLib.checkSurge;
+        };
+
+      # The builder arguments that `placementArgsOf` reads, which never reach
+      # the manifest.
+      placementArgNames = [
+        "replicasPerDomain"
+        "surge"
+      ];
 
       # Force pod validation through outPath so rawSelector remains available
       # without sealing the workload. Validation can traverse ConfigMap and
@@ -929,6 +1028,7 @@ in
           namedPortsId,
           workloadCeiling,
           workloadCeilingReason,
+          placementArgs,
           cloudIdentityEgress,
           fromChart,
           networkDeps,
@@ -943,6 +1043,7 @@ in
           (
             checks
             ++ [
+              (builtins.deepSeq placementArgs null)
               (validators.checkDaemonSet kind)
               (validators.checkSpreadFeasible {
                 inherit kind name templateSpec;
@@ -965,6 +1066,7 @@ in
               selector
               workloadCeiling
               workloadCeilingReason
+              placementArgs
               cloudIdentityEgress
               builder
               fromChart
@@ -1021,7 +1123,7 @@ in
               rawSpec.selector.matchLabels
             else if kindInfo.selectorRequired or false then
               fail {
-                message = "${kind} '${name}' (built with ${builder}) is missing spec.selector.matchLabels, which Kubernetes requires. Kix rejected this workload.";
+                message = "${kind} '${name}' (built with ${builder}) is missing spec.selector.matchLabels, which Kubernetes requires.";
                 fix = "Set `spec.selector.matchLabels = scope.selectorLabels;` in the ${builder} call.";
               }
             else if templateMeta ? labels then
@@ -1030,7 +1132,7 @@ in
               selectorLabels
             else
               fail {
-                message = "${kind} '${name}' (built with ${builder}) sets neither spec.selector.matchLabels nor ${templatePathText}.metadata.labels, so Kix cannot identify its pods and rejected this workload.";
+                message = "${kind} '${name}' (built with ${builder}) sets neither spec.selector.matchLabels nor ${templatePathText}.metadata.labels, so Kix cannot identify its pods.";
                 fix = "Set `${templatePathText}.metadata.labels` (for example, to `scope.selectorLabels`).";
               };
 
@@ -1092,6 +1194,7 @@ in
           };
 
           workloadCeiling = workloadCeilingOf kind attrs;
+          placementArgs = placementArgsOf builder kind attrs;
         in
         checkAndSealWorkload {
           inherit
@@ -1099,12 +1202,16 @@ in
             builder
             selector
             workloadCeiling
+            placementArgs
             ;
           workload =
-            removeAttrs attrs [
-              "spec"
-              "availability"
-            ]
+            removeAttrs attrs (
+              [
+                "spec"
+                "availability"
+              ]
+              ++ placementArgNames
+            )
             // {
               inherit apiVersion kind;
               spec = shapedSpec;
@@ -1170,7 +1277,7 @@ in
           builder = "scope.mkHelmWorkload";
           # `networkDeps` goes to edge analysis only, so its store context
           # does not enter the manifest.
-          workload = removeAttrs attrs [ "networkDeps" ] // {
+          workload = removeAttrs attrs ([ "networkDeps" ] ++ placementArgNames) // {
             inherit kind;
             apiVersion = attrs.apiVersion or "apps/v1";
           };
@@ -1182,7 +1289,7 @@ in
                 message =
                   "${kind} '${attrs.name or attrs.metadata.name or "?"}' (built with scope.mkHelmWorkload) sets "
                   + (if hasSelector then "neither spec.selector.matchLabels nor " else "no ")
-                  + "${templatePathText}.metadata.labels, so Kix cannot select its pods and rejected this workload.";
+                  + "${templatePathText}.metadata.labels, so Kix cannot select its pods.";
                 fix =
                   "Set `${templatePathText}.metadata.labels`"
                   + lib.optionalString hasSelector " (or `spec.selector.matchLabels`)"
@@ -1192,6 +1299,7 @@ in
           namedPortsId = { };
           workloadCeiling = null;
           workloadCeilingReason = null;
+          placementArgs = placementArgsOf "scope.mkHelmWorkload" kind attrs;
           cloudIdentityEgress = [ ];
           fromChart = true;
           networkDeps = attrs.networkDeps or [ ];

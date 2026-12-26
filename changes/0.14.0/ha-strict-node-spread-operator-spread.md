@@ -1,0 +1,5 @@
++++
+kind = "changed"
+packages = ["experimental/cilium", "victoria-metrics-agent", "victoria-metrics-cluster"]
++++
+No configuration changes are needed; affected Deployments and StatefulSets roll out once on the first deploy after upgrading. When `cilium` configures a platform `HelmChartConfig` (such as RKE2's `rke2-cilium`), multi-replica `operator`, `hubble.relay`, and `clustermesh.apiserver` Deployments now receive `topologySpreadConstraints` for the availability level, a `podDisruptionBudget` (`maxUnavailable = 1`), and (at `node` and `zone`) a `RollingUpdate` strategy with `maxSurge = 0` and `maxUnavailable = 1`, validated after `values` overrides. In `victoria-metrics-agent` and `victoria-metrics-cluster`, setting `hpa` in `extraSpec` on `vmagent`, `vminsert`, `vmselect`, or `vmstorage` now treats that component as autoscaled at `node` and `zone` regardless of `replicaCount`, applying the per-domain spread constraints, `PodDisruptionBudget`, and (on `vmagent` and `vminsert`) no-surge rollout strategy.

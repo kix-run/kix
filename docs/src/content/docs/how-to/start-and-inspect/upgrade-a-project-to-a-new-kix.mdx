@@ -41,7 +41,7 @@ one. Run `kix upgrade --to` with the version the project uses now:
 
 With no version to compare against, `kix upgrade` builds nothing. It writes
 the tag into `flake.nix`, creates or updates `flake.lock`, and names the files
-to commit. To try a prerelease, name it in full, such as `--to 0.11.0-rc.1`.
+to commit. To try a prerelease or a [nightly build](/docs/how-to/start-and-inspect/install-and-run-the-kix-cli/#try-a-nightly-build), name it in full, such as `--to 0.11.0-rc.1`.
 Pin the version the project uses now rather than a newer one. A later
 `kix upgrade` then builds the project with both versions and shows what the
 newer one changes.
@@ -50,22 +50,21 @@ newer one changes.
 
 A project set up for Kix 0.9 names its version in a `kix` line in
 `kix.toml`, and the Kix library input in `flake.nix` usually has no tag. Kix
-now reads the version from `flake.lock`, and every command stops with error
-`[K4476]` while the `kix` line is there. Move the project over in this order,
-so that the last step shows what the new version changes.
+now reads the version from `flake.lock`, and refuses the `kix` line as an
+unknown setting. Move the project over in this order, so that the last step
+shows what the new version changes.
 
 First, install Kix 0.10 or later and check that `kix --version` prints it.
 Kix 0.9 installs it with `kix self update`. You can also use the install script from
 [Install and run Kix](/docs/how-to/start-and-inspect/install-and-run-the-kix-cli/).
 Run every step below with the new version of Kix. `kix upgrade` in Kix 0.9 writes
-the `kix` line back into `kix.toml`, so the next command stops with
-`[K4476]` again.
+the `kix` line back into `kix.toml`, and the new version refuses it again.
 
 Next, note the version in the `kix` line, such as `kix = "0.9"`, and delete
 the line from `kix.toml`.
 
 Then, if `flake.nix` names the Kix library input `kixpkgs`, rename it to
-`kix`. Kix stops with error `[K9179]` until you do. Rename every use of the
+`kix`. Kix stops until `flake.nix` has an input named `kix`. Rename every use of the
 input, including `inputs.kixpkgs.lib.mkFlake` and any
 `kixpkgs.inputs.nixpkgs.follows` line:
 

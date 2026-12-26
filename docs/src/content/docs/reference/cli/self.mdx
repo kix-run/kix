@@ -1,6 +1,6 @@
 ---
 title: "`self`"
-description: "Reference for kix self install, list, prune, and upgrade, which manage the versions of Kix installed in ~/.local/share/kix."
+description: "Reference for kix self install, verify, list, prune, and upgrade, which manage the versions of Kix installed in ~/.local/share/kix."
 ---
 
 import Command from "../../../../components/Command.astro";
@@ -26,7 +26,8 @@ source, update this page in the same change.
 ## Synopsis
 
 ```text
-kix self install <VERSION>
+kix self install [--reinstall] <VERSION>
+kix self verify [<VERSION>...]
 kix self list
 kix self prune [--keep <N>] [--dry-run]
 kix self upgrade [--dry-run]
@@ -72,8 +73,64 @@ locate the release files, which Kix still verifies against the release's signed
 with a warning even if the index is out of date or the version was withdrawn, so
 a project pinned to a withdrawn release can still run `kix upgrade`.
 
+Kix keeps the release's `SHA256SUMS`, its signature, and the archive in
+`<version>/.kix-release/`, so that [`kix self verify`](#kix-self-verify) can
+check the version later. The install script keeps them too.
+
+When the version is already installed, `kix self install` checks it as
+`kix self verify` does. It still reads the release index, but does not
+download the archive again. If the installed files differ from the signed
+release, it prints the files that differ and exits with status 1. A version
+installed before Kix kept its release cannot be checked, so Kix uses it and
+prints a warning. `kix self upgrade` checks the newest release the same way
+when it is already installed.
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--reinstall` | `false` | Download the version again and replace the installed copy, even when it is installed already. |
+
 When two commands install the same version at once, the one that finishes
 second finds it installed and uses it.
+
+## `kix self verify`
+
+Checks that installed versions still match their signed releases. With no
+arguments, it checks every installed version. Name exact versions, such as
+`0.8.3`, to check only those. It needs no network.
+
+For each version, Kix verifies the kept `SHA256SUMS` against the release keys
+built into Kix, checks the kept archive against `SHA256SUMS`, and compares
+every file in the version directory with the archive. Someone who can write
+to the data directory can change the kept files too, but cannot make them
+pass, because only the release key can sign `SHA256SUMS`. That holds only
+when the `kix` that runs the check is outside the data directory. The
+install script links `~/.local/bin/kix` to a version inside it, so where
+you distrust the data directory, run the check with a Kix installed
+elsewhere, such as one installed with Nix.
+
+<Command commands={["kix self verify"]} />
+
+```text
+Kix 0.8.4 matches its signed release
+Kix 0.8.3 in /home/me/.local/share/kix/0.8.3 does not match its signed release:
+  changed  bin/kix
+  added    bin/kix-helper
+If you did not make this change, find out what did before you run Kix 0.8.3. Run `kix self install --reinstall 0.8.3` to replace it with the signed release
+Error:   × 1 of 2 versions of Kix failed the check
+```
+
+Each file that differs is marked `changed`, `missing` (in the release but not
+installed), or `added` (installed but not in the release). Kix does not compare
+file permissions.
+
+A version installed by a Kix or install script older than this check has no
+kept release, so Kix cannot check it. `kix self verify` says so and fails for
+that version. Run `kix self install --reinstall <VERSION>` to replace it with
+a copy that Kix can check.
+
+Kix does not run this check each time it starts an installed version. Run
+`kix self verify` where the data directory is shared or kept for a long time,
+such as a CI cache or a volume that several users write to.
 
 ## `kix self list`
 
@@ -137,4 +194,4 @@ Kix knows the install script installed it, and which link it made, from
 ## Exit status
 
 - `0` when the command succeeds.
-- `1` when a release cannot be found, downloaded, or verified, when a version cannot be removed, or when `kix self upgrade` runs in a Kix the install script did not install.
+- `1` when a release cannot be found, downloaded, or verified, when an installed version differs from its signed release or cannot be checked against it, when a version cannot be removed, or when `kix self upgrade` runs in a Kix the install script did not install.

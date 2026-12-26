@@ -67,14 +67,16 @@ async fn run_list_async(cluster: &str, ctx: &CommandContext) -> Result<()> {
 
     let current = records.active(cluster).await.map_err(|e| miette!("{e}"))?;
 
-    // Include only activations that actually ran on the cluster. A deploy that
+    // Include only activations that actually ran on the cluster, also when a
+    // later rollback to one failed. A deploy that
     // stopped partway through is marked Superseded once a later deploy folds
     // its leftovers in, so rolling back to it would apply a partial state.
     let superseded = records
         .rollback_targets(cluster)
         .await
         .map_err(|e| miette!("{e}"))?;
-    let stopped = records.stopped(cluster).await.map_err(|e| miette!("{e}"))?;
+    let mut stopped = records.stopped(cluster).await.map_err(|e| miette!("{e}"))?;
+    stopped.retain(|r| superseded.iter().all(|target| target.name != r.name));
 
     output::result(&HistoryResponse {
         cluster: cluster.to_string(),
@@ -167,7 +169,8 @@ pub(crate) struct HistoryResponse {
     connection: binding::Connection,
     /// The deploy live on the cluster, or null when there is none.
     current: Option<CurrentDeploy>,
-    /// Earlier deploys that ran to completion, most recent first.
+    /// Earlier deploys that ran to completion, most recent first. One whose
+    /// later rollback failed stays here.
     superseded: Vec<EarlierDeploy>,
     /// Deploys that stopped before they became current, most recent first:
     /// `Failed` records, and `Partial` records that a deploy with `--only`
@@ -753,6 +756,7 @@ async fn run_operator_async(
         &target_source_path,
         target_hash.as_deref(),
         planned.checked.kubernetes_uid(),
+        planned.build.graph().record(),
         // A rollback passes no receipt, so the target record keeps the
         // receipt its own deploy wrote.
         None,

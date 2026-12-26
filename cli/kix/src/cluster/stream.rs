@@ -445,6 +445,9 @@ pub struct DeployResult {
     /// failed readiness. Kix applied them, so the cluster holds the new
     /// spec, and they never became ready.
     pub failed_after_apply: usize,
+    /// The nodes in `failed` that this run left unchanged and checked after
+    /// its last write. When they are all of `failed`, everything was written.
+    pub failed_last_checks: usize,
     pub cancelled: usize,
     /// Orphans this run deleted.
     pub pruned: usize,

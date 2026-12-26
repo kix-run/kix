@@ -45,8 +45,6 @@ assert lib.assertOneOf "helmRoute" helmRoute [
 ];
 
 let
-  inherit (import ./core/error.nix { inherit lib; }) fail;
-
   render = import ./helm/render.nix { inherit lib pkgs helmRoute; };
   wrap = import ./helm/wrap.nix { inherit lib; };
   chartImport = import ./helm/import-chart.nix { inherit lib render readRender; };
@@ -68,12 +66,6 @@ in
   inherit (wrap) isClusterScopedKind;
 
   inherit (chartImport) importChart importChartCrds;
-
-  wrapHelmResource = fail {
-    id = "K5369";
-    message = "`wrapHelmResource` was removed, so Kix stopped evaluation. Wrapping a single chart object bypassed the chart-wide settings and resource wiring that `importChart` applies.";
-    fix = "Render the chart with `scope.helm.importChart` (or `scope.helm.importChartCrds` for CustomResourceDefinitions only) and select the resource from the returned collection.";
-  };
 
   # Build an inline chart package with a `values` option. Uses `root = { kind; name; }`
   # when provided, or `autoRoot` otherwise.

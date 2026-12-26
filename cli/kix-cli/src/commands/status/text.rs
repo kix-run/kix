@@ -42,6 +42,17 @@ pub fn render(doc: &StatusDocument, detail: Detail, age: &dyn Fn(&str) -> String
         if doc.clusters.len() > 1 {
             let _ = writeln!(out, "\nAll clusters: {}", summary_line(&doc.summary, true));
         }
+        let unsaved = unsaved_kinds(doc);
+        if !unsaved.is_empty() {
+            let _ = writeln!(
+                out,
+                "\n{}",
+                output::dim(&format!(
+                    "The saved objects hold no {} objects, so Kix did not check objects of those kinds.",
+                    unsaved.join(", ")
+                ))
+            );
+        }
         if !doc.unreadable.is_empty() {
             let _ = writeln!(
                 out,
@@ -54,6 +65,23 @@ pub fn render(doc: &StatusDocument, detail: Detail, age: &dyn Fn(&str) -> String
         }
     }
     out.trim().to_string()
+}
+
+/// Return the kinds, sorted, of the objects Kix did not check because the
+/// saved objects it read hold none of their kind.
+fn unsaved_kinds(doc: &StatusDocument) -> Vec<String> {
+    if doc.kubernetes.from_objects.is_empty() {
+        return Vec::new();
+    }
+    let kinds: std::collections::BTreeSet<String> = doc
+        .clusters
+        .iter()
+        .flat_map(|c| &c.packages)
+        .flat_map(|p| &p.resources)
+        .filter(|r| r.present == Present::Unknown)
+        .map(|r| kix::manifest::types::qualified_kind(&r.group, &r.kind))
+        .collect();
+    kinds.into_iter().collect()
 }
 
 fn render_cluster(
@@ -69,6 +97,13 @@ fn render_cluster(
             let _ = write!(header, " on Kubernetes {version}");
         }
         match (&doc.kubernetes.context, &doc.kubernetes.server) {
+            _ if !doc.kubernetes.from_objects.is_empty() => {
+                let _ = write!(
+                    header,
+                    " (saved objects: {})",
+                    doc.kubernetes.from_objects.join(", ")
+                );
+            }
             (Some(context), Some(server)) => {
                 let _ = write!(header, " (context {context}, {server})");
             }
@@ -304,6 +339,7 @@ fn stopped_line(
         let in_header = c.failed_deploy.as_ref().is_some_and(|f| &f.name == name);
         match stopped.reason.as_deref().and_then(|r| r.lines().next()) {
             Some(reason) if !in_header => {
+                let reason = reason.trim_end_matches('.');
                 format!("Deploy {name} ({build}) failed{when}: {reason}.")
             }
             _ => format!("Deploy {name} ({build}) failed{when}."),
@@ -578,6 +614,9 @@ fn resource_state(
     }
     if parts.is_empty() {
         let not_checked = match (r.present, r.drift.as_ref().map(|d| d.verdict)) {
+            (Present::Unknown, _) if !doc.kubernetes.from_objects.is_empty() => {
+                Some("not checked: the saved objects hold no objects of its kind")
+            }
             (Present::Unknown, _) if behind_unavailable_api(doc, r) => {
                 Some("not checked: the Kubernetes API server cannot reach this object's API group")
             }

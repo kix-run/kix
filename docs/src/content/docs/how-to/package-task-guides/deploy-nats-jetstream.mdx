@@ -5,7 +5,7 @@ description: "Deploy a standalone or clustered NATS server with JetStream persis
 
 import Command from '/src/components/Command.astro';
 
-Use `packages.experimental.nats` to deploy NATS 2.15.3 (`nats:2.15.3-alpine`) with JetStream persistence. Each instance creates a StatefulSet, a client Service (`<instance>`) on port 4222, a headless Service (`<instance>-headless`) on port 8222 for pod DNS and HTTP monitoring, and a ConfigMap for `nats.conf`. Because this package is experimental, breaking changes may ship in any release.
+Use `packages.experimental.nats` to deploy NATS 2.15.4 (`nats:2.15.4-alpine`) with JetStream persistence. Each instance creates a StatefulSet, a client Service (`<instance>`) on port 4222, a headless Service (`<instance>-headless`) on port 8222 for pod DNS and HTTP monitoring, and a ConfigMap for `nats.conf`. Because this package is experimental, breaking changes may ship in any release.
 
 ## Add a NATS instance and login secret
 
@@ -98,7 +98,7 @@ A package that depends on NATS takes a `nats` build argument and reads `nats.out
 | `out.monitoringHost`, `out.monitoringPort` | Headless Service DNS name and monitoring port `"8222"` |
 | `out.credentials` | The `natsAuth` secret (same-namespace consumers only) |
 | `out.jetstream` | `true` when JetStream is enabled |
-| `out.version` | NATS version parsed from `image.tag` (for example, `"2.15.3"`) |
+| `out.version` | NATS version parsed from `image.tag` (for example, `"2.15.4"`) |
 
 In the same namespace, Kix connects the `nats` dependency automatically when there is one NATS instance. Pass the client URL and login credentials to your application container:
 

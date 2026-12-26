@@ -542,6 +542,14 @@ mod tests {
                 ..
             })
         ));
+        let class = "StorageClass.storage.k8s.io \"fast\" is invalid: parameters: Forbidden: updates to parameters are forbidden.";
+        assert!(matches!(
+            Refusal::of_status(422, class),
+            Some(Refusal::Invalid {
+                immutable: true,
+                ..
+            })
+        ));
         let schema = "Deployment.apps \"web\" is invalid: spec.replicas: Invalid value: -1";
         assert!(matches!(
             Refusal::of_status(422, schema),

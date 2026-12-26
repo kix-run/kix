@@ -1,0 +1,3 @@
+# 2026-12-18 · `kix/packages/stable/prometheus-operator`, `victoria-metrics-operator` · Both operators answer the alias `prometheus`, so a cluster with both must name every `prometheus` dependency.
+
+A cluster that runs prometheus-operator beside victoria-metrics-operator (for a victoria-metrics-cluster) fails every consumer's optional `prometheus` dependency as ambiguous, and both declare the `monitoring.coreos.com` CRDs unless the second sets `prometheusOperatorCRDs = "reference"`. `clusters/test-loki-tenants.nix` names `deps.prometheus` on each consumer and puts the VictoriaMetrics instances in their own namespace. Related: `2026-10-03-optional-dependency-ambiguity-fails-unread-consumers.md`.

@@ -1,5 +1,5 @@
-//! `kix self`: install, list, prune, and upgrade the versions of Kix under the
-//! data directory ([`kix::installs`]).
+//! `kix self`: install, verify, list, prune, and upgrade the versions of Kix
+//! under the data directory ([`kix::installs`]).
 
 use std::path::Path;
 
@@ -13,7 +13,8 @@ use crate::cli::SelfCommand;
 
 pub fn run(command: &SelfCommand) -> miette::Result<()> {
     match command {
-        SelfCommand::Install { version } => install(version),
+        SelfCommand::Install { version, reinstall } => install(version, *reinstall),
+        SelfCommand::Verify { versions } => verify(versions),
         SelfCommand::List => {
             list();
             Ok(())
@@ -23,9 +24,9 @@ pub fn run(command: &SelfCommand) -> miette::Result<()> {
     }
 }
 
-fn install(text: &str) -> miette::Result<()> {
+fn install(text: &str, reinstall: bool) -> miette::Result<()> {
     let req: Requirement = text.parse().map_err(|e| miette!("{e}"))?;
-    let installed = fetch(&req)?;
+    let installed = fetch(&req, reinstall)?;
     let v = installed.install.version.release();
     let dir = installed.install.dir.display();
     if installed.downloaded {
@@ -36,9 +37,9 @@ fn install(text: &str) -> miette::Result<()> {
     Ok(())
 }
 
-fn fetch(req: &Requirement) -> miette::Result<release::Installed> {
+fn fetch(req: &Requirement, reinstall: bool) -> miette::Result<release::Installed> {
     let system = release::system().map_err(|e| miette!("{e}"))?;
-    let installed = release::install(req, &system, &Source::from_env(), &|v| {
+    let installed = release::install(req, &system, &Source::from_env(), reinstall, &|v| {
         eprintln!("Installing Kix {}", v.release())
     })
     .map_err(|e| miette!("{e}"))?;
@@ -46,6 +47,46 @@ fn fetch(req: &Requirement) -> miette::Result<release::Installed> {
         eprintln!("warning: {warning}");
     }
     Ok(installed)
+}
+
+/// Check the installs `texts` names, or all of them, and print what each
+/// check found.
+fn verify(texts: &[String]) -> miette::Result<()> {
+    let all = installs::installed();
+    let mut chosen = Vec::new();
+    for text in texts {
+        let version: version::Version = text.parse().map_err(|e| miette!("{e}"))?;
+        let install = all.iter().find(|i| i.version == version).ok_or_else(|| {
+            miette!(
+                "Kix {text} is not installed. Run `kix self list` to see the installed versions"
+            )
+        })?;
+        chosen.push(install);
+    }
+    if texts.is_empty() {
+        chosen = all.iter().collect();
+    }
+    if chosen.is_empty() {
+        match installs::data_dir() {
+            Some(data) => println!("No versions of Kix are installed in {}", data.display()),
+            None => println!("No versions of Kix are installed. {}", installs::NO_HOME),
+        }
+        return Ok(());
+    }
+    let mut failed = 0;
+    for install in &chosen {
+        let check = release::record::check(install);
+        if check != release::record::Check::Intact {
+            failed += 1;
+        }
+        println!("{}", check.report(install).trim_end());
+    }
+    if failed > 0 {
+        let n = chosen.len();
+        let noun = if n == 1 { "version" } else { "versions" };
+        return Err(miette!("{failed} of {n} {noun} of Kix failed the check"));
+    }
+    Ok(())
 }
 
 fn list() {
@@ -160,7 +201,7 @@ fn upgrade(dry_run: bool) -> miette::Result<()> {
         );
         return Ok(());
     }
-    let installed = fetch(&Requirement::Exact(latest))?;
+    let installed = fetch(&Requirement::Exact(latest), false)?;
     point_link(&link, &installed.install)?;
     Receipt {
         installer: Receipt::SCRIPT.to_string(),

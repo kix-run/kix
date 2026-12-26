@@ -335,13 +335,13 @@ in
 
         clusterRole = scope.rbac.mkClusterRoleSet scope {
           inherit subjects;
-          roles.${name} = (readJSON ./rbac/clusterrole-rabbitmq-cluster-operator-role.json).rules;
+          roles.${name} = (scope.rbac.vendored ./rbac/clusterrole-rabbitmq-cluster-operator-role.json).rules;
         };
 
         leaderElectionRole = scope.rbac.mkRoleSet scope {
           inherit subjects;
           roles."${name}-leader-election" =
-            (readJSON ./rbac/role-rabbitmq-cluster-leader-election-role.json).rules;
+            (scope.rbac.vendored ./rbac/role-rabbitmq-cluster-leader-election-role.json).rules;
         };
 
         crds.rabbitmqClusters =

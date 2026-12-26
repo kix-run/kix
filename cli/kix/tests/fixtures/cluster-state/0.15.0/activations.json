@@ -1,0 +1,570 @@
+[
+  {
+    "apiVersion": "kix.run/v1alpha1",
+    "kind": "Activation",
+    "metadata": {
+      "annotations": {
+        "kix.run/built-via": "/nix/store/skcnpw6bdvx363br4kmdldl3svrc5h25-kix-activation-lab.json",
+        "kix.run/depends-on": "4sq8laq4iq1acp2kfbc1jidw8h96hb2a,k902xqjx21n8zhza6m2h1dr4p1m3y7v3,mkgdf3yajj0a92l7fspcy7ciykw4dsl1,extra:brz1ih7091wz7fbnnximnfxfyzjdy8c0,extra:vap2rwxb51a3njrvaadwgsgy2mwwrs4p,extra:x4w9jm91knkx00mvs534g3gsq79xyxr6,extra:a89gj7cn0vm0d2dkk260bkzlq2sylvsl",
+        "kix.run/deployed-at": "2026-12-24T18:12:48.457763154+00:00",
+        "kix.run/identity-hash": "0bzvdc730v5n4h71ghqfv2z90gydig1j",
+        "kix.run/package": "_cluster",
+        "kix.run/package-namespace": "_cluster"
+      },
+      "creationTimestamp": "2026-12-24T18:12:23Z",
+      "generation": 2,
+      "labels": {
+        "app.kubernetes.io/managed-by": "kix",
+        "kix.run/cluster": "lab"
+      },
+      "managedFields": [
+        {
+          "apiVersion": "kix.run/v1alpha1",
+          "fieldsType": "FieldsV1",
+          "fieldsV1": {
+            "f:metadata": {
+              "f:annotations": {
+                "f:kix.run/built-via": {},
+                "f:kix.run/depends-on": {},
+                "f:kix.run/identity-hash": {},
+                "f:kix.run/package": {},
+                "f:kix.run/package-namespace": {}
+              },
+              "f:labels": {
+                "f:app.kubernetes.io/managed-by": {},
+                "f:kix.run/cluster": {}
+              }
+            },
+            "f:spec": {
+              "f:consumers": {
+                ".": {},
+                "f:acme": {
+                  ".": {},
+                  "f:grant": {
+                    ".": {},
+                    "f:claimedNamespaces": {},
+                    "f:clusterScoped": {},
+                    "f:namespaces": {
+                      ".": {},
+                      "f:acme-*": {
+                        ".": {},
+                        "f:limitRange": {},
+                        "f:max": {},
+                        "f:podSecurity": {},
+                        "f:quota": {
+                          ".": {},
+                          "f:pods": {}
+                        }
+                      }
+                    },
+                    "f:platformNamespaces": {}
+                  },
+                  "f:interface": {},
+                  "f:sha256": {}
+                }
+              },
+              "f:instances": {
+                ".": {},
+                "f:kube-system": {
+                  ".": {},
+                  "f:platform-dns": {},
+                  "f:platform-storage": {}
+                },
+                "f:lab": {
+                  ".": {},
+                  "f:web": {}
+                }
+              }
+            }
+          },
+          "manager": "kix/lab",
+          "operation": "Apply",
+          "time": "2026-12-24T18:12:23Z"
+        },
+        {
+          "apiVersion": "kix.run/v1alpha1",
+          "fieldsType": "FieldsV1",
+          "fieldsV1": {
+            "f:metadata": {
+              "f:annotations": {
+                "f:kix.run/deployed-at": {}
+              }
+            },
+            "f:spec": {
+              "f:cluster": {}
+            }
+          },
+          "manager": "kix",
+          "operation": "Update",
+          "time": "2026-12-24T18:12:48Z"
+        },
+        {
+          "apiVersion": "kix.run/v1alpha1",
+          "fieldsType": "FieldsV1",
+          "fieldsV1": {
+            "f:status": {
+              ".": {},
+              "f:phase": {},
+              "f:receipt": {
+                ".": {},
+                "f:activationHash": {},
+                "f:builder": {
+                  ".": {},
+                  "f:arch": {},
+                  "f:kixVersion": {},
+                  "f:nixVersion": {},
+                  "f:os": {}
+                },
+                "f:cluster": {},
+                "f:deployedAt": {},
+                "f:images": {},
+                "f:inputs": {},
+                "f:schema": {},
+                "f:source": {
+                  ".": {},
+                  "f:dirty": {},
+                  "f:flakeLock": {},
+                  "f:flakeRef": {},
+                  "f:gitCommit": {},
+                  "f:revision": {}
+                }
+              },
+              "f:totalWaves": {},
+              "f:waves": {}
+            }
+          },
+          "manager": "kix",
+          "operation": "Update",
+          "subresource": "status",
+          "time": "2026-12-24T18:12:52Z"
+        }
+      ],
+      "name": "lab-0bzvdc730v5n",
+      "resourceVersion": "657",
+      "uid": "ff9d4df7-2e4e-4d5d-8b09-df5302966975"
+    },
+    "spec": {
+      "cluster": "lab",
+      "consumers": {
+        "acme": {
+          "grant": {
+            "claimedNamespaces": [],
+            "clusterScoped": [],
+            "namespaces": {
+              "acme-*": {
+                "limitRange": [
+                  {
+                    "default": {
+                      "memory": "64Mi"
+                    },
+                    "type": "Container"
+                  }
+                ],
+                "max": 5,
+                "podSecurity": "baseline",
+                "quota": {
+                  "pods": "20"
+                }
+              }
+            },
+            "platformNamespaces": []
+          },
+          "interface": "/nix/store/aycaambakhzvdrwv3xi4wgql6kg3a290-kix-interface-acme.json",
+          "sha256": "8ea2ac936506aa238a6e5279fe819d3b1c723b4e2e426b50408df10f52c588af"
+        }
+      },
+      "instances": {
+        "kube-system": {
+          "platform-dns": "platform-dns",
+          "platform-storage": "platform-storage"
+        },
+        "lab": {
+          "web": "web"
+        }
+      }
+    },
+    "status": {
+      "phase": "Superseded",
+      "receipt": {
+        "activationHash": "0bzvdc730v5n4h71ghqfv2z90gydig1j",
+        "builder": {
+          "arch": "x86_64",
+          "kixVersion": "0.15.0",
+          "nixVersion": "nix (Nix) 2.35.4",
+          "os": "linux"
+        },
+        "cluster": "lab",
+        "deployedAt": "2026-12-24T18:12:19Z",
+        "images": [
+          "nginxinc/nginx-unprivileged:1.27-alpine"
+        ],
+        "inputs": [
+          {
+            "name": "crane",
+            "narHash": "sha256-SPm9ck7jh3Un9nwPuMGbRU04UroFmOHjLP56T10MOeM=",
+            "rev": "7cf72d978629469c4bd4206b95c402514c1f6000"
+          },
+          {
+            "name": "flake-compat",
+            "narHash": "sha256-vNpUSpF5Nuw8xvDLj2KCwwksIbjua2LZCqhV1LNRDns=",
+            "rev": "5edf11c44bc78a0d334f6334cdaf7d60d732daab"
+          },
+          {
+            "name": "flake-parts",
+            "narHash": "sha256-m1Yf0wZ8j1OHjTc2UwHwyQRSnNeSgLJOd7q5Y45hzi4=",
+            "rev": "f7c1a2d347e4c52d5fb8d10cb4d94b5884e546fb"
+          },
+          {
+            "name": "git-hooks-nix",
+            "narHash": "sha256-kTwur1wV+01SdqskVMSo6JMEpg71ps3HpbFY2GsflKs=",
+            "rev": "61ab0e80d9c7ab14c256b5b453d8b3fb0189ba0a"
+          },
+          {
+            "name": "kix",
+            "narHash": "sha256-cwUif9IJm54WZHsBZLVOA/UkadG0SRXkccIuaF9IdpM=",
+            "rev": "e68234b4852ff923febfdd2dbef70a2683a064c9"
+          },
+          {
+            "name": "nix-runtime",
+            "narHash": "sha256-RIkVivtdAiBCM77NekZknOcACbyMCdBLqK+fNJeQAA4=",
+            "rev": "21286d605815196c3fff1960550ab08700fc4e6f"
+          },
+          {
+            "name": "nixpkgs",
+            "narHash": "sha256-OtQ9jaQ9aXZDm61TqykPLZdXJa2NMykYG3d0tbT683U=",
+            "rev": "cd4ea8d57de16f4810bc5f14207bac45fbf19f67"
+          },
+          {
+            "name": "nixpkgs-23-11",
+            "narHash": "sha256-oamiKNfr2MS6yH64rUn99mIZjc45nGJlj9eGth/3Xuw=",
+            "rev": "a62e6edd6d5e1fa0329b8653c801147986f8d446"
+          },
+          {
+            "name": "nixpkgs-regression",
+            "narHash": "sha256-uGJ0VXIhWKGXxkeNnq4TvV3CIOkUJ3PAoLZ3HMzNVMw=",
+            "rev": "215d4d0fd80ca5163643b03a33fde804a29cc1e2"
+          },
+          {
+            "name": "nixpkgs_2",
+            "narHash": "sha256-veG5ROP6m7jFgHPeeUjWxsVcGulhEjWMo9PtspAMvpU=",
+            "rev": "210a0011ce40956b190ffb9c11f6a8fec60f36d0"
+          }
+        ],
+        "schema": "kix.run/receipt/v1",
+        "source": {
+          "dirty": false,
+          "flakeLock": "blake3:4c0b55d02e6e2b01e93a92795e3003c56ccbfc785cf098418c2db7139f3b0724",
+          "flakeRef": ".",
+          "gitCommit": "1d1af6bf500dfa7fb24f2418acea18266752f21b",
+          "revision": "1d1af6bf500dfa7fb24f2418acea18266752f21b"
+        }
+      },
+      "totalWaves": 1,
+      "waves": [
+        {
+          "applied": 11,
+          "failed": 0,
+          "resources": 11,
+          "status": "Complete",
+          "wave": 0
+        }
+      ]
+    }
+  },
+  {
+    "apiVersion": "kix.run/v1alpha1",
+    "kind": "Activation",
+    "metadata": {
+      "annotations": {
+        "kix.run/built-via": "/nix/store/8b2jg23h43v7pvy9rdhx7wiml5sa9gpp-kix-activation-lab.json",
+        "kix.run/depends-on": "4sq8laq4iq1acp2kfbc1jidw8h96hb2a,mkgdf3yajj0a92l7fspcy7ciykw4dsl1,nq18jydylrw2gxg3bn1khc478zipkldf,extra:brz1ih7091wz7fbnnximnfxfyzjdy8c0,extra:vap2rwxb51a3njrvaadwgsgy2mwwrs4p,extra:x4w9jm91knkx00mvs534g3gsq79xyxr6,extra:a89gj7cn0vm0d2dkk260bkzlq2sylvsl",
+        "kix.run/deployed-at": "2026-12-24T18:12:52.916987090+00:00",
+        "kix.run/identity-hash": "wksbhg8a3q76r0pjqdnipw8cvbdyrvz9",
+        "kix.run/package": "_cluster",
+        "kix.run/package-namespace": "_cluster",
+        "kix.run/previous": "0bzvdc730v5n4h71ghqfv2z90gydig1j"
+      },
+      "creationTimestamp": "2026-12-24T18:12:50Z",
+      "generation": 2,
+      "labels": {
+        "app.kubernetes.io/managed-by": "kix",
+        "kix.run/cluster": "lab"
+      },
+      "managedFields": [
+        {
+          "apiVersion": "kix.run/v1alpha1",
+          "fieldsType": "FieldsV1",
+          "fieldsV1": {
+            "f:metadata": {
+              "f:annotations": {
+                "f:kix.run/built-via": {},
+                "f:kix.run/depends-on": {},
+                "f:kix.run/identity-hash": {},
+                "f:kix.run/package": {},
+                "f:kix.run/package-namespace": {}
+              },
+              "f:labels": {
+                "f:app.kubernetes.io/managed-by": {},
+                "f:kix.run/cluster": {}
+              }
+            },
+            "f:spec": {
+              "f:consumers": {
+                ".": {},
+                "f:acme": {
+                  ".": {},
+                  "f:grant": {
+                    ".": {},
+                    "f:claimedNamespaces": {},
+                    "f:clusterScoped": {},
+                    "f:namespaces": {
+                      ".": {},
+                      "f:acme-*": {
+                        ".": {},
+                        "f:limitRange": {},
+                        "f:max": {},
+                        "f:podSecurity": {},
+                        "f:quota": {
+                          ".": {},
+                          "f:pods": {}
+                        }
+                      }
+                    },
+                    "f:platformNamespaces": {}
+                  },
+                  "f:interface": {},
+                  "f:sha256": {}
+                }
+              },
+              "f:instances": {
+                ".": {},
+                "f:kube-system": {
+                  ".": {},
+                  "f:platform-dns": {},
+                  "f:platform-storage": {}
+                },
+                "f:lab": {
+                  ".": {},
+                  "f:web": {}
+                }
+              }
+            }
+          },
+          "manager": "kix/lab",
+          "operation": "Apply",
+          "time": "2026-12-24T18:12:50Z"
+        },
+        {
+          "apiVersion": "kix.run/v1alpha1",
+          "fieldsType": "FieldsV1",
+          "fieldsV1": {
+            "f:metadata": {
+              "f:annotations": {
+                "f:kix.run/deployed-at": {},
+                "f:kix.run/previous": {}
+              }
+            },
+            "f:spec": {
+              "f:cluster": {}
+            }
+          },
+          "manager": "kix",
+          "operation": "Update",
+          "time": "2026-12-24T18:12:52Z"
+        },
+        {
+          "apiVersion": "kix.run/v1alpha1",
+          "fieldsType": "FieldsV1",
+          "fieldsV1": {
+            "f:status": {
+              ".": {},
+              "f:phase": {},
+              "f:previousActivation": {},
+              "f:receipt": {
+                ".": {},
+                "f:activationHash": {},
+                "f:builder": {
+                  ".": {},
+                  "f:arch": {},
+                  "f:kixVersion": {},
+                  "f:nixVersion": {},
+                  "f:os": {}
+                },
+                "f:cluster": {},
+                "f:deployedAt": {},
+                "f:images": {},
+                "f:inputs": {},
+                "f:schema": {},
+                "f:source": {
+                  ".": {},
+                  "f:dirty": {},
+                  "f:flakeLock": {},
+                  "f:flakeRef": {},
+                  "f:gitCommit": {},
+                  "f:revision": {}
+                }
+              },
+              "f:revisions": {
+                ".": {},
+                "f:clusterLevel": {},
+                "f:format": {},
+                "f:instances": {
+                  ".": {},
+                  "f:kube-system/platform-dns": {},
+                  "f:kube-system/platform-storage": {},
+                  "f:lab/web": {}
+                }
+              },
+              "f:totalWaves": {},
+              "f:waves": {}
+            }
+          },
+          "manager": "kix",
+          "operation": "Update",
+          "subresource": "status",
+          "time": "2026-12-24T18:12:53Z"
+        }
+      ],
+      "name": "lab-wksbhg8a3q76",
+      "resourceVersion": "658",
+      "uid": "d8b3253e-31d7-4c98-963b-92f69dc1fe8c"
+    },
+    "spec": {
+      "cluster": "lab",
+      "consumers": {
+        "acme": {
+          "grant": {
+            "claimedNamespaces": [],
+            "clusterScoped": [],
+            "namespaces": {
+              "acme-*": {
+                "limitRange": [
+                  {
+                    "default": {
+                      "memory": "64Mi"
+                    },
+                    "type": "Container"
+                  }
+                ],
+                "max": 5,
+                "podSecurity": "baseline",
+                "quota": {
+                  "pods": "20"
+                }
+              }
+            },
+            "platformNamespaces": []
+          },
+          "interface": "/nix/store/aycaambakhzvdrwv3xi4wgql6kg3a290-kix-interface-acme.json",
+          "sha256": "8ea2ac936506aa238a6e5279fe819d3b1c723b4e2e426b50408df10f52c588af"
+        }
+      },
+      "instances": {
+        "kube-system": {
+          "platform-dns": "platform-dns",
+          "platform-storage": "platform-storage"
+        },
+        "lab": {
+          "web": "web"
+        }
+      }
+    },
+    "status": {
+      "phase": "Active",
+      "previousActivation": "lab-0bzvdc730v5n",
+      "receipt": {
+        "activationHash": "wksbhg8a3q76r0pjqdnipw8cvbdyrvz9",
+        "builder": {
+          "arch": "x86_64",
+          "kixVersion": "0.15.0",
+          "nixVersion": "nix (Nix) 2.35.4",
+          "os": "linux"
+        },
+        "cluster": "lab",
+        "deployedAt": "2026-12-24T18:12:50Z",
+        "images": [
+          "nginxinc/nginx-unprivileged:1.27-alpine"
+        ],
+        "inputs": [
+          {
+            "name": "crane",
+            "narHash": "sha256-SPm9ck7jh3Un9nwPuMGbRU04UroFmOHjLP56T10MOeM=",
+            "rev": "7cf72d978629469c4bd4206b95c402514c1f6000"
+          },
+          {
+            "name": "flake-compat",
+            "narHash": "sha256-vNpUSpF5Nuw8xvDLj2KCwwksIbjua2LZCqhV1LNRDns=",
+            "rev": "5edf11c44bc78a0d334f6334cdaf7d60d732daab"
+          },
+          {
+            "name": "flake-parts",
+            "narHash": "sha256-m1Yf0wZ8j1OHjTc2UwHwyQRSnNeSgLJOd7q5Y45hzi4=",
+            "rev": "f7c1a2d347e4c52d5fb8d10cb4d94b5884e546fb"
+          },
+          {
+            "name": "git-hooks-nix",
+            "narHash": "sha256-kTwur1wV+01SdqskVMSo6JMEpg71ps3HpbFY2GsflKs=",
+            "rev": "61ab0e80d9c7ab14c256b5b453d8b3fb0189ba0a"
+          },
+          {
+            "name": "kix",
+            "narHash": "sha256-cwUif9IJm54WZHsBZLVOA/UkadG0SRXkccIuaF9IdpM=",
+            "rev": "e68234b4852ff923febfdd2dbef70a2683a064c9"
+          },
+          {
+            "name": "nix-runtime",
+            "narHash": "sha256-RIkVivtdAiBCM77NekZknOcACbyMCdBLqK+fNJeQAA4=",
+            "rev": "21286d605815196c3fff1960550ab08700fc4e6f"
+          },
+          {
+            "name": "nixpkgs",
+            "narHash": "sha256-OtQ9jaQ9aXZDm61TqykPLZdXJa2NMykYG3d0tbT683U=",
+            "rev": "cd4ea8d57de16f4810bc5f14207bac45fbf19f67"
+          },
+          {
+            "name": "nixpkgs-23-11",
+            "narHash": "sha256-oamiKNfr2MS6yH64rUn99mIZjc45nGJlj9eGth/3Xuw=",
+            "rev": "a62e6edd6d5e1fa0329b8653c801147986f8d446"
+          },
+          {
+            "name": "nixpkgs-regression",
+            "narHash": "sha256-uGJ0VXIhWKGXxkeNnq4TvV3CIOkUJ3PAoLZ3HMzNVMw=",
+            "rev": "215d4d0fd80ca5163643b03a33fde804a29cc1e2"
+          },
+          {
+            "name": "nixpkgs_2",
+            "narHash": "sha256-veG5ROP6m7jFgHPeeUjWxsVcGulhEjWMo9PtspAMvpU=",
+            "rev": "210a0011ce40956b190ffb9c11f6a8fec60f36d0"
+          }
+        ],
+        "schema": "kix.run/receipt/v1",
+        "source": {
+          "dirty": false,
+          "flakeLock": "blake3:4c0b55d02e6e2b01e93a92795e3003c56ccbfc785cf098418c2db7139f3b0724",
+          "flakeRef": ".",
+          "gitCommit": "64aa90cd0c59203edf16c961f970f6c46abd6cf4",
+          "revision": "64aa90cd0c59203edf16c961f970f6c46abd6cf4"
+        }
+      },
+      "revisions": {
+        "clusterLevel": "lab-9db3f623954b83c9915f85b58dd0db1a",
+        "format": 2,
+        "instances": {
+          "kube-system/platform-dns": "lab-88ab9f297552104eafa77e9b98286537",
+          "kube-system/platform-storage": "lab-38d48f36c6882fdcb0cb7632f1b7619c",
+          "lab/web": "lab-68904fb81f54c376f02000c49d159402"
+        }
+      },
+      "totalWaves": 1,
+      "waves": [
+        {
+          "applied": 3,
+          "failed": 0,
+          "resources": 3,
+          "status": "Complete",
+          "wave": 0
+        }
+      ]
+    }
+  }
+]

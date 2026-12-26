@@ -43,9 +43,17 @@
 //! a false alarm costs a flag and a missed migration costs the data. Lists
 //! of deletes show the assumption in different words from a known answer.
 //!
+//! # Older versions on newer data
+//!
+//! An object whose build takes its data back to an older version
+//! ([`super::data_version`]) is a pair of that one object with itself. The
+//! deploy keeps the data, and the older software may fail to open it or
+//! damage it, so the same acceptance covers it.
+//!
 //! Detection does not select a migration strategy, schedule migration steps,
 //! or remove resources from the Apply and Orphan action sets.
 
+use std::borrow::Borrow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::Value;
@@ -56,6 +64,7 @@ use crate::manifest::lifecycle::{Lifecycle, lifecycle_of};
 use crate::manifest::types::{self, ResourceId};
 
 use super::apply::ChangeAction;
+use super::data_version::{OlderDataVersion, data_version};
 use super::scheduler::INLINE_BEST_EFFORT_TIMEOUT;
 
 /// The lifecycle value for resources whose data requires migration.
@@ -65,7 +74,8 @@ const LIFECYCLE_STATEFUL: &str = "stateful";
 /// about-to-be-added replacement in the same logical slot. A deploy that
 /// replaces an object under its own name, and deletes its data with it, is
 /// a pair whose `source` and `target` are that one object
-/// ([`replaces_losing_data`]).
+/// ([`replaces_losing_data`]). So is a deploy that takes an object's data
+/// back to an older version ([`goes_back`]).
 #[derive(Debug, Clone)]
 pub struct MigrationPair {
     /// The logical slot (`namespace/instance`), stable across closures.
@@ -79,6 +89,9 @@ pub struct MigrationPair {
     /// The fixed fields whose change makes the deploy delete `source` and
     /// create it again under the same name. Empty for a pair of two names.
     pub replaced: Vec<String>,
+    /// The two versions when the build takes the data of `source` back to an
+    /// older one. The object then keeps its data, and `replaced` is empty.
+    pub older_data: Option<OlderDataVersion>,
 }
 
 impl MigrationPair {
@@ -501,26 +514,26 @@ fn derive_reason(source: &Value, target: &Value) -> String {
 /// This detector runs independently of `detect_changes`, and callers combine
 /// their outputs.
 pub fn detect_migration_pairs(
-    new_manifests: &[Value],
-    old_manifests: &[Value],
+    new_manifests: &[impl Borrow<Value>],
+    old_manifests: &[impl Borrow<Value>],
     old_instances: &Instances,
 ) -> Vec<MigrationPair> {
     let none = Instances::default();
+    let new_manifests = || new_manifests.iter().map(Borrow::borrow);
+    let old_manifests = || old_manifests.iter().map(Borrow::borrow);
     // Index new manifests by K8s identity for "is this removed?" lookups.
-    let new_by_k8s_id: HashMap<ResourceId, &Value> = new_manifests
-        .iter()
+    let new_by_k8s_id: HashMap<ResourceId, &Value> = new_manifests()
         .map(|m| (ResourceId::from_value(m), m))
         .collect();
 
     // Index old manifests by K8s identity for "is this new?" lookups.
-    let old_by_k8s_id: HashMap<ResourceId, &Value> = old_manifests
-        .iter()
+    let old_by_k8s_id: HashMap<ResourceId, &Value> = old_manifests()
         .map(|m| (ResourceId::from_value(m), m))
         .collect();
 
     // Bucket added stateful manifests by slot.
     let mut added_by_slot: HashMap<String, Vec<(ResourceId, &Value)>> = HashMap::new();
-    for manifest in new_manifests {
+    for manifest in new_manifests() {
         if !is_stateful(manifest, &none) || !may_hold_data(manifest) {
             continue;
         }
@@ -541,7 +554,7 @@ pub fn detect_migration_pairs(
     // Track which added entries we've consumed so we don't double-pair.
     let mut consumed: std::collections::HashSet<&ResourceId> = std::collections::HashSet::new();
 
-    for manifest in old_manifests {
+    for manifest in old_manifests() {
         if !is_stateful(manifest, old_instances) || !may_hold_data(manifest) {
             continue;
         }
@@ -577,6 +590,7 @@ pub fn detect_migration_pairs(
             target: target_rid.clone(),
             reason,
             replaced: Vec::new(),
+            older_data: None,
         });
     }
 
@@ -613,14 +627,15 @@ pub fn refused<'a>(pairs: &'a [MigrationPair], accepted: &Accepted) -> Vec<&'a M
         .collect()
 }
 
-/// Return the objects that the replaces of `pairs` delete the data of: the
-/// list a record handed to the operator carries when the person accepted
-/// the pairs ([`crate::manifest::keys::ACCEPTED_REPLACES`]). A pair of two
-/// names is left out, because the operator stops only on a replace.
-pub fn replaced_objects(pairs: &[MigrationPair]) -> BTreeSet<ResourceId> {
+/// Return the objects of `pairs` that the operator stops on: those a replace
+/// deletes the data of, and those whose data goes back to an older version.
+/// A record handed to the operator carries this list when the person
+/// accepted the pairs ([`crate::manifest::keys::ACCEPTED_REPLACES`]). A pair
+/// of two names is left out, because the operator does not stop on one.
+pub fn objects_operator_stops_on(pairs: &[MigrationPair]) -> BTreeSet<ResourceId> {
     pairs
         .iter()
-        .filter(|pair| !pair.replaced.is_empty())
+        .filter(|pair| !pair.replaced.is_empty() || pair.older_data.is_some())
         .map(|pair| pair.target.clone())
         .collect()
 }
@@ -641,15 +656,70 @@ pub fn replaces_losing_data<'a>(
             let change = reason.fixed().filter(|change| change.loses_data)?;
             let rid = ResourceId::from_value(manifest);
             Some(MigrationPair {
-                slot: slot_of(manifest, &Instances::default())
-                    .unwrap_or_else(|| format!("{}/{}", rid.namespace, rid.name)),
+                slot: slot_or_name(manifest, &rid),
                 source: rid.clone(),
                 target: rid,
                 reason: format!("{} changed", change.fields.join(", ")),
                 replaced: change.fields.clone(),
+                older_data: None,
             })
         })
         .collect()
+}
+
+/// Return the `namespace/instance` of the package instance that owns
+/// `manifest`, or the namespace and name of the object when none does.
+fn slot_or_name(manifest: &Value, rid: &ResourceId) -> String {
+    slot_of(manifest, &Instances::default())
+        .unwrap_or_else(|| format!("{}/{}", rid.namespace, rid.name))
+}
+
+/// Return a pair when `manifest`, an object of the new build, takes the data
+/// of the same object back to an older version than `current`, the data
+/// version the object has before the deploy.
+pub fn goes_back(manifest: &Value, current: Option<&str>) -> Option<MigrationPair> {
+    let older = OlderDataVersion::of(current, data_version(manifest))?;
+    let rid = ResourceId::from_value(manifest);
+    Some(MigrationPair {
+        slot: slot_or_name(manifest, &rid),
+        source: rid.clone(),
+        target: rid,
+        reason: format!("data version {} -> {}", older.current, older.build),
+        replaced: Vec::new(),
+        older_data: Some(older),
+    })
+}
+
+/// Return a pair for each object of `new_manifests` that takes the data of
+/// the same object in `old_manifests` back to an older version
+/// ([`goes_back`]).
+pub fn builds_going_back(
+    new_manifests: &[impl Borrow<Value>],
+    old_manifests: &[impl Borrow<Value>],
+) -> Vec<MigrationPair> {
+    let current: HashMap<ResourceId, &str> = old_manifests
+        .iter()
+        .map(Borrow::borrow)
+        .filter_map(|m| Some((ResourceId::from_value(m), data_version(m)?)))
+        .collect();
+    new_manifests
+        .iter()
+        .map(Borrow::borrow)
+        .filter(|m| data_version(m).is_some())
+        .filter_map(|m| goes_back(m, current.get(&ResourceId::from_value(m)).copied()))
+        .collect()
+}
+
+/// Add the pairs of `older` ([`goes_back`]) to `losing`, the pairs of
+/// [`replaces_losing_data`]. An object whose replace deletes its data starts
+/// empty, so its version does not matter and only its first pair stays.
+pub fn with_older_data(
+    mut losing: Vec<MigrationPair>,
+    older: impl IntoIterator<Item = MigrationPair>,
+) -> Vec<MigrationPair> {
+    let emptied: HashSet<ResourceId> = losing.iter().map(|p| p.target.clone()).collect();
+    losing.extend(older.into_iter().filter(|p| !emptied.contains(&p.target)));
+    losing
 }
 
 #[cfg(test)]
@@ -666,6 +736,7 @@ mod tests {
             target: ResourceId::new("", "PersistentVolumeClaim", "app", "store"),
             reason: "spec.storageClassName changed".into(),
             replaced: vec!["spec.storageClassName".into()],
+            older_data: None,
         };
         let pairs = [pair];
         assert_eq!(refused(&pairs, &Accepted::Nothing).len(), 1);
@@ -686,10 +757,11 @@ mod tests {
                 target: rid,
                 reason: "spec.storageClassName changed".into(),
                 replaced: vec!["spec.storageClassName".into()],
+                older_data: None,
             }
         };
         let seen = [replace("store")];
-        let accepted = Accepted::Objects(replaced_objects(&seen));
+        let accepted = Accepted::Objects(objects_operator_stops_on(&seen));
         let later = [replace("store"), replace("other")];
         let refused: Vec<&str> = refused(&later, &accepted)
             .iter()
@@ -700,6 +772,75 @@ mod tests {
             super::refused(&later, &Accepted::Objects(BTreeSet::new())).len(),
             2
         );
+    }
+
+    /// Return the StatefulSet `name` with the data version `version`.
+    fn at_version(name: &str, version: Option<&str>) -> Value {
+        let mut m = json!({
+            "apiVersion": "apps/v1",
+            "kind": "StatefulSet",
+            "metadata": { "name": name, "namespace": "app", "annotations": {
+                (keys::PACKAGE): "store",
+                (keys::PACKAGE_NAMESPACE): "app",
+            }},
+        });
+        if let Some(version) = version {
+            m["metadata"]["annotations"][keys::DATA_VERSION] = json!(version);
+        }
+        m
+    }
+
+    /// Only an object whose version goes down is a pair, and an object with
+    /// no version on either side is not.
+    #[test]
+    fn a_build_that_goes_back_is_a_pair_of_one_object() {
+        let old = [
+            at_version("down", Some("9.10")),
+            at_version("up", Some("9.9")),
+            at_version("same", Some("9.9")),
+            at_version("unknown-before", None),
+            at_version("unknown-after", Some("9.9")),
+            at_version("removed", Some("9.9")),
+        ];
+        let new = [
+            at_version("down", Some("9.9")),
+            at_version("up", Some("9.10")),
+            at_version("same", Some("9.9")),
+            at_version("unknown-before", Some("9.9")),
+            at_version("unknown-after", None),
+            at_version("added", Some("9.9")),
+        ];
+        let pairs = builds_going_back(&new, &old);
+        assert_eq!(pairs.len(), 1, "{pairs:?}");
+        let pair = &pairs[0];
+        assert_eq!(pair.source, pair.target);
+        assert_eq!(pair.target.name, "down");
+        assert_eq!(pair.slot, "app/store");
+        assert_eq!(pair.reason, "data version 9.10 -> 9.9");
+        let older = pair.older_data.as_ref().unwrap();
+        assert_eq!(
+            (older.current.as_str(), older.build.as_str()),
+            ("9.10", "9.9")
+        );
+        assert_eq!(refused(&pairs, &Accepted::Nothing).len(), 1);
+        let listed = Accepted::Objects(objects_operator_stops_on(&pairs));
+        assert!(refused(&pairs, &listed).is_empty());
+    }
+
+    /// A replace that deletes the data leaves none to go back with.
+    #[test]
+    fn an_object_that_loses_its_data_is_listed_once() {
+        let back = |name: &str| goes_back(&at_version(name, Some("9.1")), Some("9.2")).unwrap();
+        let losing = MigrationPair {
+            replaced: vec!["spec.x".into()],
+            older_data: None,
+            ..back("emptied")
+        };
+        let pairs = with_older_data(vec![losing], [back("emptied"), back("kept")]);
+        let names: Vec<&str> = pairs.iter().map(|p| p.target.name.as_str()).collect();
+        assert_eq!(names, ["emptied", "kept"]);
+        assert!(pairs[0].older_data.is_none());
+        assert!(pairs[1].older_data.is_some());
     }
 
     #[allow(clippy::too_many_arguments)]

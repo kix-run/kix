@@ -524,7 +524,8 @@ in
             namespace = ns;
           }
         ];
-        roles."${name}-operator-cluster" = (readJSON ./rbac/clusterrole-cdi-operator-cluster.json).rules;
+        roles."${name}-operator-cluster" =
+          (scope.rbac.vendored ./rbac/clusterrole-cdi-operator-cluster.json).rules;
       };
 
       operatorRbac = scope.rbac.mkRoleSet scope {
@@ -535,7 +536,7 @@ in
             namespace = ns;
           }
         ];
-        roles."${name}-operator" = (readJSON ./rbac/role-cdi-operator.json).rules;
+        roles."${name}-operator" = (scope.rbac.vendored ./rbac/role-cdi-operator.json).rules;
       };
 
       deployment = scope.mkDeployment {

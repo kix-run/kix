@@ -19,7 +19,7 @@ in
   image = kix.options.image {
     repository = "docker.io/grafana/tempo";
     tag = release;
-    digest = "sha256:64e2fbd56d9c2b3412a4b430a58ea59e91a670b1e75f920a0c702213ad145044";
+    digest = "sha256:9864b014568ad47fb5e8aab0a7b177c93fd4c0de73d80b2d7375a17cf0b0a731";
   };
 
   retention = lib.mkOption {

@@ -1,0 +1,3 @@
+# 2026-12-19 · `experimental/loki`, `experimental/loki-microservices` · Nothing checks `bucketFrom` when an instance moves between the two packages.
+
+The bucket guard (`kix/packages/experimental/loki/bucket-guard.py`) refuses a changed `bucketFrom` only against the day it recorded on the claim it runs on: each `loki` pod's, or the compactor's in `loki-microservices`. A move between the packages starts on new, empty claims, so a changed `bucketFrom` there is accepted, and Loki then reads the wrong schema period for some days and hides their logs. The monitoring guide and both headers only tell the user to keep it. Recording the day in the bucket would let the guard check it on any claim.

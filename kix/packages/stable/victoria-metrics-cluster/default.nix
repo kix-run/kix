@@ -19,10 +19,12 @@
 #
 # Upgrades: VictoriaMetrics says a move to a newer release is safe, also
 # across several releases, and so is a move back, unless the release notes
-# say otherwise. From 1.156 to 1.157 they say neither. vmstorage keeps the
-# data 1.156 wrote, and 1.156 reads the data 1.157 wrote. To go back, deploy
-# the previous Kix release. The operator then restarts each component with
-# the older image.
+# say otherwise. 1.159 stores data in the same format as 1.158, and on kind
+# 1.158 found every sample 1.159 had written. The 1.158 notes say
+# "Downgrading makes data ingested by the new version not searchable", so
+# 1.157 and older may miss samples that 1.158 or later wrote. To go back,
+# deploy the previous Kix release. The operator then restarts each
+# component with the older image.
 #
 # Dependencies:
 #   vmOperator (required)        provides the VMCluster CRD + mkVMCluster
@@ -80,10 +82,12 @@
   availability,
 }:
 let
-  release = "v1.157.0";
+  release = "v1.159.0";
   name = scope.instanceName;
   inherit (import ../victoria-metrics-operator/operand-placement.nix { inherit lib kix; })
     operandPlacement
+    placementProblems
+    replicasOf
     ;
 in
 {
@@ -283,7 +287,13 @@ in
         options (downsampling, requestsLoadBalancer, per-component
         overrides). Setting `topologySpreadConstraints` on `vmstorage`,
         `vmselect`, or `vminsert` here replaces the default pod spread
-        constraints set from the availability level.
+        constraints derived from the availability level; at `"node"` and
+        `"zone"`, custom constraints must still keep replicas on separate nodes
+        or zones (`[K3077]`), and `vminsert`'s `rollingUpdate` must not allow
+        surge pods (`[K1335]`). When `hpa` is set on a component, Kix treats it
+        as autoscaled at `"node"` and `"zone"` regardless of `replicaCount`,
+        applying spread constraints, a `PodDisruptionBudget`, and (on
+        `vminsert`) a no-surge rollout strategy.
       '';
     };
   };
@@ -307,10 +317,12 @@ in
           "app.kubernetes.io/instance" = name;
         };
 
+        # A component whose extraSpec sets `hpa` is autoscaled.
         placement =
-          component: replicas:
+          component: replicaCount: kind:
           operandPlacement {
-            inherit availability replicas;
+            inherit availability kind;
+            replicas = replicasOf ({ inherit replicaCount; } // (config.extraSpec.${component} or { }));
             topology = clusterConfig.cluster.topology;
             selector = componentSelector component;
           };
@@ -402,18 +414,18 @@ in
                 };
             extraArgs = componentArgs "vmstorage";
           }
-          // placement "vmstorage" config.vmstorage.replicaCount;
+          // placement "vmstorage" config.vmstorage.replicaCount "StatefulSet";
 
           vmselect = {
             inherit (config.vmselect) replicaCount resources;
             extraArgs = componentArgs "vmselect";
           }
-          // placement "vmselect" config.vmselect.replicaCount;
+          // placement "vmselect" config.vmselect.replicaCount "StatefulSet";
 
           vminsert = {
             inherit (config.vminsert) replicaCount resources;
           }
-          // placement "vminsert" config.vminsert.replicaCount
+          // placement "vminsert" config.vminsert.replicaCount "Deployment"
           // lib.optionalAttrs (config.vminsert.extraArgs != { }) {
             extraArgs = componentArgs "vminsert";
           };
@@ -441,6 +453,24 @@ in
             ]
           ];
         } baseSpec config.extraSpec;
+
+        # Each component's final placement and rollout after extraSpec.
+        componentProblems =
+          component: kind:
+          placementProblems {
+            inherit availability clusterConfig kind;
+            selector = componentSelector component;
+            spec = spec.${component} or { };
+            what = "The ${component} ${
+              if kind == "Deployment" then "Deployment" else "StatefulSet"
+            } of VMCluster `${name}`";
+            option = "extraSpec.${component}";
+            namespace = scope.namespaceName;
+          };
+        problems =
+          componentProblems "vmstorage" "StatefulSet"
+          ++ componentProblems "vmselect" "StatefulSet"
+          ++ componentProblems "vminsert" "Deployment";
 
         # vmbackupmanager runs in the vmstorage pods when extraSpec sets
         # vmstorage.vmBackup, and uploads to the object store outside the
@@ -498,9 +528,13 @@ in
         };
       in
       {
-        vmCluster = vmOperator.out.mkVMCluster scope {
-          inherit name spec;
-        };
+        vmCluster =
+          if problems != [ ] then
+            scope.fail problems
+          else
+            vmOperator.out.mkVMCluster scope {
+              inherit name spec;
+            };
 
         # The operator creates the pods, so no workload policy is derived
         # for them. vminsert writes to vmstorage on its vminsert port and

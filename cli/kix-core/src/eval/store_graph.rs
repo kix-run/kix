@@ -7,6 +7,7 @@
 //! Uses `nix-store -q --graph` for bulk graph loading (one subprocess call
 //! for the entire closure) instead of per-path `--references` queries.
 
+use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -30,6 +31,12 @@ pub struct KixPackageIndex {
     /// build made before the field existed, which reads as `false`.
     #[serde(default, rename = "nameFromFlakeKey")]
     pub name_from_flake_key: bool,
+    /// Whether the definition leaves `cluster.capabilities.multiNode`
+    /// unset, so the build assumes several nodes. Absent from the index of a
+    /// build that declares it, or of one made before the field existed,
+    /// which reads as `false`.
+    #[serde(default, rename = "multiNodeUnset")]
+    pub multi_node_unset: bool,
     /// The Kubernetes cluster the build is bound to. Absent from the index
     /// of a build made before the field existed, which reads as unbound.
     #[serde(default)]
@@ -84,6 +91,9 @@ pub struct StoreGraph {
     /// Whether `kix.lib.mkFlake` supplied `cluster_name` from the cluster's
     /// `clusters` key, so the definition does not write it.
     pub name_from_flake_key: bool,
+    /// Whether the definition leaves `cluster.capabilities.multiNode`
+    /// unset ([`KixPackageIndex::multi_node_unset`]).
+    pub multi_node_unset: bool,
     /// `cluster.kubernetes.uid` of the definition: the one Kubernetes
     /// cluster this build may deploy to, or `None` when unbound.
     pub kubernetes_uid: Option<String>,
@@ -402,6 +412,7 @@ impl StoreGraph {
         Self {
             cluster_name: cluster_name.to_string(),
             name_from_flake_key: false,
+            multi_node_unset: false,
             kubernetes_uid: None,
             kubernetes_version: None,
             kubernetes_version_from: None,
@@ -418,6 +429,14 @@ impl StoreGraph {
     /// its import markers ([`crate::manifest::lifecycle::made_by`]).
     pub fn made(&self) -> std::collections::HashSet<ResourceId> {
         crate::manifest::lifecycle::made_by(self.resources.values().map(|r| &r.manifest)).collect()
+    }
+
+    /// Return the manifest of the build's own Activation record, or `None`
+    /// for an empty graph.
+    pub fn record(&self) -> Option<&serde_json::Value> {
+        self.resources
+            .get(&self.activation_path)
+            .map(|r| &r.manifest)
     }
 
     /// Return each resource manifest keyed by its identity hash, the hash part
@@ -593,6 +612,7 @@ impl StoreGraph {
         Ok(StoreGraph {
             cluster_name: index.cluster,
             name_from_flake_key: index.name_from_flake_key,
+            multi_node_unset: index.multi_node_unset,
             kubernetes_uid: index.kubernetes.uid,
             kubernetes_version: index.kubernetes.version,
             kubernetes_version_from: index.kubernetes.version_from,
@@ -775,7 +795,7 @@ impl StoreGraph {
     /// when an older Kix wrote it, and names it by kind, namespace, and name
     /// otherwise. Other resources are placed as `synthesize` places them.
     pub fn synthesize_placed(
-        manifests: &[serde_json::Value],
+        manifests: &[impl Borrow<serde_json::Value>],
         reference: &StoreGraph,
         deployed: &[&RecordPackageIndex],
     ) -> StoreGraph {
@@ -844,7 +864,7 @@ impl StoreGraph {
         let mut pi_by_pkg: HashMap<String, (PathBuf, Option<String>, Option<String>)> =
             HashMap::new();
 
-        for (i, m) in manifests.iter().enumerate() {
+        for (i, m) in manifests.iter().map(Borrow::borrow).enumerate() {
             // An object whose identity hash names a reference manifest for the
             // same resource came from that manifest file, so it takes the
             // reference path. This is the rule `kix deploy` uses to skip an

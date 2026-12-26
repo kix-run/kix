@@ -406,7 +406,7 @@ mod tests {
     use crate::eval::store_path::{Method, path_for};
 
     fn fixture() -> StoreGraph {
-        crate::eval::fixtures::kix_enterprise_test()
+        crate::eval::fixtures::bundle_test()
     }
 
     /// A source that returns `.0` as the build for any Activation record.
@@ -444,7 +444,7 @@ mod tests {
     }
 
     fn carried(graph: &StoreGraph, deployed: &StoreGraph) -> Result<Build, String> {
-        carried_for("kix-enterprise-test", graph, deployed)
+        carried_for("bundle-test", graph, deployed)
     }
 
     /// A source that gives an invalid build, or a build of another cluster,

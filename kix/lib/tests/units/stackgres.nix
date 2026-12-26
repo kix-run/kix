@@ -127,16 +127,29 @@ let
       };
     };
 
-  constraint = key: whenUnsatisfiable: {
-    topologyKey = key;
-    maxSkew = 1;
-    inherit whenUnsatisfiable;
-    nodeTaintsPolicy = "Honor";
-    labelSelector.matchLabels = selector;
-  };
+  # A hard constraint limits the pods per domain with `minDomains` and
+  # counts the pods on every node. A soft one leaves out tainted nodes.
+  constraint =
+    key: whenUnsatisfiable:
+    {
+      topologyKey = key;
+      maxSkew = 1;
+      inherit whenUnsatisfiable;
+      labelSelector.matchLabels = selector;
+    }
+    // (
+      if whenUnsatisfiable == "DoNotSchedule" then
+        {
+          minDomains = 2147483647;
+          nodeTaintsPolicy = "Ignore";
+          nodeAffinityPolicy = "Ignore";
+        }
+      else
+        { nodeTaintsPolicy = "Honor"; }
+    );
 in
 {
-  # At zone on a multi-zone cluster: the zone key is hard, the host key soft.
+  # At zone on a multi-zone cluster: the zone key and the host key are hard.
   stackgres-spread-zone =
     let
       got = spread "zone" [
@@ -146,7 +159,7 @@ in
     in
     got == [
       (constraint zoneKey "DoNotSchedule")
-      (constraint hostKey "ScheduleAnyway")
+      (constraint hostKey "DoNotSchedule")
     ]
     || throw "spreadConstraints at zone: ${builtins.toJSON got}";
 
@@ -242,7 +255,7 @@ in
         config.backups = [ { } ];
       }))
       && says "scripts entry 0 must set exactly one of script or scriptFrom." got
-      && says "extensions lists conflicting versions (0.7.0 and 0.8.0) for extension vector, so Kix stopped the build." got
+      && says "extensions lists conflicting versions (0.7.0 and 0.8.0) for extension vector." got
     )
     || throw "stackgres-cluster refusals: ${builtins.toJSON { inherit named got; }}";
 
@@ -274,6 +287,11 @@ in
         }
       ))
       && !(fails { config.postgres.version = "17.11"; })
+      # At `zone` an extraSpec that empties the spread is refused ([K3077]),
+      # and so are more instances than declared zones ([K1040]).
+      && fails (atZone // { config.extraSpec.pods.scheduling.topologySpreadConstraints = [ ]; })
+      && fails (atZone // { config.instances = 4; })
+      && !(fails (atZone // { config.instances = 3; }))
     )
     || throw "stackgres-cluster build refusals";
 

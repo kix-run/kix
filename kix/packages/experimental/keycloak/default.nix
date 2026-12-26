@@ -93,18 +93,17 @@
 # which kind of change a deploy carries, so a deploy makes Keycloak
 # unavailable until a new pod is ready.
 #
-# Upgrades: 26.8.2 is a patch release of 26.8. Its first pod migrates each
-# realm in place: `MigrateTo26_8_2` adds the `kc-admin-api` client scope and
-# three client registration policies, two of them `default-roles`.
-# Keycloak's update-compatibility check reports a recreate for any version
-# change, which matches `Recreate` above.
+# Upgrades: 26.8.4 is a patch release of 26.8. It migrates no realm, and its
+# one schema change applies to MySQL and MariaDB only. A database last used
+# by 26.8.2 or older still runs `MigrateTo26_8_3`, which writes `secretSize`
+# into `aes-generated` key providers and keeps their keys. Keycloak's
+# update-compatibility check allows a rolling update from 26.8.3, and the
+# package still uses `Recreate`, for the reason above.
 #
-# Going back to 26.8.0 on a migrated database starts the pod and serves its
-# realms, and the log says "Possibly incorrect state of migration". Anonymous
-# client registration then fails with 403 until an operator deletes both
-# `default-roles` policy components in the admin API, and the next policy
-# decides the request. Upstream describes no way back, so restore a database
-# backup taken before the upgrade when client registration matters.
+# Going back to 26.8.3 on an upgraded database starts the pod, and the log
+# says "Possibly incorrect state of migration". Realms, users, clients, and
+# keys stay as they were, and logins and admin writes work. Upstream supports
+# going back only by restoring a database backup, so take one first.
 #
 # Each instance needs its own database. Two instances on one database share
 # realms and the JGroups discovery table, and nothing in the build refuses
@@ -170,7 +169,7 @@
 }:
 
 let
-  release = "26.8.2";
+  release = "26.8.4";
   name = scope.instanceName;
 
   # Covers the build step that `start` runs on every boot and the first
@@ -216,7 +215,7 @@ in
     image = kix.options.image {
       repository = "quay.io/keycloak/keycloak";
       tag = release;
-      digest = "sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0";
+      digest = "sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17";
     };
     # Upstream's sizing guide starts at 1250 MB of memory per pod. The JVM
     # takes 70% of the memory limit as heap (JAVA_OPTS_KC_HEAP in kc.sh).

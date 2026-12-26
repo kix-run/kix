@@ -1,0 +1,5 @@
+# The labels of the Mac Studio's self-hosted macOS runners.
+self-hosted-runner:
+  labels:
+    - kix-macos-nix
+    - kix-macos-nonix

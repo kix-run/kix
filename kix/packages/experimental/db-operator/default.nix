@@ -94,13 +94,12 @@
 # server's Certificate comes from a self-signed Issuer of its own, as in
 # upstream's chart.
 #
-# Upgrades: 2.48.1 reads the DbInstance, Database, and DbUser resources
-# that 2.47.0 left, and the definitions, roles, and webhook entries are the
-# same. 2.48 hashes specs with hashstructure v2, so after the upgrade the
-# controller finds every Database and DbUser changed and runs its database
-# steps once more. The steps change nothing that exists. To go back, deploy
-# the package at 2.47.0. The steps run once more, and 2.47.0 connects for
-# them without TLS again.
+# Upgrades: 2.49.0 reads the DbInstance, Database, and DbUser resources
+# that 2.48.1 left, and the definitions, roles, and webhook entries are the
+# same. 2.49.0 escapes the names and passwords in its PostgreSQL and MySQL
+# statements. Existing databases, database users, and grants stay as they
+# are. To go back, deploy the package at 2.48.1. A Database or DbUser whose
+# password contains a single quote fails to reconcile there.
 #
 # root = the controller Deployment; the webhook check runs after it.
 #
@@ -122,7 +121,7 @@
 let
   # meta.version, the default image.tag, and the tag in crds/sources.txt and
   # rbac/sources.txt.
-  release = "2.48.1";
+  release = "2.49.0";
 
   name = scope.instanceName;
   ns = scope.namespaceName;
@@ -251,7 +250,7 @@ in
     image = kix.options.image {
       repository = "ghcr.io/db-operator/db-operator";
       tag = release;
-      digest = "sha256:2af305a2d3b901536c88eeb5069d0d0857d94ac2f50beeeeac1de99e963e0894";
+      digest = "sha256:71452d2b87dff7e3afd5ea38cf60a4d21c7d58eab08e077a10bce6bce3f2f56b";
       description = "Container image for both the controller and the webhook server. Its major.minor version must match DB Operator ${release}.";
     };
 
@@ -520,12 +519,12 @@ in
 
         clusterRole = scope.rbac.mkClusterRoleSet scope {
           subjects = controllerSubjects;
-          roles.${name} = (readJSON ./rbac/clusterrole-manager-role.json).rules;
+          roles.${name} = (scope.rbac.vendored ./rbac/clusterrole-manager-role.json).rules;
         };
 
         leaderElectionRole = scope.rbac.mkRoleSet scope {
           subjects = controllerSubjects;
-          roles."${name}-leader-election" = (readJSON ./rbac/role-leader-election-role.json).rules;
+          roles."${name}-leader-election" = (scope.rbac.vendored ./rbac/role-leader-election-role.json).rules;
         };
 
         crds = {

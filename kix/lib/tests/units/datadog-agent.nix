@@ -1,7 +1,8 @@
 # Tests for kix/packages/experimental/datadog-operator and
 # kix/packages/experimental/datadog-agent: the operator's flags and
 # variables, its release check and one-per-cluster refusal, the
-# DatadogAgent spec each datadog-agent option writes, the paths extraSpec
+# DatadogAgent spec each datadog-agent option writes, the Cluster Agent's
+# placement, the paths extraSpec
 # may not set, the option checks, the operator namespace and release
 # checks, the registry check, the network policies for the operator's
 # pods, and two DatadogAgents beside one operator. Everything runs in
@@ -226,7 +227,7 @@ in
         }
       && s.global.registry == "registry.datadoghq.com"
       && s.override.nodeAgent.image.name == "agent"
-      && lib.hasPrefix "7.86.1@sha256:" s.override.nodeAgent.image.tag
+      && lib.hasPrefix "7.87.0@sha256:" s.override.nodeAgent.image.tag
       && s.override.clusterAgent.image.name == "cluster-agent"
       &&
         s.override.nodeAgent.containers.agent.env == [
@@ -252,9 +253,57 @@ in
       && ofKind "Service" (manifests c) == [ ]
       && out.traceUrl == null
       && out.dogstatsdHost == null
-      && out.version == "7.86.1"
+      && out.version == "7.87.0"
     )
     || throw "datadog-agent defaults: spec ${builtins.toJSON s}";
+
+  # At `node` the two Cluster Agent replicas spread hard over nodes,
+  # counting only pods of their own revision, get a budget, and roll out
+  # without a surge pod. One replica at `none` gets none of it.
+  datadog-agent-cluster-agent-placement =
+    let
+      at =
+        availability:
+        (specOf (clusterWith {
+          inherit availability;
+        })).override.clusterAgent;
+      node = at "node";
+      none = at "none";
+      hostSpread = builtins.filter (
+        c: c.topologyKey == "kubernetes.io/hostname"
+      ) node.topologySpreadConstraints;
+    in
+    (
+      node.replicas == 2
+      && builtins.length hostSpread == 1
+      && (builtins.head hostSpread).whenUnsatisfiable == "DoNotSchedule"
+      && !((builtins.head hostSpread) ? matchLabelKeys)
+      && node.createPodDisruptionBudget
+      &&
+        node.updateStrategy.rollingUpdate == {
+          maxSurge = 0;
+          maxUnavailable = 1;
+        }
+      && none.replicas == 1
+      && !(none ? topologySpreadConstraints)
+      && !(none ? createPodDisruptionBudget)
+      && !(none ? updateStrategy)
+      # An override that empties the spread ([K3077]) or a rollout that
+      # starts surge pods ([K1335]) is refused at `node`.
+      && evalFails (clusterWith {
+        availability = "node";
+        config.extraSpec.override.clusterAgent.topologySpreadConstraints = [ ];
+      })
+      && evalFails (clusterWith {
+        availability = "node";
+        config.extraSpec.override.clusterAgent.updateStrategy.rollingUpdate.maxSurge = 1;
+      })
+      && !evalFails (clusterWith {
+        availability = "pod";
+        config.extraSpec.override.clusterAgent.updateStrategy.rollingUpdate.maxSurge = 1;
+      })
+    )
+    || throw "datadog-agent cluster agent placement: ${builtins.toJSON { inherit node none; }}";
 
   # Each toggle writes its feature and outputs, and the receivers get the
   # operator's local Service.
@@ -455,9 +504,9 @@ in
     })
     || throw "datadog-agent: a DatadogAgent outside the operator's namespace was accepted";
 
-  # The DatadogAgent fields are those of operator 1.32.
+  # The DatadogAgent fields are those of operator 1.33.
   datadog-agent-operator-release =
-    (releaseAccepted "1.32.0" && releaseAccepted "1.32.4" && !(releaseAccepted "1.31.2"))
+    (releaseAccepted "1.33.0" && releaseAccepted "1.33.4" && !(releaseAccepted "1.32.4"))
     || throw "datadog-agent: the operator release check is wrong";
 
   # Under an enforcer: what each operand policy allows, and the Cluster

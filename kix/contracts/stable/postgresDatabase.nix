@@ -128,7 +128,7 @@ let
         map
           (bound: {
             option = "extensions";
-            message = "extension ${e.name} sets ${bound} = \"${e.${bound}}\", which is not dot-separated numbers. Kix stopped the build. Write it as dot-separated numbers without prefixes or suffixes, such as \"0.3\" or \"1.1.1\".";
+            message = "extension ${e.name} sets ${bound} = \"${e.${bound}}\", which is not dot-separated numbers. Write it as dot-separated numbers without prefixes or suffixes, such as \"0.3\" or \"1.1.1\".";
           })
           (
             builtins.filter (bound: e ? ${bound} && !isVersion e.${bound}) [
@@ -166,7 +166,7 @@ let
 
       emptyProblems = map (r: {
         option = "extensions";
-        message = "extension ${r.name} has conflicting version bounds that no version can satisfy: ${rangeText r}. Kix stopped the build.";
+        message = "extension ${r.name} has conflicting version bounds that no version can satisfy: ${rangeText r}.";
         fix = "If multiple applications share this database, use versions whose supported ${r.name} ranges overlap, or connect them to separate databases. Otherwise fix minVersion and belowVersion in extensions so minVersion is below belowVersion.";
       }) (builtins.filter (r: r ? minVersion && r ? belowVersion && !inRange r r.minVersion) requests);
 
@@ -207,8 +207,8 @@ let
     ) (builtins.filter (r: !isVersion versions.${r.name}) stated)
     ++ map (r: {
       option = "extensions";
-      message = "the database provides extension ${r.name} version ${versions.${r.name}}, which is outside the required range: ${rangeText r}. Kix stopped the build.";
-      fix = "To change the extension version, update image and version in extensions on cnpg-cluster, update extensionVersions on cnpg-database (and image on cnpg-cluster if needed), or install a version in range on the server and update out.extensions on kix.mkImport. Otherwise, use an application version that supports version ${versions.${r.name}}.";
+      message = "the database provides extension ${r.name} version ${versions.${r.name}}, which is outside the required range: ${rangeText r}.";
+      fix = "For an extension image in extensions on cnpg-cluster, update image and provides to a version in range. For an extension in the cluster's PostgreSQL image, update extensionVersions on cnpg-database (and image on cnpg-cluster if needed). For an external database imported with kix.mkImport, install a version in range on the PostgreSQL server and update out.extensions. Otherwise, use an application version that supports ${r.name} ${versions.${r.name}}.";
     }) (builtins.filter (r: isVersion versions.${r.name} && !inRange r versions.${r.name}) stated);
 
   # Return error records for `requests` that `published` does not serve: a
@@ -224,7 +224,7 @@ let
         lib.concatMapStringsSep ", " (r: r.name) missing
       } (out.extensions lists ${
         if published == [ ] then "none" else lib.concatMapStringsSep ", " nameOf published
-      }). Kix stopped the build.";
+      }).";
       fix = "For an external database imported with kix.mkImport, install the missing extensions on the PostgreSQL server and add them to out.extensions. For a database managed by Kix, remove any override (such as lib.mkForce) that replaces its extensions list.";
     }
     ++ map (p: removeAttrs p [ "option" ]) (outsideProblems requests published);

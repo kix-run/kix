@@ -285,6 +285,25 @@ in
         ++ lib.optional (priorityClass != null) [ "priorityClassName" ];
       } baseSpec config.extraSpec;
 
+      # The final spread, checked as Kix checks the StatefulSets it renders.
+      placementProblems = kix.availability.operandProblems {
+        level = availability;
+        what = "The Alertmanager `${name}`";
+        option = "extraSpec";
+        inherit replicas;
+        podSpec = {
+          topologySpreadConstraints = spec.topologySpreadConstraints or [ ];
+        }
+        // lib.getAttrs (builtins.filter (n: spec ? ${n}) [
+          "affinity"
+          "schedulerName"
+        ]) spec;
+        podLabels = podSelector;
+        namespace = ns;
+        topology = clusterConfig.cluster.topology;
+        zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+      };
+
       # Read only when the scope has an enforcer (kix.operandPolicy).
       netpol = scope.networkPolicyEnforcer.netpol;
       peers = netpol.mkSelfRules { selector = podSelector; };
@@ -310,9 +329,13 @@ in
             meta.classification = "configuration";
           };
 
-      alertmanager = scope.mkCR prometheusOperator.out.crds.Alertmanager {
-        inherit name spec;
-      };
+      alertmanager =
+        if placementProblems != [ ] then
+          scope.fail placementProblems
+        else
+          scope.mkCR prometheusOperator.out.crds.Alertmanager {
+            inherit name spec;
+          };
 
       # The operator creates the pods, so no workload policy is derived for
       # them. Prometheus and Grafana reach them through the scrape policies

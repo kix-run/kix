@@ -1,0 +1,3 @@
+# 2026-12-17 · `kix/packages/experimental/otel-collector` · `meta.k8s.supported` cannot say that a Kubernetes range applies to only one optional feature.
+
+Upstream states a Kubernetes range only for its Kubernetes components. The `k8s_objects` receiver README at v0.167.0 calls the versions in contrib's `e2e-tests.yml` (1.34 and 1.35) "the officially supported Kubernetes versions for this component". The package runs that receiver only with `events.enabled`, and the rest of the collector does not talk to the API server. `meta.k8s.supported` is static and package-wide, so setting it would warn every cluster in the Kix window (1.36 and 1.37), even one that never enables events. The package leaves `supported` unset for now.

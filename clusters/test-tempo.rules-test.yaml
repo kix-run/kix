@@ -137,18 +137,20 @@ tests:
             exp_annotations:
               summary: Loki has not applied retention recently.
               description: "Loki logs/loki has completed no retention run in 3h, so it deletes no expired logs and its volume keeps growing. Check its log for \"failed to apply retention\"."
-  # Chunk flushes and write-ahead log checkpoints keep failing.
+  # Three of four chunk flushes and every write-ahead log checkpoint fail.
   - interval: 1m
     input_series:
+      - series: 'loki_ingester_chunks_flush_requests_total{namespace="logs",service="loki",instance="10.0.0.1:3100",job="loki"}'
+        values: '0+4x40'
       - series: 'loki_ingester_chunks_flush_failures_total{namespace="logs",service="loki",instance="10.0.0.1:3100",job="loki"}'
-        values: '0+1x40'
+        values: '0+3x40'
       - series: 'loki_ingester_checkpoint_creations_failed_total{namespace="logs",service="loki",instance="10.0.0.1:3100",job="loki"}'
         values: '0+1x40'
     alert_rule_test:
-      - eval_time: 10m
+      - eval_time: 25m
         alertname: LokiChunkFlushFailing
         exp_alerts: []
-      - eval_time: 30m
+      - eval_time: 35m
         alertname: LokiChunkFlushFailing
         exp_alerts:
           - exp_labels:
@@ -157,7 +159,7 @@ tests:
               service: loki
             exp_annotations:
               summary: Loki fails to flush chunks to storage.
-              description: "Loki logs/loki has failed to write chunks to its volume for 15 minutes. Unflushed chunks stay in memory and in the write-ahead log, so memory use grows. Check its log for \"failed to flush\" and the volume's free space."
+              description: "For 30 minutes more than half of the chunk writes to its volume have failed on Loki logs/loki, 75% now. Loki tries them again. Until they succeed the chunks stay in memory and in the write-ahead log, so memory use grows. Check its log for \"failed to flush\" and the volume's free space."
       - eval_time: 30m
         alertname: LokiWALCheckpointFailing
         exp_alerts:
@@ -430,7 +432,7 @@ tests:
             exp_annotations:
               summary: "Tempo's backend jobs keep failing."
               description: "Tempo tracing/tempo's compaction jobs have failed more than twice in the last hour and are still failing. Failed compaction slows queries; failed retention lets the volume fill. Check the pod's log for the backend worker's errors."
-              runbook_url: "https://github.com/grafana/tempo/blob/v3.1.1/operations/tempo-mixin/runbook.md#tempobackendschedulerjobsfailureratehigh"
+              runbook_url: "https://github.com/grafana/tempo/blob/v3.1.2/operations/tempo-mixin/runbook.md#tempobackendschedulerjobsfailureratehigh"
       - eval_time: 30m
         alertname: TempoRetentionFailing
         exp_alerts:
@@ -451,7 +453,7 @@ tests:
             exp_annotations:
               summary: Tempo fails to list its blocks.
               description: "Tempo tracing/tempo has failed to poll its block list more than twice in the last hour and is still failing, so new blocks are not queryable and compaction works from a stale list. Check the volume and the pod's log."
-              runbook_url: "https://github.com/grafana/tempo/blob/v3.1.1/operations/tempo-mixin/runbook.md#tempopollsfailing"
+              runbook_url: "https://github.com/grafana/tempo/blob/v3.1.2/operations/tempo-mixin/runbook.md#tempopollsfailing"
   # Two failures in an hour stay under the threshold of more than two.
   - interval: 1m
     input_series:
@@ -480,7 +482,7 @@ tests:
             exp_annotations:
               summary: "Tempo's compaction is falling behind."
               description: "Tempo tracing/tempo has had 150 blocks waiting for compaction for 6 hours. Queries read more blocks and slow down. Raise resources.limits.cpu, or check TempoBackendJobsFailing."
-              runbook_url: "https://github.com/grafana/tempo/blob/v3.1.1/operations/tempo-mixin/runbook.md#tempocompactiontoomanyoutstandingblocks"
+              runbook_url: "https://github.com/grafana/tempo/blob/v3.1.2/operations/tempo-mixin/runbook.md#tempocompactiontoomanyoutstandingblocks"
   # 20% of searches fail.
   - interval: 1m
     input_series:

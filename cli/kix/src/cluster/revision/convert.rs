@@ -53,6 +53,7 @@
 //! note in place for the next one, and the revisions no record names yet
 //! are removed by the next cleanup or named by the next conversion.
 
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap};
 
 use kube::Client;
@@ -248,10 +249,10 @@ struct Live<'a> {
 }
 
 impl<'a> Live<'a> {
-    fn of(objects: &'a [DynamicObject]) -> Self {
+    fn of(objects: &'a [impl Borrow<DynamicObject>]) -> Self {
         let mut by_id = HashMap::new();
         let mut by_hash: HashMap<&str, Vec<&DynamicObject>> = HashMap::new();
-        for obj in objects {
+        for obj in objects.iter().map(Borrow::borrow) {
             if lifecycle::lifecycle_of_live(obj) == lifecycle::Lifecycle::Record {
                 continue;
             }
@@ -602,7 +603,7 @@ pub fn plan(
     current: Option<&Record>,
     own: &[Record],
     listed: &[Revision],
-    live: &[DynamicObject],
+    live: &[impl Borrow<DynamicObject>],
     forbidden: &[String],
     build: &BuildHashes,
 ) -> Result<Conversion, Refusal> {
@@ -628,7 +629,7 @@ pub fn in_memory(
     current: Option<&Record>,
     own: &[Record],
     listed: &[Revision],
-    live: &[DynamicObject],
+    live: &[impl Borrow<DynamicObject>],
     forbidden: &[String],
 ) -> Result<Conversion, Refusal> {
     convert(
@@ -657,7 +658,7 @@ fn convert(
     current: Option<&Record>,
     own: &[Record],
     listed: &[Revision],
-    live: &[DynamicObject],
+    live: &[impl Borrow<DynamicObject>],
     forbidden: &[String],
     build: &BuildHashes,
     limit: Limit,
@@ -732,7 +733,6 @@ fn convert(
                 bytes: set.cluster_level.stored_bytes(),
                 next: "Without a package index, Kix reads package membership from the live objects on the cluster \
                        and puts cluster-level objects and objects without package annotations into one revision. \
-                       Kix stopped without converting this record. \
                        Deploy an updated build of this cluster once with Kix 0.9 to write a package index, then upgrade Kix and deploy again.",
             })));
         }

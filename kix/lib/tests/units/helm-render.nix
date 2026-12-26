@@ -217,23 +217,35 @@ let
     ];
   };
 
+  # The chart's Deployment at availability "pod", where Kix sets no
+  # rollout strategy, so the tests see the chart's own.
   annotatedDeployment =
     importArgs:
-    byName "annotated" (importedWith {
-      meta.version = "test";
-      build =
-        { scope, ... }:
-        let
-          resources = annotatedHelm.importChart (
-            {
-              inherit chart scope;
-              releaseName = "annotated";
-            }
-            // importArgs
-          );
-        in
-        resources.mkParts { root = resources.get "Deployment" "annotated"; };
-    });
+    byName "annotated" (
+      manifests (mkCluster [
+        baseInstances
+        {
+          instances.infra.chart = {
+            availability = "pod";
+            package = {
+              meta.version = "test";
+              build =
+                { scope, ... }:
+                let
+                  resources = annotatedHelm.importChart (
+                    {
+                      inherit chart scope;
+                      releaseName = "annotated";
+                    }
+                    // importArgs
+                  );
+                in
+                resources.mkParts { root = resources.get "Deployment" "annotated"; };
+            };
+          };
+        }
+      ])
+    );
 
   # A chart whose objects carry metadata fields the builders take no
   # argument for, and fields only the API server sets.

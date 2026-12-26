@@ -257,7 +257,7 @@ rec {
     else
       failWith {
         id = "K5336";
-        message = "extraFlags for chart release ${releaseName} includes ${first}. Kix already manages that helm template flag, so Kix stopped the build.";
+        message = "extraFlags for chart release ${releaseName} includes ${first}. Kix already manages that helm template flag.";
         fix = "Remove ${first} from extraFlags and use ${kixOwnedHelmFlags.${first}} instead.";
       };
 

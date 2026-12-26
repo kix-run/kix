@@ -14,7 +14,9 @@
 # the CoreDNS addon skipped, k3s with `--disable coredns`, RKE2 without
 # rke2-coredns, or Talos with its CoreDNS off. Where the platform runs its
 # own DNS (stock kind, EKS, GKE, AKS), pods keep querying that server, so
-# this one would answer nobody.
+# this one would answer nobody. With the platform's CoreDNS off, set
+# `cluster.roles.dns.binding = "absent"`, so the flavour declares no network
+# policy for it.
 #
 # Required config: `clusterIP`, which must equal the kubelet's `clusterDNS`,
 # the address every pod's resolv.conf names. Run the instance in

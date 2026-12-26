@@ -33,7 +33,7 @@ name: Deploy site to Cloudflare Pages
 #   kix.run/download/<version>/<file>     → redirect by _worker.js
 #
 # The index lists the releases in kix-run/kix that have a signed
-# SHA256SUMS. The release job starts this workflow after it publishes, so a
+# SHA256SUMS, and the nightlies still kept in kix-run/kix-nightly. The release job starts this workflow after it publishes, so a
 # run started by the release merge, which fetches before the release exists,
 # is followed by one that lists it. web/releases/withdrawn.json lists the
 # releases to withdraw, which the index moves out of `releases`.
@@ -146,19 +146,39 @@ jobs:
       # Each release tag's SHA256SUMS and SHA256SUMS.sig, for the release
       # index. A tag whose release is not published yet, or was published
       # without a signature, has no file to fetch and is left out.
+      #
+      # A nightly's files are in kix-run/kix-nightly (nightly.yml). Its tag
+      # stays in this repository after nightly.yml deletes the nightly, so
+      # only the tags that still have a release there are fetched.
       - name: Fetch release sums
         working-directory: kix
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           base=https://github.com/kix-run/kix/releases/download
+          nightly_base=https://github.com/kix-run/kix-nightly/releases/download
+          if ! nightlies=$(gh release list --repo kix-run/kix-nightly --limit 1000 --json tagName --jq '.[].tagName'); then
+            echo "::warning::Could not list the releases of kix-run/kix-nightly, so the index lists no nightly."
+            nightlies=
+          fi
           mkdir -p ../releases-src
           for tag in $(git tag -l 'v[0-9]*'); do
+            from=$base
+            case $tag in
+              *[-.]nightly.[0-9]*)
+                if ! grep -qxF "$tag" <<<"$nightlies"; then
+                  continue
+                fi
+                from=$nightly_base
+                ;;
+            esac
             dir="../releases-src/$tag"
             mkdir -p "$dir"
-            if curl -fsSL --retry 3 -o "$dir/SHA256SUMS" "$base/$tag/SHA256SUMS" &&
-              curl -fsSL --retry 3 -o "$dir/SHA256SUMS.sig" "$base/$tag/SHA256SUMS.sig"; then
+            if curl -fsSL --retry 3 -o "$dir/SHA256SUMS" "$from/$tag/SHA256SUMS" &&
+              curl -fsSL --retry 3 -o "$dir/SHA256SUMS.sig" "$from/$tag/SHA256SUMS.sig"; then
               git log -1 --format=%cs "$tag" > "$dir/date"
             else
-              echo "$tag has no signed SHA256SUMS in kix-run/kix; the index leaves it out."
+              echo "$tag has no signed SHA256SUMS in ${from#https://github.com/}; the index leaves it out."
               rm -rf "$dir"
             fi
           done

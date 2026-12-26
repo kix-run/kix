@@ -1,0 +1,3 @@
+# 2026-12-17 · `kix/packages/experimental/tempo` · The hard Kubernetes 1.25 bound rests on a support table alone.
+
+`meta.k8s.minVersion = "1.25"` (record K2763) refuses older clusters because Tempo's tempo-distributed get-started page lists "Kubernetes 1.25 or later". The package-authoring skill sets a hard bound only on evidence of failure, such as an API version older clusters do not serve, and a support table is not that evidence. The same range now also sits in `meta.k8s.supported`, which only warns. Someone should check whether anything the package emits fails below 1.25, and drop the hard bound if nothing does.

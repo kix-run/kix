@@ -17,8 +17,6 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
-
 use async_trait::async_trait;
 use serde_json::Value;
 use tokio::time::Instant;
@@ -32,7 +30,9 @@ use super::super::cancel::CancelToken;
 use super::super::errors::FetchError;
 use super::super::kept::NotKeptField;
 use super::super::prune_guard::Pruned;
-use super::super::readiness::{Deletion, ImportTarget, ReadinessError, ReadinessResult, Stuck};
+use super::super::readiness::{
+    Changes, Deletion, ImportTarget, ReadinessError, ReadinessResult, Stuck,
+};
 use super::super::secrets::{HydrationResult, SecretError};
 pub use super::Finalized;
 use super::{
@@ -235,6 +235,8 @@ pub struct ScriptedOps {
     abort: Mutex<Behaviour<Result<(), String>>>,
     end_partial: Mutex<Behaviour<Result<(), String>>>,
     log: Mutex<Vec<Logged>>,
+    /// The changes each [`ResourceIo::wait_ready`] call received, in order.
+    changes: Mutex<Vec<(ResourceId, Changes)>>,
     /// The propagation policy of each [`ResourceIo::prune`] call, in order.
     propagations: Mutex<Vec<(ResourceId, kube::api::PropagationPolicy)>>,
     applies_now: AtomicUsize,
@@ -268,6 +270,7 @@ impl ScriptedOps {
             abort: Mutex::new(Behaviour::Now(Ok(()))),
             end_partial: Mutex::new(Behaviour::Now(Ok(()))),
             log: Mutex::new(Vec::new()),
+            changes: Mutex::new(Vec::new()),
             propagations: Mutex::new(Vec::new()),
             applies_now: AtomicUsize::new(0),
             applies_peak: AtomicUsize::new(0),
@@ -369,6 +372,18 @@ impl ScriptedOps {
     /// Return the propagation policy each prune used, in call order.
     pub fn propagations(&self) -> Vec<(ResourceId, kube::api::PropagationPolicy)> {
         self.propagations.lock().unwrap().clone()
+    }
+
+    /// Return the changes the last [`ResourceIo::wait_ready`] call for
+    /// `rid` received, or `None` when none was made.
+    pub fn changes_received(&self, rid: &ResourceId) -> Option<Changes> {
+        self.changes
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(r, _)| r == rid)
+            .map(|(_, changes)| changes.clone())
     }
 
     pub fn calls(&self) -> Vec<Call> {
@@ -542,11 +557,12 @@ impl ResourceIo for ScriptedOps {
         &self,
         rid: &ResourceId,
         _import_target: Option<&ImportTarget>,
-        _applied_at: Option<DateTime<Utc>>,
+        changes: Changes,
         _timeout: Duration,
         cancel: &CancelToken,
         on_status: OnStatus<'_>,
     ) -> Result<ReadinessResult, ReadinessError> {
+        self.changes.lock().unwrap().push((rid.clone(), changes));
         self.record(Call::ReadyStart(rid.clone()));
         let script = self.node_script(rid);
         let mut outcome = script.ready.run().await;

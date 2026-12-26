@@ -1766,7 +1766,7 @@
                   .metadata.name == "apps-default-deny"
                   or .metadata.name == "services-default-deny"
                   or .metadata.name == "client-deployment-client-egress"
-                  or .metadata.name == "client-deployment-client-to-backend-ingress"
+                  or .metadata.name == "apps-client-deployment-client-to-backend-ingress"
                 )
               )
             | {apiVersion, kind, metadata: {name: .metadata.name, namespace: .metadata.namespace}, spec}

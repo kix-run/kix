@@ -129,8 +129,9 @@ device on one node fail evaluation.
 `parameters.repl` is required: each replica of a volume lives on a pool on a
 different node, so `repl = "3"` needs pools on three nodes. The CSI driver
 reads the other parameters (`thin`, `fsType`, `ioTimeout`, `local`,
-`encrypted`, and topology keys) as strings. Kix warns when a class asks for
-more replicas than the instance has pool nodes.
+`encrypted`, and topology keys) as strings; setting a parameter to `null` omits
+it from the StorageClass. Kix warns when a class asks for more replicas than
+the instance has pool nodes.
 
 The DiskPool operator reads DiskPools only in the instance's namespace. To
 build a DiskPool from a package of your own, use `out.crds.DiskPool` in that
@@ -140,6 +141,89 @@ After you remove a pool from `diskPools`, `kix deploy --prune` deletes its
 DiskPool, and the operator then destroys the pool on disk once no replica
 lives on it. A deploy without `--prune` reports the DiskPool as an orphan and
 leaves it in place.
+
+## Spread replicas across zones
+
+Mayastor always places each replica of a volume on a different node. At
+availability `node` and below, replicas can share an availability zone.
+
+At availability `zone`, Kix also spreads replicas across zones. On any class
+with `repl` of `2` or more that sets none of Mayastor's topology parameters
+(`nodeSpreadTopologyKey`, `nodeHasTopologyKey`, `nodeAffinityTopologyLabel`,
+`poolHasTopologyKey`, or `poolAffinityTopologyLabel`), Kix sets
+`parameters.nodeSpreadTopologyKey` to `cluster.topology.zoneKey`
+(`topology.kubernetes.io/zone` by default). Mayastor then places each replica
+on a node with a different value for that label.
+
+Mayastor keeps its own node records separate from Kubernetes Node objects, and
+`io-engine` registers each node with no labels. When `diskPools` is non-empty
+and at least one class sets `nodeSpreadTopologyKey`, the package runs a
+`<instance>-node-labels` Job before creating the StorageClasses. The Job copies
+each spread label key from the Kubernetes Node of every pool node into
+Mayastor. If any pool node lacks a required label on its Kubernetes Node, the
+Job fails and stops the deploy.
+
+Kix reruns the Job automatically when the pool nodes or spread label keys
+change. If you change a spread label value on an existing Kubernetes Node,
+delete the `<instance>-node-labels` Job and run `kix deploy` to copy the
+updated value into Mayastor.
+
+Set `nodeSpreadTopologyKey` on a class to spread by a different node label or
+to disable zone spreading:
+
+```nix
+instances.mayastor.mayastor.config.storageClasses = {
+  # Spread by another node label. The Job copies this key too.
+  mayastor-racks.parameters = { repl = "2"; nodeSpreadTopologyKey = "example.com/rack"; };
+  # No zone spread: replicas go to different nodes, which may share a zone.
+  mayastor-3.parameters = { repl = "3"; nodeSpreadTopologyKey = null; };
+};
+```
+
+Mayastor rejects volumes whose StorageClass sets more than one topology
+parameter, so Kix does not add `nodeSpreadTopologyKey` when you set another
+topology parameter on the class. The `<instance>-node-labels` Job copies only
+`nodeSpreadTopologyKey` labels; if you use `nodeHasTopologyKey` or
+`nodeAffinityTopologyLabel`, set those labels on Mayastor nodes yourself (for
+example, with `kubectl mayastor label node`).
+
+### When there are too few zones
+
+If Mayastor cannot place every replica of a volume in a different zone, it
+refuses to create the volume and the PersistentVolumeClaim stays `Pending`.
+Each replica needs an online pool with free space on a labelled node in its own
+zone; Mayastor skips zones with no pool, offline or full pools, and unlabelled
+nodes. Rebuilding a lost replica follows the same rule: if `repl` equals the
+number of zones and one zone goes down, affected volumes stay degraded until a
+usable pool is available in a zone the volume does not already use.
+
+At build time, Kix stops evaluation (`[K6957]`) if a zone-spread class asks
+for more replicas than `cluster.capabilities.availabilityZones` lists. When
+`cluster.nodes` records the zone label of every pool node (and
+`cluster.capabilities.nodeAutoscaling` is not `true`), Kix also warns
+(`package.mayastor.tooFewPoolZones`) if this instance's `diskPools` span fewer
+zones than `parameters.repl`.
+
+### Existing StorageClasses
+
+Kubernetes cannot update `parameters` on a live StorageClass in place. When you
+upgrade a cluster at availability `zone` (or raise its availability to `zone`),
+each existing class with two or more replicas and no topology parameter gains
+`parameters.nodeSpreadTopologyKey`:
+
+- **Spread new volumes on the existing class:** Leave `nodeSpreadTopologyKey`
+  at its new default and deploy. Kix [deletes and recreates the
+  StorageClass](/docs/reference/cli/deploy/#objects-kix-replaces) without
+  changing existing PersistentVolumeClaims or volumes. New volumes spread across
+  zones, while existing volumes keep their placement (Mayastor fixes a volume's
+  placement rules when it creates the volume). If `kix plan` rejects the
+  StorageClass as an immutable-field change (for example, on your first deploy
+  after upgrading from before Kix 0.12.0, or if the StorageClass was modified
+  outside Kix), delete it with `kubectl delete storageclass <name>` and run
+  `kix deploy`.
+- **Keep the existing class unchanged:** Set
+  `parameters.nodeSpreadTopologyKey = null` on that class. If new volumes should
+  spread across zones, declare a separate class under a new name.
 
 ## Encrypt pools
 

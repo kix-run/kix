@@ -2,11 +2,13 @@ name: CRD vendoring check
 
 # Every package that ships CRDs keeps them under
 # kix/packages/<level>/<pkg>/crds/, and a package that grants an operator
-# upstream's roles keeps them under kix/packages/<level>/<pkg>/rbac/. Each
-# file is vendored by scripts/vendor-crds.py from the public URLs in that
-# directory's sources.txt. This job fails when a committed file no longer
-# matches its source, which is what a version bump that moved the image and
-# forgot the CRDs or roles looks like. The crd-vendoring skill maintains the
+# upstream's roles keeps them under kix/packages/<level>/<pkg>/rbac/. The IAM
+# policies of a package that calls a cloud API are under
+# kix/packages/<level>/<pkg>/iam/. Each file is vendored by
+# scripts/vendor-crds.py from the public URLs in that directory's
+# sources.txt. This job fails when a committed file no longer matches its
+# source, which is what a version bump that moved the image and forgot the
+# CRDs, roles, or policies looks like. The crd-vendoring skill maintains the
 # script.
 
 on:
@@ -28,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Unit tests
         run: uv run --frozen python -m unittest -v vendor_crds.test_vendor_crds
         working-directory: scripts

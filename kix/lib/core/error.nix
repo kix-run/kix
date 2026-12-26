@@ -238,7 +238,7 @@ let
     failRecord (
       r
       // {
-        message = "Warning sets `rule = \"${given}\"`, which is not a `library.*` warning name. Kix stopped evaluation. Warning message: ${message}";
+        message = "Warning sets `rule = \"${given}\"`, which is not a `library.*` warning name. Warning message: ${message}";
         fix = "Omit `rule` (so Kix uses the default warning name), or set `rule` to a `library.*` name from \"Names of findings\" in the scorecard reference.";
       }
     );

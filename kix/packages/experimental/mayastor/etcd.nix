@@ -3,7 +3,8 @@
 # image, with authentication off as upstream runs it.
 #
 # Members: one at availability `none`, three above, spread one per node by
-# the availability plugin. Three members need three nodes on which the
+# the availability plugin (one per zone at `zone`, which then needs three
+# zones, because a zone holding two members takes quorum with it). Three members need three nodes on which the
 # etcd class can provision a volume (a node-local class limited by
 # `allowedTopologies` counts only its listed nodes); with fewer, a member
 # stays Pending and the deploy does not converge. A member's data directory

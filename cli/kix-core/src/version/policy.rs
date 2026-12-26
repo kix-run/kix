@@ -270,6 +270,16 @@ mod tests {
     }
 
     #[test]
+    fn a_nightly_is_named_in_full_and_never_matches_a_minor() {
+        let nightly = v("0.14.0-nightly.202612190317");
+        assert_eq!(
+            "0.14.0-nightly.202612190317".parse(),
+            Ok(Requirement::Exact(nightly.clone()))
+        );
+        assert!(!satisfies(&Requirement::Minor(0, 14), &nightly));
+    }
+
+    #[test]
     fn a_minor_takes_any_patch_and_an_exact_version_one() {
         let minor = Requirement::Minor(0, 8);
         assert!(satisfies(&minor, &v("0.8.0")));

@@ -28,7 +28,7 @@ let
   bucketPackage = import ../../../packages/experimental/garage-bucket;
   secretPackage = import ../../../packages/stable/secret;
   secretRefPackage = import ../../../packages/stable/secret-ref;
-  contract = kixlib.contracts.experimental.s3Bucket;
+  contract = kixlib.contracts.s3Bucket;
 
   levels = {
     none.cluster.availability.default = "none";
@@ -411,13 +411,13 @@ in
       && consumer.S3_BUCKET.value == "apps-media"
       && consumer.S3_REGION.value == "garage"
       && consumer.AWS_ACCESS_KEY_ID.valueFrom.secretKeyRef.name == "media-key"
-      && ingressPorts "consumer-apps-deployment-consumer-apps-to-" == [ 3900 ]
+      && ingressPorts "apps-consumer-apps-deployment-consumer-apps-to-" == [ 3900 ]
       && ingressPorts "media-job-media-apps-bucket-to-" == [ 3903 ]
     )
     || throw "garage-bucket: ${
       builtins.toJSON {
         inherit appsJob consumer;
-        consumerPorts = ingressPorts "consumer-apps-deployment-consumer-apps-to-";
+        consumerPorts = ingressPorts "apps-consumer-apps-deployment-consumer-apps-to-";
       }
     }";
 

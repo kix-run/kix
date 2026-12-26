@@ -43,7 +43,7 @@ env = kix.mkEnvVars {
 ];
 ```
 
-Packages cannot call `kix.mkEnv` (`[K0603]`). That function is available only in cluster definitions, where it creates instances for an environment (see [`kix.mkEnv`](/docs/reference/instances-and-composition/#kixmkenv)).
+Packages cannot call `kix.mkEnv`. That function is available only in cluster definitions, where it creates instances for an environment (see [`kix.mkEnv`](/docs/reference/instances-and-composition/#kixmkenv)).
 
 When merging user-supplied environment variables from `kix.options.env` (`config.env`), use [`kix.mergeEnv`](/docs/reference/package-anatomy/#escape-hatches-and-guard-helpers) so operators cannot overwrite environment variables owned by typed package options.
 
@@ -178,33 +178,111 @@ build = [
 | Argument | Type | Default | Description |
 | --- | --- | --- | --- |
 | `service` | string or `null` | `null` | Part name in `self` (looked up as `self.${service}`) identifying a single target `Service`. Exactly one of `service` or `paths` must be set; setting both or neither throws an evaluation error. |
-| `paths` | list of `{ path; pathType ? "Prefix"; service; port?; }` or `null` | `null` | Path routing table for multi-service packages, where each entry's `service` is a part name in `self`. Cannot be combined with `service`. |
+| `paths` | list of `{ path; pathType ? "Prefix"; service; port?; methods?; }` or `null` | `null` | Path routing table for multi-service packages, where each entry's `service` is a part name in `self`. Cannot be combined with `service`. An entry's `methods`, such as `[ "GET" "HEAD" ]`, limits it to those HTTP methods, written in capitals; a request with another method does not match the entry. `GET` does not include `HEAD`, so list both for reads. Left out or `null`, the entry matches every method; an empty list fails evaluation. Supported only in Gateway mode, where it becomes one `HTTPRoute` match per method; fails evaluation when Kix writes an `Ingress`, because an `Ingress` cannot match a method. |
 | `port` | int, string, or `null` | `null` | Explicit Service port name or number used when `service` is set (defaults to `service.out.port`). |
-| `partName` | string | `"route"` | Part name for the generated `HTTPRoute` or `Ingress` resource. In Gateway mode, `"${partName}Crd"` holds the `HTTPRoute` CRD reference (`scope.mkCRDRef` for `gateway.networking.k8s.io/v1` `HTTPRoute`). |
-| `exposurePart` | string | `"exposure"` | Attribute name in `self` where resolved exposure metadata (`self.exposure`) is published. |
-| `defaultAnnotations` | attrset | `{ }` | Default annotations for the generated `Ingress` or `HTTPRoute`. Keys in `config.ingress.annotations` override them. |
-| `timeouts` | `{ request?; backendRequest?; }` or `null` | `null` | Optional Gateway API `HTTPRoute` rule timeouts (for example, `{ request = "60s"; }`). Overridden when the instance sets `config.ingress.timeouts`. Ignored in Ingress mode. |
-| `filters` | list of Gateway API `HTTPRouteFilter` | `[ ]` | Gateway API `HTTPRouteFilter` entries (such as `ResponseHeaderModifier`) added to every generated backend rule. Supported only in Gateway mode; fails evaluation in Ingress mode. |
-| `extraRules` | list of Gateway API `HTTPRouteRule` | `[ ]` | Complete `HTTPRouteRule` entries prepended before the generated backend rules (for example, a `RequestRedirect` on an exact path). Supported only in Gateway mode; fails evaluation in Ingress mode. |
-| `deriveHost` | bool | `true` | When `true`, falls back to `"${scope.instanceName}.${clusterConfig.cluster.domain}"` if `config.ingress.host` is `null`. When `false`, a route is emitted only when `config.ingress.host` is explicitly set. |
+| `route` | string or `null` | `null` | Route id for a [second route](#publishing-a-second-route), such as `"admin"`. It must start with a lowercase letter and contain only lowercase letters and digits. When set, the route is named `<instance>-<route>`, reads its settings from `config.<route>.ingress` (the package must declare these options), and builds the parts `<route>Route` and `<route>Exposure`. When `null`, the route is named after the instance, reads `config.ingress`, and builds the parts `route` and `exposure`. In Gateway mode, the part `routeCrd` (or `<route>RouteCrd`) holds the `HTTPRoute` CRD reference (`scope.mkCRDRef` for `gateway.networking.k8s.io/v1` `HTTPRoute`). |
+| `defaultAnnotations` | attrset | `{ }` | Default annotations for the generated `Ingress` or `HTTPRoute`. Keys in the `annotations` of the route's option set override them. |
+| `timeouts` | `{ request?; backendRequest?; }` or `null` | `null` | Optional Gateway API `HTTPRoute` rule timeouts (for example, `{ request = "60s"; }`). Overridden when the instance sets `timeouts` in the route's option set. Ignored in Ingress mode. |
+| `filters` | list of Gateway API `HTTPRouteFilter` | `[ ]` | Gateway API `HTTPRouteFilter` entries (such as `ResponseHeaderModifier`) added to every generated backend rule. Supported only in Gateway mode; fails evaluation when Kix writes an `Ingress`. |
+| `extraRules` | list of Gateway API `HTTPRouteRule` | `[ ]` | Complete `HTTPRouteRule` entries prepended before the generated backend rules (for example, a `RequestRedirect` on an exact path). Supported only in Gateway mode; fails evaluation when Kix writes an `Ingress`. |
+| `deriveHost` | bool | `true` | When `true`, falls back to `"<name>.${clusterConfig.cluster.domain}"` if `host` in the route's option set is `null`. `<name>` is the instance name, or `<instance>-<route>` when `route` is set. When `false`, Kix builds the route only when that `host` is set. |
 
-`kix.expose` reads `config.ingress` (defined by `kix.options.ingress`): `host`, `extraHosts`, and `annotations` apply in both Gateway and Ingress modes, while `timeouts` applies only in Gateway mode.
+`kix.expose` reads the route's option set, which `kix.options.ingress` defines. That set is `config.ingress`, or `config.<route>.ingress` when `route` is set. `host`, `extraHosts`, and `annotations` apply in both Gateway and Ingress modes, while `timeouts` applies only in Gateway mode. `primary` lets one instance have [an Ingress and an HTTPRoute](#an-ingress-and-an-httproute-for-one-instance). When the package declares no `ingress` options, a call without `route` uses the defaults.
 
-In Gateway mode, `kix.expose` checks during evaluation that at least one Gateway listener accepts each hostname (`host` and every entry in `extraHosts`) from the instance's namespace, and fails evaluation if none does. When a listener sets `allowedRoutes.namespaces.from = "Selector"`, Kix checks selectors that match only the `kubernetes.io/metadata.name` label; selectors on other labels cannot be checked during evaluation and emit a warning.
+In Gateway mode, `kix.expose` checks during evaluation that at least one Gateway listener accepts each hostname (`host` and every entry in `extraHosts`) from the instance's namespace, and fails evaluation if none does. When a listener sets `allowedRoutes.namespaces.from = "Selector"`, Kix checks selectors that match only the `kubernetes.io/metadata.name` label; selectors on other labels cannot be checked during evaluation and emit a warning. When the Gateway instance limits its proxies to certain namespaces (`backendNamespaces` on `envoy-gateway`), evaluation also fails for an instance in any other namespace.
 
 ### `self.exposure` metadata
 
-Even before the route resource is built, `kix.expose` populates `self.${exposurePart}` (default `self.exposure`) so sibling resources in `build` can read the external URL without creating a circular dependency:
+Even before the route resource is built, `kix.expose` populates `self.exposure` (or `self.<route>Exposure` when `route` is set) so sibling resources in `build` can read the external URL without creating a circular dependency:
 
 | `self.exposure` field | Type | Description |
 | --- | --- | --- |
-| `via` | `"gateway"` \| `"ingress"` \| `null` | Active exposure mechanism when either `gateway` (claiming the gateway contract) or `ingressNginx` is wired and a hostname is resolved, or `null` otherwise. Having both `gateway` and `ingressNginx` present throws an evaluation error. |
+| `via` | `"gateway"` \| `"ingress"` \| `null` | Active exposure mechanism when either `gateway` (claiming the gateway contract) or `ingressNginx` is wired and a hostname is resolved, or `null` otherwise. With both `gateway` and `ingressNginx` present, it is the value of `primary` in the route's option set, and evaluation fails when `primary` is `null`. |
 | `host` | string or `null` | Resolved external hostname (for example, `"grafana.example.com"`), or `null` when no hostname is configured or derived. |
-| `scheme` | `"https"` \| `"http"` \| `null` | In `"ingress"` mode, `"https"` when `clusterIssuer` is present and `"http"` otherwise. In `"gateway"` mode, derived from the matched listener on `gateway.out.listeners` (`"https"` for `HTTPS`, `"http"` for `HTTP`), or `null` when the gateway publishes no `out.listeners`. `null` when `via == null`. |
+| `scheme` | `"https"` \| `"http"` \| `null` | In `"ingress"` mode, `ingressNginx.out.externalRouter.scheme` when the controller sets it, else `"https"` when `clusterIssuer` is present and `"http"` otherwise. In `"gateway"` mode, derived from the matched listener on `gateway.out.listeners` (`"https"` for `HTTPS`, `"http"` for `HTTP`), or `null` when the gateway publishes no `out.listeners`. `null` when `via == null`. |
 | `url` | string | Full external URL (`"${scheme}://${host}"`, with `:<port>` appended when a Gateway listener uses a non-default port). Throws an evaluation error when `urlOrNull == null`. |
 | `urlOrNull` | string or `null` | Full external URL when `scheme != null` and `host != null`, or `null` when unexposed or when the gateway publishes no `out.listeners`. |
+| `writesIngress` | bool | Whether Kix writes an `Ingress` for this route. |
+| `writesHTTPRoute` | bool | Whether Kix writes an `HTTPRoute` for this route. |
 
-In `"ingress"` mode, when a `clusterIssuer` dependency is bound, `kix.expose` applies `clusterIssuer.out.withCert` to annotate the `Ingress` and populate `spec.tls` (`secretName = "${scope.instanceName}-tls"`). In `"gateway"` mode, TLS termination is owned by the Gateway listener and no `Certificate` resource is created by `kix.expose`.
+Build the application's own URL from `url`. To protect or close a path, read `writesIngress` and `writesHTTPRoute`: while an instance has both objects, `via` names only the primary one, and clients can still use the other.
+
+In `"ingress"` mode, when a `clusterIssuer` dependency is bound, `kix.expose` applies `clusterIssuer.out.withCert` to annotate the `Ingress` and populate `spec.tls` (`secretName = "<name>-tls"`, where `<name>` is the route's name: the instance name, or `<instance>-<route>`). In `"gateway"` mode, TLS termination is owned by the Gateway listener and no `Certificate` resource is created by `kix.expose`.
+
+Some Ingress controllers route through a load balancer outside the cluster, such as an AWS Application Load Balancer. Their package sets `out.externalRouter` on the `ingressNginx` dependency:
+
+| `out.externalRouter` field | Description |
+| --- | --- |
+| `scheme` | `"https"` or `"http"`: what the load balancer serves. `self.exposure.scheme` takes this value. |
+| `annotations` | Optional. Annotations for every `Ingress` that `kix.expose` creates. Annotations from the package or the instance replace them. |
+| `httpsFix` | Optional. A sentence that says how to give the load balancer a certificate. |
+
+`kix.expose` then adds no `tls` to the `Ingress`, because the load balancer does not use certificates from cert-manager. If the instance has a `clusterIssuer` and `scheme` is `"http"`, Kix warns (`library.clusterIssuerUnused`). The generated network policy allows traffic from outside the cluster to the exposed port. The deploy waits until `status.loadBalancer.ingress` of the `Ingress` holds an address, so the controller must write it there. `experimental/aws-load-balancer-controller` sets this field.
+
+### An Ingress and an HTTPRoute for one instance
+
+When both `gateway` and `ingressNginx` are wired, `primary` in the route's option set makes `kix.expose` write both objects for the same hostnames. Use it to [move a running application to a Gateway](/docs/how-to/platform-capabilities/expose-a-service-with-gateway-api/#move-a-running-application-from-ingress-nginx-to-the-gateway).
+
+| `primary` | Result |
+| --- | --- |
+| `null` | Kix writes the one object whose dependency is wired. With both wired and a hostname, evaluation fails. |
+| `"ingress"` | Kix writes both. `self.exposure` describes the `Ingress`. |
+| `"gateway"` | Kix writes both. `self.exposure` describes the `HTTPRoute`. |
+
+Evaluation fails when `primary` is set and one of the two dependencies is missing.
+
+While `primary` is set:
+
+- `self.route` is the primary object, and `self.routeSecondary` is the other one (`self.adminRoute` and `self.adminRouteSecondary` for the route `admin`). An entry for `route` in `partsOverlays` therefore changes whichever object is the primary one.
+- The secondary object gets the annotations `external-dns.kubernetes.io/controller` and `external-dns.alpha.kubernetes.io/controller` with the value `none`, so external-dns skips it. All other annotations are on both objects. Evaluation fails when the instance or the package sets one of these two annotations itself. An external-dns that runs with another `--annotation-prefix` reads neither annotation, and publishes the addresses of both objects.
+- The secondary object depends on the primary one, so a deploy applies the primary object first. When `primary` changes, the new primary object loses the `none` annotation before the other object gets it. The deploy does not wait until the new primary object has an address, so change `primary` only to an object that already works.
+- external-dns publishes the primary object only if it reads that kind of object. Its `sources` need both `ingress` and `gateway-httproute`.
+- With network policy enabled, each backend Service gets one policy for each controller.
+- The listener check runs for the `HTTPRoute`, and the `Ingress` takes its certificate from `clusterIssuer`, whichever object is the primary one.
+
+### Publishing a second route
+
+One instance can publish more than one route, for example a public site and an admin console on another hostname. Call `kix.expose` once per route, and give each call after the first its own `route` id. Declare a `kix.options.ingress` set under each id. For example:
+
+```nix
+options = {
+  ingress = kix.options.ingress;
+  admin.ingress = kix.options.ingress;
+};
+
+build = [
+  ( ... )
+  (kix.expose { service = "service"; })
+  (kix.expose {
+    service = "adminService";
+    route = "admin";
+    deriveHost = false;
+  })
+];
+```
+
+The example sets `deriveHost = false;` so that the admin route gets no public host derived from `cluster.domain`. Kix builds the admin route only when the instance sets `config.admin.ingress.host`.
+
+For an instance named `app`, the `admin` route builds these names:
+
+| What | Name |
+| --- | --- |
+| `Ingress` or `HTTPRoute` | `app-admin` |
+| TLS Secret (Ingress mode) | `app-admin-tls` |
+| Derived host | `app-admin.<cluster.domain>` |
+| Network policy from the controller to each backend Service | `<service>-from-ingress-controller-admin` or `<service>-from-gateway-admin` |
+| Network policy for the ACME HTTP-01 solver (Ingress mode with TLS) | `app-admin-acme-solver-from-ingress-controller` |
+| Route part in `self` | `adminRoute` |
+| `HTTPRoute` CRD reference part in `self` (Gateway mode) | `adminRouteCrd` |
+| Exposure record in `self` | `adminExposure` |
+
+The second route's URL is `self.adminExposure.url`. Its hostname comes from `config.admin.ingress.host`. When that is `null` and `deriveHost` is `true`, the route gets `app-admin.<cluster.domain>`. The build fails if `app-admin` is longer than 63 characters, the limit for one DNS label.
+
+The build fails when `route` does not start with a lowercase letter, when it contains anything other than lowercase letters and digits, or when the package does not declare `options.admin.ingress` for the `admin` route.
+
+A route's names start with the instance name, so they can clash with another instance's names in the same namespace. For example, instance `app` with route `admin` and an instance named `app-admin` both build a route named `app-admin`, and the build fails with a duplicate resource error. Rename one of the instances or choose another route id.
+
+A derived host does not include the namespace. Two instances with the same name in different namespaces derive the same host, and Kix does not check for this.
 
 ### Lower-level route helpers
 
@@ -376,7 +454,79 @@ Kix models cluster availability across four ordered levels: `"none"` < `"pod"` <
 | `kix.availability.rank` | `level -> int` | Maps `"none" -> 0`, `"pod" -> 1`, `"node" -> 2`, `"zone" -> 3`. |
 | `kix.availability.pick` | `level -> { none, pod, node, zone } -> value` | Selects `table.${level}`. All four keys (`none`, `pod`, `node`, and `zone`) are required; omitting any key throws an evaluation error. |
 | `kix.availability.atLeast` | `min -> level -> bool` | Returns `true` when `rank level >= rank min` (for example, `kix.availability.atLeast "node" availability`). Throws an evaluation error inside a package if `min` exceeds the package's `meta.availability.max`. |
-| `kix.availability.spreadConstraints` | `{ level, selector, topology } -> list` | Synthesizes `topologySpreadConstraints` for operator custom resources (such as CloudNativePG `Cluster` or Valkey) from `topology` (`clusterConfig.cluster.topology`, which is required). Emits one constraint per key in `topology.failureDomainKeys`, setting `whenUnsatisfiable = "DoNotSchedule"` on `topology.zoneKey` when `level == "zone"` and on `topology.hostKey` when `level == "node"`, and `"ScheduleAnyway"` otherwise. |
+| `kix.availability.spreadConstraints` | `{ level, selector, topology, kind ? null, replicasPerDomain ? null, surge ? null } -> list` | Builds `topologySpreadConstraints` for operator-managed pods (such as a CloudNativePG `Cluster` or a VictoriaMetrics operand), matching the constraints Kix derives for built-in workloads. `topology` (`clusterConfig.cluster.topology`) is required. Returns one constraint per key in `topology.failureDomainKeys`, or `[ ]` on a single-node cluster. See [spreadConstraints](#spreadconstraints) for the constraints at each level. |
+| `kix.availability.operandProblems` | `{ level, what, option, replicas, podSpec, podLabels, namespace, topology, zones, strategy ? null, replicasPerDomain ? null } -> list` | Validates pod placement and rollout settings in an operator custom resource (after user overrides) against the same availability rules Kix applies to built-in workloads. Returns error records for `scope.fail` (`[K0523]`, `[K3077]`, `[K1335]`, and `[K1040]`). See [operandProblems](#operandproblems). |
+
+### spreadConstraints
+
+`selector` sets `labelSelector.matchLabels` to the operand pods' labels. At `"node"` and `"zone"`, the topology keys in the table below receive a hard per-domain limit, and any remaining key uses best-effort spread:
+
+| `level` | Hard limit | Best effort |
+| --- | --- | --- |
+| `"none"`, `"pod"` | None | Every key: `maxSkew = 1`, `whenUnsatisfiable = "ScheduleAnyway"` |
+| `"node"` | `topology.hostKey`: `maxSkew = 1` (or `replicasPerDomain.count`) | `topology.zoneKey`, on a cluster with two or more zones: `maxSkew = 1`, `whenUnsatisfiable = "ScheduleAnyway"` |
+| `"zone"` | `topology.zoneKey`: `maxSkew = 1` (or `replicasPerDomain.count`); `topology.hostKey`: `maxSkew = 1` | None |
+
+Every hard limit sets `whenUnsatisfiable = "DoNotSchedule"`, `minDomains = 2147483647`, `nodeTaintsPolicy = "Ignore"`, and `nodeAffinityPolicy = "Ignore"`. Every best-effort constraint sets `nodeTaintsPolicy = "Honor"`, so it does not pull pods toward nodes they cannot use. On a cluster whose `failureDomainKeys` lacks the zone key, `"zone"` limits `topology.hostKey` to one replica per node.
+
+`2147483647` is the largest `minDomains` value Kubernetes accepts and exceeds any real node or zone count. Because the cluster always has fewer domains than `minDomains`, the Kubernetes scheduler treats the minimum pod count across domains as `0`, turning `maxSkew` into a hard cap on how many matching pods a single node or zone can run. With both node inclusion policies at `Ignore`, the scheduler counts the matching pods on every node, including cordoned and tainted nodes and nodes the pod's node selector leaves out. The cap therefore holds regardless of node count, cordons, taints, node selectors, or replica count; any replica without a node or zone below the cap stays `Pending`. The scheduler does not count pods that are shutting down, so during a pod's grace period its replacement can start beside it. Kix requires Kubernetes 1.30 or newer, where `minDomains` and both node inclusion policies are on by default.
+
+| Argument | Default | Effect |
+| --- | --- | --- |
+| `kind` | `null` | Pass `"Deployment"` when the operator manages the pods through a Deployment; leave `null` for StatefulSets or standalone Pods. At `"none"` and `"pod"`, or when `surge` is set, `"Deployment"` adds `matchLabelKeys = [ "pod-template-hash" ]` to every constraint so rollouts count each ReplicaSet revision separately. At `"node"` and `"zone"` without `surge`, Kix omits `matchLabelKeys` so new pods count running old-revision pods and wait for an old pod to stop before taking its node or zone; pair this with a rollout strategy that sets `maxSurge = 0`. |
+| `surge` | `null` | `{ reason; }` for a Deployment whose rollout starts new pods before it stops old ones. Adds `matchLabelKeys` (see `kind`). |
+| `replicasPerDomain` | `null` | `{ count; reason; }`, where `count` is an integer `>= 2` and `reason` is a non-empty string. Sets `maxSkew` to `count` on `topology.hostKey` at `"node"` and on `topology.zoneKey` at `"zone"`, where each node still holds 1 replica (ignored at `"none"` and `"pod"`). Fails evaluation on malformed values (`[K5726]`) or a missing, empty, or non-string `reason` (`[K4173]`). At `"node"`, when the operator also manages a `PodDisruptionBudget`, set its `maxUnavailable` to `count` so a node drain can evict all replicas on one node. |
+
+For example:
+
+```nix
+envoyDeployment.pod.topologySpreadConstraints = kix.availability.spreadConstraints {
+  level = availability;
+  kind = "Deployment";
+  selector = proxyLabels;
+  topology = clusterConfig.cluster.topology;
+};
+```
+
+### operandProblems
+
+Because operators create operand pods at runtime, Kix's built-in manifest checks cannot inspect those pods directly. Operator packages call `kix.availability.operandProblems` on the custom resource's final values (after user overrides) and pass any returned error records to `scope.fail`:
+
+| Argument | Meaning |
+| --- | --- |
+| `level` | Effective `availability` level for the instance. |
+| `what` | Human-readable workload label used in error messages, such as `"The vminsert Deployment"`. |
+| `option` | Package option path reported on returned error records, such as `"extraSpec"`. |
+| `replicas` | Target replica count, or `null` when managed by an autoscaler. |
+| `podSpec` | Pod placement fields: `topologySpreadConstraints`, `affinity`, `nodeName`, and `schedulerName`. |
+| `podLabels`, `namespace` | Labels guaranteed on every operand pod (typically the operator's pod selector) and the operand's namespace. Any spread constraint or anti-affinity selector must match every pod carrying `podLabels`. |
+| `topology`, `zones` | `clusterConfig.cluster.topology` and `clusterConfig.cluster.capabilities.availabilityZones`. |
+| `strategy` | Deployment rollout strategy shaped like `spec.strategy`, or `null` for StatefulSets and non-Deployment operands. |
+| `replicasPerDomain` | Optional `{ count; reason; }` passed to `spreadConstraints`, or `null`. |
+
+Returns `[K0523]` if `replicas` is non-null and not an integer. At `"node"` and `"zone"` (when `replicas > 1` or `replicas == null`), returns `[K3077]` if placement allows replicas to share a node or zone, `[K1335]` if `strategy` allows surge pods, and (at `"zone"`) `[K1040]` if `replicas` exceeds declared zone capacity. At `"none"` and `"pod"`, returns `[ ]` once `replicas` passes `[K0523]`. For example:
+
+```nix
+vminsert =
+  let
+    problems = kix.availability.operandProblems {
+      level = availability;
+      what = "The vminsert Deployment";
+      option = "extraSpec";
+      replicas = spec.vminsert.replicaCount;
+      podSpec = spec.vminsert;
+      podLabels = vminsertLabels;
+      namespace = scope.namespaceName;
+      topology = clusterConfig.cluster.topology;
+      zones = clusterConfig.cluster.capabilities.availabilityZones;
+      strategy = {
+        type = "RollingUpdate";
+        rollingUpdate = spec.vminsert.rollingUpdate or { };
+      };
+    };
+  in
+  if problems != [ ] then scope.fail problems else spec.vminsert;
+```
 
 ---
 
@@ -413,11 +563,13 @@ build = { self, scope, kix, ... }: {
 | `ingress` | list | `[ ]` | Ingress rules from `scope.networkPolicyEnforcer.netpol` builders (such as `mkCallerIngressRule` or `mkSelfRules`). |
 | `egress` | list | `[ ]` | Egress rules from `scope.networkPolicyEnforcer.netpol` builders (such as `dnsEgressRule`, `mkServiceEgressRule`, or `translateIntentRules`). |
 
-`kix.operandPolicy` returns `null` when the cluster has no network policy enforcer or when all rules are filtered out by `networkPolicy.directions`, so filter out `null` values before adding policies to `root.requires`. Because Kix evaluates `ingress` and `egress` lazily only when an enforcer is present, those lists can reference `scope.networkPolicyEnforcer.netpol` directly without a null check.
+`kix.operandPolicy` returns `null` when the cluster has no network policy enforcer, when `networkPolicy.namespaces` excludes the instance's namespace, or when `networkPolicy.directions` filters out every rule. Filter out `null` values before adding policies to `root.requires`. Because Kix evaluates `ingress` and `egress` lazily only when an enforcer is present, those lists can reference `scope.networkPolicyEnforcer.netpol` directly without a null check.
 
 Passing a resource in `operandOf` does not add a deploy-order dependency. `kix deploy` can apply the policy before that resource so the new pods have network access as soon as they start.
 
-Omitting `selector` fails evaluation when the cluster has a network policy enforcer. Passing the removed `spec` argument fails evaluation with `[K9152]`; use `selector`, `ingress`, and `egress` instead.
+Omitting `selector` fails evaluation when the cluster has a network policy enforcer.
+
+Each entry of a rule's `ports` list opens one pod port. To open a range, add its last port as `endPort`, such as `{ port = 6800; endPort = 7300; protocol = "TCP"; }`. Both must be numbers.
 
 ## endpoints
 
@@ -625,7 +777,7 @@ served = k8sVersion == null || kix.versionAtLeast k8sVersion "1.36" != false;
 
 ## Image and pin helpers
 
-### `kix.image.ref`, `kix.image.version`, `kix.image.isPinned`, and `kix.image.checkRelease`
+### `kix.image.ref`, `kix.image.version`, `kix.image.minorVersion`, `kix.image.isPinned`, and `kix.image.checkRelease`
 
 Pair `kix.options.image` in `options` with `kix.image.ref` in container specs:
 
@@ -638,6 +790,7 @@ imagePullPolicy = config.image.pullPolicy;
 | --- | --- | --- |
 | `kix.image.ref` | `{ repository, tag, digest ? null, ... } -> string` | Formats a container image reference from an image attribute set. Both `repository` and `tag` are required and must be non-empty strings (throws an evaluation error if either is missing or `""`). Renders `"${repository}:${tag}@${digest}"` when `digest` is non-null, or `"${repository}:${tag}"` when `digest` is `null`. |
 | `kix.image.version` | `{ tag ? null, ... } -> string or null` | Returns the version the image's tag names, without a leading `v`, a digest, or a vendor suffix: `"v1.37.1-alpine"` gives `"1.37.1"`. A pre-release suffix stays: `"2.0.0-rc1"` gives `"2.0.0-rc1"`. Returns `null` when the tag names no version, such as `"latest"`. A package publishes the result as `out.version` so that an instance reports the version it runs. |
+| `kix.image.minorVersion` | `{ tag ? null, ... } -> string or null` | Returns the major.minor version the image's tag names: `"9.2.2-alpine"` gives `"9.2"`. Returns `null` when the tag names none. A package passes the result as [`dataVersion`](/docs/reference/resources-and-out/#dataversion) when patch releases share a data format. |
 | `kix.image.isPinned` | `{ digest ? null, ... } -> bool` | Takes an image attribute set and returns `true` when `image.digest` is non-null (`(image.digest or null) != null`). |
 | `kix.image.checkRelease` | `{ image, release, reason, option ? "image", also ? [ ], fix ? null } -> assertion` | Builds an entry for the package's `assertions` list that checks `image.tag` against `release`. The check passes when `image.tag` starts with the same major.minor version as `release`, or with any major.minor listed in `also`, such as `"1.9"`. It ignores any leading `v` and anything after the minor version, so a custom rebuild tagged `"1.21.3"` or `"v1.21.3-internal"` still passes when `release` is `"v1.21.3"`. `option` sets the option path reported on failure (`"${option}.tag"`). `reason` explains why the package requires that release (rendered after `"because"`, for example `"the CRDs in kix/packages/experimental/velero/crds come from ${release}"`). On failure, Kix suggests setting a tag from the accepted release series or removing the override to use the default, and appends `fix` when set (for example, instructions for updating the package to another version). |
 
@@ -700,7 +853,7 @@ args = [
 
 ### `kix.untrackedRef`
 
-Kix validates that every cross-resource reference in a manifest (`serviceAccountName`, volume `claimName`, `secretName`, `configMap.name`, ingress backend, etc.) points to a Kix-managed resource via `.out`. When a field intentionally references a resource created outside Kix or dynamically at runtime by a controller, wrap the reference in `kix.untrackedRef`:
+Kix validates that every cross-resource reference in a manifest (`serviceAccountName`, volume `claimName`, `secretName`, `configMap.name`, ingress backend, etc.) points to a Kix-managed resource via `.out`. When a field intentionally references a resource created outside Kix or dynamically at runtime by a controller, wrap the reference in `kix.untrackedRef`. Packages, cluster definitions, and cluster modules can use it:
 
 ```nix
 # Referencing a Secret created dynamically at runtime by this workload itself

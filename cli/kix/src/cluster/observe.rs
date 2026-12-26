@@ -15,6 +15,7 @@
 //! For a record without names, Kix names a missing object from the local Nix
 //! store when the build is there.
 
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use kube::api::DynamicObject;
@@ -27,7 +28,7 @@ use super::errors::FetchError;
 use super::field_manager::FieldManager;
 use super::inventory;
 use super::readiness;
-use super::revision::AppliedHashes;
+use super::revision::{AppliedHashes, Need, Slot};
 use super::tenancy::Problem;
 use crate::eval::package_index::{IndexedName, ObjectName, RecordPackageIndex};
 use crate::eval::store_graph::{self, StoreEntry};
@@ -60,6 +61,33 @@ pub struct Observation {
     /// deploy, such as a revision a record names that is missing. The views
     /// hold what Kix could read.
     pub problems: Vec<Problem>,
+    /// Objects that carry Kix's `managed-by` label but that no Kix field
+    /// manager wrote, so no deploy record holds them. Controllers and
+    /// operators copy Kix's labels onto the objects they make. Sorted by id,
+    /// whatever the scope.
+    pub copies: Vec<CopiedObject>,
+}
+
+/// An object that carries Kix's labels and that Kix did not write
+/// ([`Observation::copies`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopiedObject {
+    pub rid: ResourceId,
+    pub uid: Option<String>,
+}
+
+/// An object an earlier deploy left on the cluster when it did not prune,
+/// which the current record lists as a kept orphan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptObject {
+    pub rid: ResourceId,
+    /// The package instance that held the object before it left the build,
+    /// keyed `namespace/instance`, when the record says.
+    pub instance: Option<String>,
+    /// [`Presence::Present`], [`Presence::Missing`], or [`Presence::Unknown`].
+    pub presence: Presence,
+    pub uid: Option<String>,
+    pub resource_version: Option<String>,
 }
 
 /// One Kix cluster's current deploy and its objects.
@@ -84,6 +112,9 @@ pub struct ClusterView {
     /// Every deploy of this Kix cluster that stopped without becoming
     /// current, oldest first: the records the next deploy takes in.
     pub stopped: Vec<StoppedDeploy>,
+    /// The objects the current record lists as kept orphans, in its order.
+    /// Empty for a record an older Kix wrote, which lists whole builds.
+    pub kept: Vec<KeptObject>,
 }
 
 /// A deploy that stopped without becoming current, `Failed` or `Partial`.
@@ -181,6 +212,29 @@ pub struct ObjectView {
     /// Identity hashes of the deploy's objects that this object depends on,
     /// from its live `kix.run/depends-on`.
     pub depends_on: Vec<String>,
+    /// What the object depends on, with the relation, such as `controller`.
+    /// It comes from the record's revisions, or from the live
+    /// `kix.run/depends-on` of an object a record of an older Kix holds,
+    /// which names no relation. It can name objects outside the deploy.
+    pub needs: Vec<Need>,
+    /// The live object's `metadata.uid`, when it is on the cluster.
+    pub uid: Option<String>,
+    /// The live object's `metadata.resourceVersion`, when it is on the
+    /// cluster.
+    pub resource_version: Option<String>,
+    /// The applied hash Kix judges the object's content by: a hash of the
+    /// fields Kix applied, as a deploy record holds it. `None` when no
+    /// record holds one.
+    pub applied_hash: Option<String>,
+    /// The names of the deploy records whose revisions name the object, of
+    /// any Kix cluster, sorted. It always holds the view's record.
+    pub records: Vec<String>,
+    /// The lifecycle the object's package gives it, such as `stateful`, from
+    /// its instance revision or its live `kix.run/lifecycle` note.
+    pub lifecycle: Option<String>,
+    /// Why Kix could not check the object, when its presence is
+    /// [`Presence::Unknown`] or [`Presence::Ambiguous`].
+    pub unread: Option<String>,
 }
 
 /// Whether an object is on the cluster.
@@ -278,6 +332,15 @@ pub async fn observe(
     let sweep =
         inventory::sweep_managed(client, discovery, records, inventory::SweepScope::All).await?;
     let tenancy = &sweep.tenancy;
+    let mut copies: Vec<CopiedObject> = sweep
+        .copies
+        .iter()
+        .map(|o| CopiedObject {
+            rid: drift::resource_id(o),
+            uid: o.metadata.uid.clone(),
+        })
+        .collect();
+    copies.sort_by(|a, b| a.rid.cmp(&b.rid));
     let problems = tenancy
         .problems()
         .iter()
@@ -285,7 +348,7 @@ pub async fn observe(
         .cloned()
         .collect();
     let apis = Apis::of(discovery, &sweep.forbidden);
-    let live = Live::of(&sweep.managed);
+    let live = Live::of(&sweep.managed).or_named(&sweep.copies);
     let mut clusters: Vec<ClusterView> = Vec::with_capacity(current.len());
     for (cluster, deploy) in current {
         let applied = AppliedHashes::of(
@@ -313,6 +376,8 @@ pub async fn observe(
         view.leaving = leaving(&view, &sweep.managed, &instances, |obj| {
             tenancy.owners_of(obj)
         });
+        view.kept = kept(&view.record, tenancy, &live, &apis);
+        held_by(&mut view.objects, &view.record, tenancy, &live);
         view.stopped = stopped(
             &view.record,
             deploy.stopped,
@@ -324,13 +389,19 @@ pub async fn observe(
         view.failed = deploy.failed_since.map(|record| {
             let index = tenancy.index_of(&record);
             let edges = edges_of(tenancy, &record);
-            let failed = self::view(
+            let mut failed = self::view(
                 cluster, record, index, &live, &edges, &apis, &applied, &manager, lookup,
             );
+            held_by(&mut failed.objects, &failed.record, tenancy, &live);
             failed_only(&view, failed)
         });
         clusters.push(view);
     }
+    let recorded: HashSet<&ResourceId> = clusters
+        .iter()
+        .flat_map(|view| view.objects.iter().map(|o| &o.rid))
+        .collect();
+    copies.retain(|copy| !recorded.contains(&copy.rid));
     for view in &mut clusters {
         describe_from_pods(client, &mut view.objects, &live).await;
         if let Some(failed) = &mut view.failed {
@@ -342,6 +413,7 @@ pub async fn observe(
         unreadable: sweep.forbidden,
         unavailable: sweep.unavailable,
         problems,
+        copies,
     })
 }
 
@@ -355,9 +427,39 @@ struct Apis {
     unavailable: HashSet<String>,
     /// The API groups that serve each kind.
     groups_by_kind: HashMap<String, BTreeSet<String>>,
+    /// Discovery lists only some of the kinds the cluster serves
+    /// ([`super::discovery::Discovery::partial`]).
+    partial: bool,
 }
 
 impl Apis {
+    /// Return why Kix cannot tell whether an object of `rid`'s kind is on
+    /// the cluster, or `None` when it can.
+    fn unread(&self, rid: &ResourceId) -> Option<String> {
+        let kind = crate::manifest::types::qualified_kind(&rid.group, &rid.kind);
+        if self
+            .unreadable
+            .contains(&(rid.group.clone(), rid.kind.clone()))
+        {
+            Some(format!("this account may not list {kind} objects"))
+        } else if self.serves(&rid.group, &rid.kind) {
+            None
+        } else if self.unavailable.contains(&rid.group) {
+            Some(format!("the API of group {} did not answer", rid.group))
+        } else if self.partial {
+            Some(format!("the saved objects hold no {kind} objects"))
+        } else {
+            None
+        }
+    }
+
+    /// Return why Kix cannot tell whether an object it cannot name is on the
+    /// cluster, or `None` when it read every kind.
+    fn unread_unnamed(&self) -> Option<String> {
+        (!self.unreadable.is_empty() || !self.unavailable.is_empty() || self.partial)
+            .then(|| "Kix cannot name the object, and some kinds were not read".to_string())
+    }
+
     /// Return whether discovery found `kind` in `group`.
     fn serves(&self, group: &str, kind: &str) -> bool {
         self.groups_by_kind
@@ -369,6 +471,7 @@ impl Apis {
     /// [`inventory::resource_fqn`] writes them) this account may not list.
     fn of(discovery: &super::discovery::Discovery, forbidden: &[String]) -> Apis {
         let mut apis = Apis {
+            partial: discovery.is_partial(),
             unavailable: discovery
                 .unavailable()
                 .iter()
@@ -414,14 +517,26 @@ struct Live<'a> {
 }
 
 impl<'a> Live<'a> {
-    fn of(objects: &'a [DynamicObject]) -> Live<'a> {
+    fn of(objects: &'a [impl Borrow<DynamicObject>]) -> Live<'a> {
+        let objects = || objects.iter().map(Borrow::borrow);
         Live {
-            by_hash: objects
-                .iter()
+            by_hash: objects()
                 .filter_map(|o| Some((annotation(o, keys::IDENTITY_HASH)?, o)))
                 .collect(),
-            by_rid: objects.iter().map(|o| (drift::resource_id(o), o)).collect(),
+            by_rid: objects().map(|o| (drift::resource_id(o), o)).collect(),
         }
+    }
+
+    /// Return this index with each of `copies` found by name, unless Kix
+    /// wrote an object of that name. An object a deploy record names can be
+    /// among them: a restore from a backup can create it again without the
+    /// entry of Kix's field manager. It is on the cluster, so it is not
+    /// missing, and the drift check says that Kix did not write it.
+    fn or_named(mut self, copies: &'a [impl Borrow<DynamicObject>]) -> Live<'a> {
+        for copy in copies.iter().map(Borrow::borrow) {
+            self.by_rid.entry(drift::resource_id(copy)).or_insert(copy);
+        }
+        self
     }
 }
 
@@ -467,7 +582,11 @@ fn view(
         Some(index) => {
             let mut out = Vec::new();
             for (key, package) in &index.packages {
-                for hash in std::iter::once(&package.instance).chain(&package.resources) {
+                // An instance revision without its PackageInstance object
+                // indexes the instance with an empty hash, which names no
+                // object.
+                let instance = std::iter::once(&package.instance).filter(|h| !h.is_empty());
+                for hash in instance.chain(&package.resources) {
                     out.push(Expected {
                         hash: hash.clone(),
                         package: Some(key.clone()),
@@ -569,14 +688,9 @@ fn view(
             // missing.
             let obj =
                 by_hash.or_else(|| name.as_ref().and_then(|rid| live.by_rid.get(rid)).copied());
-            let unreadable = match &name {
-                Some(rid) => {
-                    apis.unreadable
-                        .contains(&(rid.group.clone(), rid.kind.clone()))
-                        || (apis.unavailable.contains(&rid.group)
-                            && !apis.serves(&rid.group, &rid.kind))
-                }
-                None => !apis.unreadable.is_empty() || !apis.unavailable.is_empty(),
+            let unread = match &name {
+                Some(rid) => apis.unread(rid),
+                None => apis.unread_unnamed(),
             };
             let deleting = obj.and_then(Deleting::of);
             let (presence, content, readiness, depends_on) = match obj {
@@ -615,11 +729,35 @@ fn view(
                 None if ambiguous.is_some() => {
                     (Presence::Ambiguous, None, Readiness::NotApplicable, vec![])
                 }
-                None if unreadable => (Presence::Unknown, None, Readiness::NotApplicable, vec![]),
+                None if unread.is_some() => {
+                    (Presence::Unknown, None, Readiness::NotApplicable, vec![])
+                }
                 None => (Presence::Missing, None, Readiness::NotApplicable, vec![]),
+            };
+            let unread = match (&presence, &ambiguous) {
+                (Presence::Ambiguous, Some(rid)) => Some(format!(
+                    "the deploy record does not say the API group of {}, and several groups serve that kind",
+                    rid.kind
+                )),
+                (Presence::Unknown, _) => unread,
+                _ => None,
+            };
+            let applied_hash = match (obj, &name) {
+                (Some(obj), _) => applied
+                    .for_live(obj, manager, Some(record.name.as_str()))
+                    .map(str::to_string),
+                (None, Some(rid)) => applied.entry(rid, &e.hash).map(str::to_string),
+                (None, None) => None,
             };
             let name = name.or(ambiguous);
             ObjectView {
+                needs: Vec::new(),
+                uid: obj.and_then(|o| o.metadata.uid.clone()),
+                resource_version: obj.and_then(|o| o.metadata.resource_version.clone()),
+                applied_hash,
+                records: Vec::new(),
+                lifecycle: None,
+                unread,
                 named: name.is_some(),
                 rid: name.unwrap_or_else(|| unnamed_rid(&e.hash)),
                 hash: e.hash.clone(),
@@ -653,7 +791,26 @@ fn view(
         .filter(|o| o.named)
         .map(|o| (o.rid.clone(), o.hash.clone()))
         .collect();
-    for object in &mut objects {
+    let rid_by_hash: HashMap<&str, &ResourceId> = objects
+        .iter()
+        .filter(|o| o.named)
+        .map(|o| (o.hash.as_str(), &o.rid))
+        .collect();
+    let mut needs: Vec<Vec<Need>> = Vec::with_capacity(objects.len());
+    for object in &objects {
+        needs.push(if object.named && edges.records(&object.rid) {
+            edges.needs(&object.rid).cloned().collect()
+        } else {
+            object
+                .depends_on
+                .iter()
+                .filter_map(|d| rid_by_hash.get(d.as_str()))
+                .map(|rid| Need::of(rid, None))
+                .collect()
+        });
+    }
+    for (object, needs) in objects.iter_mut().zip(needs) {
+        object.needs = needs;
         let on_cluster = matches!(object.presence, Presence::Present | Presence::External);
         if on_cluster && object.named && edges.records(&object.rid) {
             object.depends_on = edges
@@ -672,7 +829,94 @@ fn view(
         leaving: Vec::new(),
         failed: None,
         stopped: Vec::new(),
+        kept: Vec::new(),
     }
+}
+
+/// Return the live object that `object` joins, by identity hash, then by
+/// name.
+fn live_of<'a>(object: &ObjectView, live: &Live<'a>) -> Option<&'a DynamicObject> {
+    live.by_hash
+        .get(object.hash.as_str())
+        .or_else(|| live.by_rid.get(&object.rid))
+        .copied()
+}
+
+/// Name the deploy records that hold each of `objects`, of `record`'s
+/// view, and the lifecycle each one's package gives it.
+fn held_by(
+    objects: &mut [ObjectView],
+    record: &Record,
+    tenancy: &super::tenancy::Tenancy,
+    live: &Live<'_>,
+) {
+    let slots: HashMap<&str, Option<&str>> = match &record.revisions {
+        Some(Ok(map)) => map
+            .instances
+            .iter()
+            .filter_map(|(key, name)| match &tenancy.revision(name)?.spec.slot {
+                Slot::Instance { lifecycle, .. } => Some((key.as_str(), lifecycle.as_deref())),
+                Slot::ClusterLevel | Slot::KeptOrphans => None,
+            })
+            .collect(),
+        _ => HashMap::new(),
+    };
+    for object in objects {
+        let mut records = if object.named {
+            tenancy.records_holding(&object.rid)
+        } else {
+            Vec::new()
+        };
+        if !records.contains(&record.name) {
+            records.push(record.name.clone());
+            records.sort();
+        }
+        object.records = records;
+        let from_slot = object
+            .package
+            .as_deref()
+            .and_then(|key| slots.get(key).copied().flatten());
+        object.lifecycle = from_slot.map(str::to_string).or_else(|| {
+            live_of(object, live)
+                .and_then(|o| annotation(o, keys::LIFECYCLE))
+                .map(str::to_string)
+        });
+    }
+}
+
+/// Return the objects `record` lists as kept orphans, each joined with its
+/// live object.
+fn kept(
+    record: &Record,
+    tenancy: &super::tenancy::Tenancy,
+    live: &Live<'_>,
+    apis: &Apis,
+) -> Vec<KeptObject> {
+    let super::tenancy::Kept::Objects(objects) = tenancy.kept(record) else {
+        return Vec::new();
+    };
+    objects
+        .into_iter()
+        .map(|o| {
+            let rid = o.resource_id();
+            let obj = live.by_rid.get(&rid).copied();
+            let presence = match obj {
+                Some(_) => Presence::Present,
+                None if apis.unread(&rid).is_some() => Presence::Unknown,
+                None => Presence::Missing,
+            };
+            KeptObject {
+                instance: o
+                    .instance
+                    .as_ref()
+                    .map(|i| format!("{}/{}", i.namespace, i.name)),
+                presence,
+                uid: obj.and_then(|o| o.metadata.uid.clone()),
+                resource_version: obj.and_then(|o| o.metadata.resource_version.clone()),
+                rid,
+            }
+        })
+        .collect()
 }
 
 /// Count, for each record of `records`, the live objects whose applied hash
@@ -737,13 +981,14 @@ fn stopped<'a>(
 /// note when an older Kix wrote it.
 fn leaving(
     view: &ClusterView,
-    live: &[DynamicObject],
+    live: &[impl Borrow<DynamicObject>],
     instances: &super::migrate::Instances,
     owners: impl Fn(&DynamicObject) -> Vec<String>,
 ) -> Vec<Leaving> {
     let rids: HashSet<&ResourceId> = view.objects.iter().map(|o| &o.rid).collect();
     let mut out: Vec<Leaving> = live
         .iter()
+        .map(Borrow::borrow)
         .filter(|obj| !rids.contains(&drift::resource_id(obj)))
         .filter_map(|obj| Some((obj, Deleting::of(obj)?)))
         .filter(|(obj, _)| owners(obj).contains(&view.cluster))
@@ -827,11 +1072,7 @@ async fn describe_from_pods(client: &Client, objects: &mut [ObjectView], live: &
         if !matches!(o.readiness, Readiness::NotReady(_)) || o.deleting.is_some() {
             return None;
         }
-        let obj = live
-            .by_hash
-            .get(o.hash.as_str())
-            .or_else(|| live.by_rid.get(&o.rid))
-            .copied()?;
+        let obj = live_of(o, live)?;
         if !readiness::is_rollout(o.rid.group_kind()) {
             return None;
         }
@@ -851,7 +1092,7 @@ fn readiness_of(obj: &DynamicObject) -> Readiness {
     let kind = rid.group_kind();
     if let Some(reason) = readiness::deletion_reason(obj) {
         Readiness::NotReady(reason)
-    } else if readiness::is_immediate(kind, &obj.data) {
+    } else if readiness::is_immediate(kind, &obj.data, readiness::has_declared_readiness(obj)) {
         Readiness::NotApplicable
     } else if readiness::check_readiness(obj, kind) {
         Readiness::Ready

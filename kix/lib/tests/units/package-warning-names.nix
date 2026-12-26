@@ -254,7 +254,7 @@ in
       "meta.warnings is set, but meta.name is not set."
     ]
     && bad (declares // { name = "experimental/shop"; }) [
-      "meta.name is \"experimental/shop\", which is not a valid package name. Kix stopped the build."
+      "meta.name is \"experimental/shop\", which is not a valid package name."
     ]
     && bad (declares // { name = "my.shop"; }) [ "is not a valid package name" ]
     && bad (declares // { name = "Shop"; }) [ "is not a valid package name" ]
@@ -653,7 +653,7 @@ in
                   );
                 in
                 map (short: "${level}/${folder}: ${short}") (
-                  builtins.filter (short: !(lib.hasInfix "rule = \"${short}\";" source)) (
+                  builtins.filter (short: !(sourceLines.contains "rule = \"${short}\";" source)) (
                     builtins.attrNames (meta.warnings or { })
                   )
                 )

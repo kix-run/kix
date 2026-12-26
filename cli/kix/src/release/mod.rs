@@ -13,10 +13,13 @@
 //!
 //! An install unpacks into a `tmp-*` directory beside the installed versions
 //! and renames the result into place, so `<data dir>/<version>` is either a
-//! whole release or absent ([`crate::installs`]).
+//! whole release or absent ([`crate::installs`]). The version directory
+//! keeps the signed `SHA256SUMS` and the archive, so Kix can check the
+//! install against its release later ([`record`]).
 
 pub mod download;
 pub mod index;
+pub mod record;
 pub mod trust;
 pub mod verify;
 
@@ -27,6 +30,7 @@ use sha2::Digest;
 use crate::installs::{self, Install};
 use crate::version::policy::Requirement;
 use crate::version::{self, Version};
+use record::SignedSums;
 use verify::Signed;
 
 /// The environment variable that points Kix at another release source: a
@@ -154,6 +158,9 @@ pub enum InstallError {
     )]
     BadChanges { version: String, message: String },
 
+    #[error("{report}")]
+    NotIntact { report: String },
+
     #[error("{}", installs::NO_HOME)]
     NoHome,
 
@@ -199,7 +206,22 @@ fn no_release_message(
             ". Kix {pre} is a prerelease, which Kix installs only when it is named exactly. To install it, run `kix self install {pre}`"
         ));
     }
+    if let Some(hint) = nightly_not_listed_yet(req) {
+        message.push_str(&format!(". {hint}"));
+    }
     message
+}
+
+/// The sentence for a nightly `version` the release index does not list.
+/// The index lists a nightly only after the site is rebuilt, some minutes
+/// after the nightly is published, so a person who started one by hand can
+/// ask for it too early. `None` for any other version.
+pub fn nightly_not_listed_yet(version: &str) -> Option<String> {
+    version.contains("nightly.").then(|| {
+        format!(
+            "If https://github.com/kix-run/kix-nightly/releases/tag/v{version} exists, the release index does not list it yet: run the command again later"
+        )
+    })
 }
 
 impl InstallError {
@@ -246,9 +268,11 @@ pub struct Installed {
     pub warnings: Vec<String>,
 }
 
-/// Install the newest release that meets `req` for `system` from `source`,
-/// unless that version is installed already. `starting` is called with the
-/// version before Kix downloads it.
+/// Install the newest release that meets `req` for `system` from `source`.
+/// When that version is installed already, check it against its signed
+/// release ([`record::check`]) instead, and refuse it when it differs. With
+/// `reinstall`, download it again and replace the installed copy.
+/// `starting` is called with the version before Kix downloads it.
 ///
 /// A minor requirement chooses from the index, so it needs a fresh index and
 /// never picks a withdrawn release. An exact version needs only the index's
@@ -263,6 +287,7 @@ pub fn install(
     req: &Requirement,
     system: &str,
     source: &Source,
+    reinstall: bool,
     starting: &dyn Fn(&Version),
 ) -> Result<Installed, InstallError> {
     let keys = verify::trusted_keys(Signed::Sums, source, verify::test_key().as_deref());
@@ -309,12 +334,22 @@ pub fn install(
             },
         })?;
     let v = release.version.release();
-    if let Some(existing) = installs::installed()
+    let existing = installs::installed()
         .into_iter()
-        .find(|i| i.version == release.version)
-    {
+        .find(|i| i.version == release.version);
+    if let Some(existing) = existing.as_ref().filter(|_| !reinstall) {
+        let check = record::check(existing);
+        match check {
+            record::Check::Intact => {}
+            record::Check::NoRecord => warnings.push(check.report(existing)),
+            _ => {
+                return Err(InstallError::NotIntact {
+                    report: check.report(existing),
+                });
+            }
+        }
         return Ok(Installed {
-            install: existing,
+            install: existing.clone(),
             downloaded: false,
             warnings,
         });
@@ -324,7 +359,7 @@ pub fn install(
     let sums = verified_sums(&mut fetcher, release, &keys, &unreachable)?;
 
     let file = format!("kix-{system}.tar.gz");
-    let expected = verify::sum_for(&sums, &file).ok_or_else(|| InstallError::NotInSums {
+    let expected = verify::sum_for(&sums.text(), &file).ok_or_else(|| InstallError::NotInSums {
         version: v.clone(),
         file: file.clone(),
     })?;
@@ -354,8 +389,21 @@ pub fn install(
             reason: download::ArchiveError::NoKix { top },
         });
     }
+    record::write(&new, &archive, &sums).map_err(InstallError::io(&new))?;
     let dest = data.join(&v);
-    move_into_place(&new, &dest)?;
+    // A reinstall moves the old copy into the download directory, which is
+    // removed when this returns, and moves it back if the new copy cannot
+    // take its place.
+    let old = tmp.0.join("replaced");
+    if existing.is_some() {
+        std::fs::rename(&dest, &old).map_err(InstallError::io(&dest))?;
+    }
+    if let Err(e) = move_into_place(&new, &dest) {
+        if existing.is_some() {
+            let _ = std::fs::rename(&old, &dest);
+        }
+        return Err(e);
+    }
     Ok(Installed {
         install: Install {
             version: release.version.clone(),
@@ -367,13 +415,13 @@ pub fn install(
 }
 
 /// Fetch the `SHA256SUMS` of `release` and check its signature against
-/// `keys`. Return its text.
+/// `keys`.
 fn verified_sums(
     fetcher: &mut download::Fetcher,
     release: &index::Release,
     keys: &[(String, [u8; 32])],
     unreachable: &dyn Fn(String) -> InstallError,
-) -> Result<String, InstallError> {
+) -> Result<SignedSums, InstallError> {
     let v = release.version.release();
     let no_signature = || InstallError::NoSignature { version: v.clone() };
     let sig_path = release.signature.as_deref().ok_or_else(no_signature)?;
@@ -392,7 +440,10 @@ fn verified_sums(
     let signature = verify::parse_signature(&String::from_utf8_lossy(&sig_text), Signed::Sums)
         .map_err(bad_signature)?;
     verify::verify(&sums, &signature, keys).map_err(bad_signature)?;
-    Ok(String::from_utf8_lossy(&sums).into_owned())
+    Ok(SignedSums {
+        sums,
+        signature: sig_text,
+    })
 }
 
 /// Return the release index at `source`, once [`trust`] accepts it.
@@ -427,7 +478,7 @@ pub fn changes(
         url: source.to_string(),
         message,
     };
-    let sums = verified_sums(&mut fetcher, release, &keys, &unreachable)?;
+    let sums = verified_sums(&mut fetcher, release, &keys, &unreachable)?.text();
     let file = changes_file(&release.version);
     let Some(expected) = verify::sum_for(&sums, &file) else {
         return Ok(None);
@@ -568,6 +619,19 @@ mod tests {
                 Some("0.9.0-rc.1")
             ),
             "no Kix 0.9 release exists for x86_64-linux. The newest release is 0.8.4. Kix 0.9.0-rc.1 is a prerelease, which Kix installs only when it is named exactly. To install it, run `kix self install 0.9.0-rc.1`"
+        );
+    }
+
+    #[test]
+    fn a_missing_nightly_may_not_be_listed_yet() {
+        assert_eq!(
+            no_release_message(
+                "0.15.0-nightly.202612231603",
+                "x86_64-linux",
+                Some("0.14.1"),
+                None
+            ),
+            "no Kix 0.15.0-nightly.202612231603 release exists for x86_64-linux. The newest release is 0.14.1. If https://github.com/kix-run/kix-nightly/releases/tag/v0.15.0-nightly.202612231603 exists, the release index does not list it yet: run the command again later"
         );
     }
 }

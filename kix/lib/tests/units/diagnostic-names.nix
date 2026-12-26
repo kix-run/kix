@@ -130,7 +130,7 @@ in
     let
       listed = inGroup "validation";
     in
-    (lib.sort (a: b: a < b) checkNames == lib.sort (a: b: a < b) listed && builtins.length listed == 27)
+    (lib.sort (a: b: a < b) checkNames == lib.sort (a: b: a < b) listed && builtins.length listed == 28)
     || throw "validate.nix names ${builtins.toJSON checkNames}, the registry lists ${builtins.toJSON listed}";
 
   # A warning record must set `rule` to a `library.*` name in the registry.

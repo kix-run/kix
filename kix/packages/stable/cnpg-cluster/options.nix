@@ -151,6 +151,48 @@
     '';
   };
 
+  restore = lib.mkOption {
+    type = lib.types.nullOr (
+      lib.types.submodule {
+        options = {
+          serverName = lib.mkOption {
+            type = lib.types.strMatching "[A-Za-z0-9][-A-Za-z0-9._]*";
+            example = "data-postgres";
+            description = ''
+              Folder under `backup.destinationPath` that holds the backups to
+              restore: the `backup.serverName` of the Cluster that wrote
+              them, `<namespace>-<instance>` by default. It must differ
+              from this Cluster's own `backup.serverName`, because
+              CloudNativePG archives only into an empty folder.
+            '';
+          };
+          targetTime = lib.mkOption {
+            type = lib.types.nullOr lib.types.nonEmptyStr;
+            default = null;
+            example = "2026-12-23T10:00:00Z";
+            description = ''
+              Point in time to restore to (`recoveryTarget.targetTime`), as
+              an RFC 3339 timestamp with its time zone. CloudNativePG
+              starts from the last base backup before it and replays the
+              archived WAL up to it. Null replays all archived WAL.
+            '';
+          };
+        };
+      }
+    );
+    default = null;
+    description = ''
+      Create the Cluster from the backups in the `backup` store
+      (`bootstrap.recovery` through the Barman Cloud plugin), instead of an
+      empty database. CloudNativePG restores only when it creates the
+      Cluster, so to restore over a Cluster that exists, delete the Cluster
+      and deploy again. Each restore needs a new, empty
+      `backup.serverName`. Once the Cluster runs, setting `restore` back to
+      null keeps its data. Requires `backup`, and cannot be combined with
+      `import`.
+    '';
+  };
+
   import = lib.mkOption {
     type = lib.types.nullOr (
       lib.types.submodule {
@@ -239,15 +281,56 @@
       lib.types.submodule {
         options = {
           name = lib.mkOption {
-            type = lib.types.strMatching "[a-z0-9_-]+";
-            description = "PostgreSQL extension name passed to `CREATE EXTENSION`, such as `vector`.";
+            type = lib.types.strMatching "[a-z0-9]([-a-z0-9_]*[a-z0-9])?";
+            description = "Unique name for the image volume, mounted at `/extensions/<name>`: up to 59 lowercase letters, digits, hyphens, or underscores, starting and ending with a letter or digit. Set the PostgreSQL extension names in `provides`.";
           };
           image = kix.options.image {
-            description = "Container image containing the extension (such as `ghcr.io/cloudnative-pg/pgvector`), mounted read-only into each PostgreSQL pod. Set `repository` and `tag`, plus `digest` to pin the image.";
+            description = "Container image containing the extension files or shared libraries (such as `ghcr.io/cloudnative-pg/pgvector`), mounted read-only into each PostgreSQL pod. Set `repository` and `tag`, plus `digest` to pin the image.";
           };
-          version = lib.mkOption {
-            type = kix.contracts.postgresDatabase.helpers.versionType;
-            description = "Extension version in the image, as dot-separated numbers such as `\"0.8.1\"`. When a connected `cnpg-database` enables the extension, CloudNativePG installs this version. At build time, Kix checks it against the version ranges requested on the database and by connected applications.";
+          provides = lib.mkOption {
+            type = lib.types.attrsOf kix.contracts.postgresDatabase.helpers.versionType;
+            example = {
+              vector = "0.8.1";
+            };
+            description = "PostgreSQL extensions in the image, mapping each `CREATE EXTENSION` name to its version (dot-separated numbers such as `\"0.8.1\"`). When a connected `cnpg-database` enables one of these extensions, CloudNativePG installs that version. At build time, Kix checks each version against the ranges required on the database and by connected applications. Set `{ }` when the image supplies only shared libraries.";
+          };
+          extension_control_path = lib.mkOption {
+            type = lib.types.nullOr (lib.types.listOf lib.types.str);
+            default = null;
+            description = "Directories in the image (relative to the image root, without `..`) to add to PostgreSQL's `extension_control_path`, where PostgreSQL looks for `.control` and SQL files. Leave `null` for CloudNativePG's default (`\"/share\"`).";
+          };
+          dynamic_library_path = lib.mkOption {
+            type = lib.types.nullOr (lib.types.listOf lib.types.str);
+            default = null;
+            description = "Directories in the image (relative to the image root, without `..`) to add to PostgreSQL's `dynamic_library_path`, where PostgreSQL loads extension `.so` modules. Leave `null` for CloudNativePG's default (`\"/lib\"`).";
+          };
+          ld_library_path = lib.mkOption {
+            type = lib.types.nullOr (lib.types.listOf lib.types.str);
+            default = null;
+            description = "Directories in the image (relative to the image root, without `..`) to add to `LD_LIBRARY_PATH` on the PostgreSQL process, for extra shared libraries that an extension links against. Leave `null` for CloudNativePG's default.";
+          };
+          bin_path = lib.mkOption {
+            type = lib.types.nullOr (lib.types.listOf lib.types.str);
+            default = null;
+            description = "Directories in the image (relative to the image root, without `..`) to append to `PATH` on the PostgreSQL process. Leave `null` for CloudNativePG's default.";
+          };
+          env = lib.mkOption {
+            type = lib.types.listOf (
+              lib.types.submodule {
+                options = {
+                  name = lib.mkOption {
+                    type = lib.types.strMatching "[a-zA-Z_][a-zA-Z0-9_]*";
+                    description = "Name of the environment variable.";
+                  };
+                  value = lib.mkOption {
+                    type = lib.types.str;
+                    description = "Value of the environment variable. CloudNativePG replaces `\${image_root}` with the image's mount path (`/extensions/<name>`). In `.nix` files, escape `\${` as `\"\\\${image_root}/share\"`.";
+                  };
+                };
+              }
+            );
+            default = [ ];
+            description = "Environment variables to set in the PostgreSQL process for this image. Changing `env` does not trigger a pod restart, so changes take effect only after the PostgreSQL pods restart.";
           };
         };
       }
@@ -256,25 +339,28 @@
     example = lib.literalExpression ''
       [
         {
-          name = "vector";
+          name = "pgvector";
           image = {
             repository = "ghcr.io/cloudnative-pg/pgvector";
             tag = "0.8.1-18-trixie";
             digest = "sha256:...";
           };
-          version = "0.8.1";
+          provides.vector = "0.8.1";
         }
       ]
     '';
     description = ''
       PostgreSQL extensions to mount from separate container images
       (`spec.postgresql.extensions`). CloudNativePG mounts each image read-only
-      into the PostgreSQL pods. When a connected `cnpg-database` (directly or
+      into the PostgreSQL pods. Each entry's `provides` maps the extensions in
+      that image to their versions (one image can supply several extensions, or
+      only shared libraries). When a connected `cnpg-database` (directly or
       through `cnpg-pooler`) enables a listed extension, CloudNativePG installs
-      its `version`. At build time, Kix checks `version` against the version
-      ranges requested on the database and by connected applications.
+      the version from `provides`. At build time, Kix checks that version
+      against the version ranges requested on the database and by connected
+      applications.
 
-      To upgrade an extension, update its `image` and `version` together.
+      To upgrade an extension, update the entry's `image` and its version in `provides` together.
       CloudNativePG restarts the PostgreSQL pods to mount the new image and
       updates the extension in each database. Right after the `Cluster` changes,
       it still reports `Ready` before the pods begin restarting, so the first
@@ -309,7 +395,9 @@
       set, `externalClusters`, `bootstrap.recovery`, and
       `bootstrap.pg_basebackup`.
       `topologySpreadConstraints` replaces the spread derived from the
-      availability level, and `enablePDB` replaces the package default.
+      availability level, and at `node` and `zone` must still keep the
+      instances on separate nodes or zones (`[K3077]`). `enablePDB`
+      replaces the package default.
     '';
   };
 }

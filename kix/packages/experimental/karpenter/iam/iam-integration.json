@@ -1,0 +1,77 @@
+{
+  "Statement": [
+    {
+      "Action": "iam:PassRole",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": [
+            "ec2.amazonaws.com",
+            "ec2.amazonaws.com.cn"
+          ]
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "${KarpenterNodeRole.Arn}",
+      "Sid": "AllowPassingInstanceRole"
+    },
+    {
+      "Action": [
+        "iam:CreateInstanceProfile"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/eks:eks-cluster-name": "${ClusterName}",
+          "aws:RequestTag/kubernetes.io/cluster/${ClusterName}": "owned",
+          "aws:RequestTag/topology.kubernetes.io/region": "${AWS::Region}"
+        },
+        "StringLike": {
+          "aws:RequestTag/karpenter.k8s.aws/ec2nodeclass": "*"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:${AWS::Partition}:iam::${AWS::AccountId}:instance-profile/*",
+      "Sid": "AllowScopedInstanceProfileCreationActions"
+    },
+    {
+      "Action": [
+        "iam:TagInstanceProfile"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/eks:eks-cluster-name": "${ClusterName}",
+          "aws:RequestTag/kubernetes.io/cluster/${ClusterName}": "owned",
+          "aws:RequestTag/topology.kubernetes.io/region": "${AWS::Region}",
+          "aws:ResourceTag/kubernetes.io/cluster/${ClusterName}": "owned",
+          "aws:ResourceTag/topology.kubernetes.io/region": "${AWS::Region}"
+        },
+        "StringLike": {
+          "aws:RequestTag/karpenter.k8s.aws/ec2nodeclass": "*",
+          "aws:ResourceTag/karpenter.k8s.aws/ec2nodeclass": "*"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:${AWS::Partition}:iam::${AWS::AccountId}:instance-profile/*",
+      "Sid": "AllowScopedInstanceProfileTagActions"
+    },
+    {
+      "Action": [
+        "iam:AddRoleToInstanceProfile",
+        "iam:RemoveRoleFromInstanceProfile",
+        "iam:DeleteInstanceProfile"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/kubernetes.io/cluster/${ClusterName}": "owned",
+          "aws:ResourceTag/topology.kubernetes.io/region": "${AWS::Region}"
+        },
+        "StringLike": {
+          "aws:ResourceTag/karpenter.k8s.aws/ec2nodeclass": "*"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:${AWS::Partition}:iam::${AWS::AccountId}:instance-profile/*",
+      "Sid": "AllowScopedInstanceProfileActions"
+    }
+  ],
+  "Version": "2012-10-17"
+}

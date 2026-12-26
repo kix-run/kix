@@ -49,7 +49,7 @@ kix.buildCluster {
 | [`k8sVersion`](#cluster-capabilities-and-nodes) | `nullOr str` | `null` | Target Kubernetes version checked against package `meta.k8s` constraints. |
 | [`cluster.kubernetes.uid`](#cluster-capabilities-and-nodes) | `nullOr str` | `null` | UID of the target cluster's `kube-system` Namespace. Binds the definition to that one Kubernetes cluster. |
 | [`cluster.recordNamespace`](#clusterrecordnamespace) | `str` | `"kube-system"` | Namespace that holds the `PackageInstance` record of each instance under a `_`-prefixed key such as `instances._cluster`. |
-| [`cluster.domain`](#cluster-network) | `nullOr str` | `null` | Public base domain used by `kix.expose` when an instance omits `ingress.host`. |
+| [`cluster.domain`](#cluster-network) | `nullOr str` | `null` | Public base domain used by `kix.expose` when a route's option set omits `host`. |
 | [`clusterDomain`](#cluster-network) | `str` | `"cluster.local"` | In-cluster DNS suffix used when constructing `out.fqdn`. |
 | [`cluster.network`](#cluster-network) | submodule | `{ }` | Pod CIDR, Service CIDR, and upstream DNS resolvers. |
 | [`cluster.containerd`](#cluster-capabilities-and-nodes) | submodule | standard containerd paths | Node containerd socket, registry config path, content store path, and layer retention setting. |
@@ -66,7 +66,8 @@ kix.buildCluster {
 | `clusterLabels` | `attrsOf str` | `{ }` | Labels added to `metadata.labels` on every rendered resource. |
 | `globalPartsOverlays` | `listOf raw` | `[ ]` | Post-build overlay functions (`scope: self: base: attrset`) applied to every instance. |
 | [`instances`](/docs/reference/instances-and-composition/#instances) | `attrsOf (attrsOf submodule)` | `{ }` | Package instances and imports grouped by `<namespace>.<instanceName>`. |
-| `consumers` | `attrsOf submodule` | `{ }` | Hosted Kix consumer clusters and their granted namespaces, quotas, and shared services. |
+| [`consumers`](#platforms-and-consumers) | `attrsOf submodule` | `{ }` | Other Kix clusters this cluster hosts on the same Kubernetes cluster, and what each may use. |
+| [`protectConsumerNamespaces`](#what-holds-a-consumer-to-its-grant) | `bool` | `true` | Refuse changes to a consumer's Namespace, ResourceQuotas, and LimitRanges from accounts whose right to change them comes only from a RoleBinding. |
 | `reservedNamespaces` | `listOf str` | `[ ]` | Additional namespaces owned by a platform cluster that consumer clusters may not use. |
 | `secretsRecipient` | `nullOr str` | `null` | Public key (such as an age recipient) recorded in generated consumer interface files. |
 
@@ -85,8 +86,10 @@ The four availability levels form an ordered scale:
 | --- | --- | --- |
 | `none` | None (single pod or downtime during updates is acceptable). | `ScheduleAnyway` |
 | `pod` | Loss of a single pod or a rolling update. | `ScheduleAnyway` |
-| `node` | Loss of a single node. | `DoNotSchedule` on `hostKey` |
-| `zone` | Loss of a single availability zone. | `DoNotSchedule` on `zoneKey`, `ScheduleAnyway` on `hostKey` |
+| `node` | Loss of a single node. | At most one replica per node: `DoNotSchedule` with `minDomains` on `hostKey` |
+| `zone` | Loss of a single availability zone. | At most one replica per zone and one per node: `DoNotSchedule` with `minDomains` on `zoneKey` and on `hostKey` |
+
+At `node` and `zone`, any replica without a free eligible node or zone stays `Pending`, and Deployments roll out without surge pods. Use `replicasPerDomain` when a workload needs multiple replicas per node or zone (see [`replicasPerDomain` and `surge`](/docs/reference/instances-and-composition/#replicasperdomain-and-surge) and [`kix.availability.spreadConstraints`](/docs/reference/composition-helpers/#spreadconstraints)).
 
 Kix derives `cluster.availability.substrate` from `cluster.capabilities`:
 
@@ -96,7 +99,7 @@ Kix derives `cluster.availability.substrate` from `cluster.capabilities`:
 | `availabilityZones` has 2 or more entries | `"zone"` |
 | Otherwise (`multiNode = true` with 0 or 1 zones, or unknown capabilities) | `"node"` |
 
-When `multiNode` or `availabilityZones` is `null` (unknown), Kix derives `"node"` and emits a cluster warning asking you to declare the capability explicitly. If an active instance's `availability` (from `instances.<namespace>.<name>.availability` or `cluster.availability.default`) exceeds a known substrate, Kix fails the build. Inactive `optional` instances are not deployed, so Kix skips this check for them.
+When `multiNode` or `availabilityZones` is `null` (unknown), Kix derives `"node"` and emits a cluster warning asking you to declare the capability explicitly. If an active instance's `availability` (from `instances.<namespace>.<name>.availability` or `cluster.availability.default`) exceeds a known substrate, Kix fails the build. Requesting `"zone"` also fails the build (`[K8462]`) unless `availabilityZones` contains at least two zones, regardless of `multiNode`. Inactive `optional` instances are not deployed, so Kix skips these checks for them.
 
 :::note[Sizing a small multi-node cluster]
 On a cluster with two or more nodes, `cluster.availability.default` is at least `"node"`, so packages that scale with availability run two or more replicas of each workload (for example, `cert-manager` runs two controller, two webhook, and two cainjector pods). Installing several such packages on small nodes can exhaust CPU requests and leave DaemonSet pods unschedulable. To run one replica by default across the cluster, set `cluster.availability.default = "none"`. To change a single package, set [`availability`](/docs/reference/instances-and-composition/#availability) on its instance.
@@ -108,7 +111,7 @@ cluster.capabilities.availabilityZones = [ "eu-west-1a" "eu-west-1b" "eu-west-1c
 cluster.availability.default = "zone";
 ```
 
-Packages receive the resolved level as their `availability` argument and use [`kix.availability.pick`](/docs/reference/composition-helpers/) to choose replica counts. For every Deployment and StatefulSet with `spec.replicas > 1` (unless the workload defines its own `topologySpreadConstraints`), Kix automatically injects `topologySpreadConstraints` across `cluster.topology.failureDomainKeys` and emits a `PodDisruptionBudget` with `maxUnavailable = 1`.
+Packages receive the resolved level as their `availability` argument and use [`kix.availability.pick`](/docs/reference/composition-helpers/) to choose replica counts. For every Deployment and StatefulSet with `spec.replicas > 1` (unless the workload defines its own `topologySpreadConstraints`), Kix automatically injects `topologySpreadConstraints` across `cluster.topology.failureDomainKeys` and emits a `PodDisruptionBudget` with `maxUnavailable = 1`. At `"node"` and `"zone"`, custom placement must enforce the same per-node or per-zone limit (`[K3077]`), and the workload still receives the derived `PodDisruptionBudget` and no-surge rollout strategy.
 
 :::tip[Use it in a task]
 See [Set the cluster availability level](/docs/how-to/platform-capabilities/set-the-cluster-availability-level/) for configuring capabilities and inspecting derived replicas and PodDisruptionBudgets.
@@ -241,7 +244,7 @@ A `_cluster` instance and an instance in the record namespace cannot share a nam
 | Option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `clusterDomain` | `str` | `"cluster.local"` | Internal Kubernetes DNS suffix used to build `<name>.<namespace>.svc.<clusterDomain>` on every resource's `out.fqdn`. Change this only if your cluster's kubelet and DNS service use a custom domain. |
-| `cluster.domain` | `nullOr str` | `null` | Public base domain for ingress routes. When set, `kix.expose` derives `<instanceName>.<cluster.domain>` for instances that do not set `config.ingress.host`. |
+| `cluster.domain` | `nullOr str` | `null` | Public base domain for ingress routes. When set, `kix.expose` derives `<name>.<cluster.domain>` for a route whose option set has no `host`. `<name>` is the instance name for the route that reads `config.ingress`, and `<instance>-<route>` for a [named route](/docs/reference/composition-helpers/#publishing-a-second-route) that reads `config.<route>.ingress`. |
 | `cluster.network.podCidr` | `nullOr str` | `null` | Pod network CIDR (`"10.244.0.0/16"` on `kind`; `"10.42.0.0/16"` on `k3s` and `rke2`). Read by the `cilium` package when deploying its chart with `cluster-pool` IPAM. |
 | `cluster.network.serviceCidr` | `nullOr str` | `null` | Service network CIDR (for example, `"10.96.0.0/16"`). On EKS, standard `NetworkPolicy` generation excludes this range from outbound `world` rules and uses its first IPv4 address for API server egress when `cluster.network.apiServer.cidrs` is empty. |
 | `cluster.network.nodeCidrs` | `listOf str` | `[ ]` | IP ranges of the cluster's nodes. Standard `NetworkPolicy` generation uses these ranges for rules targeting nodes (`host`, `remote-node`, `cluster`, and host-network scrape targets), failing the build if a policy targets nodes while this list is empty. Excluded from outbound `world` rules on GKE, and kept on EKS where nodes share VPC subnets with VPC endpoints, load balancers, and databases. Ignored by Cilium. |
@@ -286,7 +289,7 @@ Role names come from the closed registry in `kix/lib/eval/roles.nix`. Every role
 | `network-policy-enforcer` | `netpol` rule builders | `cilium`, or `platform-network-policy` (built into `gke` and `gke-autopilot`, and into `eks` when `cluster.flavor.eks.networkPolicy = "vpc-cni"`) | Required when `networkPolicy.enable = true`. |
 | `dns` | `fqdn` | `coredns` | Workloads with cross-instance Service dependencies are ordered after the active DNS provider. |
 | `storageClasses` | `storageClassName` | `storage-classes` | Default StorageClass provider for PVCs and StatefulSets. |
-| `loadBalancer` | none | none (environment role) | Checked by `scope.mkResource` on `Service` objects with `type: LoadBalancer` (unless `loadBalancerClass` comes from `kix.providedLoadBalancerClass`). |
+| `loadBalancer` | none | `experimental/aws-load-balancer-controller`, or the environment | Checked by `scope.mkResource` on `Service` objects with `type: LoadBalancer` (unless `loadBalancerClass` comes from `kix.providedLoadBalancerClass`). When the provider sets `meta.loadBalancerClass`, a `Service` of that class depends on the provider, and a `Service` without a class gets the warning `library.loadBalancerClassMissing`. |
 | `metricsApi` | none | `metrics-server` | Checked on `HorizontalPodAutoscaler` resources reading `metrics.k8s.io`, KEDA `ScaledObject` resources with a `cpu` or `memory` trigger, and packages calling `scope.requireMetricsApi`. |
 | `registryMirror` | none | `spegel` | Prevents running a second node-local OCI mirror when `embedded-registry` is enabled on k3s or RKE2 (`exclusive`). |
 | `gatewayApi` | `crds` (`GatewayClass`, `Gateway`, `HTTPRoute`, and the other standard Gateway API kinds) | `gateway-api` | Provides Gateway API CRD handles to packages such as `envoy-gateway-controller`, `envoy-gateway`, and `traefik`. |
@@ -301,6 +304,17 @@ cluster.roles.cni = {
   provider = null;
 };
 instances.kube-system.cilium.package = packages.experimental.cilium;
+```
+
+To run Kix's `coredns` package in place of the CoreDNS that `k3s`, `rke2`, `kind`, `kubeadm`, or `talos` installs, disable that CoreDNS and set the `dns` binding to `"absent"`. The flavor then leaves out its network policy rules for CoreDNS, and the `coredns` package supplies its own:
+
+```nix
+# k3s started with --disable coredns
+cluster.roles.dns.binding = "absent";
+instances.kube-system.kube-dns = {
+  package = packages.experimental.coredns;
+  config.clusterIP = "10.43.0.10"; # the kubelet's clusterDNS
+};
 ```
 
 ## Cluster factBehavior
@@ -413,6 +427,76 @@ namespaces.apps = {
 - **ResourceQuota**: Kix sums the minimum pod, CPU, memory, and storage usage across all workloads in the namespace (including custom resources whose CRD declares `usesAtLeast`) and compares the total against `namespaces.<name>.resourceQuota`, any unscoped `ResourceQuota` resource in the namespace, and any consumer interface quota. If the minimum usage exceeds a limit, evaluation fails with one error per limit. The error lists the objects Kix counted with their usage, and the objects it could not count: DaemonSets and CronJobs by name, and custom resources whose kind declares no `usesAtLeast` grouped by kind. See [Declaring quota usage](/docs/reference/secrets-crds-and-rbac/#declaring-quota-usage-usesatleast-and-kixusage) for how a package declares it.
 - **Unset CPU and memory requests and limits**: When a namespace quota caps CPU or memory requests (`requests.cpu`, `requests.memory`, `cpu`, or `memory`) or limits (`limits.cpu` or `limits.memory`), Kubernetes rejects any pod unless every container and init container sets that value. Kix stops the build with `[K9285]` and lists each container missing it. A container satisfies the check when it sets the value in its own `resources`, sets a limit for the same resource (which Kubernetes copies into a missing request), gets a default from a `LimitRange` in the build, or runs on a cluster with `cluster.capabilities.fillsContainerRequests = true` (requests only). In a `LimitRange`, a `type = "Container"` entry supplies a limit default through `default` or `max`, and a request default through `default`, `max`, `defaultRequest`, or `min`. Pods that set requests or limits in pod-level `spec.resources` also pass, because Kubernetes then skips per-container quota checks. Kix cannot see defaults injected outside the build by an external `LimitRange` or a mutating webhook (such as Kyverno, Gatekeeper, or Vertical Pod Autoscaler). Declare matching defaults in `namespaces.<name>.limitRange` (which creates `LimitRange/<name>-limits`) so the check can see them. When `cluster.defaultLimits.cpu` or `cluster.defaultLimits.memory` is `"none"`, packages omit that default limit, so capping `limits.cpu` or `limits.memory` in a quota requires `namespaces.<name>.limitRange` or explicit limits on each instance. Both quota checks group resources by `metadata.namespace` (including resources built with `scope.forNamespace`). This check skips workloads that run zero pods (such as `replicas = 0` or suspended `Job`s) and pods that operators create from custom resources.
 
+## Platforms and consumers
+
+One Kix cluster can host others on the same Kubernetes cluster. The host is the *platform*, and each cluster it hosts is a *consumer*. A consumer is a Kix cluster of its own, usually in its own repository.
+
+The platform lists what each consumer may use:
+
+```nix
+consumers.acme = {
+  namespaces."acme-*" = {
+    max = 3;
+    podSecurity = "baseline";
+    quota = {
+      pods = "20";
+      "limits.memory" = "4Gi";
+    };
+    limitRange = [
+      {
+        type = "Container";
+        min.memory = "1Mi";
+        default.memory = "128Mi";
+      }
+    ];
+  };
+  services = [ "data/postgres" ];
+};
+```
+
+If consumers share nodes, set `podSecurity`, `quota`, and `limitRange` for each of them. Kix warns when a consumer has no Pod Security level, and when a pod could get around its quota.
+
+Building the platform writes an interface file for each consumer. Print the one for `acme` in the platform's project (here the platform is the cluster `prod`):
+
+```bash
+index=$(nix eval --raw .#legacyPackages.x86_64-linux.kixClusters.prod.activationIndex)
+cat "$(jq -r .interfaces.acme "$index")"
+```
+
+The consumer commits that file and loads it. The services it may use become imports in `importNamespace`:
+
+```nix
+modules = [
+  (kix.interface {
+    file = ./kix-interface/prod.json;
+    importNamespace = "acme-app";
+  })
+];
+```
+
+### What holds a consumer to its grant
+
+| When | What is checked |
+| --- | --- |
+| The consumer is built | Kix compares the build with the consumer's copy of the interface file. |
+| The consumer is planned, deployed, or rolled back | Kix compares the build with what the platform's live deploy grants, and refuses it with `[K8306]` if it goes beyond that. |
+| The consumer runs | Kubernetes enforces the Pod Security level, quota, and LimitRange. With `protectConsumerNamespaces`, it also refuses changes to them from the consumer's own pods, and from any other account whose right to make them comes only from a RoleBinding in that namespace. |
+
+An account with cluster-wide rights can still change anything with `kubectl`.
+
+Set `protectConsumerNamespaces = false;` if an account that deploys a consumer may change Namespaces, ResourceQuotas, or LimitRanges only through a RoleBinding. Then run `kix deploy --prune` on the platform to delete the two ValidatingAdmissionPolicies.
+
+### Change what a consumer may use
+
+1. Change `consumers.<name>` and deploy the platform. This does not change the consumer's namespaces.
+2. Copy the new interface file to the consumer's repository, and deploy the consumer.
+
+If the platform now grants fewer namespaces or stricter settings than the consumer has, its pods keep running, and Kix refuses its deploys and rollbacks until the build fits. `kix status` says when a consumer's interface file is out of date.
+
+Kix does not refuse a consumer that still uses a service you removed from `services`. With generated network policy, deploying the platform with `--prune` closes the consumer's access to that service at once.
+
+To let a consumer go, first delete it from `consumers` and deploy the platform. Only then can the consumer remove `kix.interface` and deploy as an independent cluster.
+
 ## autoNamespace
 
 `autoNamespace` sets the default namespace for packages that Kix instantiates automatically from `availablePackages`.
@@ -478,14 +562,14 @@ The active `network-policy-enforcer` provider determines which Kubernetes resour
 | Object | Kind | Scope | Written when |
 | --- | --- | --- | --- |
 | Workload and connection policies (caller egress, callee ingress, DNS and API server egress, ingress-controller and LoadBalancer ingress, StatefulSet peer traffic, Prometheus and VMAgent scrapes, and `kix.operandPolicy`) | `CiliumNetworkPolicy` (`cilium.io/v2`) | Namespaced | `networkPolicy.enable = true` |
-| `<namespace>-default-deny` (`endpointSelector: {}`, one empty rule per direction in `networkPolicy.directions`) | `CiliumNetworkPolicy` (`cilium.io/v2`) | Namespaced (every namespace declared under `namespaces` or containing an active deployed instance, except those in `networkPolicy.platformNamespaces`) | `networkPolicy.enable = true` and `networkPolicy.defaultDeny = true` (default) |
-| Namespaced platform intents (`networkPolicy.platformIntents.<name>`) | `CiliumNetworkPolicy` (`cilium.io/v2`) | Namespaced | `networkPolicy.enable = true` and `scope = "namespaced"` (default) |
-| Cluster-wide platform intents (`networkPolicy.platformIntents.<name>`) | `CiliumClusterwideNetworkPolicy` | Cluster-wide | `networkPolicy.enable = true` and `scope = "clusterwide"` |
+| `<namespace>-default-deny` (`endpointSelector: {}`, one empty rule per direction in `networkPolicy.directions`) | `CiliumNetworkPolicy` (`cilium.io/v2`) | Namespaced (every namespace declared under `namespaces` or containing an active deployed instance, except those in `networkPolicy.platformNamespaces` or excluded by `networkPolicy.namespaces`) | `networkPolicy.enable = true` and `networkPolicy.defaultDeny = true` (default) |
+| Namespaced platform intents (`networkPolicy.platformIntents.<name>`) | `CiliumNetworkPolicy` (`cilium.io/v2`) | Namespaced | `networkPolicy.enable = true`, `scope = "namespaced"` (default), and `networkPolicy.namespaces` is `null` or includes `namespace` |
+| Cluster-wide platform intents (`networkPolicy.platformIntents.<name>`) | `CiliumClusterwideNetworkPolicy` | Cluster-wide | `networkPolicy.enable = true`, `scope = "clusterwide"`, and `networkPolicy.namespaces` is `null` or includes `targetNamespace` |
 | `kix-consumer-<consumer>-<instance>` (ingress from the namespaces of a consumer cluster, labeled `kix.run/consumer`, to a Service listed in `consumers.<consumer>.services`) | `CiliumNetworkPolicy` (`cilium.io/v2`) | Namespaced | `networkPolicy.enable = true`, ingress is enforced (`networkPolicy.directions` is `"both"` or `"ingress"`), and the Service has a selector |
 | `cilium-cluster-dns-egress` (`endpointSelector: {}` to `k8s-app: kube-dns` in `kube-system` on UDP and TCP port 53) | `CiliumClusterwideNetworkPolicy` | Cluster-wide | The `cilium` instance configures Cilium (chart install or RKE2 `HelmChartConfig`), effective `policyEnforcementMode` is `"always"`, and `clusterDnsEgress = true` (default) |
 | `cilium-health-probes` (node-to-node probes between Cilium `health` and `remote-node` entities) | `CiliumClusterwideNetworkPolicy` | Cluster-wide | The `cilium` instance configures Cilium and effective `policyEnforcementMode` is `"always"` |
 
-When the `cilium` instance configures Cilium (by installing the Helm chart or writing a `HelmChartConfig` on RKE2) and `networkPolicy.enable = true`, Kix sets Cilium's `policyEnforcementMode` to `"always"` unless `values.policyEnforcementMode` overrides it. In `"always"` mode, Cilium blocks unmatched traffic on every pod in the cluster, including pods in unmanaged namespaces (except DNS when `cilium-cluster-dns-egress` is active). Move any existing `CiliumClusterwideNetworkPolicy` rules into Kix under `networkPolicy.platformIntents` with `scope = "clusterwide"`, or build them directly with `scope.mkCR cilium.out.crds.CiliumClusterwideNetworkPolicy`. When the platform manages Cilium externally (`out.helmChartConfig = null`), Kix leaves Cilium's enforcement mode unchanged and omits both cluster-wide policies.
+When the `cilium` instance configures Cilium (by installing the Helm chart or writing a `HelmChartConfig` on RKE2), `networkPolicy.enable = true`, and `networkPolicy.namespaces` is `null`, Kix sets Cilium's `policyEnforcementMode` to `"always"` unless `values.policyEnforcementMode` overrides it. In `"always"` mode, Cilium blocks unmatched traffic on every pod in the cluster, including pods in unmanaged namespaces (except DNS when `cilium-cluster-dns-egress` is active). Move any existing `CiliumClusterwideNetworkPolicy` rules into Kix under `networkPolicy.platformIntents` with `scope = "clusterwide"`, or build them directly with `scope.mkCR cilium.out.crds.CiliumClusterwideNetworkPolicy`. When `networkPolicy.namespaces` is set, `policyEnforcementMode` defaults to `"default"`, so Cilium enforces policies only on pods that a policy selects and Kix omits `cilium-cluster-dns-egress` and `cilium-health-probes`. When the platform manages Cilium externally (`out.helmChartConfig = null`), Kix leaves Cilium's enforcement mode unchanged and omits both cluster-wide policies.
 
 ```nix
 networkPolicy = {
@@ -498,6 +582,7 @@ networkPolicy = {
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `networkPolicy.enable` | `bool` | `false` | Derive network policies from the dependency graph. Requires an active instance that claims `meta.roles = [ "network-policy-enforcer" ]`. |
+| `networkPolicy.namespaces` | `nullOr (listOf str)` | `null` | Namespaces where Kix generates network policies, or `null` for every namespace. When set, Kix omits `<namespace>-default-deny` and pod policies in unlisted namespaces, and sets `scope.networkPolicyEnforcer` to `null` for instances there. Pods in listed namespaces still get allow rules for traffic to and from other namespaces. Kix emits `networkPolicy.platformIntents` entries only when they target a listed namespace, and fails the build if a cluster-wide intent omits `targetNamespace` or if a listed name is not a namespace in the cluster. |
 | `networkPolicy.defaultDeny` | `bool` | `true` | Write `<namespace>-default-deny` for the enforced directions in every namespace declared under `namespaces` or containing an active deployed instance, except namespaces in `networkPolicy.platformNamespaces`. Skips namespaces that contain only `kix.mkImport` or inactive `optional` instances. |
 | `networkPolicy.directions` | `"ingress" \| "egress" \| "both"` | `"both"` | Which traffic directions Kix enforces in default-deny policies, derived policies, and `kix.operandPolicy`. |
 | `networkPolicy.platformNamespaces` | `listOf str` | `[ ]`, or `[ "kube-system" ]` on `gke`, `gke-autopilot`, `eks`, and `aks` | Namespaces where the cluster platform manages its own pods. Kix omits `<namespace>-default-deny` in these namespaces; workloads Kix deploys there still get their own policies, and scrape targets get ingress policies only when another policy already isolates all of their pods. |
@@ -512,7 +597,9 @@ Each `networkPolicy.platformIntents.<name>` entry supports:
 | `targetNamespace` | `nullOr str` | Optional `io.kubernetes.pod.namespace` filter on a clusterwide policy's endpoint selector. |
 | `podSelector` | `attrsOf str` | Pod labels selected by the policy. |
 | `ingress` | `listOf attrs` | Ingress rules (`{ from = "world" \| "all-pods" \| "apiserver"; ports?; entities?; }`). |
-| `egress` | `listOf attrs` | Egress rules (`{ to = "world" \| "pods" \| "all-pods" \| "apiserver" \| "dns" \| "node-local"; ports?; entities?; cidr?; }`). `cidr` is required when `to = "node-local"`. |
+| `egress` | `listOf attrs` | Egress rules (`{ to = "world" \| "internet" \| "pods" \| "all-pods" \| "apiserver" \| "dns" \| "node-local"; ports?; entities?; cidr?; }`). `cidr` is required when `to = "node-local"`. |
+
+Any other field in an entry, a rule, or a port fails evaluation with `[K2388]`.
 
 ### Standard NetworkPolicy
 
@@ -526,11 +613,13 @@ Standard `NetworkPolicy` has no built-in selectors for cluster nodes, the Kubern
 | API server egress | `ipBlock` for `cluster.network.apiServer.cidrs` on TCP `cluster.network.apiServer.port` | Exact once `cidrs` is set; fails the build when empty | Exact; uses the first IPv4 address of `cluster.network.serviceCidr` when `cidrs` is empty, or fails the build if both are unset |
 | Admission webhook and aggregated API ingress (`from = "apiserver"`) | Peers from `cluster.network.apiServer.sources` | Exact; defaults to `konnectivity-agent` pods in `kube-system` | Fails the build when `sources` is empty; wider (`apiserver-sources-pods`) when set to CIDR ranges because `ipBlock` also matches pods in those ranges |
 | External egress (`to = "world"`) | `0.0.0.0/0` and `::/0`, always excluding link-local `169.254.0.0/16` and `fe80::/10` | Exact once `cluster.network.nodeCidrs` is set (excluded from `0.0.0.0/0` and `::/0`); wider (`world-egress-nodes`) when empty | Wider: pods and nodes share VPC subnets with VPC endpoints, load balancers, and databases, so Kix keeps those subnets (`world-egress-pod-subnets`, `world-egress-node-subnets`) and ignores `podCidr` and `nodeCidrs` here; also wider (`world-egress-services`) until `serviceCidr` is set |
+| Public addresses only (`to = "internet"`) | `0.0.0.0/0` and `2000::/3`, always excluding private, shared, link-local, loopback, and multicast ranges, `168.63.129.16/32` (Azure's platform server), and the IPv6 ranges that embed IPv4 addresses | Excludes `podCidr`, `serviceCidr`, and `nodeCidrs` when set. Set `nodeCidrs` if your nodes use public addresses | Same |
 | External ingress (`LoadBalancer` target ports and `from = "world"`) | `0.0.0.0/0` and `::/0`, excluding link-local ranges | Wider (`world-ingress-nodes`): also accepts traffic from cluster nodes | Wider (`world-ingress-pods`, `world-ingress-nodes`): also accepts traffic from pods and cluster nodes |
 | Node rules (`host`, `remote-node`, and host-network scrape targets) | `ipBlock` for `cluster.network.nodeCidrs` | Fails the build when `nodeCidrs` is empty; exact when targeting all nodes, or wider (`host-all-nodes`) when targeting `host` without `remote-node` | Fails the build when `nodeCidrs` is empty; wider (`node-range-pods`) because `ipBlock` also matches pods in `nodeCidrs`, plus `host-all-nodes` when targeting `host` without `remote-node` |
 | `cluster` entity | All pods, cluster nodes, and the API server | Exact once `nodeCidrs` and the API server option for that direction are set; fails the build when unset | Requires `nodeCidrs` and the API server option for that direction; inherits any widening from those rules |
 | `all-pods` intent | `namespaceSelector: {}` and `podSelector: {}` | Exact: matches pods in all namespaces (Cilium maps `all-pods` to its `cluster` entity, which also includes nodes and the API server) | Exact: matches pods in all namespaces |
 | Every egress policy | `policyTypes` includes `Egress` | Exact | Wider (`pod-start-egress-open`): in VPC CNI standard mode, new pods can send outbound traffic for about one second before egress rules take effect |
+| Every policy, for traffic between a pod and the node it runs on | None | Not measured | Wider (`own-node-open`): a pod can connect to every port of its own node, and through a `NodePort` on that node to any pod there |
 
 When a generated `NetworkPolicy` allows broader traffic than intended, Kix lists the reason codes in its `kix.run/network-policy-widened` annotation. During `kix check`, the `security.noWidenedNetworkPolicy` scorecard rule reports reasons fixable in `cluster.network` (such as an unset `cluster.network.serviceCidr` on EKS or `cluster.network.nodeCidrs` on GKE) as warnings, and reports platform limits as `info` findings (`kix check -v`). Raising `security.noWidenedNetworkPolicy` to `"error"` in `scorecard.levels` fails the build only on reasons fixable in `cluster.network`.
 
@@ -546,6 +635,7 @@ Kix does not verify `cluster.network.apiServer.cidrs` against the live cluster d
 | EKS with the VPC CNI | External ingress rules (`LoadBalancer` Services and `from = "world"`) also accept traffic from pods and cluster nodes (`world-ingress-pods`, `world-ingress-nodes`). |
 | EKS with the VPC CNI | CIDR rules for cluster nodes and for incoming API server calls also match pods whose IPs fall in those subnets (`node-range-pods`, `apiserver-sources-pods`). |
 | EKS with the VPC CNI | New pods can send outbound traffic for about one second before egress rules take effect (`pod-start-egress-open`). Turning on `strict` mode in the Amazon VPC CNI add-on closes this window, at the cost of blocking all traffic for pods without a `NetworkPolicy` (including pods in `kube-system`). |
+| EKS with the VPC CNI | Traffic between a pod and the node it runs on is always allowed (`own-node-open`), as the [Kubernetes documentation](https://kubernetes.io/docs/concepts/services-networking/network-policies/) describes. A pod can connect to every port of its own node, and through a `NodePort` on that node to pods there that no rule allows it to reach. `strict` mode leaves the node's ports open too. |
 | EKS with the VPC CNI | Local-node (`host`) rules allow every node in `cluster.network.nodeCidrs` (`host-all-nodes`). |
 
 ### DNS peers

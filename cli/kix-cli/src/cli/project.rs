@@ -40,10 +40,28 @@ pub enum SelfCommand {
     ///
     /// Takes a minor such as 0.8, which installs its newest patch, or an
     /// exact version such as 0.8.3. Kix checks the release's signature and
-    /// SHA-256 before it unpacks anything.
+    /// SHA-256 before it unpacks anything. When the version is installed
+    /// already, Kix checks it as `kix self verify` does and fails when it
+    /// differs from its release.
     Install {
         /// The version to install, such as 0.8 or 0.8.3
         version: String,
+
+        /// Download the version again and replace the installed copy
+        #[arg(long)]
+        reinstall: bool,
+    },
+
+    /// Check that installed versions match their signed releases
+    ///
+    /// Checks every file of each version against the release archive Kix
+    /// kept when it installed the version, and that archive against the
+    /// release's signed SHA256SUMS. Exits with status 1 when a version
+    /// differs from its release or cannot be checked.
+    Verify {
+        /// The versions to check, such as 0.8.3. All installed versions when
+        /// left out
+        versions: Vec<String>,
     },
 
     /// List the installed versions, newest first

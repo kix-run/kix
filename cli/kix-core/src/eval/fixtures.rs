@@ -10,12 +10,11 @@ use crate::eval::manifest_json::parse_index;
 use crate::eval::store_graph::{PackageNode, ResourceNode, StoreGraph};
 use crate::manifest::keys;
 
-/// The `kix-enterprise-test` build as stored, for tests that need its bytes.
-pub const KIX_ENTERPRISE_TEST_JSON: &[u8] =
-    include_bytes!("../../tests/fixtures/kix-enterprise-test.json");
+/// The `bundle-test` build as stored, for tests that need its bytes.
+pub const BUNDLE_TEST_JSON: &[u8] = include_bytes!("../../tests/fixtures/bundle-test.json");
 
-/// Load and validate the `kix-enterprise-test` fixture graph (26 manifests).
-pub fn kix_enterprise_test() -> StoreGraph {
+/// Load and validate the `bundle-test` fixture graph (26 manifests).
+pub fn bundle_test() -> StoreGraph {
     #[derive(serde::Deserialize)]
     struct File {
         text: String,
@@ -27,10 +26,8 @@ pub fn kix_enterprise_test() -> StoreGraph {
         index: PathBuf,
         files: HashMap<PathBuf, File>,
     }
-    let build: Build = serde_json::from_str(include_str!(
-        "../../tests/fixtures/kix-enterprise-test.json"
-    ))
-    .unwrap();
+    let build: Build =
+        serde_json::from_str(include_str!("../../tests/fixtures/bundle-test.json")).unwrap();
     let index = parse_index("index", build.files[&build.index].text.as_bytes()).unwrap();
     let ref_cache = build
         .files
@@ -41,7 +38,7 @@ pub fn kix_enterprise_test() -> StoreGraph {
     let graph = StoreGraph::assemble(
         index,
         build.record,
-        PathBuf::from("fixture:kix-enterprise-test"),
+        PathBuf::from("fixture:bundle-test"),
         ref_cache,
         &mut |path| Ok(build.files[path].text.clone().into_bytes()),
         &|_| {},

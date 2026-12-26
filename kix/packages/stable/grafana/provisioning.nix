@@ -20,6 +20,41 @@
   tempo,
 }:
 let
+  # The X-Scope-OrgID header the Loki datasource sends, or null for none.
+  lokiTenants =
+    let
+      tenants = config.lokiDatasource.tenants;
+      enabled = kix.contracts.loki.helpers.tenantsEnabled loki;
+      acrossTenants = loki.out.tenants.multiTenantQueries or null;
+    in
+    if loki == null then
+      null
+    else if enabled == true && tenants == [ ] then
+      fail {
+        option = "lokiDatasource.tenants";
+        dependency = "loki";
+        message = "lokiDatasource.tenants is empty, but deps.loki requires a tenant ID on every query (out.tenants.enabled = true). Without a tenant ID, Loki rejects all queries from Grafana.";
+        fix = "Set lokiDatasource.tenants to one or more tenant IDs (for example, [ \"team-a\" ]), or set tenants.enabled = false on the Loki instance, which hides the logs it already holds (with a bucket, Loki's bucket-guard init container refuses the change, and its log gives the steps).";
+      }
+    else if enabled == false && tenants != [ ] then
+      fail {
+        option = "lokiDatasource.tenants";
+        dependency = "loki";
+        message = "lokiDatasource.tenants is set, but deps.loki has multi-tenancy disabled (out.tenants.enabled = false). In single-tenant mode, Loki ignores X-Scope-OrgID and serves all logs from the \"fake\" tenant.";
+        fix = "Remove lokiDatasource.tenants (or set it to [ ]), or set tenants.enabled = true on the Loki instance, which hides the logs it already holds (with a bucket, Loki's bucket-guard init container refuses the change, and its log gives the steps).";
+      }
+    else if builtins.length tenants > 1 && acrossTenants == false then
+      fail {
+        option = "lokiDatasource.tenants";
+        dependency = "loki";
+        message = "lokiDatasource.tenants lists ${toString (builtins.length tenants)} tenants, but deps.loki has multi-tenant queries disabled (out.tenants.multiTenantQueries = false). Loki rejects queries spanning multiple tenants unless multi_tenant_queries_enabled is on.";
+        fix = "Set settings.querier.multi_tenant_queries_enabled = true on the Loki instance, or list only one tenant in lokiDatasource.tenants.";
+      }
+    else if tenants == [ ] then
+      null
+    else
+      lib.concatStringsSep "|" tenants;
+
   wiredDatasources =
     lib.optional (prometheusServer != null) {
       inherit (config.prometheusDatasource) name uid;
@@ -49,17 +84,25 @@ let
         implementation = "prometheus";
       };
     }
-    ++ lib.optional (loki != null) {
-      inherit (config.lokiDatasource) name uid;
-      type = "loki";
-      url =
-        loki.out.serviceUrl or (fail {
-          dependency = "loki";
-          message = "deps.loki resolved to an instance without out.serviceUrl, the base URL of Loki's HTTP API.";
-          fix = "Wire a loki instance, or set out.serviceUrl in the kix.mkImport that answers loki.";
-        });
-      access = "proxy";
-    }
+    ++ lib.optional (loki != null) (
+      {
+        inherit (config.lokiDatasource) name uid;
+        type = "loki";
+        url =
+          loki.out.serviceUrl or (fail {
+            dependency = "loki";
+            message = "deps.loki resolved to an instance without out.serviceUrl, the base URL of Loki's HTTP API.";
+            fix = "Wire a loki instance, or set out.serviceUrl in the kix.mkImport that answers loki.";
+          });
+        access = "proxy";
+      }
+      // lib.optionalAttrs (lokiTenants != null) {
+        # Grafana sends a custom header named in jsonData with the value in
+        # secureJsonData. A tenant ID is no credential.
+        jsonData.httpHeaderName1 = "X-Scope-OrgID";
+        secureJsonData.httpHeaderValue1 = lokiTenants;
+      }
+    )
     ++ lib.optional (tempo != null) {
       inherit (config.tempoDatasource) name uid;
       type = "tempo";

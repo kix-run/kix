@@ -376,13 +376,8 @@ in
       external = "http://infisical.example:8080";
       inCluster = "https://infisical.infisical.svc";
       message = egress.check {
-        clusterConfig = {
-          clusterDomain = "cluster.test";
-          networkPolicy = {
-            enable = true;
-            enforced.egress = true;
-          };
-        };
+        clusterConfig.clusterDomain = "cluster.test";
+        egressEnforced = true;
         address = external;
         namespace = "infisical";
         inherit selectorLabels;
@@ -659,13 +654,8 @@ in
   infisical-operator-egress-ipv6 =
     let
       message = egress.check {
-        clusterConfig = {
-          clusterDomain = "cluster.test";
-          networkPolicy = {
-            enable = true;
-            enforced.egress = true;
-          };
-        };
+        clusterConfig.clusterDomain = "cluster.test";
+        egressEnforced = true;
         address = "https://[2001:db8::1]:8443";
         namespace = "infisical";
         selectorLabels."app.kubernetes.io/name" = "infisical-operator";

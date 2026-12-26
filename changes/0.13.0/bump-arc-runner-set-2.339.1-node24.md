@@ -1,0 +1,5 @@
++++
+kind = "silent"
+packages = ["experimental/arc-runner-set"]
++++
+From `arc-runner-set` 2.339.1, every JavaScript action runs on Node.js 24, including actions whose metadata names `node20`. The 0.10.0 release notes said those actions were not affected, and that was wrong for this release. The image no longer contains Node.js 20. `ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION` and `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24` no longer change which Node.js runs, and `ACTIONS_RUNNER_FORCED_INTERNAL_NODE_VERSION` no longer changes the runner's own tools. Before you upgrade, find the workflows that run on this runner and use an action that declares `node20`, and check that each one works on Node.js 24, or update the action. Remove those variables from `env` once you no longer need them, because they do nothing now. To go back, set `image.tag` to `2.338.2` and `image.digest` to `sha256:6d0b2d80d80f143f77dcb676e50920100bbb547e39e883454d57f45ab8c31300`. That restores Node.js 20 for those actions, but GitHub stops sending jobs to a runner more than 30 days behind its latest release, so the older runner may get no jobs.

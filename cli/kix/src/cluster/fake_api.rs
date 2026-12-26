@@ -16,8 +16,9 @@
 //! leaves such an object without finalizers removes it, as Kubernetes does. An apply stores the manifest sent as it is, and a dry-run apply
 //! (`dryRun=All`) answers without storing. A DELETE also deletes the
 //! objects that name the deleted one in `ownerReferences`, as the garbage
-//! collector does. With `propagationPolicy: Foreground`, the deleted object
-//! keeps the `foregroundDeletion` finalizer until every dependent with
+//! collector does: once the deleted object is gone, or at once with
+//! `propagationPolicy: Foreground`. The deleted object then keeps the
+//! `foregroundDeletion` finalizer until every dependent with
 //! `blockOwnerDeletion: true` is gone.
 //! Every object gets a uid and a resourceVersion when it is added, and a new
 //! resourceVersion on every change. A CustomResourceDefinition also gets
@@ -100,6 +101,8 @@ const KINDS: &[(&str, &str, &str, &str, bool)] = &[
     ("batch", "v1", "Job", "jobs", true),
     ("apps", "v1", "Deployment", "deployments", true),
     ("apps", "v1", "StatefulSet", "statefulsets", true),
+    ("networking.k8s.io", "v1", "Ingress", "ingresses", true),
+    ("apps", "v1", "DaemonSet", "daemonsets", true),
     (
         "rbac.authorization.k8s.io",
         "v1",
@@ -172,6 +175,10 @@ struct State {
     /// `(path, remaining, status)`: answer that many requests for `path`
     /// with `status` and a plain-text body.
     failures: Vec<(String, u32, u16)>,
+    /// `(path, skipped, remaining, status)`: let that many requests for
+    /// `path` through, then answer as `failures` does
+    /// ([`FakeApi::fail_after`]).
+    later_failures: Vec<(String, u32, u32, u16)>,
     /// `(part, status)`: answer every request for an object whose name
     /// contains `part` with `status` ([`FakeApi::refuse_names_with`]).
     refused_names: Vec<(String, u16)>,
@@ -202,16 +209,27 @@ impl State {
     fn finish_deletion(&mut self, i: usize) {
         let o = &self.objects[i];
         if !o["metadata"]["deletionTimestamp"].is_null() && !has_finalizers(o) {
-            self.objects.remove(i);
+            self.remove(i);
             self.settle();
         }
     }
 
+    /// Remove the object at `i`, then delete what it owned.
+    fn remove(&mut self, i: usize) {
+        let gone = self.objects.remove(i);
+        if let Some(uid) = gone["metadata"]["uid"].as_str() {
+            for (dependent, _) in self.dependents_of(uid) {
+                self.delete_uid(&dependent, false);
+            }
+        }
+    }
+
     /// Delete the object with uid `uid` as the garbage collector does. In the
-    /// foreground, an object that has dependents blocking its deletion keeps
-    /// the `foregroundDeletion` finalizer until they are gone. Its dependents
-    /// are deleted too, in the foreground when they have dependents of their
-    /// own.
+    /// foreground, its dependents are deleted at once, in the foreground when
+    /// they have dependents of their own, and an object that has dependents
+    /// blocking its deletion keeps the `foregroundDeletion` finalizer until
+    /// they are gone. In the background, the dependents are deleted once the
+    /// object is gone, so its finalizers keep them too.
     fn delete_uid(&mut self, uid: &str, foreground: bool) {
         let Some(i) = self.index_of_uid(uid) else {
             return;
@@ -230,14 +248,16 @@ impl State {
                 meta["finalizers"] = json!(finalizers);
             }
         }
-        for (dependent, _) in dependents {
-            let nested = !self.dependents_of(&dependent).is_empty();
-            self.delete_uid(&dependent, foreground && nested);
+        if foreground {
+            for (dependent, _) in dependents {
+                let nested = !self.dependents_of(&dependent).is_empty();
+                self.delete_uid(&dependent, nested);
+            }
         }
         if let Some(i) = self.index_of_uid(uid)
             && !has_finalizers(&self.objects[i])
         {
-            self.objects.remove(i);
+            self.remove(i);
         }
         self.settle();
     }
@@ -267,7 +287,7 @@ impl State {
                 .collect();
             meta["finalizers"] = json!(left);
             if !has_finalizers(&self.objects[i]) {
-                self.objects.remove(i);
+                self.remove(i);
             }
         }
     }
@@ -386,6 +406,16 @@ impl FakeApi {
             .push((path.to_string(), times, status));
     }
 
+    /// Let `skip` requests for `path` through, then answer the next `times`
+    /// with `status`, as [`FakeApi::fail_next`] does.
+    pub fn fail_after(&self, path: &str, skip: u32, times: u32, status: u16) {
+        self.state
+            .lock()
+            .unwrap()
+            .later_failures
+            .push((path.to_string(), skip, times, status));
+    }
+
     /// Answer every request for an object whose name contains `part` with
     /// `status` and a plain-text body, as an admission check that refuses
     /// such objects does.
@@ -497,6 +527,11 @@ impl FakeApi {
             .collect();
         v.sort();
         v
+    }
+
+    /// Return a copy of every held object, in the order they were added.
+    pub fn objects(&self) -> Vec<Value> {
+        self.state.lock().unwrap().objects.clone()
     }
 
     /// Return a copy of the held object of `kind` named `name`, in any group.
@@ -627,6 +662,14 @@ impl FakeApi {
                 .find(|(part, _)| name.contains(part))
             {
                 return (*code, "text/plain", format!("{code} refused\n"));
+            }
+            if let Some(i) = st.later_failures.iter().position(|(p, ..)| p == path) {
+                if st.later_failures[i].1 > 0 {
+                    st.later_failures[i].1 -= 1;
+                } else {
+                    let (p, _, times, status) = st.later_failures.remove(i);
+                    st.failures.push((p, times, status));
+                }
             }
             if let Some(f) = st
                 .failures

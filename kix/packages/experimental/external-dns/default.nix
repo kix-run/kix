@@ -411,7 +411,7 @@ in
         assertion = !(providers.${config.provider} ? cloud) || (deps.providerCredentials or null) != null;
         id = "K1798";
         dependency = "providerCredentials";
-        message = "`config.provider` is \"${config.provider}\", but `deps.providerCredentials` is unset. Kix rejected this instance because external-dns needs cloud credentials to manage DNS records.";
+        message = "`config.provider` is \"${config.provider}\", but `deps.providerCredentials` is unset. The external-dns controller needs cloud credentials to manage DNS records.";
         fix = "Set `deps.providerCredentials` to `kix.cloudIdentity.${
           providers.${config.provider}.cloud or "aws"
         } { ... }` or to a Secret instance (`ref.<namespace>.<instance>`) in the same namespace.";
@@ -429,7 +429,7 @@ in
       {
         assertion = !awsKeysNeedRegion;
         id = "K0734";
-        message = "`config.provider` is \"${config.provider}\" with Secret \"${depName}\" in `deps.providerCredentials`, and neither `AWS_REGION` nor `AWS_DEFAULT_REGION` is set. Kix rejected this instance because external-dns would exit at startup with \"Missing Region\". Secret \"${depName}\" declares ${listOrNone s.declared}; `secretEnv` maps ${listOrNone (builtins.attrNames config.secretEnv)}; `env` sets ${listOrNone (builtins.attrNames config.env)}.";
+        message = "`config.provider` is \"${config.provider}\" with Secret \"${depName}\" in `deps.providerCredentials`, and neither `AWS_REGION` nor `AWS_DEFAULT_REGION` is set. The external-dns controller would exit at startup with \"Missing Region\". Secret \"${depName}\" declares ${listOrNone s.declared}; `secretEnv` maps ${listOrNone (builtins.attrNames config.secretEnv)}; `env` sets ${listOrNone (builtins.attrNames config.env)}.";
         fix = "Set `config.env.AWS_REGION = \"eu-central-1\"` (using your AWS region), add `AWS_REGION` to the \"${depName}\" Secret, or map a Secret key with `config.secretEnv.AWS_REGION = \"<key>\"`.";
       }
       {

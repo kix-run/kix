@@ -26,6 +26,9 @@
 #   kubectl -n data exec pg-imported-1 -c postgres -- \
 #     psql -At -d app -c 'select count(*) from import_check'
 #
+# Each PostgreSQL instance requests 250m of CPU instead of the package's
+# one core, so the four instances and their Jobs fit on a 4-core kind node.
+#
 # Build:  kix build cnpg
 # Kind:   scripts/kind-for-test.sh cnpg
 #         The kind data pins a Kubernetes 1.36 node image. kind's default
@@ -88,6 +91,7 @@ kix.buildCluster {
             deps.endpointService = ref.data.s3;
             config = {
               storage.size = "1Gi";
+              resources.requests.cpu = "250m";
               metrics.enabled = true;
               # The minimal image ships no pgvector, so `vector` comes from
               # its own extension image.
@@ -97,13 +101,13 @@ kix.buildCluster {
               };
               extensions = [
                 {
-                  name = "vector";
+                  name = "pgvector";
                   image = {
                     repository = "ghcr.io/cloudnative-pg/pgvector";
                     tag = "0.8.5-18-trixie";
                     digest = "sha256:dcf7f7ebc7f11a5c21cdbad66dfc52b91c6beed8287ae18ff683fdca53729aa2";
                   };
-                  version = "0.8.5";
+                  provides.vector = "0.8.5";
                 }
               ];
               extraSpec.postgresql.parameters.max_connections = "50";
@@ -158,6 +162,7 @@ kix.buildCluster {
             config = {
               instances = 1;
               storage.size = "1Gi";
+              resources.requests.cpu = "250m";
               import = {
                 databases = [ "app" ];
                 user = "app";
@@ -170,6 +175,7 @@ kix.buildCluster {
             config = {
               instances = 2;
               storage.size = "1Gi";
+              resources.requests.cpu = "250m";
             };
           };
           app-db = {

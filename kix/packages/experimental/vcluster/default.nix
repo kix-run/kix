@@ -194,6 +194,11 @@
 # untested. The package
 # has no monitor or alerts yet.
 #
+# Upgrades: 0.38.1 reads the SQLite store that 0.38.0 wrote, and going
+# back to 0.38.0 works by deploying the earlier package. Both directions
+# were run on kind with store `sqlite`, with tenant objects and a claim
+# kept across each move. The etcd store was not tested across the move.
+#
 # Moving to another release: set `release` and the digests of `image`,
 # `kubernetesImage`, `etcd.image`, and `coredns.image`, replace
 # defaults.json with upstream's config/values.yaml at the tag
@@ -210,7 +215,7 @@
 }:
 
 let
-  release = "0.38.0";
+  release = "0.38.1";
 
   name = scope.instanceName;
   ns = scope.namespaceName;
@@ -885,20 +890,28 @@ in
     # Consumers read the kubeconfig Secret `vc-<instance>`, which exists
     # only in the instance's namespace.
     scope = "namespace";
+    # The host Kubernetes versions upstream tests and supports for the
+    # current release. Upstream names no version that fails, so the package
+    # sets no hard bound. Move `supported` with `release`.
+    k8s.supported = {
+      minVersion = "1.34";
+      maxVersion = "1.36";
+      source = "the Kubernetes compatibility matrix on vCluster's lifecycle policy page (vcluster.com/docs/vcluster/reference/lifecycle-policy)";
+    };
   };
 
   options = {
     image = kix.options.image {
       repository = "ghcr.io/loft-sh/vcluster-oss";
       tag = release;
-      digest = "sha256:d8214360f7c1c62eabce0f15ca39d5a701b95bfb82b4a4bc0e9233f591e7f3d4";
+      digest = "sha256:bca084cbc79151e26a4f909edb6139e649541c477383ee4a6dd9819ce2ee44c7";
       description = "vCluster control-plane container image (open-source build).";
     };
 
     kubernetesImage = kix.options.image {
       repository = "ghcr.io/loft-sh/kubernetes";
-      tag = "v1.36.6";
-      digest = "sha256:967b956bd407adcacc5e6323bb20346c58e190d8a292cc63dea7cef60b5e9cbc";
+      tag = "v1.36.8";
+      digest = "sha256:1be6869612bb3d3a1965b61b29753a4fba8465f739a841743b1854c9f88c6ce7";
       description = "Container image providing the Kubernetes control-plane binaries (`kube-apiserver` and `kube-controller-manager`). Its `tag` sets the virtual cluster's Kubernetes version (vCluster ${release} defaults to `v1.36.6`).";
     };
 
@@ -1134,12 +1147,12 @@ in
         storeProblems =
           lib.optional (!ha && replicas > 1) {
             option = "store";
-            message = "`store = \"sqlite\"` supports only one control-plane replica (availability `\"none\"`), while availability `\"pod\"` or higher runs three replicas and requires `store = \"etcd\"`. Kix stopped evaluation instead of switching stores automatically: vCluster does not migrate data from SQLite to etcd, so switching an existing virtual cluster starts an empty control plane that deletes its synced workloads on the host.";
+            message = "`store = \"sqlite\"` supports only one control-plane replica (availability `\"none\"`), while availability `\"pod\"` or higher runs three replicas and requires `store = \"etcd\"`. Kix does not switch stores automatically, because vCluster does not migrate data from SQLite to etcd. Switching an existing virtual cluster starts an empty control plane that deletes its synced workloads on the host.";
             fix = "For a new virtual cluster, set `config.store = \"etcd\";`. For an existing SQLite virtual cluster, set `availability = \"none\";` on this instance.";
           }
           ++ lib.optional (ha && replicas == 1) {
             option = "store";
-            message = "`store = \"etcd\"` deploys three etcd members and three control-plane replicas, which requires availability `\"pod\"`, `\"node\"`, or `\"zone\"`, while this instance has availability `\"none\"`. Kix stopped evaluation.";
+            message = "`store = \"etcd\"` deploys three etcd members and three control-plane replicas, which requires availability `\"pod\"`, `\"node\"`, or `\"zone\"`, while this instance has availability `\"none\"`.";
             fix = "Set `availability = \"pod\";` (or `\"node\"` or `\"zone\"`) on this instance. For a new single-replica virtual cluster, set `config.store = \"sqlite\";` instead (do not switch an existing `etcd` virtual cluster to `sqlite`, because vCluster does not migrate data between stores).";
           };
 
@@ -1345,7 +1358,7 @@ in
           storeProblems
           ++ map (r: {
             option = "settings.${lib.concatStringsSep "." r.path}";
-            message = "`settings.${lib.concatStringsSep "." r.path}` is not supported because ${r.reason}. Kix stopped evaluation.";
+            message = "`settings.${lib.concatStringsSep "." r.path}` is not supported because ${r.reason}.";
             fix = "Remove `${lib.concatStringsSep "." r.path}` from `settings`.";
           }) refusals
         )
@@ -1407,7 +1420,7 @@ in
             accept = [
               {
                 rule = "architecture.serviceSelectorFromWorkload";
-                reason = "The vCluster 0.38.0 control plane looks up this Service on startup and exits if it does not exist yet, so Kix must create the Service before the control plane rather than deriving its selector from the workload.";
+                reason = "The vCluster 0.38.1 control plane looks up this Service on startup and exits if it does not exist yet, so Kix must create the Service before the control plane rather than deriving its selector from the workload.";
               }
             ];
           };
@@ -1430,7 +1443,7 @@ in
                 accept = [
                   {
                     rule = "architecture.serviceSelectorFromWorkload";
-                    reason = "The vCluster 0.38.0 control-plane StatefulSet references this headless Service, so deriving the Service selector from the StatefulSet would create a circular dependency.";
+                    reason = "The vCluster 0.38.1 control-plane StatefulSet references this headless Service, so deriving the Service selector from the StatefulSet would create a circular dependency.";
                   }
                 ];
               };
@@ -1440,18 +1453,25 @@ in
               if ha then
                 {
                   inherit name;
-                  # The chart's strategy for a stateless control plane.
-                  spec = controlPlaneSpec // {
-                    # A replica may take the whole start probe window.
-                    progressDeadlineSeconds = startupSeconds + 60;
-                    strategy = {
-                      type = "RollingUpdate";
-                      rollingUpdate = {
-                        maxSurge = 1;
-                        maxUnavailable = 1;
+                  spec =
+                    controlPlaneSpec
+                    // {
+                      # A replica may take the whole start probe window.
+                      progressDeadlineSeconds = startupSeconds + 60;
+                    }
+                    # The chart's strategy for a stateless control plane, at
+                    # `pod`. At `node` and `zone` each node or zone holds one
+                    # replica, so a surge pod would have nowhere to run, and
+                    # Kix's default strategy replaces one pod at a time.
+                    // lib.optionalAttrs (!kix.availability.atLeast "node" availability) {
+                      strategy = {
+                        type = "RollingUpdate";
+                        rollingUpdate = {
+                          maxSurge = 1;
+                          maxUnavailable = 1;
+                        };
                       };
                     };
-                  };
                 }
               else
                 {
@@ -1475,7 +1495,7 @@ in
                 {
                   rule = "reliability.hasCpuLimit";
                   container = "syncer";
-                  reason = "Matches the upstream vCluster 0.38.0 Helm chart, which sets memory and ephemeral-storage limits on the control plane without a default CPU limit; set `config.resources.limits.cpu` to add one.";
+                  reason = "Matches the upstream vCluster 0.38.1 Helm chart, which sets memory and ephemeral-storage limits on the control plane without a default CPU limit; set `config.resources.limits.cpu` to add one.";
                 }
               ];
             }
@@ -1525,7 +1545,7 @@ in
                 accept = [
                   {
                     rule = "architecture.serviceSelectorFromWorkload";
-                    reason = "The vCluster 0.38.0 etcd StatefulSet references this headless Service, so deriving the Service selector from the StatefulSet would create a circular dependency.";
+                    reason = "The vCluster 0.38.1 etcd StatefulSet references this headless Service, so deriving the Service selector from the StatefulSet would create a circular dependency.";
                   }
                 ];
               }
@@ -1678,7 +1698,7 @@ in
                   {
                     rule = "reliability.hasCpuLimit";
                     container = "etcd";
-                    reason = "Matches the upstream vCluster 0.38.0 Helm chart, which sets no default CPU limit on etcd; set `config.etcd.resources.limits.cpu` to add one.";
+                    reason = "Matches the upstream vCluster 0.38.1 Helm chart, which sets no default CPU limit on etcd; set `config.etcd.resources.limits.cpu` to add one.";
                   }
                 ];
               }

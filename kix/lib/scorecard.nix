@@ -230,7 +230,7 @@ let
     else if other != null then
       fail {
         clusterOption = "scorecard.exceptions";
-        message = "Conflicting entries in scorecard.exceptions match the same `${ruleName}` finding with equally specific targets: ${describeException first} sets `${resultOf first}`, and ${describeException other} sets `${resultOf other}`. Kix stopped the build.";
+        message = "Conflicting entries in scorecard.exceptions match the same `${ruleName}` finding with equally specific targets: ${describeException first} sets `${resultOf first}`, and ${describeException other} sets `${resultOf other}`.";
         fix = "Remove one entry, set both to the same result, or add a narrower target to one of them. Targets from narrowest to widest: ${lib.concatStringsSep ", " reachOrder}. When targets are equally specific, an exact rule name wins over a `*` pattern.";
       }
     else
@@ -547,6 +547,13 @@ rec {
       acceptedSecretSources ? null,
       # The cluster's `cluster.defaultLimits`.
       defaultLimits ? (import ./core/default-limits.nix).default,
+      # The object's resolved availability level, its `replicasPerDomain`
+      # (`{ count; reason; }`), its `surge` (`{ reason; }`), and the
+      # cluster's `cluster.topology`. Each is null when unknown.
+      availability ? null,
+      replicasPerDomain ? null,
+      surge ? null,
+      topology ? null,
       # The checked `accept` entries of the call that built the object.
       accept ? [ ],
       # Keep the findings that the settings turn off, with a null
@@ -570,6 +577,10 @@ rec {
           meta
           acceptedSecretSources
           defaultLimits
+          availability
+          replicasPerDomain
+          surge
+          topology
           ;
       };
       place = {
@@ -744,11 +755,11 @@ rec {
           failWith {
             inherit (registry.removed.${name}) id;
             fix = "Remove this `accept` entry. ${registry.removed.${name}.now}";
-            message = "${subject}: `accept` names `${name}`, a scorecard rule that was removed. Kix stopped evaluation.";
+            message = "${subject}: `accept` names `${name}`, a scorecard rule that was removed.";
           }
         else if entry == null && definition == null then
           failWith {
-            message = "${subject}: `accept` names unknown scorecard rule `${name}`. Kix stopped evaluation.";
+            message = "${subject}: `accept` names unknown scorecard rule `${name}`.";
             fix =
               (
                 if renamedTo != null then
@@ -762,27 +773,27 @@ rec {
           }
         else if entry != null && entry.class == "guard" then
           failWith {
-            message = "${subject}: `accept` cannot suppress `${name}`. Validation and Pod Security checks report objects that would be rejected by Kubernetes, would do nothing, or break a rule Kix depends on, and no package or setting can waive one, so Kix stopped evaluation.";
+            message = "${subject}: `accept` cannot suppress `${name}`. Validation and Pod Security checks report objects that would be rejected by Kubernetes, would do nothing, or break a rule Kix depends on, and no package or setting can waive one.";
             fix = "Remove this `accept` entry and fix the resource.";
           }
         else if lib.hasPrefix "library." name then
           failWith {
-            message = "${subject}: `accept` cannot suppress `${name}`, which is a warning from the Kix library. Only scorecard rules can be accepted, so Kix stopped evaluation.";
+            message = "${subject}: `accept` cannot suppress `${name}`, which is a warning from the Kix library. Only scorecard rules can be accepted.";
             fix = "Remove this `accept` entry and address the warning if needed.";
           }
         else if !(definition.acceptable or true) then
           failWith {
-            message = "${subject}: packages cannot accept `${name}`, so Kix stopped evaluation.";
+            message = "${subject}: packages cannot accept `${name}`.";
             fix = "Remove this `accept` entry.";
           }
         else if level == "error" then
           failWith {
-            message = "${subject}: `accept` cannot suppress `${name}` because its default severity is `error`. Packages can accept only `warning` and `info` scorecard rules, so Kix stopped evaluation.";
+            message = "${subject}: `accept` cannot suppress `${name}` because its default severity is `error`. Packages can accept only `warning` and `info` scorecard rules.";
             fix = "Remove this `accept` entry and fix the resource. If the software requires this behavior, accept the finding in the cluster's `scorecard.exceptions` with `accept = true`.";
           }
         else if scope == "namespace" || scope == "cluster" then
           failWith {
-            message = "${subject}: `accept` cannot suppress `${name}`, which checks a whole ${scope}. An `accept` entry applies only to rules that check one object or one package, so Kix stopped evaluation.";
+            message = "${subject}: `accept` cannot suppress `${name}`, which checks a whole ${scope}. An `accept` entry applies only to rules that check one object or one package.";
             fix = "Remove this `accept` entry, or configure `${name}` in `scorecard.levels` (or `scorecard.exceptions` for a namespace) in the cluster definition.";
           }
         else
@@ -798,27 +809,27 @@ rec {
         in
         if !builtins.isAttrs entry then
           failWith {
-            message = "${subject}: each `accept` entry must be an attribute set with `rule` and `reason`, got ${builtins.typeOf entry}. Kix stopped evaluation.";
+            message = "${subject}: each `accept` entry must be an attribute set with `rule` and `reason`, got ${builtins.typeOf entry}.";
             fix = "Write `${example}`.";
           }
         else if unknown != [ ] then
           failWith {
-            message = "${subject}: unknown field ${quoted unknown} in `accept` entry. Allowed fields are `rule`, `container`, and `reason`, so Kix stopped evaluation.";
+            message = "${subject}: unknown field ${quoted unknown} in `accept` entry. Allowed fields are `rule`, `container`, and `reason`.";
             fix = "Remove ${quoted unknown}.";
           }
         else if !builtins.isString rule then
           failWith {
-            message = "${subject}: an `accept` entry is missing a string `rule` name. Kix stopped evaluation.";
+            message = "${subject}: an `accept` entry is missing a string `rule` name.";
             fix = "Set `rule = \"<name>\";` to the scorecard rule name from `kix check`, such as `reliability.hasLivenessProbe`.";
           }
         else if !builtins.isString reason || builtins.match "[[:space:]]*" reason != null then
           builtins.seq (checkRule rule) (failWith {
-            message = "${subject}: the `accept` entry for `${rule}` must set `reason` to a string containing text, not an empty or whitespace-only string. Kix stopped evaluation.";
+            message = "${subject}: the `accept` entry for `${rule}` must set `reason` to a string containing text, not an empty or whitespace-only string.";
             fix = "Set `reason = \"...\";` to explain why this finding cannot be fixed (for an upstream package, state the upstream behavior and version).";
           })
         else if container != null && !builtins.isString container then
           failWith {
-            message = "${subject}: the `accept` entry for `${rule}` sets `container` to ${builtins.typeOf container}, expected a string. Kix stopped evaluation.";
+            message = "${subject}: the `accept` entry for `${rule}` sets `container` to ${builtins.typeOf container}, expected a string.";
             fix = "Set `container` to a single container name, or omit `container` to cover all containers in the resource.";
           }
         else
@@ -829,7 +840,7 @@ rec {
     in
     if !builtins.isList accept then
       failWith {
-        message = "${subject}: `accept` must be a list of attribute sets, got ${builtins.typeOf accept}. Kix stopped evaluation.";
+        message = "${subject}: `accept` must be a list of attribute sets, got ${builtins.typeOf accept}.";
         fix = "Write `${example}`.";
       }
     else
@@ -855,7 +866,7 @@ rec {
               " and container '${repeated.container}'"
             else
               " that name no container"
-          }. Kix stopped evaluation.";
+          }.";
           fix = "Remove the duplicate `accept` entry.";
         });
 
@@ -1115,7 +1126,7 @@ rec {
           clusterOption = "scorecard.${option}";
           message = "In ${place}, `${n}` names a ${
             if lib.hasPrefix "library." n then "warning" else "rule"
-          } that was removed. Kix stopped the build.";
+          } that was removed.";
         }) gone;
 
       unknownNames =
@@ -1125,7 +1136,7 @@ rec {
           clusterOption = "scorecard.${option}";
           message = "In ${place}, ${quoted names} ${
             if builtins.length names == 1 then "matches" else "match"
-          } no rule in scorecard.rules or kix.rules, no library warning, and no warning declared by a package in this cluster. Kix stopped the build.";
+          } no rule in scorecard.rules or kix.rules, no library warning, and no warning declared by a package in this cluster.";
           fix =
             lib.concatMapStrings (n: "${n} ") (
               builtins.filter (n: n != null) (map (registry.suggest known) names)
@@ -1137,7 +1148,7 @@ rec {
         option: names:
         lib.optional (names != [ ]) {
           clusterOption = "scorecard.${option}";
-          message = "scorecard.${option} cannot configure ${quoted names}. Validation checks (`validation.*`) and Pod Security checks (`podSecurity.*`) cannot be lowered, turned off, or accepted, and no setting changes them, because each reports an object that Kubernetes would reject, that would do nothing, or that breaks a rule Kix depends on. Kix stopped the build.";
+          message = "scorecard.${option} cannot configure ${quoted names}. Validation checks (`validation.*`) and Pod Security checks (`podSecurity.*`) cannot be lowered, turned off, or accepted, and no setting changes them, because each reports an object that Kubernetes would reject, that would do nothing, or that breaks a rule Kix depends on.";
           fix = "Remove ${quoted names} from scorecard.${option} and fix the underlying resource.";
         };
 
@@ -1157,7 +1168,7 @@ rec {
         ++ guarded "levels" (builtins.filter isGuard levelNames)
         ++ map (name: {
           clusterOption = "scorecard.levels";
-          message = "scorecard.levels cannot use the wildcard pattern `${name}`. Keys in scorecard.levels must be exact rule or library warning names. Kix stopped the build.";
+          message = "scorecard.levels cannot use the wildcard pattern `${name}`. Keys in scorecard.levels must be exact rule or library warning names.";
           fix = "List each rule by its exact name in scorecard.levels, or add an entry to scorecard.exceptions with `rule = ${nix name};` and a target such as `namespace` or `owner`.";
         }) (builtins.filter (n: !(isKnown n) && !(isGuard n) && isLevelPattern n) levelNames)
         ++ builtins.concatMap (
@@ -1172,11 +1183,11 @@ rec {
               clusterOption = "scorecard.levels";
               message =
                 if s.level == "off" then
-                  "scorecard.levels sets `${name}` to `off` without a non-empty `reason`. Kix stopped the build."
+                  "scorecard.levels sets `${name}` to `off` without a non-empty `reason`."
                 else
                   "scorecard.levels lowers `${name}` from its built-in level `${
                     builtInLevel settings name (definitionOf name)
-                  }` to `${s.level}` without a non-empty `reason`. Kix stopped the build.";
+                  }` to `${s.level}` without a non-empty `reason`.";
               fix =
                 if s.level == "off" then
                   "Write `${form}` and explain in `reason` why this rule is turned off."
@@ -1191,7 +1202,7 @@ rec {
           here = "scorecard.exceptions ${describeException e}";
           problem = message: fix: {
             clusterOption = "scorecard.exceptions";
-            message = "${here} ${message} Kix stopped the build.";
+            message = "${here} ${message}";
             inherit fix;
           };
           level = e.level or null;

@@ -41,11 +41,14 @@
 #                            9127) while `metrics.enabled`.
 #
 # Defaults: `instances` from the availability level (1 at none, 2 above),
-# session pooling (`pgbouncer.poolMode`), PgBouncer 1.26.1, 100m CPU and
+# session pooling (`pgbouncer.poolMode`), PgBouncer 1.26.2, 100m CPU and
 # 128Mi requested per pod.
 #
 # Placement: with more than one instance, the pods spread over nodes and
-# zones as the availability level asks. The operator creates no
+# zones as the availability level asks, and at `node` and `zone` a rollout
+# replaces one pod at a time and starts no surge pod (`extraSpec` can set
+# `deploymentStrategy`, but not one that starts surge pods there,
+# [K1335]). The operator creates no
 # PodDisruptionBudget for a Pooler, and neither does the package.
 #
 # Network policy: with an enforcer, the package opens the pooler pods' DNS
@@ -82,8 +85,9 @@
 # drop and must reconnect. PgBouncer 1.26 tracks every parameter PostgreSQL
 # reports, so in transaction pooling a client's `SET search_path`
 # (PostgreSQL 18) or `SET default_transaction_read_only` no longer leaks to
-# other clients. Going back to 1.25.2 is the same rollout: set `image.tag`
-# and `image.digest`, or deploy the earlier Kix release.
+# other clients. Going back to 1.26.1 is the same rollout: set `image.tag`
+# and `image.digest`, or deploy the earlier Kix release. 1.26.1 has the
+# security issues that 1.26.2 fixes.
 #
 # Limits: one pooler type, `rw`, which sends every connection to the
 # primary. The package ships no alerts.
@@ -99,13 +103,13 @@
 
 let
   # meta.version and the default image.tag.
-  release = "1.26.1";
+  release = "1.26.2";
 
   name = scope.instanceName;
   ns = scope.namespaceName;
 
-  # The Pooler fields this package writes are those of CloudNativePG 1.30.
-  supportedRelease = "1.30";
+  # The Pooler fields this package writes are those of CloudNativePG 1.31.
+  supportedRelease = "1.31";
 
   postgresPort = 5432;
   # PgBouncer's exporter in the pooler pods (url.PgBouncerMetricsPort in
@@ -169,8 +173,8 @@ in
     image = kix.options.image {
       repository = "ghcr.io/cloudnative-pg/pgbouncer";
       tag = release;
-      digest = "sha256:6c91fd7383b8b098bc0c3b71dba4e98bd568c0d301b9fc66027fbc23259c6a7d";
-      description = "PgBouncer image, the operator's default for CloudNativePG 1.30.2 (DefaultPgbouncerImage in pkg/versions/versions.go upstream).";
+      digest = "sha256:8f0205cc5aa3d5ee98a28183f41459a4d47cf83c7fa1a9b93ee19734d5c3e18d";
+      description = "PgBouncer image. CloudNativePG 1.30.2 and 1.31.0 default to 1.26.1 (DefaultPgbouncerImage in pkg/versions/versions.go upstream), so this pins a newer release.";
     };
 
     resources = kix.options.resources {
@@ -257,8 +261,14 @@ in
           level = availability;
           selector = poolerSelector;
           topology = clusterConfig.cluster.topology;
+          kind = "Deployment";
         }
       );
+
+      # At `node` and `zone` the hard spread leaves a surge pod no node or
+      # zone to run on, so the rollout replaces one pod at a time, as Kix
+      # does for the Deployments it renders.
+      noSurge = config.instances > 1 && kix.availability.atLeast "node" availability;
 
       baseSpec = {
         cluster.name = cluster.clusterName;
@@ -284,11 +294,35 @@ in
             topologySpreadConstraints = spread;
           };
         };
+      }
+      // lib.optionalAttrs noSurge {
+        deploymentStrategy = {
+          type = "RollingUpdate";
+          rollingUpdate = {
+            maxSurge = 0;
+            maxUnavailable = 1;
+          };
+        };
       };
 
       spec = kix.mergeGuarded {
         inherit scope locked;
       } baseSpec config.extraSpec;
+
+      # The template is locked, but `extraSpec` can replace the rollout:
+      # check it, and the spread, as Kix checks the Deployments it renders.
+      placementProblems = kix.availability.operandProblems {
+        level = availability;
+        what = "The PgBouncer Deployment of Pooler `${name}`";
+        option = "extraSpec";
+        replicas = spec.instances;
+        podSpec = spec.template.spec;
+        podLabels = poolerSelector;
+        namespace = ns;
+        topology = clusterConfig.cluster.topology;
+        zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+        strategy = spec.deploymentStrategy or { };
+      };
 
       # Read only when the scope has an enforcer (kix.operandPolicy).
       netpol = scope.networkPolicyEnforcer.netpol;
@@ -300,9 +334,13 @@ in
       ];
     in
     builtins.seq _sameNamespace {
-      pooler = scope.mkCR operator.crds.Pooler {
-        inherit name spec;
-      };
+      pooler =
+        if placementProblems != [ ] then
+          scope.fail placementProblems
+        else
+          scope.mkCR operator.crds.Pooler {
+            inherit name spec;
+          };
 
       service = scope.mkServiceRef {
         inherit name;

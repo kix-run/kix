@@ -118,7 +118,8 @@ restarts. Set `approve.hostPath` on `loki-logs` to allow read-only access to
 `/var/log` and write access (`write = true`) to its `/var/lib/vector`
 directory.
 
-The module runs Loki as one pod in the monitoring namespace, on a
+The module runs Loki as one pod in the monitoring namespace (three with a
+bucket, [below](#run-three-loki-pods)), on a
 PersistentVolumeClaim instance named `loki-storage` of
 `monitoring.loki.storageSize` (10Gi by default). Size it for the log volume
 you keep: Loki holds every line for the retention period, 7 days unless
@@ -155,7 +156,7 @@ instances.monitoring-system = {
 ```
 
 For an external bucket, declare a `kix.mkImport` in the same namespace with the
-[`s3Bucket` contract fields](/docs/reference/dependency-contracts/#s3-bucket-kixcontractsexperimentals3bucket).
+[`s3Bucket` contract fields](/docs/reference/dependency-contracts/#s3-bucket-kixcontractss3bucket).
 
 Starting on `bucketFrom` (UTC), Loki stores log chunks and indexes in the
 bucket. Its PersistentVolumeClaim then holds only the write-ahead log and
@@ -187,10 +188,91 @@ exiting. If the pod stops abruptly and the volume claim is lost, Loki keeps all
 flushed chunks in the bucket and loses at most the last two hours of unflushed
 logs and the current 15-minute index window.
 
+### Run three Loki pods
+
+With a bucket, Loki can run as three pods that share the work, so it
+keeps taking logs while one pod or node is down. Name the bucket instance
+in `monitoring.loki.s3Bucket` instead of wiring `deps.s3Bucket` on `loki`:
+
+```nix title="cluster.nix"
+monitoring.loki.s3Bucket = "loki-bucket";
+instances.monitoring-system.loki.config.bucketFrom = "2024-01-01";
+```
+
+On a cluster at availability `pod` or higher, the module then runs three
+Loki pods, each on a PersistentVolumeClaim of its own of
+`monitoring.loki.storageSize`, and adds no `loki-storage` instance. Three
+pods cannot share logs kept on a claim, so every schema period must use
+the bucket: set `bucketFrom` to 2024-04-01 or earlier. A Loki that still
+keeps logs on its claim stays one pod until retention has deleted them.
+At availability `none`, Loki stays one pod on `loki-storage`.
+
+With three pods, the delete API (`/loki/api/v1/delete`) is off, because
+each pod keeps its own copy of the delete requests. Retention still deletes
+expired logs. An instance that needs the delete API runs one pod: set
+`instances.<monitoring namespace>.loki.availability = "none"`.
+
+To move a running one-pod Loki to three pods:
+
+1. Wait until `GET /loki/api/v1/delete` lists no request as `received`
+   for any tenant. Three pods turn the delete API off, and Loki then
+   neither applies a pending request nor hides the lines it names.
+2. Call `POST /flush` on the pod, and wait 15 minutes for Loki to upload
+   its index to the bucket.
+3. Delete the StatefulSet
+   (`kubectl delete statefulset loki -n <monitoring namespace>`) and
+   deploy. Kubernetes cannot add a claim to a running pod, so a deploy
+   without the delete fails. The three new pods read every log from the
+   bucket.
+4. Check that lines from just before the delete read back. Then run
+   `kix gc` to delete the old `loki-storage` claim. Until then the claim
+   holds anything the pod could not flush, and setting
+   `instances.<monitoring namespace>.loki.availability = "none"`, deleting
+   the StatefulSet again, and deploying takes you back to one pod on it.
+
+Recorded samples that Loki's ruler had not yet sent by remote write are
+lost in the move. The header of
+`kix/packages/experimental/loki/default.nix` describes the move in full.
+
+To adopt a bucket written by another Loki installation, copy that installation's
+TSDB schema periods into `settings.schema_config.configs` (leaving out any
+`filesystem` period), set `bucketFrom` to the start date of the first period,
+set `tenants.enabled` to match the existing installation's `auth_enabled`
+setting, and set `retention.period = "0s"` so the compactor does not delete data
+before you verify that queries return the existing logs. When retiring the old
+Loki installation, stop log ingestion before removing its pods so its ingesters
+can flush remaining chunks and upload their index to the bucket.
+
+### Tenants and rules
+
+Set `tenants.enabled = true` on the `loki` instance to require an
+`X-Scope-OrgID` tenant header on every request and store each tenant's logs
+separately. Use `tenants.overrides.<tenant>` to configure per-tenant limits and
+retention. When multi-tenancy is enabled, set `sinks.loki.tenant_id` on every
+enabled `loki-logs` agent (`settings`, plus `hostAuth.settings` and
+`apiServerAudit.settings` when enabled) and set `lokiDatasource.tenants` on the
+`grafana` instance. Because `X-Scope-OrgID` only identifies a tenant and does
+not authenticate callers, network policies remain the access control.
+
+Choose `tenants.enabled` before Loki stores logs. Changing it later hides
+the logs stored so far, because Loki then reads other tenants. With a
+bucket, the `bucket-guard` init container records the setting on the
+claim and refuses a change: the pod stays in `Init:Error`, then
+`Init:CrashLoopBackOff` as Kubernetes retries it, and the container's log
+says how to go back or go ahead.
+
+Define alerting and recording rule groups for Loki's ruler under
+`rules.<tenant>.<file>` (use the tenant `fake` when `tenants.enabled` is
+`false`). Alerting rules send notifications to an `alertmanager` dependency (or
+`settings.ruler.alertmanager_url`), and recording rules write metrics via remote
+write to a `prometheusServer` dependency that provides `out.remoteWriteUrl`
+(such as `victoria-metrics-cluster`), or to
+`settings.ruler.remote_write.clients`.
+
 Loki's own configuration goes in
 `instances.<monitoring namespace>.loki.config.settings`, in Loki's
 `config.yaml` keys. A few keys the package needs (the listen port, the data
-paths, and single tenancy) are locked, and setting them fails evaluation
+paths, and `auth_enabled`, which is controlled by `tenants.enabled`) are locked, and setting them fails evaluation
 with the name of the key. The same goes for the `extraArgs` flags that would
 override those keys. Grafana gets a Loki datasource from the Loki instance,
 with a derived network policy that lets it query Loki, and
@@ -232,13 +314,149 @@ and declare those agents in a namespace of their own.
 
 ### Without the module
 
-The loki package takes its volume through a `storage` dependency. Declare a
+As one pod, the loki package takes its volume through a `storage` dependency. Declare a
 `persistent-volume-claim` instance with a `size` beside it; the header of
-`kix/packages/experimental/loki/default.nix` shows the form. When another package in the
+`kix/packages/experimental/loki/default.nix` shows the form. As three
+pods, it takes no `storage` dependency and sizes each pod's claim with
+`storage.size`. When another package in the
 same namespace has an optional `storage` dependency (Grafana does), give
 Loki's claim its own instance name and `aliases`, and wire it with
 `deps.storage = ref.<namespace>.<claim>`. Otherwise both pods mount the one
 ReadWriteOnce claim.
+
+### Run Loki as microservices
+
+The experimental `loki-microservices` package runs each Loki component as
+a workload of its own: distributors, ingesters, queriers, query frontends,
+query schedulers, index gateways, one compactor, rulers, and, with
+`patternIngester.enabled`, pattern ingesters, behind an nginx gateway. A query that runs a querier out of
+memory stops that querier, and Loki goes on taking logs. The module does
+not offer it, so declare it without the module. It needs a bucket for
+every log:
+
+```nix title="cluster.nix"
+instances.logs = {
+  loki-bucket = {
+    package = packages.experimental.garage-bucket;
+    deps.accessKey = ref.logs.loki-bucket-key;
+  };
+  loki-bucket-key = {
+    package = packages.secret;
+    config = {
+      source = ./secrets/loki-bucket-key.sops.yaml;
+      keys = [ "accessKeyId" "secretAccessKey" ];
+    };
+  };
+  loki = {
+    package = packages.experimental.loki-microservices;
+    config = {
+      bucketFrom = "2026-12-18";
+      querier.resources.limits.memory = "2Gi";
+    };
+  };
+};
+```
+
+It publishes the same Loki contract as the `loki` package, so `grafana`
+and `loki-logs` connect to its gateway unchanged. Tenants, rules, and
+retention take the same options. Each component has its own `replicas`
+and `resources`. With both packages in `availablePackages`, the build
+refuses a `loki` dependency until the cluster declares the instance it
+means. The compactor runs as one pod, so the delete API stays on. The
+header of `kix/packages/experimental/loki-microservices/default.nix`
+lists the components, the network policy, and the limits.
+
+### Switch between loki and loki-microservices
+
+An instance can move from the `loki` package to `loki-microservices`, or
+back, and keep every log, because both read the same layout in the
+bucket. Keep the instance's name and namespace, its bucket, `bucketFrom`,
+`settings.schema_config`, `tenants`, `retention`, and `rules`. Change only
+`package` and the storage options: `storage.size` for `loki`, and
+`ingester.storage.size`, `indexGateway.storage.size`,
+`compactor.storage.size`, and `ruler.storage.size` for
+`loki-microservices`. The `loki` package must run on a bucket with every
+schema period in it, as for three pods.
+
+Both packages publish the same `out.serviceUrl` and `out.pushUrl`, the
+Service named after the instance, so Grafana and `loki-logs` keep their
+settings and are not restarted. From step 2 below until the new pods are
+ready in step 3, Loki takes no logs, answers no queries, and evaluates no
+rules. In a test this took 1.7 to 2.6 minutes each way, and `loki-logs`
+retried the pushes Loki refused.
+
+The two packages cannot run side by side under one instance name. The
+headless Service, PodDisruptionBudget, and topology spread of the `loki`
+package select every pod of the instance, so they also select the other
+package's pods. The steps stop the old package before the new one
+starts. The Service named after the instance selects only its own
+package's pods, so it can stay in place. An instance that an older
+version of the `loki` package deployed has a Service that selects every
+pod: deploy it once with this version before the move, which restarts
+its pods. In this example the instance is `loki` in namespace `logs`.
+
+1. Before moving to `loki` with three pods, list the delete requests of
+   every tenant with `GET /loki/api/v1/delete`, whatever their status.
+   Three `loki` pods turn the delete API off, and their queriers stop
+   hiding the lines that requests name. Those lines then read back unless
+   the compactor deleted them from the bucket. It deletes only lines that
+   ingesters had flushed when it processed the request, so a request
+   applies in full only when it was processed after a
+   `compactor.delete_request_cancel_period` longer than the ingesters hold
+   lines (`ingester.max_chunk_age`, 2h by default). Loki's default period
+   is 24h. In a test with a period of one minute, the lines of a processed
+   request read back on `loki`. After a move back to `loki-microservices`,
+   send again every request whose lines still read back.
+2. Delete the old workloads, and wait for their pods to stop. From
+   `loki`:
+
+   <Command
+     commands={[
+       "kubectl -n logs delete statefulset/loki",
+       "kubectl -n logs wait --for=delete pod -l app.kubernetes.io/instance=loki,app.kubernetes.io/name=loki --timeout=180s",
+     ]}
+   />
+
+   From `loki-microservices`:
+
+   <Command
+     commands={[
+       "kubectl -n logs delete deployment,statefulset -l app.kubernetes.io/instance=loki,app.kubernetes.io/name=loki",
+       "kubectl -n logs wait --for=delete pod -l app.kubernetes.io/instance=loki,app.kubernetes.io/name=loki --timeout=180s",
+     ]}
+   />
+
+   With `ingester.wal.flush_on_shutdown`, which both packages turn on with
+   a bucket unless `settings` turns it off, each ingester flushes its
+   chunks to the bucket as it stops, while the network policy that lets it
+   reach the bucket still exists. An ingester that has not finished after
+   120 seconds is killed, and what it had not flushed stays on its claim.
+   The Service named after the instance has no endpoints until the deploy
+   in step 3 changes it, and `loki-logs` retries the pushes it refuses.
+3. Change `package` and the storage options, and deploy with `--prune`,
+   which removes the old package's Services, policies, and monitor.
+
+   <Command commands={["kix deploy <cluster> --prune"]} />
+
+4. Check that the newest lines from before step 2 read back for each
+   tenant: they are the ones an ingester killed before it finished
+   flushing would have kept on its claim. Then delete the old pods'
+   claims before any later move: `data-loki-<n>` from `loki`, and
+   `data-loki-ingester-<n>`, `data-loki-index-gateway-<n>`,
+   `data-loki-compactor-0`, and `data-loki-ruler-<n>` from
+   `loki-microservices`. They belonged to the StatefulSets, so `kix gc`
+   never lists them. Each `loki` pod and the compactor of
+   `loki-microservices` keep a copy of the delete requests on their claim.
+   A compactor that starts on a claim with a copy uses it instead of the
+   bucket's, and uploads it over the bucket's within five minutes, so a
+   claim kept until a move back would replace the delete requests sent
+   since with old ones.
+
+The rulers' write-ahead logs stay on the old claims, so recorded samples
+that had not yet been sent by remote write are lost. Both packages check a
+change of `bucketFrom` or `tenants.enabled` against what their claims
+recorded. The new claims are empty, so nothing refuses a change of either
+during the move. Keep both as they were.
 
 ## Check the stack
 

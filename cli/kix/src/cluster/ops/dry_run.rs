@@ -2,8 +2,6 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
-
 use async_trait::async_trait;
 use kube::Client;
 use kube::discovery::{ApiResource, Scope};
@@ -19,7 +17,7 @@ use super::super::preview::{
     DeleteWait, DryRunAnswer, DryRunOutcome, Journal, PruneAnswer, Refusal,
 };
 use super::super::prune_guard::Pruned;
-use super::super::readiness::{Deletion, ImportTarget, ReadinessError, ReadinessResult};
+use super::super::readiness::{Changes, Deletion, ImportTarget, ReadinessError, ReadinessResult};
 use super::super::secrets::{HydrationResult, SecretError};
 use super::{
     DeleteError, KubeResources, OnStatus, ReadError, ReplaceError, ResourceIo, SecretHydrator,
@@ -177,13 +175,13 @@ impl ResourceIo for DryRun {
         &self,
         rid: &ResourceId,
         import_target: Option<&ImportTarget>,
-        applied_at: Option<DateTime<Utc>>,
+        changes: Changes,
         timeout: Duration,
         cancel: &CancelToken,
         on_status: OnStatus<'_>,
     ) -> Result<ReadinessResult, ReadinessError> {
         self.resources
-            .wait_ready(rid, import_target, applied_at, timeout, cancel, on_status)
+            .wait_ready(rid, import_target, changes, timeout, cancel, on_status)
             .await
     }
 

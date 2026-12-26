@@ -40,6 +40,12 @@
 # to a runner more than 30 days behind its latest release, so an older
 # runner works only inside that window.
 #
+# From 2.339.1 every JavaScript action runs on Node.js 24, including actions
+# that declare node20. ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION and
+# FORCE_JAVASCRIPT_ACTIONS_TO_NODE24 no longer affect which Node.js runs, and
+# ACTIONS_RUNNER_FORCED_INTERNAL_NODE_VERSION no longer changes the runner's
+# own runtime. The change record says what to check before upgrading.
+#
 # Removal: remove the runner set first, then its secret and arc in a later
 # deploy (see the arc package).
 #
@@ -63,7 +69,7 @@
 
 let
   # The actions-runner release: meta.version and image.tag.
-  release = "2.338.2";
+  release = "2.339.1";
 
   name = scope.instanceName;
   ns = scope.namespaceName;
@@ -119,7 +125,7 @@ in
     image = kix.options.image {
       repository = "ghcr.io/actions/actions-runner";
       tag = release;
-      digest = "sha256:6d0b2d80d80f143f77dcb676e50920100bbb547e39e883454d57f45ab8c31300";
+      digest = "sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f";
       description = "Image of the runner container. The controller turns off the runner's self-update, and GitHub stops sending jobs to a runner more than 30 days behind the latest runner release, so keep the tag current. A runner set whose phase is `Outdated` has hit that limit.";
     };
 

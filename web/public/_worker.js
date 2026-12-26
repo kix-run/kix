@@ -27,7 +27,9 @@
 // archives are stored. They verify every archive against the signed
 // SHA256SUMS that kix.run serves under /releases/, so the storage host
 // carries no trust. Moving the archives changes DOWNLOAD_ORIGIN here and the
-// fetch in .github/workflows/pages.yml, and no shipped Kix.
+// fetch in .github/workflows/pages.yml, and no shipped Kix. Nightly builds,
+// such as 0.14.0-nightly.202612190317, are stored in another repository, so they
+// stay out of the release list of kix-run/kix.
 //
 // It also forwards `/p/script.js` and `/p/event`, Plausible's script and the
 // page views it sends, to ANALYTICS_ORIGIN. The pages call only kix.run, so
@@ -43,6 +45,8 @@ const ANALYTICS_ORIGIN = 'https://p.kix.run';
 const ANALYTICS_PATHS = new Set(['/p/script.js', '/p/event']);
 
 const DOWNLOAD_ORIGIN = 'https://github.com/kix-run/kix/releases/download/';
+const NIGHTLY_DOWNLOAD_ORIGIN = 'https://github.com/kix-run/kix-nightly/releases/download/';
+const NIGHTLY_VERSION = /[-.]nightly\.\d/;
 // The version is a release such as 0.8.4, or a prerelease such as 0.9.0-rc.1.
 const DOWNLOAD_PATH = /^\/download\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)\/([A-Za-z0-9_-][A-Za-z0-9._-]*)$/;
 
@@ -117,7 +121,7 @@ function downloadRedirect(url) {
   return new Response(null, {
     status: 302,
     headers: {
-      location: `${DOWNLOAD_ORIGIN}v${version}/${file}`,
+      location: `${NIGHTLY_VERSION.test(version) ? NIGHTLY_DOWNLOAD_ORIGIN : DOWNLOAD_ORIGIN}v${version}/${file}`,
       'cache-control': 'no-store',
     },
   });

@@ -9,7 +9,8 @@ use serde_json::Value;
 use crate::manifest::fixed::{FixedChange, Owned};
 use crate::manifest::kinds;
 use crate::manifest::lifecycle::never_pruned;
-use crate::manifest::types::ResourceId;
+use crate::manifest::types::{CLUSTER_SCOPED, ResourceId};
+use crate::text::printable;
 
 use chrono::Utc;
 
@@ -18,7 +19,7 @@ use super::super::cancel::CancelToken;
 use super::super::edges::Prior;
 use super::super::graph::DeleteOrder;
 use super::super::ops::{DeployRecord, ReplaceError, ResourceIo, SecretHydrator};
-use super::super::readiness::{self, DeletePath, ReadinessResult, Runner};
+use super::super::readiness::{self, Changes, DeletePath, ReadinessResult, Runner};
 use super::super::secrets;
 use super::super::stream::{DeployEvent, DeployObserver, NodeDetail, NodeId, Phase, Verdict};
 use super::super::watchdog::Progress;
@@ -49,6 +50,9 @@ impl NodeCtx {
 }
 
 pub(super) enum NodeOutcome {
+    /// Applied, with dependents that wait for no more than that. The wait for
+    /// readiness is still to come ([`wait_released`]).
+    Applied(Box<Applied>),
     Ready {
         apply_action: ApplyAction,
     },
@@ -74,6 +78,20 @@ pub(super) enum NodeOutcome {
         message: String,
     },
     Cancelled,
+}
+
+/// What the wait for readiness needs to know about a finished apply.
+pub(super) struct Applied {
+    changes: Changes,
+    /// The node's outcome once the object is ready.
+    done: NodeOutcome,
+}
+
+impl Applied {
+    /// Whether the apply changed the object.
+    pub(super) fn changed(&self) -> bool {
+        self.changes.applied_at.is_some()
+    }
 }
 
 /// A step of a node that failed: what it reports, and the detail the
@@ -203,24 +221,27 @@ pub(super) fn recreate_refusal(rid: &ResourceId) -> Option<String> {
 ///
 /// `checked` says that something in this deploy depends on `entry` although
 /// the plan leaves it unchanged (`SchedulerState::is_checked`).
+/// `inputs_changed` lists the objects this deploy changed that `entry`
+/// depends on (`SchedulerState::inputs_changed`).
 pub(super) async fn execute_node(
     ctx: &NodeCtx,
     entry: &PlanNodeEntry,
     checked: bool,
+    inputs_changed: &[ResourceId],
 ) -> NodeOutcome {
     match &entry.action {
         ChangeAction::Apply(m) | ChangeAction::Replace(m, _) => {
-            match apply_node(ctx, entry, m.clone()).await {
+            match apply_node(ctx, entry, m.clone(), inputs_changed).await {
                 Ok(outcome) | Err(outcome) => outcome,
             }
         }
         ChangeAction::Skip(rid) if super::plan::skip_reads_live(entry) => {
-            check_unchanged_job(ctx, entry, rid, checked).await
+            check_unchanged_job(ctx, entry, rid, checked, inputs_changed).await
         }
         // The scheduler runs a task for any other Skip node only when
         // something in this deploy depends on it, so the live object is
         // checked.
-        ChangeAction::Skip(rid) => check_unchanged(ctx, entry, rid).await,
+        ChangeAction::Skip(rid) => check_unchanged(ctx, entry, rid, inputs_changed).await,
         ChangeAction::Orphan(_) => NodeOutcome::Ready {
             apply_action: ApplyAction::Skipped,
         },
@@ -236,6 +257,7 @@ async fn check_unchanged_job(
     entry: &PlanNodeEntry,
     rid: &ResourceId,
     checked: bool,
+    inputs_changed: &[ResourceId],
 ) -> NodeOutcome {
     let rerun = entry.rerun.is_some();
     let live = ctx.resources.get_live(rid).await;
@@ -262,7 +284,7 @@ async fn check_unchanged_job(
         // A run that is still going holds back what depends on it, as a Job
         // this deploy applied would.
         (Ok(Some(obj)), None) if checked && !readiness::check_job_ready(&obj) => {
-            match check_unchanged(ctx, entry, rid).await {
+            match check_unchanged(ctx, entry, rid, inputs_changed).await {
                 NodeOutcome::Failed { detail, message } => NodeOutcome::Failed {
                     message: with_sentence(&message, &format!("{}.", job_next_step(rerun))),
                     detail,
@@ -283,6 +305,7 @@ async fn apply_node(
     ctx: &NodeCtx,
     entry: &PlanNodeEntry,
     manifest: Value,
+    inputs_changed: &[ResourceId],
 ) -> Result<NodeOutcome, NodeOutcome> {
     let rid = ResourceId::from_value(&manifest);
     let node = NodeId::Resource(rid.clone());
@@ -310,11 +333,14 @@ async fn apply_node(
         });
     }
 
-    let applied_at = matches!(
-        applied_action,
-        ApplyAction::Created | ApplyAction::Configured
-    )
-    .then_some(apply_started);
+    let changes = Changes {
+        applied_at: matches!(
+            applied_action,
+            ApplyAction::Created | ApplyAction::Configured
+        )
+        .then_some(apply_started),
+        changed: inputs_changed.to_vec(),
+    };
     let done = match replace_reason {
         Some(ReplaceReason::Rerun(reason)) => NodeOutcome::Rerun {
             apply_action: applied_action,
@@ -334,10 +360,32 @@ async fn apply_node(
         return Ok(done);
     }
     let import_target = entry.meta.import_target.as_ref();
-    if import_target.is_none() && readiness::is_immediate(rid.group_kind(), &manifest) {
+    if import_target.is_none()
+        && readiness::is_immediate(rid.group_kind(), &manifest, entry.declares_readiness)
+    {
         return Ok(done);
     }
-    Ok(wait_applied(ctx, entry, &node, &rid, applied_at, done).await)
+    if entry.releases_dependents_early {
+        return Ok(NodeOutcome::Applied(Box::new(Applied { changes, done })));
+    }
+    Ok(wait_applied(ctx, entry, &node, &rid, changes, done).await)
+}
+
+/// Wait for the readiness of the object of `entry`, whose dependents did not
+/// wait for it. `applied` is `None` for an object the plan leaves unchanged.
+pub(super) async fn wait_released(
+    ctx: &NodeCtx,
+    entry: &PlanNodeEntry,
+    applied: Option<Box<Applied>>,
+    inputs_changed: &[ResourceId],
+) -> NodeOutcome {
+    match (applied, &entry.id) {
+        (Some(applied), NodeId::Resource(rid)) => {
+            let Applied { changes, done } = *applied;
+            wait_applied(ctx, entry, &entry.id, rid, changes, done).await
+        }
+        _ => execute_node(ctx, entry, true, inputs_changed).await,
+    }
 }
 
 /// Fill in the secret values `manifest` refers to, when it has any.
@@ -450,7 +498,7 @@ async fn wait_applied(
     entry: &PlanNodeEntry,
     node: &NodeId,
     rid: &ResourceId,
-    applied_at: Option<chrono::DateTime<Utc>>,
+    changes: Changes,
     done: NodeOutcome,
 ) -> NodeOutcome {
     ctx.progress.set_phase(node, Phase::Readiness);
@@ -468,7 +516,7 @@ async fn wait_applied(
         .wait_ready(
             rid,
             entry.meta.import_target.as_ref(),
-            applied_at,
+            changes,
             ctx.timeout,
             &ctx.cancel,
             &on_status,
@@ -541,26 +589,79 @@ fn apply_failed(message: String) -> NodeOutcome {
 /// immediate read nothing. A failure says that this deploy did not change
 /// the object, because the readiness text alone reads as if the deploy had
 /// just applied it. The scheduler adds the consequence and the next step.
-async fn check_unchanged(ctx: &NodeCtx, entry: &PlanNodeEntry, rid: &ResourceId) -> NodeOutcome {
+async fn check_unchanged(
+    ctx: &NodeCtx,
+    entry: &PlanNodeEntry,
+    rid: &ResourceId,
+    inputs_changed: &[ResourceId],
+) -> NodeOutcome {
     let unchanged = NodeOutcome::Ready {
         apply_action: ApplyAction::Unchanged,
     };
     if ctx.dry_run {
         return unchanged;
     }
-    if entry.meta.import_target.is_none() && readiness::is_immediate_kind(rid.group_kind()) {
+    if entry.meta.import_target.is_none()
+        && readiness::is_immediate_kind(rid.group_kind(), entry.declares_readiness)
+    {
         return unchanged;
     }
-    match wait_live(ctx, entry, rid).await {
+    match wait_live(ctx, entry, rid, inputs_changed).await {
         NodeOutcome::Failed { detail, message } => {
-            let message = with_sentence(
-                &message,
-                "This deploy did not change it. An earlier deploy or a change on the \
-                 cluster left it like this.",
-            );
+            let message = with_sentence(&message, &unchanged_sentence(rid, inputs_changed));
             NodeOutcome::Failed { detail, message }
         }
         other => other,
+    }
+}
+
+/// Return the sentence that says this deploy did not change `rid`, and
+/// names the objects it changed that `rid` depends on (`inputs_changed`).
+fn unchanged_sentence(rid: &ResourceId, inputs_changed: &[ResourceId]) -> String {
+    if inputs_changed.is_empty() {
+        return "This deploy did not change it. An earlier deploy or a change on the cluster \
+                left it like this."
+            .to_string();
+    }
+    let object = object_name(rid, &rid.namespace);
+    format!(
+        "This deploy did not change {object}. It changed {}, which {object} depends on.",
+        changed_objects(inputs_changed, &rid.namespace)
+    )
+}
+
+/// Return how a message names `rid` to a person, such as `Job db-setup`,
+/// adding its namespace when that is not `namespace`.
+fn object_name(rid: &ResourceId, namespace: &str) -> String {
+    let name = format!("{} {}", printable(&rid.kind), printable(&rid.name));
+    if rid.namespace == CLUSTER_SCOPED || rid.namespace == namespace {
+        name
+    } else {
+        format!("{name} in namespace {}", printable(&rid.namespace))
+    }
+}
+
+/// How many changed objects a message names before it counts the rest.
+const CHANGED_NAMED: usize = 3;
+
+/// Return the objects in `changed` as a list for a sentence, naming at most
+/// [`CHANGED_NAMED`] of them, relative to an object in `namespace`.
+fn changed_objects(changed: &[ResourceId], namespace: &str) -> String {
+    let mut items: Vec<String> = changed
+        .iter()
+        .take(CHANGED_NAMED)
+        .map(|rid| object_name(rid, namespace))
+        .collect();
+    match changed.len().saturating_sub(CHANGED_NAMED) {
+        0 => {}
+        1 => items.push("1 other object".to_string()),
+        n => items.push(format!("{n} other objects")),
+    }
+    match items.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
     }
 }
 
@@ -589,13 +690,20 @@ pub(super) fn with_sentence(message: &str, sentence: &str) -> String {
 /// Wait through `ResourceIo::wait_ready` for a node's live object (or the
 /// import target it describes) without applying it. The node left the object
 /// as it was, so `applied_at` is `None` and a declared failure is final at
-/// once.
-async fn wait_live(ctx: &NodeCtx, entry: &PlanNodeEntry, rid: &ResourceId) -> NodeOutcome {
+/// once. When `inputs_changed` lists objects, a crash loop waits for
+/// Kubernetes to restart the container (`readiness::wait_for_ready`).
+async fn wait_live(
+    ctx: &NodeCtx,
+    entry: &PlanNodeEntry,
+    rid: &ResourceId,
+    inputs_changed: &[ResourceId],
+) -> NodeOutcome {
     let unchanged = NodeOutcome::Ready {
         apply_action: ApplyAction::Unchanged,
     };
     let node = entry.id.clone();
     ctx.progress.set_phase(&node, Phase::Readiness);
+    let import_target = entry.meta.import_target.as_ref();
     let on_status = |msg: &str| {
         ctx.progress.set_status(&node, msg);
         ctx.emit(DeployEvent::NodeStateChanged {
@@ -609,8 +717,11 @@ async fn wait_live(ctx: &NodeCtx, entry: &PlanNodeEntry, rid: &ResourceId) -> No
         .resources
         .wait_ready(
             rid,
-            entry.meta.import_target.as_ref(),
-            None,
+            import_target,
+            Changes {
+                applied_at: None,
+                changed: inputs_changed.to_vec(),
+            },
             ctx.timeout,
             &ctx.cancel,
             &on_status,
@@ -661,4 +772,72 @@ pub(crate) fn prune_order(orphan_rids: &[ResourceId], prior: &Prior) -> DeleteOr
         order.push(rid.clone());
     }
     order
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::manifest::types::CLUSTER_SCOPED;
+
+    fn cm(name: &str) -> ResourceId {
+        ResourceId::new("", "ConfigMap", "default", name)
+    }
+
+    #[test]
+    fn changed_objects_are_joined_as_a_list() {
+        assert_eq!(changed_objects(&[cm("a")], "default"), "ConfigMap a");
+        assert_eq!(
+            changed_objects(&[cm("a"), cm("b")], "default"),
+            "ConfigMap a and ConfigMap b"
+        );
+        assert_eq!(
+            changed_objects(&[cm("a"), cm("b"), cm("c")], "default"),
+            "ConfigMap a, ConfigMap b, and ConfigMap c"
+        );
+    }
+
+    #[test]
+    fn more_than_three_changed_objects_are_counted() {
+        assert_eq!(
+            changed_objects(&[cm("a"), cm("b"), cm("c"), cm("d")], "default"),
+            "ConfigMap a, ConfigMap b, ConfigMap c, and 1 other object"
+        );
+        assert_eq!(
+            changed_objects(&[cm("a"), cm("b"), cm("c"), cm("d"), cm("e")], "default"),
+            "ConfigMap a, ConfigMap b, ConfigMap c, and 2 other objects"
+        );
+    }
+
+    #[test]
+    fn a_changed_object_in_another_namespace_names_its_namespace() {
+        let changed = [
+            ResourceId::new("", "Secret", "db", "credentials"),
+            ResourceId::new("batch", "Job", "default", "db-setup"),
+            ResourceId::new(
+                "rbac.authorization.k8s.io",
+                "ClusterRole",
+                CLUSTER_SCOPED,
+                "reader",
+            ),
+        ];
+        assert_eq!(
+            changed_objects(&changed, "default"),
+            "Secret credentials in namespace db, Job db-setup, and ClusterRole reader"
+        );
+    }
+
+    #[test]
+    fn the_unchanged_sentence_names_the_change_or_an_earlier_deploy() {
+        let db = ResourceId::new("apps", "Deployment", "default", "db");
+        assert_eq!(
+            unchanged_sentence(&db, &[]),
+            "This deploy did not change it. An earlier deploy or a change on the cluster left \
+             it like this."
+        );
+        assert_eq!(
+            unchanged_sentence(&db, &[ResourceId::new("batch", "Job", "default", "grant")]),
+            "This deploy did not change Deployment db. It changed Job grant, which Deployment \
+             db depends on."
+        );
+    }
 }

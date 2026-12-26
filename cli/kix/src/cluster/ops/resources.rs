@@ -4,8 +4,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
-
 use async_trait::async_trait;
 use kube::{
     api::{Api, DeleteParams, DynamicObject},
@@ -27,7 +25,9 @@ use super::super::errors::FetchError;
 use super::super::field_manager::FieldManager;
 use super::super::migration_write::{self, WriteError};
 use super::super::prune_guard::{PruneGuard, Pruned};
-use super::super::readiness::{self, Deletion, ImportTarget, ReadinessError, ReadinessResult};
+use super::super::readiness::{
+    self, Changes, Deletion, ImportTarget, ReadinessError, ReadinessResult,
+};
 use super::super::revision::{AppliedKey, RevisionObject};
 use super::{
     DeleteError, Migrations, NotDiscovered, OnStatus, ReadError, ReplaceError, ResourceIo,
@@ -778,7 +778,7 @@ impl ResourceIo for KubeResources {
         &self,
         rid: &ResourceId,
         import_target: Option<&ImportTarget>,
-        applied_at: Option<DateTime<Utc>>,
+        changes: Changes,
         timeout: Duration,
         cancel: &CancelToken,
         on_status: OnStatus<'_>,
@@ -809,7 +809,7 @@ impl ResourceIo for KubeResources {
             &ar,
             &scope,
             rid,
-            applied_at,
+            changes,
             timeout,
             cancel,
             on_status,

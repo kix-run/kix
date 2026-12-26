@@ -17,8 +17,15 @@ Wrapping a Helm chart brings its rendered YAML into Kix's deploy graph, but you
 give up several guarantees that native Kix packages provide. `config.values` is
 an untyped attribute set rather than a validated option schema, and intra-chart
 dependencies and network policies rely on YAML heuristics rather than `.out`
-references. `cluster.availability` does not scale or spread workloads
-automatically, and upstream chart defaults often need patching or exemptions
+references. `cluster.availability` does not set replica counts on chart
+workloads, though Kix still derives topology spread constraints, a
+`PodDisruptionBudget`, and (at `node` and `zone`) a no-surge rollout strategy
+for multi-replica Deployments and StatefulSets in the chart. At `node` and
+`zone`, chart-rendered spread constraints or anti-affinity that allow replicas
+to share a node or zone fail the build (`[K3077]`), and explicit surge rollout
+strategies fail with `[K1335]`; clear those fields in the chart's `values` so
+Kix's defaults apply. Upstream chart defaults also often need patching or
+exemptions
 to pass Kix scorecard rules. Prefer native Kix packages whenever one is
 available; see
 [Trade-offs of wrapping a Helm chart](/docs/concepts/helm-integration/#trade-offs-of-wrapping-a-helm-chart)

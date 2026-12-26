@@ -5,7 +5,7 @@ description: "Re-apply a previous activation of a cluster from Kix's local store
 
 import Command from '/src/components/Command.astro';
 
-`kix rollback` switches a cluster back to one of its Superseded activations.
+`kix rollback` switches a cluster back to an activation that was active before.
 It does not build: it finds the target activation's build in Kix's local
 store and applies it through the same engine as `kix deploy`. To see the
 activations it can roll back to, run
@@ -23,11 +23,11 @@ kix rollback <CLUSTER> [-y] [--dry-run] [--prune] [--force-conflicts] [--accept-
 | Argument or flag | Meaning |
 | --- | --- |
 | `<CLUSTER>` | Cluster name, as recorded on its Activation records. |
-| `-y`, `--yes` | Roll back to the most recent Superseded activation without prompting. |
+| `-y`, `--yes` | Roll back to the most recent earlier activation without prompting. |
 | `--dry-run` | Print the plan and stop. |
 | `--prune` | Delete resources the current activation has and the target does not, and orphans earlier deploys kept. Without it they are listed and kept, and the target Activation records where they came from, as a deploy does. |
 | `--force-conflicts` | Take fields that another field manager owns, such as a replica count set with `kubectl scale`. Without it, a conflict stops the rollback before it writes anything. |
-| `--accept-migrations` | Proceed when the rollback replaces a resource that holds data in a stateful package, matching `kix deploy --accept-migrations`. Without it, the rollback stops before changing the cluster, even with `-y`. Kix does not copy data between the old and new resources. |
+| `--accept-migrations` | Proceed when the rollback replaces a resource that holds data in a stateful package, or sets a lower version on an object with [`dataVersion`](/docs/reference/resources-and-out/#dataversion), matching `kix deploy --accept-migrations`. Without it, the rollback stops before changing the cluster, even with `-y`. Kix does not copy data between the old and new resources. |
 | `--operator` | Ask the Kix operator to restore the target Activation record as the cluster's current deployment and mark the previous record `Superseded`. See [Operator mode](/docs/reference/cli/operator-mode/). |
 | `--flake <FLAKE>` | Flake reference used to evaluate the cluster name when no Activation record in the context carries `<CLUSTER>`. See [Global flags](/docs/reference/cli/global-flags/). |
 | `--context <CONTEXT>` | Kubeconfig context. See [Global flags](/docs/reference/cli/global-flags/). |
@@ -35,7 +35,8 @@ kix rollback <CLUSTER> [-y] [--dry-run] [--prune] [--force-conflicts] [--accept-
 ## Choosing the target
 
 Only records that were once the cluster's running state are offered. A deploy
-that stopped part way is never a target.
+that never finished is never a target. If a rollback fails, its target stays
+in the list, so the same command tries the same build again.
 
 On a terminal without `--yes`, Kix lists the candidates, newest first, and
 asks for a number; Enter picks the newest. Without a terminal it picks the
@@ -67,6 +68,8 @@ as a PersistentVolumeClaim renamed between the two builds), it stops with
 replacement and whether the old resource will be kept as an orphan or deleted.
 Back up or migrate the data first, then run the rollback again with
 `--accept-migrations`.
+
+If the rollback would set a lower version on an object with [`dataVersion`](/docs/reference/resources-and-out/#dataversion), such as Ceph 19 on a cluster that runs Ceph 20, it stops with `[K3398]` and names the object and both versions. Many databases and storage systems cannot read their data again after a newer version has used it. Keep the newer version and fix the problem with a new deploy, or restore a backup into a new instance that runs the older version. Pass `--accept-migrations` only after you have followed the way back that the software's documentation describes. Kix compares the version on the live object, and does not stop when the target build was made before the package set a `dataVersion`.
 
 The rollback waits up to 180 seconds for each resource to become ready and
 stops at the first failure.

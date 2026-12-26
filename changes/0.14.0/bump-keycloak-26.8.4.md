@@ -1,0 +1,6 @@
++++
+kind = "security"
+packages = ["experimental/keycloak"]
+cve = ["CVE-2026-118425", "CVE-2026-125652", "CVE-2026-133221", "CVE-2026-133220", "CVE-2026-133228", "CVE-2026-133224", "CVE-2026-133225", "CVE-2026-133537", "CVE-2026-133536", "CVE-2026-136703", "CVE-2026-137602", "CVE-2026-143801", "CVE-2026-135768", "CVE-2026-144906", "CVE-2026-148842"]
++++
+`keycloak` moves from 26.8.3 to 26.8.4, a patch release that fixes security issues in Keycloak. Before, a user could skip a pending required action, such as setting up one-time passwords, and still log in. A login that started at the password reset page could skip the second factor that a client requires. Logout could redirect to any address that a disabled client allowed. An administrator with only the `query-users` role could work out the names and email addresses of users they may not view. User-Managed Access (UMA) could issue tokens to disabled users, and could match a request to the wrong protected resource. The upgrade stops the running pod before the new one starts, so Keycloak is unavailable until the new pod is ready. Take a database backup before the upgrade, because Keycloak supports going back only by restoring one. In a test on PostgreSQL, 26.8.3 also ran on the upgraded database, with the log warning "Possibly incorrect state of migration".

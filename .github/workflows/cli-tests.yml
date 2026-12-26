@@ -15,9 +15,12 @@ name: CLI tests
 # for the eval cache and the build sandbox has none. So this runs them from
 # the flake's devShell instead, which carries the Rust toolchain.
 #
-# Every job runs on GitHub's hosted runners. The jobs that need Nix install
-# it with .github/actions/setup-nix, which also restores the Nix store from
-# the GitHub Actions cache.
+# Linux jobs run on GitHub's hosted runners, and install Nix with
+# .github/actions/setup-nix, which also restores the Nix store from the
+# GitHub Actions cache. GitHub's hosted macOS runners are not free, so macOS
+# jobs run on the Mac Studio's self-hosted runners. Each job there gets a
+# fresh macOS VM. kix-macos-nix has Nix in its image, and kix-macos-nonix
+# has none.
 
 on:
   pull_request:
@@ -58,6 +61,12 @@ on:
           Publishes nothing.
         required: false
         default: ''
+      nightly:
+        description: >-
+          Publish the nightly build that nightly.yml committed to the branch
+          nightly. Only nightly.yml sets this.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -71,7 +80,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # A nightly (nightly.yml) skips the tests and the checks of the archives
+  # (`without-nix`, `nix-builder`), so a failing check never holds back a
+  # build someone needs from main.
   test:
+    if: ${{ !inputs.nightly }}
     runs-on: ubuntu-latest
     # Without a limit, a hung runner holds a release until someone notices.
     timeout-minutes: 60
@@ -149,6 +162,7 @@ jobs:
       runtime: ${{ steps.build.outputs.runtime }}
       rehearse: ${{ steps.version.outputs.rehearse }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      nightly: ${{ steps.version.outputs.nightly }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -160,8 +174,13 @@ jobs:
         id: version
         env:
           REHEARSE: ${{ inputs.rehearse }}
+          NIGHTLY: ${{ inputs.nightly }}
         run: |
           # A version with a `-` suffix, such as 0.8.0-rc.1, is a prerelease.
+          # A nightly is a prerelease whose last identifiers are
+          # nightly.YYYYMMDDHHMM (scripts/nightly.py). The pattern also
+          # matches the earlier form nightly.YYYYMMDD.HHMM.
+          nightly_re='[-.]nightly\.[0-9]'
           version_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
           # Sort versions oldest first, with a prerelease before its release.
           # sort -V puts `~` before the end of the text, as semver puts a
@@ -184,11 +203,32 @@ jobs:
               echo "release=false"
               echo "rehearse=true"
               case $REHEARSE in *-*) echo "prerelease=true" ;; *) echo "prerelease=false" ;; esac
+              if printf '%s\n' "$REHEARSE" | grep -Eq "$nightly_re"; then echo "nightly=true"; else echo "nightly=false"; fi
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           base=$(python3 -c 'import tomllib; print(tomllib.load(open("cli/Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+
+          # Only nightly.yml publishes a nightly, from the branch it commits
+          # to, so a nightly version on main or an ordinary version on that
+          # branch is a mistake.
+          if [ "$NIGHTLY" = true ]; then
+            if [ "$GITHUB_REF" != refs/heads/nightly ]; then
+              echo "A nightly is published from the branch nightly, not $GITHUB_REF."
+              exit 1
+            fi
+            if ! printf '%s\n' "$base" | grep -Eq "$nightly_re"; then
+              echo "cli/Cargo.toml on the branch nightly has version $base, which is not a nightly such as 0.14.0-nightly.202612190317."
+              exit 1
+            fi
+            nightly=true
+          elif printf '%s\n' "$base" | grep -Eq "$nightly_re"; then
+            echo "cli/Cargo.toml has version $base, a nightly. Only nightly.yml publishes nightlies."
+            exit 1
+          else
+            nightly=false
+          fi
 
           if git rev-parse -q --verify "refs/tags/v$base" >/dev/null; then
             echo "version=${base}+${{ github.run_number }}" >> "$GITHUB_OUTPUT"
@@ -200,7 +240,9 @@ jobs:
             echo "cli/Cargo.toml has version $base, which is not X.Y.Z or a prerelease such as X.Y.Z-rc.N."
             exit 1
           fi
-          latest=$(git tag -l 'v[0-9]*' | sed 's/^v//' | semver_sort | tail -n1)
+          # A nightly does not hold back a release, so only releases and
+          # release candidates count.
+          latest=$(git tag -l 'v[0-9]*' | sed 's/^v//' | { grep -Ev "$nightly_re" || true; } | semver_sort | tail -n1)
           if [ -n "$latest" ] && [ "$(printf '%s\n' "$latest" "$base" | semver_sort | tail -n1)" != "$base" ]; then
             echo "cli/Cargo.toml has version $base, lower than the latest release tag v$latest."
             exit 1
@@ -215,8 +257,13 @@ jobs:
               prerelease=true
               # The backticks are Markdown for the release page.
               # shellcheck disable=SC2016
-              printf 'Prerelease of Kix %s. Install it by name: `kix self install %s`, or `curl -fsSL https://kix.run/install | KIX_VERSION=%s sh`.\n\n' \
-                "${base%%-*}" "$base" "$base" > release-notes.md
+              if [ "$nightly" = true ]; then
+                printf 'Nightly build of Kix from main at kix-run/kix@%s. It is not a release: it may break, and it is deleted after 90 days. Install it by name: `kix self install %s`, or `curl -fsSL https://kix.run/install | KIX_VERSION=%s sh`. Changes since the last release:\n\n' \
+                  "$(git rev-parse HEAD^)" "$base" "$base" > release-notes.md
+              else
+                printf 'Prerelease of Kix %s. Install it by name: `kix self install %s`, or `curl -fsSL https://kix.run/install | KIX_VERSION=%s sh`.\n\n' \
+                  "${base%%-*}" "$base" "$base" > release-notes.md
+              fi
               python3 scripts/change-records.py changelog >> release-notes.md
               missing="changes/ has no unreleased change records."
               ;;
@@ -245,6 +292,7 @@ jobs:
             echo "version=$base"
             echo "release=true"
             echo "prerelease=$prerelease"
+            echo "nightly=$nightly"
           } >> "$GITHUB_OUTPUT"
 
       # The notes go to `publish` as a file. A job output reaches a step only
@@ -310,9 +358,8 @@ jobs:
             runner: ubuntu-latest
           - system: aarch64-linux
             runner: ubuntu-24.04-arm
-          # macos-latest is arm64.
           - system: aarch64-darwin
-            runner: macos-latest
+            runner: kix-macos-nix
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     # macOS tar would otherwise store extended attributes as ._ files, which
@@ -328,7 +375,15 @@ jobs:
         with:
           fetch-depth: 0
 
+      # The Mac Studio's image ships Nix and a damaged ~/.cache/nix (its
+      # fetcher cache database is malformed). Nix rebuilds the cache when it
+      # is missing.
+      - name: Clear the Mac image's Nix cache
+        if: runner.os == 'macOS'
+        run: rm -rf ~/.cache/nix
+
       - uses: ./.github/actions/setup-nix
+        if: runner.os != 'macOS'
         with:
           name: runtime
           hash: ${{ hashFiles('flake.lock', 'cli/runtime/**') }}
@@ -362,7 +417,7 @@ jobs:
         with:
           toolchain: stable
 
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         if: runner.os == 'macOS'
         with:
           tool: cargo-auditable@0.7.2
@@ -418,7 +473,7 @@ jobs:
         with:
           version: 0.14.1
           use-cache: false
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-zigbuild,cargo-auditable@0.7.2
 
@@ -454,11 +509,16 @@ jobs:
   # jobs from a branch: `gh workflow run cli-tests.yml --ref <branch>`.
   release:
     needs: [test, version, runtime, build]
-    if: needs.version.outputs.build == 'true'
+    # A nightly skips `test`, which would otherwise skip this job too.
+    if: >-
+      always() && needs.version.result == 'success' && needs.version.outputs.build == 'true' &&
+      needs.runtime.result == 'success' && needs.build.result == 'success' &&
+      (needs.test.result == 'success' || inputs.nightly)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      NIGHTLY: ${{ inputs.nightly }}
     steps:
       # The change records and scripts/change-records.py, kept apart from
       # the packaging folders below.
@@ -471,7 +531,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
         with:
           toolchain: stable
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-audit@0.22.0
 
@@ -513,7 +573,8 @@ jobs:
             # The RustSec report for the crates built into this binary, read
             # from the binary itself. It ships in the archive and as a release
             # asset. A binary without the embedded crate list, or with a known
-            # vulnerability, stops the release.
+            # vulnerability, stops the release. A nightly still ships with the
+            # vulnerability listed in its report.
             report="dist/kix-$VERSION-$system-cargo-audit.json"
             status=0
             cargo audit --json bin "$kix" > "$report" || status=$?
@@ -524,7 +585,9 @@ jobs:
             fi
             if [ "$status" -ne 0 ]; then
               cargo audit bin "$kix" || true
-              exit "$status"
+              if [ "$NIGHTLY" != true ]; then
+                exit "$status"
+              fi
             fi
             install -Dm 644 "$report" "pkg/$dir/share/kix/cargo-audit.json"
             tar -xf "runtime/runtime-$system.tar" -C "pkg/$dir"
@@ -561,11 +624,11 @@ jobs:
   # cluster without Helm and of one with Helm, which fetches nixpkgs and
   # renders a chart. On Linux a plain Ubuntu container holds no /nix. On
   # macOS sandbox-exec denies every access to /nix
-  # (cli/runtime/without-nix.sh). GitHub's hosted images have no Nix, and
-  # this job installs none.
+  # (cli/runtime/without-nix.sh). GitHub's hosted Linux images and
+  # kix-macos-nonix have no Nix, and this job installs none.
   without-nix:
     needs: [version, release]
-    if: needs.version.outputs.build == 'true'
+    if: needs.version.outputs.build == 'true' && !inputs.nightly
     strategy:
       matrix:
         include:
@@ -574,7 +637,7 @@ jobs:
           - system: aarch64-linux
             runner: ubuntu-24.04-arm
           - system: aarch64-darwin
-            runner: macos-latest
+            runner: kix-macos-nonix
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
@@ -618,14 +681,14 @@ jobs:
   # nix builder works with `kix build` and with a plain `nix build`.
   nix-builder:
     needs: [version, release]
-    if: needs.version.outputs.build == 'true'
+    if: needs.version.outputs.build == 'true' && !inputs.nightly
     strategy:
       matrix:
         include:
           - system: aarch64-linux
             runner: ubuntu-24.04-arm
           - system: aarch64-darwin
-            runner: macos-latest
+            runner: kix-macos-nix
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
@@ -638,10 +701,19 @@ jobs:
         with:
           fetch-depth: 0
 
+      # The Mac Studio's image ships Nix and a damaged ~/.cache/nix (its
+      # fetcher cache database is malformed). Nix rebuilds the cache when it
+      # is missing.
+      - name: Clear the Mac image's Nix cache
+        if: runner.os == 'macOS'
+        run: rm -rf ~/.cache/nix
+
       # No cache: the job runs only for a release or a manual run.
       - uses: ./.github/actions/setup-nix
+        if: runner.os != 'macOS'
 
-      # The installer makes the runner user a trusted user of the daemon.
+      # The installer, and the Mac image, make the runner user a trusted
+      # user of the daemon.
       # A later `trusted-users` line replaces the earlier one, so the check
       # runs as an untrusted user, like most users on a machine with Nix.
       - name: Make the runner user untrusted
@@ -776,32 +848,64 @@ jobs:
       # A draft has no tag and nobody outside the repository sees it. This
       # checks that the job's token can make a release here and upload every
       # asset, which the publish job does with the same token.
+      - name: Get a token for kix-run/kix-nightly
+        id: nightly-token
+        if: needs.version.outputs.nightly == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.BUMP_APP_ID }}
+          private-key: ${{ secrets.BUMP_APP_PRIVATE_KEY }}
+          owner: kix-run
+          repositories: kix-nightly
+
+      # A nightly rehearsal uploads to kix-run/kix-nightly with the bump app's
+      # token instead, as `publish` does for a nightly.
       - name: Upload the release to a draft
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ needs.version.outputs.nightly == 'true' && steps.nightly-token.outputs.token || github.token }}
+          NIGHTLY: ${{ needs.version.outputs.nightly }}
         run: |
-          if draft=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
-            test "$draft" = true || { echo "$GITHUB_REPOSITORY has a published release v$VERSION"; exit 1; }
-            gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
+          repo=$GITHUB_REPOSITORY
+          set -- --target "$GITHUB_SHA"
+          if [ "$NIGHTLY" = true ]; then
+            repo=kix-run/kix-nightly
+            set --
+          fi
+          if draft=$(gh release view "v$VERSION" --repo "$repo" --json isDraft --jq .isDraft 2>/dev/null); then
+            test "$draft" = true || { echo "$repo has a published release v$VERSION"; exit 1; }
+            gh release delete "v$VERSION" --repo "$repo" --yes
           fi
           gh release create "v$VERSION" dist/* \
-            --repo "$GITHUB_REPOSITORY" \
+            --repo "$repo" \
             --draft \
-            --target "$GITHUB_SHA" \
             --title "kix $VERSION rehearsal" \
-            --notes "Rehearsal of the release job. The job deletes this draft."
+            --notes "Rehearsal of the release job. The job deletes this draft." \
+            "$@"
           (cd dist && ls) | sort > want.txt
-          gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | sort > got.txt
-          gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
+          gh release view "v$VERSION" --repo "$repo" --json assets --jq '.assets[].name' | sort > got.txt
+          gh release delete "v$VERSION" --repo "$repo" --yes
           diff want.txt got.txt
           if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
             echo "the draft release created the tag v$VERSION"
             exit 1
           fi
 
+  # A nightly (nightly.yml) goes to kix-run/kix-nightly instead, which keeps
+  # it out of this repository's release list, and this job pushes its tag
+  # here. Kix downloads it through kix.run like any release (the site Worker
+  # sends nightly downloads to kix-run/kix-nightly). The kix-run-bump GitHub
+  # App, which has Contents write on kix-run/kix-nightly, gives the token for
+  # that repository. The repository holds no trust: Kix checks every download
+  # against the SHA256SUMS that the release key signs.
   publish:
     needs: [version, release, without-nix, nix-builder]
-    if: needs.version.outputs.release == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # A nightly skips `without-nix` and `nix-builder`, so it does not wait
+    # for them to pass.
+    if: >-
+      always() && needs.version.outputs.release == 'true' && needs.release.result == 'success' && (
+        (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          needs.without-nix.result == 'success' && needs.nix-builder.result == 'success') ||
+        (inputs.nightly && needs.version.outputs.nightly == 'true' && github.ref == 'refs/heads/nightly'))
     runs-on: ubuntu-latest
     # Write, to publish the release and its tag in this repository, to push
     # the version branch, and to start the docs deploy.
@@ -850,6 +954,7 @@ jobs:
       # A release that already exists in kix-releases is left alone, so a
       # run that failed after this step can be run again.
       - name: Copy the release to kix-run/kix-releases
+        if: needs.version.outputs.nightly != 'true'
         env:
           GH_TOKEN: ${{ secrets.KIX_RELEASES_TOKEN }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
@@ -876,6 +981,7 @@ jobs:
       # and publishes it only once every upload is done. A draft that a failed
       # run left behind is deleted and made again.
       - name: Publish release
+        if: needs.version.outputs.nightly != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
@@ -901,6 +1007,49 @@ jobs:
             --notes-file release-notes.md \
             "$@"
           git fetch -q origin "refs/tags/v$VERSION:refs/tags/v$VERSION"
+          test "$(git rev-parse "v$VERSION^{commit}")" = "$GITHUB_SHA"
+
+      - name: Get a token for kix-run/kix-nightly
+        id: nightly-token
+        if: needs.version.outputs.nightly == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.BUMP_APP_ID }}
+          private-key: ${{ secrets.BUMP_APP_PRIVATE_KEY }}
+          owner: kix-run
+          repositories: kix-nightly
+
+      # In kix-run/kix-nightly the newest nightly is the latest release, so
+      # its release page always shows it.
+      - name: Publish nightly
+        if: needs.version.outputs.nightly == 'true'
+        env:
+          GH_TOKEN: ${{ steps.nightly-token.outputs.token }}
+        run: |
+          if draft=$(gh release view "v$VERSION" --repo kix-run/kix-nightly --json isDraft --jq .isDraft); then
+            if [ "$draft" != true ]; then
+              echo "kix-run/kix-nightly already has v$VERSION."
+              exit 0
+            fi
+            gh release delete "v$VERSION" --repo kix-run/kix-nightly --yes
+          fi
+          gh release create "v$VERSION" dist/* \
+            --repo kix-run/kix-nightly \
+            --title "kix $VERSION" \
+            --notes-file release-notes.md \
+            --latest
+
+      # The tag makes the nightly visible to Kix and kix.run, so it is pushed
+      # last, as for a release.
+      - name: Tag the nightly
+        if: needs.version.outputs.nightly == 'true'
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
+            git fetch -q origin "refs/tags/v$VERSION:refs/tags/v$VERSION"
+          else
+            git tag "v$VERSION" "$GITHUB_SHA"
+            git push origin "refs/tags/v$VERSION"
+          fi
           test "$(git rev-parse "v$VERSION^{commit}")" = "$GITHUB_SHA"
 
       # Each minor release has a `<major>.<minor>` branch (`0.11`, `0.12`, ...)
@@ -932,7 +1081,8 @@ jobs:
 
       # kix.run/docs serves the newest version branch's docs (pages.yml). Refs
       # pushed with this job's token start no workflow, so the deploy is
-      # started here.
+      # started here. The deploy also writes the release index, which is how
+      # a prerelease or a nightly reaches Kix.
       - name: Deploy the release's docs
         env:
           GH_TOKEN: ${{ github.token }}

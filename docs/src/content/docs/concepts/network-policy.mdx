@@ -41,7 +41,15 @@ Kix writes policy resources matching the network policy enforcer in your cluster
 
 When Cilium runs in the cluster, Kix generates Cilium network policies using pod, node, and cluster-entity selectors, and adds cluster-wide DNS and health-probe policies when Cilium enforces rules across every pod in the cluster. On Google Kubernetes Engine (with Dataplane V2) and Amazon EKS (with Amazon VPC CNI network policy enabled), Kix generates standard Kubernetes NetworkPolicy objects instead.
 
-Standard Kubernetes NetworkPolicy has no built-in selectors for cluster nodes, the API server, or external addresses, so Kix represents those targets with IP CIDR blocks from your cluster network settings. When cloud subnet layouts make an IP CIDR rule allow broader in-cluster traffic than intended, Kix's scorecard warns when setting a cluster CIDR option can narrow the rule and records unavoidable platform limits as informational notes.
+Standard Kubernetes NetworkPolicy has no built-in selectors for cluster nodes, the API server, or external addresses, so Kix represents those targets with IP CIDR blocks from your cluster network settings. When cloud subnet layouts make an IP CIDR rule allow broader in-cluster traffic than intended, Kix's scorecard warns when setting a cluster CIDR option can narrow the rule and records unavoidable platform limits as informational notes. One such limit on Amazon EKS is that a pod can always reach the node it runs on, whatever its policies say.
+
+## Adopting network policy one namespace at a time
+
+Turning on generated network policy across a running cluster restricts every managed namespace in one deploy. To roll it out gradually, set `networkPolicy.namespaces` to the namespaces you want to enforce first.
+
+Kix then generates policies only in the listed namespaces. Pods there still get allow rules for traffic to and from other namespaces. Because network policy allow rules combine, existing policies from other tools keep allowing their traffic alongside Kix's rules. When Kix configures Cilium, setting `networkPolicy.namespaces` also keeps Cilium in `"default"` enforcement mode, so pods without a policy stay unrestricted.
+
+Add namespaces to the list as you verify each one. Once every namespace is ready, remove `networkPolicy.namespaces` in a deploy of its own to enforce policy across the whole cluster. When Kix configures Cilium, removing the list switches Cilium to `"always"` mode, which blocks unmatched traffic on every pod in the cluster. For step-by-step instructions, see [Roll out one namespace at a time](/docs/how-to/platform-capabilities/enable-generated-network-policy/#roll-out-one-namespace-at-a-time).
 
 ## Declarative intents and operand policies
 

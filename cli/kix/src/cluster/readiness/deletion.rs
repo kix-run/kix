@@ -20,7 +20,7 @@ use kube::api::{Api, DynamicObject};
 use tokio::time::Instant;
 
 use super::super::cancel::CancelToken;
-use super::{HARD_CEILING, POLL_INTERVAL};
+use super::{POLL_INTERVAL, total_limit};
 use crate::manifest::types::{CLUSTER_SCOPED, ResourceId};
 
 /// The id of the change record for a delete that does not finish. Every
@@ -97,7 +97,9 @@ pub fn controller_state(
 
 /// Return how many pods of a Deployment, StatefulSet, or DaemonSet are ready,
 /// or `None` for another kind. Readiness counts a workload scaled to zero as
-/// ready, but a controller with no ready pod removes no finalizer.
+/// ready, but a controller with no ready pod removes no finalizer. A ready
+/// pod can remove finalizers before `minReadySeconds` makes it available,
+/// so this reads the ready count.
 fn ready_pods(obj: &DynamicObject) -> Option<i64> {
     let field = match obj.types.as_ref()?.kind.as_str() {
         "Deployment" | "StatefulSet" => "/status/readyReplicas",
@@ -119,7 +121,7 @@ fn ready_pods(obj: &DynamicObject) -> Option<i64> {
 /// there. A failed read is returned as an error and never counts as gone.
 ///
 /// `budget` is how long the wait may go without progress, where progress is
-/// the object losing a finalizer. [`HARD_CEILING`] bounds the whole wait.
+/// the object losing a finalizer. [`total_limit`] bounds the whole wait.
 /// `on_status` gets a short description of what the object waits for after
 /// every read that finds it.
 pub(crate) async fn wait_gone(
@@ -151,7 +153,7 @@ pub(crate) async fn wait_gone(
         }
         held = Some(finalizers.len());
         on_status(&waiting_for(&finalizers));
-        if last_progress.elapsed() >= budget || start.elapsed() >= HARD_CEILING {
+        if last_progress.elapsed() >= budget || start.elapsed() >= total_limit(budget) {
             return Ok(Deletion::Stuck(Stuck {
                 elapsed: start.elapsed(),
                 finalizers,
@@ -379,8 +381,8 @@ pub fn stuck_explanation(path: DeletePath) -> String {
                     so an operator removed in the same run may already be gone. Kept objects \
                     stay tracked, and";
     let cli_retry = "Run the same command again later, or pass a longer `--timeout` (default 3 \
-                     minutes without a finalizer being removed, or 5 minutes in total for each \
-                     object).";
+                     minutes without a finalizer being removed). Kix waits 5 minutes in total \
+                     for each object, or as long as `--timeout` when that is longer.";
     let operator_retry = "The Kix operator will try again on its next reconcile (it waits up \
                           to 300 seconds without a finalizer being removed, or 5 minutes in \
                           total for each object).";
@@ -635,6 +637,26 @@ mod tests {
             "being deleted, waiting for example.com/hold"
         );
         assert_eq!(fake.names("ConfigMap"), vec!["cm"]);
+    }
+
+    /// The total limit is five minutes, or the budget when that is longer, so
+    /// a long `--timeout` waits for a slow cleanup.
+    #[tokio::test(start_paused = true)]
+    async fn a_budget_over_five_minutes_is_waited_out() {
+        let fake = FakeApi::new([config_map(&["example.com/hold"])]);
+        let api = api_for(&fake).await;
+        let uid = uid_of(&fake);
+        api.delete("cm", &Default::default()).await.unwrap();
+        let remover = {
+            let fake = fake.clone();
+            async move {
+                tokio::time::sleep(Duration::from_secs(14 * 60)).await;
+                fake.remove_finalizers("ConfigMap", "cm");
+            }
+        };
+        let budget = Duration::from_secs(15 * 60);
+        let (deletion, ()) = tokio::join!(wait(&api, Some(&uid), budget), remover);
+        assert_eq!(deletion, Deletion::Gone);
     }
 
     /// Losing one of two finalizers is progress, so the budget starts again.

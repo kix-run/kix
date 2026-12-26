@@ -170,13 +170,13 @@ in
       {
         assertion = stated == [ ];
         option = "extensionVersions";
-        message = "extensionVersions cannot set ${lib.concatStringsSep ", " stated} because extensions on cnpg-cluster already sets the version for this Database. Kix stopped the build.";
-        fix = "Remove ${lib.concatStringsSep ", " stated} from extensionVersions. To change the installed version, update image and version in extensions on the cnpg-cluster instance.";
+        message = "extensionVersions cannot set ${lib.concatStringsSep ", " stated} because extensions on cnpg-cluster already sets the version for this Database.";
+        fix = "Remove ${lib.concatStringsSep ", " stated} from extensionVersions. To change the installed version, update image and provides in extensions on the cnpg-cluster instance.";
       }
       {
         assertion = unrequested == [ ];
         option = "extensionVersions";
-        message = "extensionVersions includes extensions not requested in extensions or by any connected application: ${lib.concatStringsSep ", " unrequested}. Kix stopped the build.";
+        message = "extensionVersions includes extensions not requested in extensions or by any connected application: ${lib.concatStringsSep ", " unrequested}.";
         fix = "Remove ${lib.concatStringsSep ", " unrequested} from extensionVersions, or add the missing extension names to extensions.";
       }
       {
@@ -239,8 +239,8 @@ in
         (via `out.extensions`). When omitted for an extension, CloudNativePG
         installs the image's default version and leaves it unchanged across
         upgrades. For extensions configured in `extensions` on `cnpg-cluster`,
-        set `version` there instead; setting them in `extensionVersions` stops
-        the build.
+        set their versions in `provides` on `cnpg-cluster` instead. Listing them
+        in `extensionVersions` stops the build.
       '';
     };
 

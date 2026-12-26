@@ -15,6 +15,8 @@
 # without an option go in `extraSpec`.
 #
 # out.name: the claim's name. out.size: `config.size`, as a string.
+# out.accessModes: `config.accessModes`, separated by spaces, so a consumer
+# can tell whether pods on several nodes can mount the claim.
 #
 # Kix does not check a ReadWriteMany or ReadOnlyMany claim against what the
 # class supports; such a claim on a block-only driver stays Pending.
@@ -162,7 +164,10 @@ in
                 resources.requests.storage = size;
               }
               config.extraSpec;
-          outputs = { inherit size; };
+          outputs = {
+            inherit size;
+            accessModes = lib.concatStringsSep " " modes;
+          };
         }
       );
     in

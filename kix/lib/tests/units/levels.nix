@@ -1,7 +1,8 @@
 # Tests for the stable and experimental levels (kix/lib/core/levels.nix):
 # the merged set a cluster or a package reads, the error for a name that
 # has only a stable entry, the one shape every contract in kix/contracts
-# has, and the id each package of Kix's own set carries.
+# has, the id each package of Kix's own set carries, and the change record
+# each renamed dependency of those packages names.
 
 {
   lib,
@@ -77,6 +78,31 @@ in
   # An experimental name with only a stable entry is refused.
   levels-graduated-name-is-refused =
     fails merged.experimental.a || throw "levels: experimental.a evaluated";
+
+  # The experimental spelling of a graduated entry fails with the id of its
+  # change record, and the experimental spelling of `kix.contracts.s3Bucket`
+  # names K7486.
+  levels-graduated-name-prints-its-id =
+    let
+      caught = import ../caught.nix { inherit lib; };
+      caughtLevels = caught.loadCaughtFull ../../core/levels.nix { inherit lib; };
+      thrown =
+        (caughtLevels.merge {
+          prefix = "things";
+          noun = "thing";
+          stable.a = 1;
+          experimental = { };
+          graduatedErrors.a.id = "K0000";
+        }).experimental.a.thrown;
+      record = builtins.head (caught.records thrown);
+    in
+    (
+      record.id == "K0000"
+      && record.message == "`things.experimental.a` is stable now."
+      && fails contracts.experimental.s3Bucket
+      && contracts.s3Bucket.alias == "s3Bucket"
+    )
+    || throw "levels: graduated error ${builtins.toJSON record}";
 
   # A name with only an experimental entry is refused at the top, and a name
   # at both levels reads the stable entry there.
@@ -191,6 +217,102 @@ in
     in
     readers == { }
     || throw "stable packages that read kix.contracts.experimental or an experimental package's files: ${builtins.toJSON (builtins.attrNames readers)}. Move the package to kix/packages/experimental, or move what it reads to the stable level.";
+
+  # A package of Kix's own set that renames a dependency names the `error`
+  # change record for the rename in `deps.<arg>.renamedFrom.id`. Kix prints
+  # that id when an instance still uses the old name.
+  levels-package-renames-name-a-change-record =
+    let
+      markdownFiles =
+        dir:
+        lib.concatLists (
+          lib.mapAttrsToList (
+            name: type:
+            if type == "directory" then
+              markdownFiles (dir + "/${name}")
+            else
+              lib.optional (lib.hasSuffix ".md" name && name != "README.md") (dir + "/${name}")
+          ) (builtins.readDir dir)
+        );
+      # The TOML header of a record sits between its first two `+++` lines.
+      headerOf =
+        file: builtins.fromTOML (builtins.elemAt (lib.splitString "+++" (builtins.readFile file)) 1);
+      errorIds = lib.concatMap (
+        file:
+        let
+          header = headerOf file;
+        in
+        lib.optional ((header.kind or null) == "error" && header ? id) header.id
+      ) (markdownFiles ../../../../changes);
+      depsOf =
+        package:
+        (eval.callPackagePhase1 {
+          inherit package;
+          scope = {
+            instanceName = "app";
+            namespaceName = "demo";
+          };
+        }).deps or { };
+      # Return "<package>: deps.<arg>" for each rename in `set` whose id is
+      # not a K-number that an `error` record declares.
+      unrecorded =
+        set:
+        lib.concatLists (
+          lib.mapAttrsToList (
+            name: package:
+            lib.concatLists (
+              lib.mapAttrsToList (
+                arg: dep:
+                let
+                  id = dep.renamedFrom.id or null;
+                in
+                lib.optional (
+                  dep ? renamedFrom
+                  && !(builtins.isString id && builtins.match "K[0-9]{4}" id != null && builtins.elem id errorIds)
+                ) "${name}: deps.${arg}"
+              ) (depsOf package)
+            )
+          ) set
+        );
+      inTree = lib.concatMap (
+        level:
+        unrecorded (lib.mapAttrs' (name: lib.nameValuePair "${level}/${name}") packagesByLevel.${level})
+      ) levels.names;
+      renaming =
+        renamedFrom:
+        mkCmPackage { name = "renaming"; }
+        // {
+          deps.cache.renamedFrom = renamedFrom;
+        };
+      controls = unrecorded {
+        noId = renaming { name = "redis"; };
+        badFormat = renaming {
+          name = "redis";
+          id = "[K1234]";
+        };
+        unknownId = renaming {
+          name = "redis";
+          id = lib.findFirst (id: !(builtins.elem id errorIds)) null (
+            map (n: "K000${toString n}") (lib.range 0 9)
+          );
+        };
+        recorded = renaming {
+          name = "redis";
+          id = builtins.head errorIds;
+        };
+      };
+    in
+    (
+      inTree == [ ]
+      && errorIds != [ ]
+      &&
+        controls == [
+          "badFormat: deps.cache"
+          "noId: deps.cache"
+          "unknownId: deps.cache"
+        ]
+    )
+    || throw "levels: renamed dependencies without the id of an error change record: ${builtins.toJSON inTree}. Set deps.<arg>.renamedFrom.id to the id of the record for the rename. Controls: ${builtins.toJSON controls}";
 
   # `packages.stable.<name>` and `packages.<name>` for an experimental
   # package fail when an instance uses them.

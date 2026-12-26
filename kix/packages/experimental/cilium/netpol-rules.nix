@@ -14,6 +14,7 @@ let
     checkEntities
     defaultDnsPeers
     ;
+  inherit (import ../../../lib/plugins/netpol/public-ranges.nix { inherit lib; }) publicRanges;
 
   # Return the rule set with the DNS rule built for `dnsPeers`.
   mkRules = dnsPeers: rec {
@@ -68,7 +69,7 @@ let
           else if extraArgs ? spec then
             failWith {
               package = "cilium";
-              message = "CiliumNetworkPolicy '${extraArgs.name or "<unnamed>"}' sets both `selector` and `extraArgs.spec`, so Kix rejected it.";
+              message = "CiliumNetworkPolicy '${extraArgs.name or "<unnamed>"}' sets both `selector` and `extraArgs.spec`.";
               fix = "Remove `extraArgs.spec` and pass rules in `ingress` and `egress` alongside `selector`.";
             }
           else
@@ -112,7 +113,7 @@ let
           package = "cilium";
           message = "The cluster's DNS peers (`dnsPeers` or `meta.dnsPeers` on the `dns` provider) include IP ranges (${
             lib.concatMapStringsSep ", " (p: p.cidr) cidrPeers
-          }). The `cilium` enforcer supports only pod selectors for DNS peers because Cilium cannot combine pod selectors and IP ranges in one rule, so Kix stopped evaluation.";
+          }). The `cilium` enforcer supports only pod selectors for DNS peers because Cilium cannot combine pod selectors and IP ranges in one rule.";
           fix = "In `dnsPeers` on `kix.mkImport` (or `meta.dnsPeers` in the `dns` package), replace `{ cidr = \"...\"; }` entries with pod selectors (`{ namespace = \"<namespace>\"; podSelector = { ... }; }`, where `namespace` is optional). Remove the setting (or set `dnsPeers = null`) to allow pods labeled `k8s-app = \"kube-dns\"` in `kube-system`.";
         }
       else
@@ -300,6 +301,7 @@ let
               port = toString tp;
               protocol = p.protocol or "TCP";
             }
+            // lib.optionalAttrs (p ? endPort) { inherit (p) endPort; }
         ) ports
       );
 
@@ -319,6 +321,7 @@ let
               port = toString tp;
               protocol = p.protocol or "TCP";
             }
+            // lib.optionalAttrs (p ? endPort) { inherit (p) endPort; }
         ) ports
       );
 
@@ -366,6 +369,10 @@ let
                 apiServerEgressRule
               else if target == "world" then
                 mkExternalEgressRule { entities = rule.entities or [ "world" ]; }
+              # Cilium matches pods and nodes by identity and never by
+              # address, so a range here cannot select one of them.
+              else if target == "internet" then
+                { toCIDRSet = publicRanges [ ]; }
               else if target == "dns" then
                 dnsEgressRule
               # Cilium's `cluster` entity: every pod, and also the nodes
@@ -392,7 +399,7 @@ let
                 failWith {
                   package = "cilium";
                   message = "unknown egress intent target '${toString target}'.";
-                  fix = "Set `to` to \"apiserver\", \"world\", \"dns\", \"pods\", \"all-pods\", or \"node-local\".";
+                  fix = "Set `to` to \"apiserver\", \"world\", \"internet\", \"dns\", \"pods\", \"all-pods\", or \"node-local\".";
                 };
             withPorts =
               r:

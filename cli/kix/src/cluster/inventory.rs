@@ -2,6 +2,7 @@
 //! attribute each object to the Kix clusters whose records it names.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use super::activation::OpenedRecords;
 use super::discovery::{Discovery, Unavailable, api_for, find};
@@ -36,13 +37,13 @@ pub(crate) fn resource_fqn(ar: &ApiResource) -> String {
 pub struct ManagedSweep {
     /// Objects Kix wrote: a `managedFields` entry names a Kix field manager.
     /// Activation records are here too.
-    pub managed: Vec<DynamicObject>,
+    pub managed: Vec<Arc<DynamicObject>>,
     /// Objects that Kix never wrote: no `managedFields` entry names the `kix`
     /// field manager. Another program copied Kix's labels, and sometimes its
     /// annotations, onto them. They are excluded from every [`SweepScope`].
     /// `kix gc --full-scan` reports them, and nothing deletes them unless
     /// requested.
-    pub copies: Vec<DynamicObject>,
+    pub copies: Vec<Arc<DynamicObject>>,
     /// Resource types this account cannot list (403). Callers report these so a
     /// partial view of the cluster is not mistaken for a complete one.
     pub forbidden: Vec<String>,
@@ -56,7 +57,7 @@ pub struct ManagedSweep {
     /// Under [`SweepScope::Cluster`], objects that name no record of any Kix
     /// cluster, so Kix cannot tell which cluster they belong to. Omitted from
     /// `managed`.
-    pub unattributed: Vec<DynamicObject>,
+    pub unattributed: Vec<Arc<DynamicObject>>,
     /// Under [`SweepScope::Records`] or [`SweepScope::Revisions`], objects
     /// of the named cluster that none of the given records or revisions name (such as leftovers from superseded builds).
     pub other_builds: usize,
@@ -201,7 +202,7 @@ pub fn scope_sweep(sweep: ManagedSweep, scope: SweepScope<'_>, tenancy: Tenancy)
         SweepScope::Cluster(_) => {
             let mut foreign = Foreign::default();
             let mut unattributed = Vec::new();
-            let mut keep = |objects: Vec<DynamicObject>| -> Vec<DynamicObject> {
+            let mut keep = |objects: Vec<Arc<DynamicObject>>| -> Vec<Arc<DynamicObject>> {
                 let mut kept = Vec::new();
                 for obj in objects {
                     match attribute(&obj, &tenancy) {
@@ -266,7 +267,7 @@ pub async fn fetch_managed_resources(
     discovery: &Discovery,
     records: &OpenedRecords,
     scope: SweepScope<'_>,
-) -> Result<Vec<DynamicObject>, FetchError> {
+) -> Result<Vec<Arc<DynamicObject>>, FetchError> {
     Ok(sweep_managed(client, discovery, records, scope)
         .await?
         .managed)
@@ -341,14 +342,10 @@ pub(crate) async fn list_labelled(
 pub(crate) fn managed_of(listed: Listed) -> ManagedSweep {
     // Earlier releases applied the Activation and PackageInstance
     // definitions from builds, so the live ones may still carry the label.
-    let objects = listed
-        .objects
-        .into_iter()
-        .filter(|o| {
-            let id = super::drift::resource_id(o);
-            !crate::manifest::lifecycle::is_kix_crd_named(id.group_kind(), Some(&id.name))
-        })
-        .collect();
+    let objects = listed.objects.into_iter().filter(|o| {
+        let id = super::drift::resource_id(o);
+        !crate::manifest::lifecycle::is_kix_crd_named(id.group_kind(), Some(&id.name))
+    });
     let mut sweep = partition_sweep(objects);
     sweep.forbidden = listed.forbidden;
     sweep.unavailable = listed.unavailable;
@@ -375,14 +372,16 @@ pub(crate) fn managed_of(listed: Listed) -> ManagedSweep {
 ///
 /// A revision that names an object does not make it Kix's. An object whose
 /// `managedFields` a restore dropped stays a copy until Kix applies it again.
-pub fn partition_sweep(objects: Vec<DynamicObject>) -> ManagedSweep {
+pub fn partition_sweep(
+    objects: impl IntoIterator<Item = impl Into<Arc<DynamicObject>>>,
+) -> ManagedSweep {
+    let objects: Vec<Arc<DynamicObject>> = objects.into_iter().map(Into::into).collect();
     let services: HashSet<(String, String)> = objects
         .iter()
         .filter(|o| super::drift::resource_id(o).group_kind() == crate::manifest::kinds::SERVICE)
         .map(|o| (namespace_of(o), o.metadata.name.clone().unwrap_or_default()))
         .collect();
-    let (managed, rest): (Vec<DynamicObject>, Vec<DynamicObject>) =
-        objects.into_iter().partition(is_kix_object);
+    let (managed, rest): (Vec<_>, Vec<_>) = objects.into_iter().partition(|o| is_kix_object(o));
     let copies = rest
         .into_iter()
         .filter(|o| !is_owned(o))
@@ -663,7 +662,7 @@ pub(crate) enum Live<'a> {
 /// account may not list.
 #[derive(Debug, Default)]
 pub(crate) struct LiveObjects {
-    objects: HashMap<ResourceId, DynamicObject>,
+    objects: HashMap<ResourceId, Arc<DynamicObject>>,
     /// `(group, kind)` of each kind this account may not list, with its
     /// resource name (`deployments.apps`).
     forbidden: HashMap<(String, String), String>,
@@ -671,6 +670,15 @@ pub(crate) struct LiveObjects {
     got: HashSet<ResourceId>,
     /// `(group, kind)` of each kind asked for that the cluster does not serve.
     unserved: HashSet<(String, String)>,
+    /// Objects that exist without the `managed-by=kix` label, read with a
+    /// GET ([`LiveObjects::read_unlabelled`]). [`LiveObjects::get`] reads
+    /// them as absent: Kix did not make them.
+    unlabelled: HashMap<ResourceId, DynamicObject>,
+    /// The objects [`LiveObjects::read_unlabelled`] could not GET (403),
+    /// with their resource name. [`LiveObjects::get`] reads them as unread:
+    /// one may exist without the label, and a deploy would take it over
+    /// unseen.
+    unread_gets: HashMap<ResourceId, String>,
 }
 
 /// How many objects [`LiveObjects::list`] reads at once when it reads them
@@ -740,7 +748,7 @@ impl LiveObjects {
         let read: Vec<(ResourceId, Option<Option<DynamicObject>>)> =
             futures::stream::iter(gets.into_iter().map(|(rid, api)| async move {
                 match api.get_opt(&rid.name).await {
-                    Ok(found) => Ok((rid, Some(found.filter(is_labelled)))),
+                    Ok(found) => Ok((rid, Some(found))),
                     Err(e) if classify(&e) == FailureClass::Forbidden => Ok((rid, None)),
                     Err(source) => Err(FetchError::GetError {
                         resource: rid.display_id(),
@@ -754,8 +762,14 @@ impl LiveObjects {
         for (rid, found) in read {
             if let Some(found) = found {
                 out.got.insert(rid.clone());
-                if let Some(obj) = found {
-                    out.objects.insert(rid, obj);
+                match found {
+                    Some(obj) if is_labelled(&obj) => {
+                        out.objects.insert(rid, Arc::new(obj));
+                    }
+                    Some(obj) => {
+                        out.unlabelled.insert(rid, obj);
+                    }
+                    None => {}
                 }
             }
         }
@@ -775,7 +789,7 @@ impl LiveObjects {
         LiveObjects {
             objects: objects
                 .into_iter()
-                .map(|obj| (super::drift::resource_id(&obj), obj))
+                .map(|obj| (super::drift::resource_id(&obj), Arc::new(obj)))
                 .collect(),
             forbidden: unread
                 .into_iter()
@@ -809,7 +823,92 @@ impl LiveObjects {
         if self.forbidden.contains_key(&key) && !self.got.contains(rid) {
             return Live::Unread;
         }
-        self.objects.get(rid).map_or(Live::Absent, Live::Present)
+        if self.unread_gets.contains_key(rid) {
+            return Live::Unread;
+        }
+        self.objects
+            .get(rid)
+            .map_or(Live::Absent, |obj| Live::Present(obj))
+    }
+
+    /// Read with a GET each of `ids` that [`LiveObjects::get`] reads as
+    /// absent and no earlier GET answered, and hold the ones that exist
+    /// without the `managed-by=kix` label: something other than Kix made
+    /// them, so a deploy would take them over. An object this account may
+    /// not GET reads as unread from then on, which stops a plan.
+    pub(crate) async fn read_unlabelled<'a>(
+        &mut self,
+        client: &Client,
+        discovery: &Discovery,
+        ids: impl IntoIterator<Item = &'a ResourceId>,
+    ) -> Result<(), FetchError> {
+        use futures::{StreamExt, TryStreamExt};
+
+        let mut gets = Vec::new();
+        for rid in ids {
+            if !matches!(self.get(rid), Live::Absent)
+                || self.unlabelled.contains_key(rid)
+                || self.got.contains(rid)
+            {
+                continue;
+            }
+            if let Some((ar, scope)) = super::discovery::find(discovery, &rid.group, &rid.kind) {
+                gets.push((
+                    rid.clone(),
+                    resource_fqn(ar),
+                    api_for(client, ar, scope, rid),
+                ));
+            }
+        }
+        gets.sort_by(|a, b| a.0.cmp(&b.0));
+        gets.dedup_by(|a, b| a.0 == b.0);
+        type Got = (ResourceId, String, Result<Option<DynamicObject>, ()>);
+        let read: Vec<Got> =
+            futures::stream::iter(gets.into_iter().map(|(rid, fqn, api)| async move {
+                match api.get_opt(&rid.name).await {
+                    Ok(found) => Ok((rid, fqn, Ok(found))),
+                    Err(e) if classify(&e) == FailureClass::Forbidden => Ok((rid, fqn, Err(()))),
+                    Err(source) => Err(FetchError::GetError {
+                        resource: rid.display_id(),
+                        source,
+                    }),
+                }
+            }))
+            .buffer_unordered(GETS_AT_ONCE)
+            .try_collect()
+            .await?;
+        for (rid, fqn, found) in read {
+            match found {
+                Ok(Some(obj)) if !is_labelled(&obj) => {
+                    self.unlabelled.insert(rid, obj);
+                }
+                Ok(_) => {}
+                Err(()) => {
+                    self.unread_gets.insert(rid, fqn);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Return the live object `rid` when it exists without the
+    /// `managed-by=kix` label ([`LiveObjects::read_unlabelled`]).
+    pub(crate) fn unlabelled(&self, rid: &ResourceId) -> Option<&DynamicObject> {
+        self.unlabelled.get(rid)
+    }
+
+    /// Hold `objects` as unlabelled objects a GET found, for tests.
+    #[cfg(test)]
+    pub(crate) fn with_unlabelled(
+        mut self,
+        objects: impl IntoIterator<Item = DynamicObject>,
+    ) -> Self {
+        self.unlabelled.extend(
+            objects
+                .into_iter()
+                .map(|obj| (super::drift::resource_id(&obj), obj)),
+        );
+        self
     }
 
     /// Return the resource name (`deployments.apps`) of `rid`'s kind when
@@ -817,13 +916,14 @@ impl LiveObjects {
     pub(crate) fn forbidden_resource(&self, rid: &ResourceId) -> Option<&str> {
         self.forbidden
             .get(&(rid.group.clone(), rid.kind.clone()))
+            .or_else(|| self.unread_gets.get(rid))
             .map(String::as_str)
     }
 }
 
 /// Return whether `obj` carries the label [`MANAGED_BY_LABEL`] names, which
 /// every listing of [`LiveObjects`] selects by.
-fn is_labelled(obj: &DynamicObject) -> bool {
+pub(crate) fn is_labelled(obj: &DynamicObject) -> bool {
     let (key, value) = MANAGED_BY_LABEL
         .split_once('=')
         .expect("the label selector names a value");
@@ -857,10 +957,10 @@ fn and_list(resources: &[String]) -> String {
     }
 }
 
-/// Results of a single parallel LIST pass.
+/// Results of a single parallel LIST pass. A clone shares the objects.
 #[derive(Clone)]
 pub(crate) struct Listed {
-    pub objects: Vec<DynamicObject>,
+    pub objects: Vec<Arc<DynamicObject>>,
     /// Resource types that answered 403.
     pub forbidden: Vec<String>,
     /// Group versions whose API did not answer discovery, so no LIST of
@@ -963,7 +1063,10 @@ async fn fetch_parallel(
     batches.sort_by_key(|(index, _)| *index);
     forbidden.sort();
     Ok(Listed {
-        objects: one_per_object(batches.into_iter().flat_map(|(_, items)| items)),
+        objects: one_per_object(batches.into_iter().flat_map(|(_, items)| items))
+            .into_iter()
+            .map(Arc::new)
+            .collect(),
         forbidden,
         unavailable: Vec::new(),
     })
@@ -1086,7 +1189,7 @@ mod tests {
         obj
     }
 
-    fn names(objs: &[DynamicObject]) -> Vec<String> {
+    fn names(objs: &[Arc<DynamicObject>]) -> Vec<String> {
         let mut v: Vec<String> = objs
             .iter()
             .map(|o| {
@@ -1418,7 +1521,7 @@ mod tests {
         ])
     }
 
-    fn sorted_names(objs: &[DynamicObject]) -> Vec<&str> {
+    fn sorted_names(objs: &[Arc<DynamicObject>]) -> Vec<&str> {
         let mut v: Vec<&str> = objs
             .iter()
             .map(|o| o.metadata.name.as_deref().unwrap())
@@ -1508,7 +1611,9 @@ mod tests {
     fn a_records_scope_keeps_exactly_those_closures() {
         let hashes: HashSet<String> = ["a2".to_string()].into();
         let mut objects = mixed_sweep();
-        objects.managed.push(obj("ConfigMap", "a-older", "a1"));
+        objects
+            .managed
+            .push(Arc::new(obj("ConfigMap", "a-older", "a1")));
         let scope = SweepScope::Records {
             cluster: "a",
             hashes: &hashes,
@@ -1555,13 +1660,13 @@ mod tests {
 
         let one = ManagedSweep {
             foreign: foreign(1, &["b", "c"]),
-            ..partition_sweep(vec![])
+            ..partition_sweep(Vec::<DynamicObject>::new())
         };
         assert_eq!(
             one.foreign_note().unwrap(),
             "Skipped 1 object that belongs to 2 other Kix clusters: b, c."
         );
-        let none = partition_sweep(vec![]);
+        let none = partition_sweep(Vec::<DynamicObject>::new());
         assert_eq!(none.foreign_note(), None);
     }
 

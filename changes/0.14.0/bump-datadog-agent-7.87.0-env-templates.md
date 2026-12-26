@@ -1,0 +1,5 @@
++++
+kind = "silent"
+packages = ["experimental/datadog-agent"]
++++
+Unless you already set `DD_AD_ALLOWED_ENV_VARS`, Datadog Agent 7.87.0 no longer fills in `%%env_...%%` for a variable that holds an Agent credential, such as `%%env_DD_API_KEY%%`. It skips a check or log configuration in an `ad.datadoghq.com` annotation that uses one. The deploy succeeds, and only an error in the Agent's log (`envvar DD_API_KEY is not allowed in check configs`) shows that the check or log collection no longer runs. Before you upgrade `datadog-agent`, search your `ad.datadoghq.com` annotations and the check files in `extraSpec.override` (`extraConfd`) for `%%env_DD_`. To keep such a configuration working, set `DD_AD_ALLOWED_ENV_VARS` in `extraSpec.override.nodeAgent.env`. For annotations on Services and check files in `extraSpec.override.clusterAgent.extraConfd`, set it in `extraSpec.override.clusterAgent.env`. Its value is the names of all the variables your configurations read, separated by spaces (such as `DD_API_KEY DD_SITE`). The Agent then rejects every variable that is not in the list, and any pod's annotations can read the variables that are.

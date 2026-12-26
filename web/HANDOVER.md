@@ -23,8 +23,8 @@ every section to static HTML, and the page ships three small inline scripts
 - `web/` stays separate from `docs/`. `.github/workflows/pages.yml` is
   unchanged apart from comments (`npm run build` now runs Astro and still
   writes `web/dist/`).
-- `vite@7` is a direct dev dependency so `@tailwindcss/vite` and Astro share
-  one Vite; without it npm installs Vite 8 for the plugin and `astro check`
+- `vite` is a direct dev dependency, on the major version that Astro uses, so
+  `@tailwindcss/vite` and Astro share one Vite. With two majors, `astro check`
   fails on mismatched plugin types.
 - The lefthook `typecheck-web` hook now runs `astro check`.
 

@@ -365,7 +365,8 @@ in
             # resource, or an import's marker.
             root = clusterInstances.${lookup.ns}.${lookup.inst}._deployRoot;
             # The provider's metadata, which reading does not evaluate the
-            # instance (`core/dns-peers.nix` reads `dnsPeers` from it).
+            # instance (`core/dns-peers.nix` reads `dnsPeers` from it, and
+            # `scope/validators.nix` reads `loadBalancerClass`).
             meta = peekedMetas.${lookup.ns}.${lookup.inst};
             out = roles.checkOutContract {
               inherit role;
@@ -679,6 +680,19 @@ in
         cluster = clusterCtx;
         inherit nsResources realNsNames;
         resources = builtins.concatMap collectResources allInstancesList;
+        # The `out` of every active instance Kix deploys. An import is left
+        # out, because the cluster it stands for writes its objects.
+        instances =
+          map
+            (inst: {
+              inherit (inst._meta) namespaceName instanceName;
+              inherit (inst) out;
+            })
+            (
+              builtins.filter (
+                inst: !(isImportAt inst._meta.namespaceName inst._meta.instanceName)
+              ) allInstancesList
+            );
         # The ingress each Service granted to a consumer cluster needs.
         consumerIngressGrants = if platformSide == null then [ ] else platformSide.ingressGrants;
         # A cluster processor builds outside any package, with the core
@@ -874,6 +888,8 @@ in
               ;
           };
 
+      platformResources = if platformSide == null then [ ] else platformSide.resources;
+
       # `collectResources` can encounter aliases of the same resource. Collapse
       # equal store paths before checking identity collisions and writing the
       # manifest list.
@@ -883,17 +899,29 @@ in
       # the package index built from these resources.
       resourcesBeforeRecord =
         (builtins.concatMap collectResources allInstancesList)
-        ++ (builtins.concatMap (
-          nsName:
-          let
-            ns = nsResources.${nsName};
-          in
-          [ ns.resource ]
-          ++ (if ns.quota != null then [ ns.quota ] else [ ])
-          ++ (if ns.limits != null then [ ns.limits ] else [ ])
-          ++ builtins.attrValues ns.netpols
-        ) realNsNames)
-        ++ clusterHookResources;
+        ++ (builtins.concatMap namespaceResources realNsNames)
+        ++ clusterHookResources
+        ++ platformResources;
+
+      # Return the Namespace of `nsName` and the objects the cluster sets on it.
+      namespaceResources =
+        nsName:
+        let
+          ns = nsResources.${nsName};
+        in
+        [ ns.resource ]
+        ++ (if ns.quota != null then [ ns.quota ] else [ ])
+        ++ (if ns.limits != null then [ ns.limits ] else [ ])
+        ++ builtins.attrValues ns.netpols;
+
+      # The objects of each namespace that `namespaces.<name>` names and no
+      # active instance is in. An active instance refers to its own namespace.
+      # The namespaces of inactive optional instances stay out of the build.
+      emptyNamespaceResources = builtins.concatMap namespaceResources (
+        builtins.filter (n: !isSentinelNs n && (activeClusterInstances.${n} or { }) == { }) (
+          builtins.attrNames cfg.namespaces
+        )
+      );
 
       # Remove Nix string context from the manifest list consumed by the CLI,
       # manifest writer, and cross-resource validation.
@@ -908,7 +936,9 @@ in
             _nsName: nsInsts: lib.mapAttrs (_: inst: inst._packageInstance.out.name) nsInsts
           ) activeClusterInstances;
           index = packageIndex;
-          extraDeps = clusterHookResources;
+          # The build is what the record reaches, and no instance refers to an
+          # empty namespace.
+          extraDeps = emptyNamespaceResources ++ clusterHookResources ++ platformResources;
           kubernetesUid = cfg.cluster.kubernetes.uid;
         }
         // lib.optionalAttrs (platformSide != null) {
@@ -969,7 +999,9 @@ in
           availabilityChecks.clusterWarnings cfg.cluster
           ++ map (named "library.hookWarning") clusterHookWarnings
           ++ dnsWarnings
+          ++ lib.optionals (platformSide != null) platformSide.warnings
           ++ kubernetesVersionCheck.warnings
+          ++ validate.rbacWarnings crossResourceInputs
         );
 
       # Return a warning about the whole cluster as a record.
@@ -1063,7 +1095,12 @@ in
       # its `clusters` key because the definition set no `name`. The CLI
       # reads a missing field as `false`. Other builds leave the field out,
       # so their index and Activation record stay as they were.
-      // lib.optionalAttrs _nameFromFlakeKey { nameFromFlakeKey = true; };
+      // lib.optionalAttrs _nameFromFlakeKey { nameFromFlakeKey = true; }
+      # `multiNodeUnset = true` says the definition does not declare
+      # `cluster.capabilities.multiNode`, so the build assumes several nodes.
+      # `kix deploy` refuses such a build on a cluster with one node. Builds
+      # that declare it leave the field out.
+      // lib.optionalAttrs (cfg.cluster.capabilities.multiNode == null) { multiNodeUnset = true; };
 
       # Fail the build on the error findings of namespace and cluster rules
       # here, because no instance owns them. Every finding also reaches the
@@ -1074,24 +1111,24 @@ in
 
       # Run cross-resource checks on the finished manifest list and convert
       # each failure into a build assertion.
-      crossResourceAssertions =
-        map
-          (
-            f:
-            {
-              assertion = false;
-            }
-            // (if builtins.isString f then { message = f; } else f)
-          )
-          (
-            validate.crossResourceFailures {
-              manifests = rawManifestList;
-              identityHashes = map (r: if r ? outPath then k8s.extractStoreHash r.outPath else null) allResources;
-              owners = map (r: resourceOwners.${outPathKey r} or null) allResources;
-              externalNames = externalRefNames;
-              createdPods = builtins.concatMap (inst: inst._createdPodLabels or [ ]) allInstancesList;
-            }
-          );
+      crossResourceAssertions = map (
+        f:
+        {
+          assertion = false;
+        }
+        // (if builtins.isString f then { message = f; } else f)
+      ) (validate.crossResourceFailures crossResourceInputs);
+
+      crossResourceInputs = {
+        manifests = rawManifestList;
+        identityHashes = map (r: if r ? outPath then k8s.extractStoreHash r.outPath else null) allResources;
+        owners = map (r: resourceOwners.${outPathKey r} or null) allResources;
+        externalNames = externalRefNames;
+        createdPods = builtins.concatMap (inst: inst._createdPodLabels or [ ]) allInstancesList;
+        # Read where each role's rules came from while the manifests still
+        # carry string context.
+        rbacSources = map (r: validate.rbacSourcesOf r.rawManifest) allResources;
+      };
 
       outPathKey = r: if r ? outPath then pathKey r else "";
 
@@ -1121,6 +1158,17 @@ in
       raisedWarningAssertions = map (w: { assertion = false; } // w) resolvedWarnings.errors;
 
       holdsDataAssertions = clusterChecks.holdsData allInstancesList;
+
+      # Placement checks that read objects of several instances in one
+      # namespace, such as an autoscaler beside the workload it scales.
+      availabilityAssertions = map (problem: { assertion = false; } // problem) (
+        availabilityChecks.clusterChecks {
+          resources = builtins.concatMap collectResources allInstancesList;
+          ownerOf = r: resourceOwners.${outPathKey r} or null;
+          zoneKey = cfg.cluster.topology.zoneKey or null;
+          zones = cfg.cluster.capabilities.availabilityZones or null;
+        }
+      );
 
       sharedClusterObjectAssertions = clusterChecks.sharedObjects {
         inherit allInstancesList collectResources mergedInstances;
@@ -1159,6 +1207,7 @@ in
           ++ scorecardSettingAssertions
           ++ raisedWarningAssertions
           ++ holdsDataAssertions
+          ++ availabilityAssertions
           ++ crossResourceAssertions
           ++ (if consumerSide == null then [ ] else consumerSide.assertionsFor rawManifestList);
       };

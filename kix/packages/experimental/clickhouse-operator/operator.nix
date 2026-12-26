@@ -8,9 +8,10 @@
 # configuration tree under /etc/clickhouse-operator, so both get the same
 # mounts.
 #
-# RBAC is transcribed from the upstream ClusterRole (chart 0.27.4,
+# RBAC is transcribed from the upstream ClusterRole (chart 0.28.0,
 # templates/generated/ClusterRole-clickhouse-operator-kube-system.yaml), with
-# the custom resource rules derived from kinds.nix. It is cluster-wide: the
+# the custom resource rules derived from kinds.nix. The backup rules and the
+# Lease Role are left out with the backup kinds (see kinds.nix). It is cluster-wide: the
 # operator watches every namespace (`watch.namespaces.include` below) unless
 # `operatorConfig` narrows it, and narrowing what it watches does not narrow
 # what it is allowed to do.
@@ -170,6 +171,11 @@ let
       host = "chk/conf.d";
       user = "chk/users.d";
     };
+
+    # The operator copies the annotations of an installation to its pods. An
+    # upgrade of Kix would then restart every Keeper pod to add this one,
+    # which only a deploy reads, from the installation itself.
+    annotation.exclude = [ kix.keys.dataVersion ];
 
     # The operator reads templates for ClickHouseInstallations only.
     template.chi.path = "chi/templates.d";

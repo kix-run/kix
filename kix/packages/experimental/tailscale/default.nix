@@ -87,7 +87,7 @@
 }:
 let
   # Shared across meta.version, image.tag, crds/sources.txt, and rbac.nix.
-  release = "1.106.4";
+  release = "1.106.6";
   tag = "v${release}";
 
   name = scope.instanceName;
@@ -96,10 +96,10 @@ let
   metricsPort = 8080;
 
   operandDigests = {
-    tailscale = "sha256:f35eb2bb8142b452a8f3bd04b163406200c3a28cb11437b539efdec9bad23a9c";
-    k8s-proxy = "sha256:0065f3d3fcd7ed09b03a780cff2e66379159f86d062b68890eca42d254208f50";
-    k8s-nameserver = "sha256:59c03000e275959119e5e5b115bee9cc7e3519b0af8d3d987e9612fd8a3cd01d";
-    tsrecorder = "sha256:0654f03133e7baba2d1cc8f0e0ea1c9c1c2708f990fa91ec24b2a35067f75975";
+    tailscale = "sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45";
+    k8s-proxy = "sha256:12e5f5974a094953091e5d188d433fef940060ecdc3a573dc1cffd216bd44197";
+    k8s-nameserver = "sha256:c88338bf6c0720d60d601e54d1dd9c37acd9dccc2bcccf4e869cc6058354258d";
+    tsrecorder = "sha256:23ec0e1497f353ea85d8c76aa243ac18048517b3ebc313dee3d01351cbb778f0";
   };
   operatorPulled = [
     "tailscale"

@@ -96,8 +96,7 @@ in
         namespace = ns;
       }
     ];
-    roles.${name} =
-      (builtins.fromJSON (builtins.readFile ./rbac/clusterrole-prometheus-operator.json)).rules;
+    roles.${name} = (scope.rbac.vendored ./rbac/clusterrole-prometheus-operator.json).rules;
   };
 
   operatorDeployment = scope.mkDeployment {

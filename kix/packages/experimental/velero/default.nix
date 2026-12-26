@@ -97,8 +97,9 @@
 #       A Backup runs once: Velero deletes the CR when its `ttl` expires
 #       (720h unless set), and the next deploy creates it again, which runs a
 #       new backup under the same name. A Backup that ends Failed or
-#       PartiallyFailed never reaches Completed, so the deploy waits until its
-#       timeout. A Schedule is the durable form.
+#       PartiallyFailed fails the deploy, and Velero does not run it again. A
+#       Schedule is the durable form. Both leave out the objects a CNI derives
+#       from network policies, such as the VPC CNI's PolicyEndpoint.
 #
 # Escape hatches: the location, snapshot location, and schedule options pass
 # unknown keys through to their CR spec; `server.extraArgs`,
@@ -142,9 +143,10 @@
 #   credentials file and so assumes the public cloud. For another Azure
 #   cloud, set the location's `storageAccountURI` and
 #   `activeDirectoryAuthorityURI`.
-# - With a cloud identity, the egress policy opens only the store's port
-#   (443 by default) outside the cluster, which covers AWS STS and Entra ID.
-#   It does not open the GKE metadata server.
+# - With a cloud identity, this package's egress policy opens only the
+#   store's port (443 by default) outside the cluster, which covers AWS STS
+#   and Entra ID. Kix itself opens the node-local address of EKS Pod Identity
+#   and of GKE to the pods that carry the identity.
 # - With the key pair form, the AWS SDK prefers the pair in the environment
 #   to a location's own credentials file. Another location with a
 #   `credential` must set `config.profile` (for example "default") for its
@@ -331,7 +333,7 @@ in
             };
             template = lib.mkOption {
               default = { };
-              description = "The Backup spec each run uses. Keys not listed pass through.";
+              description = "The Backup spec each run uses. Keys not listed pass through. Without `includeClusterResources = true`, Velero leaves out each cluster-wide object that nothing in a backed-up namespace uses, such as a StorageClass, also when it backs up all namespaces.";
               type = lib.types.submodule {
                 freeformType = lib.types.attrsOf lib.types.anything;
                 options.storageLocation = lib.mkOption {
@@ -572,7 +574,7 @@ in
         option = "volumeSnapshotLocation.provider";
         message = "VolumeSnapshotLocation/default sets volumeSnapshotLocation.provider to \"${
           if vsl == null then "" else vsl.provider
-        }\" (${cloudName vslCloud}), while BackupStorageLocation/default and deps.cloudCredentials use a cloud identity for ${cloudName bslCloud}. Velero runs both locations under one ServiceAccount, which can hold only one cloud identity, so Kix rejected this configuration.";
+        }\" (${cloudName vslCloud}), while BackupStorageLocation/default and deps.cloudCredentials use a cloud identity for ${cloudName bslCloud}. Velero runs both locations under one ServiceAccount, which can hold only one cloud identity.";
         fix = "Set volumeSnapshotLocation.provider to a snapshot provider for ${cloudName bslCloud}, remove volumeSnapshotLocation, or pass a Secret instance in deps.cloudCredentials.";
       }
       # The Azure volume snapshotter reads AZURE_SUBSCRIPTION_ID and
@@ -582,7 +584,7 @@ in
       {
         assertion = identity == null || vslCloud != "azure";
         option = "volumeSnapshotLocation";
-        message = "VolumeSnapshotLocation/default uses the Azure plugin, which reads the disk subscription and resource group only from a mounted credentials file. When deps.cloudCredentials is a cloud identity, no credentials file is mounted, so Kix rejected volumeSnapshotLocation because the snapshot plugin would fail to start.";
+        message = "VolumeSnapshotLocation/default uses the Azure plugin, which reads the disk subscription and resource group only from a mounted credentials file. When deps.cloudCredentials is a cloud identity, no credentials file is mounted, so the snapshot plugin would fail to start.";
         fix = "Remove volumeSnapshotLocation and use CSI snapshots (features = [ \"EnableCSI\" ]) or file-system backups instead, or pass a Secret instance with key \"cloud\" in deps.cloudCredentials.";
       }
       # Without a key file, the GCP plugin signs download URLs through the
@@ -592,7 +594,7 @@ in
       {
         assertion = identity == null || bslCloud != "gcp" || bsl.config ? serviceAccount;
         option = "backupStorageLocation.config.serviceAccount";
-        message = "BackupStorageLocation/default does not set backupStorageLocation.config.serviceAccount, which Velero's GCP plugin requires when deps.cloudCredentials is a Google Cloud identity. Without a JSON key file, the plugin needs that Google service account email to sign download URLs and fails to start if it is unset, so Kix rejected this configuration.";
+        message = "BackupStorageLocation/default does not set backupStorageLocation.config.serviceAccount, which Velero's GCP plugin requires when deps.cloudCredentials is a Google Cloud identity. Without a JSON key file, the plugin needs that Google service account email to sign download URLs and fails to start if it is unset.";
         fix = "Set backupStorageLocation.config.serviceAccount to a Google service account email. If you set serviceAccount in kix.cloudIdentity.gcp { serviceAccount = \"...\"; }, use that same email. If you use kix.cloudIdentity.gcp { }, pass a Google service account on which Velero's Kubernetes ServiceAccount has roles/iam.serviceAccountTokenCreator.";
       }
       # The Azure plugin reads the account's resource group and subscription
@@ -611,7 +613,7 @@ in
         option = "backupStorageLocation.config";
         message = "BackupStorageLocation/default is missing required Azure storage settings in backupStorageLocation.config (currently sets ${
           if bsl.config == { } then "nothing" else lib.concatStringsSep ", " (builtins.attrNames bsl.config)
-        }). Without a mounted credentials file, Velero's Azure plugin needs storageAccount and either useAAD = \"true\" or both resourceGroup and subscriptionId, so Kix rejected this configuration.";
+        }). Without a mounted credentials file, Velero's Azure plugin needs storageAccount and either useAAD = \"true\" or both resourceGroup and subscriptionId.";
         fix = "In backupStorageLocation.config, set storageAccount and either useAAD = \"true\" (requires the Storage Blob Data Contributor role on the storage account) or both resourceGroup and subscriptionId (requires permission to list the storage account keys).";
       }
       (dataPathLabelCollisions "nodeAgent.settings" config.nodeAgent.settings)

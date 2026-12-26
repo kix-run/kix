@@ -21,6 +21,7 @@
 #                              (`kix.cloudIdentity.aws { roleArn = "..."; }`);
 #                              required when `backup` is set.
 #   endpointService (optional) In-cluster S3 Service when `backup` is set.
+#                              `restore` reads the same store.
 #   importSource               The server to copy from, as an instance with
 #                              out.fqdn and out.port, such as a cnpg-cluster
 #                              or a service-ref; required when `import` is
@@ -38,15 +39,32 @@
 # Import: with `import` set, the Cluster names the source in
 # `externalClusters` and copies `import.databases` from it when it is
 # created. A Cluster that exists already copies nothing, so a later change
-# to `import` changes nothing in its data. The operator makes the copy in a
-# Job before the primary starts. The instance and Job pods get egress to
-# the source's pods on its port, and the source's pods admit them. Once the
+# to `import` changes nothing in its data. The operator makes the copy in
+# an init container of the first instance pod, before PostgreSQL starts.
+# The instance pods get egress to the source's pods on its port, and the
+# source's pods admit them. Once the
 # Cluster exists, set `import` back to null and remove the import
 # dependencies. CloudNativePG accepts the change and keeps the data. The
 # deploy then keeps the two import policies as orphans, so close the path
 # with `kix deploy --prune` or `kix gc`. A large database can take longer
 # to copy than the deploy waits for the Cluster to be ready. Run the deploy
 # again once the Cluster is ready.
+#
+# Restore: with `restore` set, the Cluster is created from the backups
+# under `restore.serverName` in the `backup` store, up to
+# `restore.targetTime` or to the last archived WAL. The first instance pod
+# restores before PostgreSQL starts, and fails and restarts until the
+# store holds a base backup. The restored Cluster archives into its own
+# `backup.serverName`, which must be empty. To go back to a backup:
+#
+#   1. Stop what writes to the database.
+#   2. kubectl -n <namespace> delete cluster <instance>
+#   3. Set restore.serverName to the old backup.serverName (by default
+#      <namespace>-<instance>), and backup.serverName to a new folder.
+#   4. kix deploy.
+#
+# The restore ran on kind (clusters/test-cnpg-restore.nix), to the last
+# WAL and to a point in time.
 #
 # Cloud identity: with an AWS role in storageCredentials, the ObjectStore
 # sets `s3Credentials.inheritFromIAMRole`, and the plugin's sidecar in each
@@ -72,10 +90,11 @@
 #
 # Extension images: each entry of `extensions` is an image the operator
 # mounts read-only into the instance pods, such as CloudNativePG's
-# `ghcr.io/cloudnative-pg/pgvector`. Its `version` is the one place the
-# extension's version is stated: a cnpg-database on this cluster creates the
-# extension at that version, and a consumer's range is checked against it
-# when Kix builds. A new image with a new `version` makes the operator
+# `ghcr.io/cloudnative-pg/pgvector`. Its `provides` names the extensions
+# the image holds and is the one place their versions are stated. A
+# cnpg-database on this cluster creates an extension at that version, and a
+# consumer's range is checked against it when Kix builds. A new image with a
+# new version in `provides` makes the operator
 # restart the instance pods and then run `ALTER EXTENSION ... UPDATE TO` in
 # each database. The Cluster can read as ready before that restart, so the
 # first deploy can fail on the Database and the next one finishes. Image
@@ -101,8 +120,8 @@
 #   out.selector                  Instance pod labels.
 #   out.tls                       true (PostgreSQL always serves TLS).
 #   out.extraImages               The operand image and the extension images.
-#   out.extensions                `{ name; version; }` for each entry of
-#                                 `extensions`, which cnpg-database reads.
+#   out.extensions                `{ name; version; }` for each extension that
+#                                 `provides` lists, which cnpg-database reads.
 
 {
   scope,
@@ -115,7 +134,7 @@ let
   name = scope.instanceName;
   ns = scope.namespaceName;
 
-  supportedRelease = "1.30";
+  supportedRelease = "1.31";
 
   postgresPort = 5432;
   statusPort = 8000;
@@ -198,30 +217,69 @@ in
     let
       k8s = clusterConfig.k8sVersion or null;
       pg = kix.image.version config.image;
-      extensionNames = map (e: e.name) config.extensions;
-      repeated = lib.unique (
-        builtins.filter (n: lib.count (m: m == n) extensionNames > 1) extensionNames
-      );
+      repeatedIn = names: lib.unique (builtins.filter (n: lib.count (m: m == n) names > 1) names);
+      repeated = repeatedIn (map (e: e.name) config.extensions);
+      repeatedProvided = repeatedIn (lib.concatMap (e: builtins.attrNames e.provides) config.extensions);
+      longNames = builtins.filter (e: builtins.stringLength e.name > 59) config.extensions;
+      pathFields = [
+        "extension_control_path"
+        "dynamic_library_path"
+        "ld_library_path"
+        "bin_path"
+      ];
+      # CloudNativePG joins each path to the image's mount folder, so a path
+      # that climbs out with ".." would reach files outside the image.
+      badPaths = lib.concatMap (
+        e:
+        lib.concatMap (
+          field:
+          map (p: "${e.name}.${field} \"${p}\"") (
+            builtins.filter (p: p == "" || builtins.elem ".." (lib.splitString "/" p)) (
+              if e.${field} == null then [ ] else e.${field}
+            )
+          )
+        ) pathFields
+      ) config.extensions;
     in
     lib.optionals (config.extensions != [ ]) [
       {
         assertion = pg == null || kix.versionAtLeast pg "18" != false;
         id = "K2805";
         option = "extensions";
-        message = "extensions on this Cluster requires PostgreSQL 18 or newer, but image.tag selects PostgreSQL ${toString pg}. Kix stopped the build.";
+        message = "extensions on this Cluster requires PostgreSQL 18 or newer, but image.tag selects PostgreSQL ${toString pg}.";
         fix = "Update image.tag and image.digest to PostgreSQL 18 or newer, or remove extensions and use a PostgreSQL image that includes those extensions.";
       }
       {
         assertion = k8s == null || kix.versionAtLeast k8s "1.33" != false;
         id = "K2805";
         option = "extensions";
-        message = "extensions on this Cluster requires Kubernetes 1.33 or newer for image volumes, but k8sVersion is ${toString k8s}. Kix stopped the build.";
+        message = "extensions on this Cluster requires Kubernetes 1.33 or newer for image volumes, but k8sVersion is ${toString k8s}.";
         fix = "Upgrade the cluster to Kubernetes 1.35 or newer (or to 1.33 or 1.34 with the ImageVolume feature gate enabled on the API server and kubelets) and update k8sVersion. Otherwise, remove extensions and use a PostgreSQL image that includes those extensions.";
       }
       {
         assertion = repeated == [ ];
         option = "extensions";
-        message = "extensions lists ${lib.concatStringsSep ", " repeated} more than once on this Cluster. Kix stopped the build. Keep only one entry per extension name in extensions.";
+        message = "extensions uses name ${lib.concatStringsSep ", " repeated} on more than one entry in this Cluster. Give each entry in extensions a unique name, or remove the duplicate entry.";
+      }
+      {
+        assertion = repeatedProvided == [ ];
+        option = "extensions";
+        message = "More than one entry in extensions lists ${lib.concatStringsSep ", " repeatedProvided} in provides.";
+        fix = "Remove the duplicate image from extensions, or keep ${lib.concatStringsSep ", " repeatedProvided} in provides on only the image that provides it.";
+      }
+      {
+        assertion = longNames == [ ];
+        option = "extensions";
+        message = "CloudNativePG allows at most 59 characters for each name in extensions, exceeded by: ${
+          lib.concatMapStringsSep ", " (e: e.name) longNames
+        }.";
+        fix = "Shorten name to 59 characters or fewer. It names only the image volume (/extensions/<name>), while provides names the PostgreSQL extensions.";
+      }
+      {
+        assertion = badPaths == [ ];
+        option = "extensions";
+        message = "Invalid directory path in extensions (paths cannot be empty or contain \"..\"): ${lib.concatStringsSep ", " badPaths}.";
+        fix = "Use a non-empty path inside the image without \"..\" (such as \"lib\"), or remove the empty entry.";
       }
     ]
     ++ [
@@ -291,6 +349,52 @@ in
             || (config.extraSpec.bootstrap or { }) ? pg_basebackup
           );
         message = "extraSpec sets bootstrap.recovery or bootstrap.pg_basebackup while import is set, and a Cluster bootstraps one way. Remove one of them.";
+      }
+      {
+        assertion = config.restore == null || config.backup != null;
+        option = "restore";
+        message = "restore is set and backup is null. restore reads the backups from the store that backup names.";
+        fix = "Set backup to the store that holds the backups, and set backup.serverName to a new, empty folder for this Cluster's own archive.";
+      }
+      {
+        assertion = config.restore == null || config.import == null;
+        option = "restore";
+        message = "restore and import are both set, and a Cluster is created one way.";
+        fix = "Remove one of them.";
+      }
+      {
+        assertion =
+          config.restore == null
+          || !(
+            (config.extraSpec.bootstrap or { }) ? initdb || (config.extraSpec.bootstrap or { }) ? pg_basebackup
+          );
+        option = "restore";
+        message = "extraSpec sets ${
+          lib.concatMapStringsSep " and " (k: "bootstrap.${k}") (
+            builtins.filter (k: (config.extraSpec.bootstrap or { }) ? ${k}) [
+              "initdb"
+              "pg_basebackup"
+            ]
+          )
+        } while restore is set, and a Cluster is created one way.";
+        fix = "Remove it from extraSpec.bootstrap.";
+      }
+      {
+        assertion =
+          config.restore == null
+          || config.backup == null
+          ||
+            config.restore.serverName
+            != (if config.backup.serverName != null then config.backup.serverName else "${ns}-${name}");
+        option = "restore.serverName";
+        message =
+          let
+            folder = if config.restore == null then "" else config.restore.serverName;
+          in
+          "restore.serverName is \"${folder}\", the folder this Cluster archives into (backup.serverName, or \"${ns}-${name}\" when that is null). CloudNativePG archives only into an empty folder, so the restored Cluster cannot archive into the folder it restores from.";
+        fix = "Set backup.serverName to a new folder name, such as \"${
+          if config.restore == null then "" else config.restore.serverName
+        }-2\".";
       }
       {
         assertion = !((config.extraSpec.monitoring or { }) ? enablePodMonitor);
@@ -369,15 +473,12 @@ in
           }
         );
 
-        # At `node`, no two instances share a node. The spread alone does not
-        # hold that for a new instance: CloudNativePG first runs a join job,
-        # whose pod lacks the `cnpg.io/podRole=instance` label the spread
-        # counts, so the job can land beside an instance. On node-local
-        # storage the claim binds where the job ran, and the instance can
-        # then never schedule. CloudNativePG gives its job pods the Cluster's
-        # affinity, so required anti-affinity on the instance labels keeps
-        # the job off those nodes too. Below `node`, instances may share a
-        # node; at `zone`, several may share a zone.
+        # At `node`, no two instances share a node. The spread already holds
+        # that, and leaves an extra instance Pending. The required
+        # anti-affinity on the instance labels says the same thing. It stays
+        # because removing it changes the instances' pod template, and
+        # CloudNativePG then restarts every instance. Below `node`, instances
+        # may share a node.
         separateNodes = config.instances > 1 && availability == "node";
 
         quantity = q: if builtins.isString q then q else toString q;
@@ -437,7 +538,7 @@ in
           if identity != null && builtins.any (k: k != null) (builtins.attrValues bk.credentialKeys) then
             scope.fail {
               option = "backup.credentialKeys";
-              message = "`backup.credentialKeys` is set while `deps.storageCredentials` uses an AWS IAM role (`kix.cloudIdentity.aws`). The backup `ObjectStore` authenticates with that role instead of a Secret, so Kix rejected `backup.credentialKeys`.";
+              message = "`backup.credentialKeys` is set while `deps.storageCredentials` uses an AWS IAM role (`kix.cloudIdentity.aws`). The backup `ObjectStore` authenticates with that role instead of a Secret, so it does not use `backup.credentialKeys`.";
               fix = "Remove `backup.credentialKeys` to use the IAM role, or set `deps.storageCredentials` to a Secret instance (`ref.<namespace>.<instance>`).";
             }
           else
@@ -556,6 +657,27 @@ in
               parsed.port
           else
             443;
+
+        restoreOn = config.restore != null;
+        restoreSourceName = "restore-source";
+        # The source reads the same ObjectStore as the archive, under
+        # another serverName.
+        restoreSourceCluster = {
+          name = restoreSourceName;
+          plugin = {
+            name = plugin.pluginName;
+            parameters = {
+              barmanObjectName = self.objectStore.out.name;
+              inherit (config.restore) serverName;
+            };
+          };
+        };
+        restoreBootstrap = {
+          source = restoreSourceName;
+        }
+        // lib.optionalAttrs (config.restore.targetTime != null) {
+          recoveryTarget.targetTime = config.restore.targetTime;
+        };
 
         importOn = config.import != null;
         im = config.import;
@@ -682,13 +804,25 @@ in
           imagePullPolicy = config.image.pullPolicy;
         }
         // lib.optionalAttrs (config.extensions != [ ]) {
-          postgresql.extensions = map (e: {
-            inherit (e) name;
-            image = {
-              reference = kix.image.ref e.image;
+          postgresql.extensions = map (
+            e:
+            {
+              inherit (e) name;
+              image = {
+                reference = kix.image.ref e.image;
+              }
+              // lib.optionalAttrs (e.image.pullPolicy != null) { inherit (e.image) pullPolicy; };
             }
-            // lib.optionalAttrs (e.image.pullPolicy != null) { inherit (e.image) pullPolicy; };
-          }) config.extensions;
+            // lib.filterAttrs (_: v: v != null) {
+              inherit (e)
+                extension_control_path
+                dynamic_library_path
+                ld_library_path
+                bin_path
+                ;
+            }
+            // lib.optionalAttrs (e.env != [ ]) { inherit (e) env; }
+          ) config.extensions;
         }
         // lib.optionalAttrs (spread != [ ]) {
           topologySpreadConstraints = spread;
@@ -708,6 +842,10 @@ in
         // lib.optionalAttrs importOn {
           bootstrap.initdb.import = importSpec;
           externalClusters = [ importSourceCluster ];
+        }
+        // lib.optionalAttrs restoreOn {
+          bootstrap.recovery = restoreBootstrap;
+          externalClusters = [ restoreSourceCluster ];
         }
         // lib.optionalAttrs (identity != null) (
           {
@@ -740,7 +878,7 @@ in
           else if identity != null && config.extraSpec ? serviceAccountName then
             scope.fail {
               option = "extraSpec.serviceAccountName";
-              message = "`extraSpec.serviceAccountName` tells CloudNativePG to use an existing ServiceAccount instead of creating one, while `deps.storageCredentials` uses an AWS IAM role (`kix.cloudIdentity.aws`). Kix writes that cloud identity to `spec.serviceAccountTemplate` on the `Cluster`, which only applies when CloudNativePG creates the ServiceAccount, so Kix rejected this `Cluster`.";
+              message = "`extraSpec.serviceAccountName` tells CloudNativePG to use an existing ServiceAccount instead of creating one, while `deps.storageCredentials` uses an AWS IAM role (`kix.cloudIdentity.aws`). Kix writes that cloud identity to `spec.serviceAccountTemplate` on the `Cluster`, which only applies when CloudNativePG creates the ServiceAccount.";
               fix = "Remove `extraSpec.serviceAccountName` so CloudNativePG creates the ServiceAccount, or set `deps.storageCredentials` to a Secret instance (`ref.<namespace>.<instance>`).";
             }
           else if backupOn && (config.extraSpec.backup or { }) ? barmanObjectStore then
@@ -766,7 +904,20 @@ in
                     "import"
                   ]
                 ]
-                ++ lib.optional importOn [ "externalClusters" ]
+                ++ lib.optional (importOn || restoreOn) [ "externalClusters" ]
+                ++ lib.optionals restoreOn [
+                  [
+                    "bootstrap"
+                    "recovery"
+                    "source"
+                  ]
+                  [
+                    "bootstrap"
+                    "recovery"
+                    "recoveryTarget"
+                    "targetTime"
+                  ]
+                ]
                 ++ lib.optional (config.extensions != [ ]) [
                   "postgresql"
                   "extensions"
@@ -775,6 +926,27 @@ in
             } baseSpec config.extraSpec
           )
         );
+
+        # The instances' final placement after extraSpec, checked as Kix
+        # checks the StatefulSets it renders. CloudNativePG adds
+        # `affinity.additionalPodAntiAffinity` to the pods' anti-affinity.
+        placementProblems = kix.availability.operandProblems {
+          level = availability;
+          what = "The CloudNativePG Cluster `${name}`";
+          option = "extraSpec";
+          replicas = spec.instances;
+          podSpec = {
+            topologySpreadConstraints = spec.topologySpreadConstraints or [ ];
+          }
+          // lib.optionalAttrs ((spec.affinity or { }) ? additionalPodAntiAffinity) {
+            affinity.podAntiAffinity = spec.affinity.additionalPodAntiAffinity;
+          }
+          // lib.optionalAttrs (spec ? schedulerName) { inherit (spec) schedulerName; };
+          podLabels = instanceSelector;
+          namespace = scope.namespaceName;
+          topology = clusterConfig.cluster.topology;
+          zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+        };
 
         postgresService = scope.mkServiceRef {
           name = "${name}-rw";
@@ -803,11 +975,15 @@ in
       {
         inherit postgresService;
 
-        cluster = scope.mkCR crds.Cluster {
-          inherit name spec;
-          outputs.port = toString postgresPort;
-          inherit (identityMetadata) requires;
-        };
+        cluster =
+          if placementProblems != [ ] then
+            scope.fail placementProblems
+          else
+            scope.mkCR crds.Cluster {
+              inherit name spec;
+              outputs.port = toString postgresPort;
+              inherit (identityMetadata) requires;
+            };
 
         objectStore =
           if backupOn then
@@ -948,7 +1124,9 @@ in
             tls = true;
             extraImages = [ (kix.image.ref config.image) ] ++ map (e: kix.image.ref e.image) config.extensions;
             version = postgresVersion;
-            extensions = map (e: { inherit (e) name version; }) config.extensions;
+            extensions = lib.concatMap (
+              e: lib.mapAttrsToList (name: version: { inherit name version; }) e.provides
+            ) config.extensions;
           };
         };
       }

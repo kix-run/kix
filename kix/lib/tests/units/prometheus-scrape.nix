@@ -164,6 +164,117 @@ let
         };
     };
 
+  # A Deployment `main` selected by the instance's labels, whose pods also
+  # carry `role=server`, scraped through a Service and ServiceMonitor or
+  # through a PodMonitor. `target` gives the target's selector from the
+  # instance's labels and `role` (by default both). `twoWorkloads` puts a second
+  # Deployment, with a selector of its own, behind the target. `sibling`
+  # adds a Deployment `worker` whose pods carry the instance's labels but
+  # not `role`, and a policy on `role=server` that isolates main's pods.
+  labelled =
+    {
+      target ? (instance: instance // { role = "server"; }),
+      twoWorkloads ? false,
+      sibling ? false,
+      podMonitor ? false,
+    }:
+    {
+      meta.version = "test";
+      build =
+        {
+          self,
+          scope,
+          prometheus,
+          ...
+        }:
+        let
+          server = {
+            role = "server";
+          };
+          selector = target scope.selectorLabels;
+          deployment =
+            name: matchLabels: podLabels:
+            scope.mkDeployment {
+              inherit name;
+              spec = {
+                selector = { inherit matchLabels; };
+                template = {
+                  metadata.labels = podLabels;
+                  spec.containers = [
+                    (
+                      {
+                        inherit name;
+                        image = "example/server:1";
+                        ports = [ { containerPort = 9100; } ];
+                      }
+                      // containerBase
+                    )
+                  ];
+                };
+              };
+            };
+          other = scope.selectorLabels // {
+            part = "other";
+          };
+          worker = scope.selectorLabels // {
+            part = "worker";
+          };
+        in
+        {
+          main = deployment "main" scope.selectorLabels (scope.selectorLabels // server);
+          other = if twoWorkloads then deployment "other" other (other // server) else null;
+          worker = if sibling then deployment "worker" worker worker else null;
+          peers =
+            if sibling then
+              specPolicy scope {
+                name = "server-peers";
+                spec = {
+                  endpointSelector.matchLabels = scope.selectorLabels // server;
+                  ingress = [ { fromEndpoints = [ { matchLabels = scope.selectorLabels // server; } ]; } ];
+                };
+              }
+            else
+              null;
+          service = scope.mkResource {
+            apiVersion = "v1";
+            kind = "Service";
+            name = "server";
+            labels = scope.selectorLabels;
+            spec = {
+              inherit selector;
+              ports = [ { port = 9100; } ];
+            };
+          };
+          monitor =
+            if podMonitor then
+              prometheus.out.mkPodMonitor scope {
+                name = "server";
+                spec = {
+                  selector.matchLabels = selector;
+                  podMetricsEndpoints = [ { portNumber = 9100; } ];
+                };
+              }
+            else
+              prometheus.out.mkServiceMonitor scope {
+                name = "server";
+                spec = {
+                  selector.matchLabels = scope.selectorLabels;
+                  endpoints = [ { targetPort = 9100; } ];
+                };
+              };
+          root = {
+            resource = self.main;
+            requires = [
+              self.service
+              self.monitor
+            ]
+            ++ lib.optional twoWorkloads self.other
+            ++ lib.optional sibling self.worker
+            ++ lib.optional (sibling && self.peers != null) self.peers;
+          };
+        };
+    };
+
   # A namespace with custom resources only.
   crOnly = {
     meta.version = "test";
@@ -550,6 +661,60 @@ let
         }).errors;
   };
 
+  # Runs `scrape.derive` over the cluster's resources with a
+  # `matchExpressions` term added to Deployment apps/main's selector, and
+  # reports the selectors of the derived policies for target svc-server as
+  # a warning "scrape selectors: <json>". Kix's workload builders keep only
+  # `matchLabels`, so a selector with `matchExpressions` reaches the
+  # derivation only from a rendered chart.
+  expressionsProbe.hooks.clusterProcessors.scrape-expressions-probe =
+    ctx:
+    let
+      withExpressions =
+        r:
+        if (r.kind or "") == "Deployment" && r.rawManifest.metadata.name == "main" then
+          r
+          // {
+            rawManifest = lib.recursiveUpdate r.rawManifest {
+              spec.selector.matchExpressions = [
+                {
+                  key = "role";
+                  operator = "Exists";
+                }
+              ];
+            };
+          }
+        else
+          r;
+      derived = scrapeLib.derive {
+        inherit (ctx.emit) mkResource;
+        inherit (ctx) nsResources realNsNames;
+        resources = map withExpressions ctx.resources;
+        enforcerApi = (ctx.cluster.findRoleProvider "network-policy-enforcer").out.netpol;
+        enforced = {
+          ingress = true;
+          egress = true;
+        };
+        defaultDeny = true;
+      };
+      ingress = lib.findFirst (
+        p: lib.hasPrefix "monitoring-prometheus-server-scrape-svc-server" p.rawManifest.metadata.name
+      ) null derived.ingressPolicies;
+      egress = lib.findFirst (r: (r.selector."app.kubernetes.io/instance" or null) == "labelled") null (
+        builtins.concatMap (p: p.rawManifest.spec.egress or [ ]) derived.egressPolicies
+      );
+    in
+    {
+      warnings = [
+        "scrape selectors: ${
+          builtins.toJSON {
+            ingress = ingress.rawManifest.spec.endpointSelector.matchLabels;
+            egress = egress.selector;
+          }
+        }"
+      ];
+    };
+
   # True when `extra` fails evaluation under default deny and the scrape
   # derivation reports an error containing `infix` for it. The errors are
   # read from a cluster without default deny, which evaluates.
@@ -659,6 +824,89 @@ in
         ]
     )
     || throw "web ingress: ${show p}";
+
+  # A target whose selector adds a label to its one workload's selector:
+  # the scrape policies select by the workload's selector, which every pod
+  # of it matches, so pods a roll has not yet given the label stay
+  # scrapeable. That holds through a ServiceMonitor and a PodMonitor. The
+  # target's own selector stays when it is the workload's, when it lacks
+  # one of the workload's labels (a target with another value for one of
+  # them selects none of that workload's pods, so it is not backed by it),
+  # when the
+  # workload's selector has `matchExpressions`, when two workloads with
+  # different selectors back it, and when the workload's selector also
+  # matches a sibling's pods. Without default deny, the wider selector
+  # would put the scrape ingress policy on `worker`, which nothing else
+  # isolates, and cut it off from every other caller.
+  prometheus-scrape-selects-by-the-workload-selector =
+    let
+      selectorsWith =
+        extra: args:
+        let
+          cnps = cnpsOf (clusterWith {
+            extra = extra // {
+              instances.apps.labelled.package = labelled args;
+            };
+          });
+          prefix =
+            if args.podMonitor or false then
+              "monitoring-prometheus-server-scrape-pods-server"
+            else
+              "monitoring-prometheus-server-scrape-svc-server";
+          ingress = byPrefix prefix cnps;
+          egress = lib.findFirst (r: (r.selector."app.kubernetes.io/instance" or null) == "labelled") null (
+            rulesOf "service-egress" (byName "prometheus-server-scrape-egress" cnps).spec.egress
+          );
+        in
+        {
+          ingress = if ingress == null then null else ingress.spec.endpointSelector.matchLabels;
+          egress = if egress == null then null else egress.selector;
+        };
+      selectors = selectorsWith { };
+      instance = {
+        "app.kubernetes.io/instance" = "labelled";
+        "app.kubernetes.io/name" = "labelled";
+      };
+      wide = {
+        ingress = instance;
+        egress = instance;
+      };
+      kept = sel: {
+        ingress = sel;
+        egress = sel;
+      };
+      server = instance // {
+        role = "server";
+      };
+      cases = {
+        narrowed = selectors { } == wide;
+        podMonitor = selectors { podMonitor = true; } == wide;
+        same = selectors { target = i: i; } == wide;
+        missingKey =
+          selectors {
+            target = i: removeAttrs i [ "app.kubernetes.io/name" ] // { role = "server"; };
+          } == kept {
+            "app.kubernetes.io/instance" = "labelled";
+            role = "server";
+          };
+        expressions =
+          let
+            probed = clusterWith {
+              extra = {
+                imports = [ expressionsProbe ];
+                instances.apps.labelled.package = labelled { };
+              };
+            };
+            reported = map (lib.removePrefix "scrape selectors: ") (
+              builtins.filter (lib.hasPrefix "scrape selectors: ") (warningsOf probed)
+            );
+          in
+          map builtins.fromJSON reported == [ (kept server) ];
+        twoWorkloads = selectors { twoWorkloads = true; } == kept server;
+        sibling = selectorsWith noDefaultDeny { sibling = true; } == kept server;
+      };
+    in
+    builtins.all (x: x) (builtins.attrValues cases) || throw "scrape selectors: ${show cases}";
 
   # The PodMonitor's pods are not Kix workloads, so the port name stays a
   # name. Without default deny the target gets no egress rule (a rule
@@ -1105,7 +1353,9 @@ in
       ) cnps;
       egress = lib.findFirst (p: p.metadata.name == "writer-prometheus-writer-egress") null crOperand;
       ingress = lib.findFirst (
-        p: p.metadata.namespace == "sink" && lib.hasPrefix "writer-prometheus-writer-to-" p.metadata.name
+        p:
+        p.metadata.namespace == "sink"
+        && lib.hasPrefix "monitoring-writer-prometheus-writer-to-" p.metadata.name
       ) null cnps;
       serviceRule = lib.findFirst (r: r.stubRule == "service-egress") null egress.spec.egress;
     in

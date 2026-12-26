@@ -436,6 +436,88 @@ in
       }
     }";
 
+  # A Loki with tenants on refuses a push without a tenant, so each agent
+  # that is on must name one in its sink. A provider that does not say
+  # whether tenants are on, such as an import with only serviceUrl, is
+  # accepted either way, and the agents push to `out.pushUrl` when the
+  # provider gives one. The contract checks the import's fields.
+  log-agents-loki-logs-tenants =
+    let
+      lokiPkg = import ../../../packages/experimental/loki;
+      tenantsOn = {
+        loki = {
+          package = lokiPkg;
+          config.tenants.enabled = true;
+        };
+      };
+      imported = out: {
+        loki.package = eval.mkImport { inherit out; };
+      };
+      tenant = t: { sinks.loki.tenant_id = t; };
+      endpointOf =
+        extra:
+        (vectorConfigOf "loki-logs" (lokiLogsCluster {
+          inherit extra;
+        })).sinks.loki.endpoint;
+    in
+    (
+      evalFails (lokiLogsCluster {
+        extra = tenantsOn;
+      })
+      && !evalFails (lokiLogsCluster {
+        extra = tenantsOn;
+        config.settings = tenant "team-a";
+      })
+      && evalFails (lokiLogsCluster {
+        extra = tenantsOn;
+        config = {
+          settings = tenant "team-a";
+          hostAuth.enabled = true;
+        };
+      })
+      && !evalFails (lokiLogsCluster {
+        extra = tenantsOn;
+        config = {
+          settings = tenant "team-a";
+          hostAuth = {
+            enabled = true;
+            settings = tenant "hosts";
+          };
+        };
+      })
+      && !evalFails (lokiLogsCluster {
+        config.settings = tenant "team-a";
+      })
+      &&
+        endpointOf (imported {
+          serviceUrl = "http://loki.example.net:3100";
+        }) == "http://loki.example.net:3100"
+      &&
+        endpointOf (imported {
+          serviceUrl = "http://loki.example.net:3100";
+          pushUrl = "http://push.example.net:3100";
+        }) == "http://push.example.net:3100"
+      && evalFails (lokiLogsCluster {
+        extra = imported {
+          serviceUrl = "http://loki.example.net:3100";
+          tenants.enabled = true;
+        };
+      })
+      && evalFails (lokiLogsCluster {
+        extra = imported {
+          serviceUrl = "http://loki.example.net:3100";
+          pushUrl = "loki.example.net:3100";
+        };
+      })
+    )
+    || throw "loki-logs tenants: ${
+      builtins.toJSON (
+        endpointOf (imported {
+          serviceUrl = "http://loki.example.net:3100";
+        })
+      )
+    }";
+
   # A loki dependency without out.serviceUrl has no push address, and the
   # package says so instead of rendering an empty endpoint.
   log-agents-loki-logs-loki-without-service-url =

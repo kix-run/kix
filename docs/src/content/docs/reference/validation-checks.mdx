@@ -1,9 +1,9 @@
 ---
 title: "Validation checks"
-description: "The 27 always-on checks that verify cross-resource references, selectors, and CRD ordering on every build."
+description: "The 28 always-on checks that verify cross-resource references, selectors, and CRD ordering on every build."
 ---
 
-Whenever you compile or deploy a cluster, Kix runs 27 validation checks across all rendered manifests to catch wiring mistakes that would otherwise fail in Kubernetes. Because these checks guard against broken references (such as a Service pointing to a missing port, a workload mounting a nonexistent ConfigMap, or a custom resource deployed before its CRD), they are always active and cannot be turned off.
+Whenever you compile or deploy a cluster, Kix runs 28 validation checks across all rendered manifests to catch wiring mistakes that would otherwise fail in Kubernetes. Because these checks guard against broken references (such as a Service pointing to a missing port, a workload mounting a nonexistent ConfigMap, or a custom resource deployed before its CRD), they are always active and cannot be turned off.
 
 :::note[Helpful background]
 - [05. Basic graph and deploy loop](/docs/tutorials/05-basic-graph-and-deploy-loop/): see how `kix check` validates a cluster before deployment.
@@ -12,7 +12,7 @@ Whenever you compile or deploy a cluster, Kix runs 27 validation checks across a
 - [Labels and Selectors (Kubernetes docs)](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/): review how Kubernetes connects Services, NetworkPolicies, and PodDisruptionBudgets to pods using label selectors.
 :::
 
-This page is maintained alongside `kix/lib/eval/validate.nix`. The test suites in `kix/lib/tests/validate.nix` (checks 1 through 18, 25, and 27), `kix/lib/tests/units/lib-reference-checks.nix` (checks 18 through 24), and `kix/lib/tests/units/keda.nix` (check 26) contain passing and failing cases for each check.
+This page is maintained alongside `kix/lib/eval/validate.nix`. The test suites in `kix/lib/tests/validate.nix` (checks 1 through 18, 25, and 27), `kix/lib/tests/units/lib-reference-checks.nix` (checks 18 through 24), `kix/lib/tests/units/keda.nix` (check 26), and `kix/lib/tests/units/rbac.nix` (check 28) contain passing and failing cases for each check.
 
 ## Checks
 
@@ -47,6 +47,9 @@ Each check has a `validation.*` name. When a check fails, Kix prints that name b
 | 25 | `validation.validLabelSelector` | Every `matchExpressions` entry in `spec.selector` (on a `Deployment`, `StatefulSet`, `DaemonSet`, `Job`, `PodDisruptionBudget`, `ServiceMonitor`, `PodMonitor`, `VMServiceScrape`, or `VMPodScrape`) or `spec.podSelector` (on a `NetworkPolicy`) is an object with a string `key` and `operator` set to `In`, `NotIn`, `Exists`, or `DoesNotExist`. Checks 9, 12, and 14 skip selectors that fail this check so an invalid selector is reported once. | |
 | 26 | `validation.singleAutoscaler` | At most one `HorizontalPodAutoscaler` or KEDA `ScaledObject` (which creates its own `HorizontalPodAutoscaler` at runtime) targets each workload via `spec.scaleTargetRef` (`[K9704]`). | |
 | 27 | `validation.volumeHasSource` | Every pod volume of a built workload keeps a volume source (such as `emptyDir`, `configMap`, `secret`, or `persistentVolumeClaim`) after manifest normalization, which the Kubernetes API server requires. Normalization removes a source whose fields are all `null`, so write a literal `{ }` for an intentionally empty source or wrap helper output in [`kix.keep`](/docs/reference/resources-and-out/#keep). | |
+| 28 | `validation.rbacResourceExists` | Every resource and subresource in a `Role` or `ClusterRole` rule exists in at least one of the rule's built-in API groups (`[K5209]`), such as `deployments` in `apps` or `pods/log` in the core group (`""`). Kubernetes accepts unknown names without granting permissions. Applies to all roles in the build, whether written with `scope.rbac` or as plain rules. See [Secrets, CRDs, and RBAC](/docs/reference/secrets-crds-and-rbac/#policy-rule-dsl-scoperbac). | Custom API groups; `*` wildcards; the `finalizers` subresource; rules from `scope.rbac.vendored` or Helm charts (reported as `library.upstreamRbacResourceUnknown` warnings instead) |
+
+In addition to these cross-resource `validation.*` checks, Kix runs build-time availability placement checks (`[K5726]`, `[K4173]`, `[K7981]`, `[K9194]`, `[K1040]`, `[K3184]`, `[K1335]`, `[K3077]`, `[K4298]`, `[K3658]`, `[K0523]`, `[K6847]`, `[K7504]`, `[K9137]`, and `[K8462]`); see [`replicasPerDomain` and `surge`](/docs/reference/instances-and-composition/#replicasperdomain-and-surge).
 
 ## Check 18 and deploy-time scope verification
 

@@ -7,10 +7,10 @@
 }:
 let
   autoDatasourceOption =
-    kind: dep: defaultName: defaultUid:
+    kind: dep: defaultName: defaultUid: extraOptions:
     lib.mkOption {
       type = lib.types.submodule {
-        options = {
+        options = extraOptions // {
           name = lib.mkOption {
             type = lib.types.str;
             default = defaultName;
@@ -63,7 +63,7 @@ in
   image = kix.options.image {
     repository = "docker.io/grafana/grafana";
     tag = release;
-    digest = "sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101";
+    digest = "sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7";
   };
   resources = kix.options.resources {
     requests = {
@@ -156,13 +156,37 @@ in
     };
   };
   prometheusDatasource =
-    autoDatasourceOption "Prometheus" "prometheusServer" "Prometheus"
-      "prometheus";
+    autoDatasourceOption "Prometheus" "prometheusServer" "Prometheus" "prometheus"
+      { };
   alertmanagerDatasource =
-    autoDatasourceOption "Alertmanager" "alertmanager" "Alertmanager"
-      "alertmanager";
-  lokiDatasource = autoDatasourceOption "Loki" "loki" "Loki" "loki";
-  tempoDatasource = autoDatasourceOption "Tempo" "tempo" "Tempo" "tempo";
+    autoDatasourceOption "Alertmanager" "alertmanager" "Alertmanager" "alertmanager"
+      { };
+  lokiDatasource = autoDatasourceOption "Loki" "loki" "Loki" "loki" {
+    tenants = lib.mkOption {
+      type = lib.types.listOf (
+        lib.types.addCheck lib.types.str kix.contracts.loki.helpers.validTenant
+        // {
+          description = "Loki tenant ID (1 to 150 ASCII letters, digits, or !-_.*'(), excluding \".\" and \"..\")";
+        }
+      );
+      default = [ ];
+      example = [
+        "team-a"
+        "team-b"
+      ];
+      description = ''
+        Tenant IDs queried by the Loki datasource, sent in the
+        `X-Scope-OrgID` header. Required when `deps.loki` has
+        `out.tenants.enabled = true`, and rejected when `out.tenants.enabled`
+        is `false` (where Loki ignores the header). Listing multiple tenants
+        queries across all of them (`a|b`) and requires
+        `settings.querier.multi_tenant_queries_enabled = true` on the Loki
+        instance. `X-Scope-OrgID` only identifies tenants and does not
+        authenticate requests.
+      '';
+    };
+  };
+  tempoDatasource = autoDatasourceOption "Tempo" "tempo" "Tempo" "tempo" { };
   datasources = lib.mkOption {
     type = lib.types.listOf (
       lib.types.submodule {

@@ -79,7 +79,7 @@
   availability,
 }:
 let
-  release = "v1.157.0";
+  release = "v1.159.0";
   name = scope.instanceName;
   ns = scope.namespaceName;
 
@@ -89,6 +89,7 @@ let
     ;
   inherit (import ../victoria-metrics-operator/operand-placement.nix { inherit lib kix; })
     operandPlacement
+    placementProblems
     ;
 
   defaultAlertmanagerSettings = import ./alertmanager-default-settings.nix;
@@ -114,7 +115,7 @@ in
     image = kix.options.image {
       repository = "docker.io/victoriametrics/vmalert";
       tag = release;
-      digest = "sha256:c550cfc345a1f3e130a3c78b3f5a910122448c66b3008d9a29eaa0559e9a23dd";
+      digest = "sha256:def50f99c54475118ef0d03f0f06e0675fed67a90e7eb5bcf9ead2f12a0c795c";
       pullPolicy = null;
     };
     replicaCount = lib.mkOption {
@@ -161,7 +162,7 @@ in
     extraSpec = lib.mkOption {
       type = lib.types.attrsOf lib.types.anything;
       default = { };
-      description = "Extra fields deep-merged into the VMAlert CR spec. The package refuses `datasource.url`, `remoteWrite.url`, `remoteRead.url`, and `notifiers`, which come from the vmCluster dependency and the alertmanager this package runs, and `image`, `replicaCount`, `evaluationInterval`, `selectAllByDefault`, `resources`, and `extraArgs`, which have options of their own. Setting `topologySpreadConstraints` here replaces the default pod spread constraints set from the availability level.";
+      description = "Extra fields deep-merged into the VMAlert CR spec. The package refuses `datasource.url`, `remoteWrite.url`, `remoteRead.url`, and `notifiers`, which come from the vmCluster dependency and the alertmanager this package runs, and `image`, `replicaCount`, `evaluationInterval`, `selectAllByDefault`, `resources`, and `extraArgs`, which have options of their own. Setting `topologySpreadConstraints` here replaces the default pod spread constraints derived from the availability level; at `\"node\"` and `\"zone\"`, custom constraints must still keep replicas on separate nodes or zones (`[K3077]`), and `rollingUpdate` must not allow surge pods (`[K1335]`).";
     };
 
     alertmanager = {
@@ -235,7 +236,7 @@ in
       extraSpec = lib.mkOption {
         type = lib.types.attrsOf lib.types.anything;
         default = { };
-        description = "Extra fields deep-merged into the VMAlertmanager CR spec. The package refuses `configSecret` and `configRawYaml`, which the configuration options and the `alertmanagerConfig` dependency decide, and `image`, `replicaCount`, `retention`, `storage`, `secrets`, `configMaps`, and `resources`, which have options of their own. Setting `topologySpreadConstraints` here replaces the default pod spread constraints set from the availability level.";
+        description = "Extra fields deep-merged into the VMAlertmanager CR spec. The package refuses `configSecret` and `configRawYaml`, which the configuration options and the `alertmanagerConfig` dependency decide, and `image`, `replicaCount`, `retention`, `storage`, `secrets`, `configMaps`, and `resources`, which have options of their own. Setting `topologySpreadConstraints` here replaces the default pod spread constraints derived from the availability level; at `\"node\"` and `\"zone\"`, custom constraints must still keep replicas on separate nodes or zones (`[K3077]`).";
       };
     };
     # The operator scrapes vmalert and Alertmanager whatever this says;
@@ -294,9 +295,9 @@ in
         renderedConfig = if amSettings == null then null else builtins.toJSON amSettings;
         configInCr = am.configRawYaml != null;
         placement =
-          component: replicas:
+          component: replicas: kind:
           operandPlacement {
-            inherit availability replicas;
+            inherit availability replicas kind;
             topology = clusterConfig.cluster.topology;
             selector = {
               "app.kubernetes.io/name" = component;
@@ -310,7 +311,7 @@ in
           retention = config.alertmanager.retention;
           resources = config.alertmanager.resources;
         }
-        // placement "vmalertmanager" config.alertmanager.replicaCount
+        // placement "vmalertmanager" config.alertmanager.replicaCount "StatefulSet"
         // lib.optionalAttrs configInCr { configRawYaml = renderedConfig; }
         // lib.optionalAttrs (configDep != null) { configSecret = configDep.out.name; }
         # out.name carries the store-path edge to the config Secret.
@@ -348,10 +349,51 @@ in
           selectAllByDefault = config.selectAllByDefault;
           resources = config.resources;
         }
-        // placement "vmalert" config.replicaCount
+        // placement "vmalert" config.replicaCount "Deployment"
         // lib.optionalAttrs (config.extraArgs != { }) {
           extraArgs = config.extraArgs;
         };
+        alertmanagerSpec = kix.mergeGuarded {
+          inherit scope;
+          option = "alertmanager.extraSpec";
+          locked = map lib.toList [
+            "configSecret"
+            "configRawYaml"
+            "image"
+            "replicaCount"
+            "retention"
+            "storage"
+            "secrets"
+            "configMaps"
+            "resources"
+          ];
+        } alertmanagerBaseSpec config.alertmanager.extraSpec;
+        vmAlertSpec = kix.mergeGuarded {
+          inherit scope;
+          locked = [
+            [
+              "datasource"
+              "url"
+            ]
+            [
+              "remoteWrite"
+              "url"
+            ]
+            [
+              "remoteRead"
+              "url"
+            ]
+          ]
+          ++ map lib.toList [
+            "notifiers"
+            "image"
+            "replicaCount"
+            "evaluationInterval"
+            "selectAllByDefault"
+            "resources"
+            "extraArgs"
+          ];
+        } vmAlertBaseSpec config.extraSpec;
       in
       {
         # VMAlertmanager expects the config under key `alertmanager.yaml`
@@ -369,54 +411,50 @@ in
               meta.classification = "configuration";
             };
 
-        vmAlertmanager = vmOperator.out.mkVMAlertmanager scope {
-          inherit name;
-          spec = kix.mergeGuarded {
-            inherit scope;
-            option = "alertmanager.extraSpec";
-            locked = map lib.toList [
-              "configSecret"
-              "configRawYaml"
-              "image"
-              "replicaCount"
-              "retention"
-              "storage"
-              "secrets"
-              "configMaps"
-              "resources"
-            ];
-          } alertmanagerBaseSpec config.alertmanager.extraSpec;
-        };
+        vmAlertmanager =
+          let
+            problems = placementProblems {
+              inherit availability clusterConfig;
+              spec = alertmanagerSpec;
+              selector = {
+                "app.kubernetes.io/name" = "vmalertmanager";
+                "app.kubernetes.io/instance" = name;
+              };
+              what = "The VMAlertmanager `${name}`";
+              option = "alertmanager.extraSpec";
+              namespace = ns;
+            };
+          in
+          if problems != [ ] then
+            scope.fail problems
+          else
+            vmOperator.out.mkVMAlertmanager scope {
+              inherit name;
+              spec = alertmanagerSpec;
+            };
 
-        vmAlert = vmOperator.out.mkVMAlert scope {
-          inherit name;
-          spec = kix.mergeGuarded {
-            inherit scope;
-            locked = [
-              [
-                "datasource"
-                "url"
-              ]
-              [
-                "remoteWrite"
-                "url"
-              ]
-              [
-                "remoteRead"
-                "url"
-              ]
-            ]
-            ++ map lib.toList [
-              "notifiers"
-              "image"
-              "replicaCount"
-              "evaluationInterval"
-              "selectAllByDefault"
-              "resources"
-              "extraArgs"
-            ];
-          } vmAlertBaseSpec config.extraSpec;
-        };
+        vmAlert =
+          let
+            problems = placementProblems {
+              inherit availability clusterConfig;
+              spec = vmAlertSpec;
+              kind = "Deployment";
+              selector = {
+                "app.kubernetes.io/name" = "vmalert";
+                "app.kubernetes.io/instance" = name;
+              };
+              what = "The vmalert Deployment of VMAlert `${name}`";
+              option = "extraSpec";
+              namespace = ns;
+            };
+          in
+          if problems != [ ] then
+            scope.fail problems
+          else
+            vmOperator.out.mkVMAlert scope {
+              inherit name;
+              spec = vmAlertSpec;
+            };
 
         # The operator creates the vmalert and Alertmanager pods, so no
         # workload policy is derived for them. Both config-reloader sidecars

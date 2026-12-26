@@ -15,6 +15,7 @@
 
 {
   lib,
+  kixlib,
   mkCluster,
   manifests,
   ofKind,
@@ -652,8 +653,10 @@ in
     (says warned && !(says plain)) || throw "inline scrape config warnings: ${show warned}";
 
   # Under "zone", every component above one replica spreads hard across
-  # zones and softly across nodes, and gets a budget of one pod. A single
-  # replica gets neither.
+  # zones and across nodes, and gets a budget of one pod. A single
+  # replica gets neither. The components the operator runs as Deployments
+  # (vminsert, vmalert) roll out without a surge pod and count only pods of
+  # their own revision, and the StatefulSets get neither field.
   victoria-metrics-placement-zone =
     let
       ms = vmStack {
@@ -666,11 +669,23 @@ in
       vmc = (byName "vm-cluster" (ofKind "VMCluster" ms)).spec;
       agent = (byName "vm-agent" (ofKind "VMAgent" ms)).spec;
       am = (byName "vm-alert" (ofKind "VMAlertmanager" ms)).spec;
+      vmalert = (byName "vm-alert" (ofKind "VMAlert" ms)).spec;
+      noSurge = {
+        maxSurge = 0;
+        maxUnavailable = 1;
+      };
+      deploymentLike =
+        spec:
+        spec.rollingUpdate == noSurge
+        && builtins.all (c: !(c ? matchLabelKeys)) spec.topologySpreadConstraints;
+      statefulLike =
+        spec:
+        !(spec ? rollingUpdate) && builtins.all (c: !(c ? matchLabelKeys)) spec.topologySpreadConstraints;
       whenOf = key: c: map (x: x.whenUnsatisfiable) (builtins.filter (x: x.topologyKey == key) c);
       zoneHard =
         spec:
         whenOf "topology.kubernetes.io/zone" spec.topologySpreadConstraints == [ "DoNotSchedule" ]
-        && whenOf "kubernetes.io/hostname" spec.topologySpreadConstraints == [ "ScheduleAnyway" ]
+        && whenOf "kubernetes.io/hostname" spec.topologySpreadConstraints == [ "DoNotSchedule" ]
         && spec.podDisruptionBudget == { maxUnavailable = 1; };
     in
     (
@@ -678,13 +693,71 @@ in
       && zoneHard vmc.vmselect
       && zoneHard vmc.vminsert
       && zoneHard am
+      && zoneHard vmalert
+      && deploymentLike vmc.vminsert
+      && deploymentLike vmalert
+      && statefulLike vmc.vmstorage
+      && statefulLike vmc.vmselect
+      && statefulLike am
       && !(agent ? topologySpreadConstraints)
+      && !(agent ? rollingUpdate)
       && !(agent ? podDisruptionBudget)
       && !(vmc.vmstorage ? affinity)
     )
     || throw "placement under zone: ${
       builtins.toJSON {
-        inherit (vmc) vmstorage;
+        inherit (vmc) vmstorage vminsert;
+        inherit agent vmalert;
+      }
+    }";
+
+  # A component whose `hpa` sets the replica count is autoscaled: at
+  # `node` it gets the spread, the budget, and, run as a Deployment, a
+  # rollout that starts no surge pod, even with replicaCount = 1.
+  victoria-metrics-placement-hpa-autoscaled =
+    let
+      hpa = {
+        minReplicas = 1;
+        maxReplicas = 4;
+      };
+      ms = vmStack {
+        extra = [
+          {
+            cluster.capabilities.multiNode = true;
+            cluster.availability.default = "node";
+          }
+        ];
+        clusterConfig = {
+          vminsert.replicaCount = 1;
+          vmselect.replicaCount = 1;
+          extraSpec.vminsert.hpa = hpa;
+          extraSpec.vmselect.hpa = hpa;
+        };
+        agentConfig = {
+          replicaCount = 1;
+          extraSpec.hpa = hpa;
+        };
+      };
+      vmc = (byName "vm-cluster" (ofKind "VMCluster" ms)).spec;
+      agent = (byName "vm-agent" (ofKind "VMAgent" ms)).spec;
+      limited =
+        spec:
+        builtins.any (
+          c: c.topologyKey == "kubernetes.io/hostname" && c.whenUnsatisfiable == "DoNotSchedule"
+        ) (spec.topologySpreadConstraints or [ ])
+        && spec.podDisruptionBudget == { maxUnavailable = 1; };
+      noSurge = spec: spec.rollingUpdate.maxSurge == 0;
+    in
+    (
+      limited vmc.vminsert
+      && noSurge vmc.vminsert
+      && limited vmc.vmselect
+      && limited agent
+      && noSurge agent
+    )
+    || throw "hpa-scaled components: ${
+      builtins.toJSON {
+        inherit (vmc) vminsert vmselect;
         inherit agent;
       }
     }";
@@ -703,26 +776,89 @@ in
     )
     || throw "placement on one node: ${builtins.toJSON vmstorage}";
 
-  # A component's topologySpreadConstraints in extraSpec replaces the
-  # derived spread, as an escape hatch.
+  # extraSpec may replace a component's spread with its own, which must
+  # still keep the replicas apart as Kix's does: a loose one is refused
+  # ([K3077]), one that keeps the zone limit and adds a rack is kept. A
+  # surging vminsert or vmalert rollout is refused at `zone` ([K1335]).
   victoria-metrics-placement-extra-spec-replaces =
     let
-      own = [
-        {
-          topologyKey = "example.com/rack";
-          maxSkew = 1;
-          whenUnsatisfiable = "DoNotSchedule";
-          labelSelector.matchLabels.app = "x";
-        }
+      zoned = [
+        multiZone
+        { cluster.availability.default = "zone"; }
       ];
+      rack = {
+        topologyKey = "example.com/rack";
+        maxSkew = 1;
+        whenUnsatisfiable = "ScheduleAnyway";
+        labelSelector.matchLabels.app = "x";
+      };
+      own =
+        kixlib.availability.spreadConstraints {
+          level = "zone";
+          selector = {
+            "app.kubernetes.io/name" = "vmstorage";
+            "app.kubernetes.io/instance" = "vm-cluster";
+          };
+          topology = {
+            zoneKey = "topology.kubernetes.io/zone";
+            hostKey = "kubernetes.io/hostname";
+            failureDomainKeys = [
+              "topology.kubernetes.io/zone"
+              "kubernetes.io/hostname"
+            ];
+          };
+        }
+        ++ [ rack ];
       ms = vmStack {
-        extra = [
-          multiZone
-          { cluster.availability.default = "zone"; }
-        ];
+        extra = zoned;
         clusterConfig.extraSpec.vmstorage.topologySpreadConstraints = own;
       };
+      surging.rollingUpdate.maxSurge = 1;
     in
-    (byName "vm-cluster" (ofKind "VMCluster" ms)).spec.vmstorage.topologySpreadConstraints == own
-    || throw "extraSpec did not replace vmstorage.topologySpreadConstraints";
+    (
+      (byName "vm-cluster" (ofKind "VMCluster" ms)).spec.vmstorage.topologySpreadConstraints == own
+      && evalFails (vmCluster {
+        extra = zoned;
+        clusterConfig.extraSpec.vmstorage.topologySpreadConstraints = [ rack ];
+      })
+      && evalFails (vmCluster {
+        extra = zoned;
+        clusterConfig.extraSpec.vminsert = surging;
+      })
+      && evalFails (vmCluster {
+        extra = zoned;
+        alertConfig.extraSpec = surging;
+      })
+      && !evalFails (vmCluster {
+        extra = zoned;
+        clusterConfig.extraSpec.vminsert.updateStrategy = "Recreate";
+      })
+    )
+    || throw "extraSpec placement: a loose spread or a surge built, or a valid spread was lost";
+
+  # Another scheduler may not apply the spread, so at `node` a component
+  # with several replicas may not name one in extraSpec.
+  victoria-metrics-placement-scheduler-checked =
+    let
+      atNode = [
+        {
+          cluster.capabilities.multiNode = true;
+          cluster.availability.default = "node";
+        }
+      ];
+    in
+    (
+      evalFails (vmCluster {
+        extra = atNode;
+        clusterConfig.extraSpec.vminsert.schedulerName = "other";
+      })
+      && evalFails (vmCluster {
+        extra = atNode;
+        agentConfig.extraSpec.schedulerName = "other";
+      })
+      && !evalFails (vmCluster {
+        extra = atNode;
+      })
+    )
+    || throw "a VictoriaMetrics component with another scheduler built at node";
 }

@@ -104,7 +104,8 @@ Write for a maintainer reading the current code without the PR. Apply `CLAUDE.pr
 The positioning rules for homepage, README, and pitch copy are in
 [`.claude/rules/user-facing-text.md`](.claude/rules/user-facing-text.md).
 Before writing any prose, including code comments and docstrings, read
-`CLAUDE.prose.md`.
+`CLAUDE.prose.md`. To write an error, a warning, a change record, or a docs
+passage, also follow the `writing-messages` skill.
 
 ## Versioning and breaking changes
 
@@ -119,12 +120,12 @@ A package, a contract, or a module is stable or experimental. The rules are
 in [`.claude/rules/versioning.md`](.claude/rules/versioning.md), after the
 versioning rules.
 
-## User-facing text: copy pass
+## User-facing text: writing messages
 
-Before opening a pull request that adds or rewrites text a person reads, run
-`scripts/copy-pass` on the branch. A contributor from a fork may leave it to
-a maintainer. The full rule, including when to tick
-`- [x] Copy pass`, is in
+Before opening a pull request that adds or rewrites text a person reads,
+follow the `writing-messages` skill
+(`.claude/skills/writing-messages/SKILL.md`), including its checks. The full
+rule is in
 [`.claude/rules/user-facing-text.md`](.claude/rules/user-facing-text.md).
 
 ## DSL design principles

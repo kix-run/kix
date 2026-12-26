@@ -15,12 +15,14 @@ let
     inherit lib kix;
     inherit (config) clusterDomain;
   };
+  corednsIntents = import ./coredns-intents.nix { inherit lib config; };
 in
 {
   cluster.provider = lib.mkDefault "kubeadm";
 
   cluster.roles = {
     cni.binding = lib.mkDefault "absent";
+    # Override to "absent" when kubeadm skips the phase `addon/coredns`.
     dns.binding = lib.mkDefault "shadowable";
     storageClasses.binding = lib.mkDefault "absent";
     loadBalancer.binding = lib.mkDefault "absent";
@@ -40,4 +42,8 @@ in
       namespace = "kube-system";
     };
   };
+
+  # Without these intents, network policy blocks the CoreDNS that kubeadm
+  # installs, and no pod resolves names.
+  networkPolicy.platformIntents = lib.mkIf config.networkPolicy.enable (corednsIntents "kubeadm");
 }

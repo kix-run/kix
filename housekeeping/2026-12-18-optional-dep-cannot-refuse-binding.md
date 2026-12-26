@@ -1,0 +1,9 @@
+# 2026-12-18 · `kix/lib/eval/resolve.nix` · An instance cannot refuse an optional dependency that Kix binds by name or alias: `deps.<arg> = null` counts as unset.
+
+The reference (`instances-and-composition.mdx`, "Direct values and `null`") says `deps.<arg> = null` behaves as if `deps.<arg>` were unset, so Kix still binds any instance in the namespace named or aliased `<arg>`. A consumer that must not take such an instance has no way to say so, and the provider has to change its name or `aliases` instead. With three replicas the loki package refuses a bound `storage` claim (`[K9368]`). `kix.modules.experimental.monitoring` names Grafana's claim instance `storage` and turns Grafana's persistence on by default, so `monitoring.loki.s3Bucket` at `node` fails with `[K9368]` naming `monitoring-system/storage` (seen by turning Grafana on in `monitoring-stack-module-loki-shapes`, which runs with `grafana.enabled = false`). Renaming that instance gives Grafana a new, empty claim on existing clusters, and the fix text can only say to turn Grafana's persistence off.
+
+The direction: an explicit "no binding" value for `deps.<arg>`, which the monitoring module would set on Loki when it runs several replicas. Renaming Loki's dependency (`lokiStorage`) is not it: a dependency name names the need (`PRINCIPLES.md` 10), and the aliases reference prefers an explicit `deps.<arg> = ref` to an invented alias.
+
+The case raises a wider question. `persistent-volume-claim` answers `storage` through `meta.defaultAliases`, so any workload in a namespace can bind a claim that another workload owns, and neither definition says so. A claim holds one workload's data, and binding it by alias trades that ownership for brevity (`PRINCIPLES.md` 11: automation over brevity).
+
+Decision required from the maintainers: whether a dependency that one workload owns, such as a claim, should resolve by alias at all, or only by an explicit `deps.<arg> = ref`.

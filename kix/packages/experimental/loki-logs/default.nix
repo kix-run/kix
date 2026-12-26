@@ -13,8 +13,10 @@
 # `availablePackages` adds one, and that Loki needs a `storage` claim.
 #
 # Dependencies:
-#   loki (required)           an in-cluster Loki; `out.serviceUrl` is the
-#                             base URL of its HTTP API
+#   loki (required)           a Loki that meets kix.contracts.loki. The
+#                             agents push to `out.pushUrl`, or to
+#                             `out.serviceUrl` when the provider leaves
+#                             `pushUrl` out.
 #   priorityClass (optional)  a priority-class instance; the pods run at
 #                             its class, and the DaemonSets are ordered
 #                             after it. Connect it with deps.priorityClass = ref.<ns>.<name>.
@@ -26,6 +28,13 @@
 # `apiServerAudit` (audit.nix) each add a host agent that ships one of them
 # as its own Loki stream, `{job="host-auth"}` or `{job="k8s-audit"}`.
 # host-agent.nix holds what the two share.
+#
+# Tenants: when the provider's `out.tenants.enabled` is true, Loki refuses
+# a push without a tenant, so the build refuses each agent that is on and
+# names none in its `sinks.loki.tenant_id` (`settings`, `hostAuth.settings`,
+# `apiServerAudit.settings`). A provider that leaves `tenants` out may want
+# a tenant or not, so an agent then sends its own when it sets one, and
+# none otherwise.
 #
 # The agents run as uid 0 and mount host paths, so the cluster approves
 # each path in the instance's `approve.hostPath`, and the namespace runs at
@@ -90,6 +99,44 @@ in
     owner = "platform";
   };
 
+  deps.loki.assertions = kix.contracts.loki.assertions;
+
+  # A provider with tenants on refuses a push without X-Scope-OrgID, which
+  # Vector's loki sink sends from `tenant_id`.
+  assertions =
+    { config, deps, ... }:
+    let
+      agents = [
+        {
+          option = "settings";
+          settings = config.settings;
+          on = true;
+        }
+        {
+          option = "hostAuth.settings";
+          settings = config.hostAuth.settings;
+          on = config.hostAuth.enabled;
+        }
+        {
+          option = "apiServerAudit.settings";
+          settings = config.apiServerAudit.settings;
+          on = config.apiServerAudit.enabled;
+        }
+      ];
+      untenanted = builtins.filter (
+        a: a.on && builtins.match ".+" (toString (a.settings.sinks.loki.tenant_id or "")) == null
+      ) agents;
+    in
+    lib.optionals (kix.contracts.loki.helpers.tenantsEnabled (deps.loki or null) == true) (
+      map (a: {
+        assertion = false;
+        option = "${a.option}.sinks.loki.tenant_id";
+        dependency = "loki";
+        message = "${a.option}.sinks.loki.tenant_id is not set, but deps.loki requires a tenant ID on every log push (out.tenants.enabled = true). Without a tenant ID, Loki rejects all logs from this agent.";
+        fix = "Set ${a.option}.sinks.loki.tenant_id to a Loki tenant ID, or set tenants.enabled = false on the Loki instance, which hides the logs it already holds (with a bucket, Loki's bucket-guard init container refuses the change, and its log gives the steps).";
+      }) untenanted
+    );
+
   options = vectorAgent.options // {
     settings =
       hostAgent.settingsOption
@@ -131,7 +178,7 @@ in
       }:
       let
         lokiUrl =
-          loki.out.serviceUrl or (scope.fail {
+          loki.out.pushUrl or loki.out.serviceUrl or (scope.fail {
             message = "deps.loki resolved to an instance with no out.serviceUrl (the base URL of Loki's HTTP API), so the agent has nowhere to push.";
             fix = "Point deps.loki at a loki instance.";
           });

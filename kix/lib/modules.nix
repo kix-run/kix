@@ -101,6 +101,7 @@ in
   imports = [
     ./plugins/netpol/module.nix
     ./plugins/availability/module.nix
+    ./plugins/custom-resource-metrics/module.nix
   ];
 
   options = {
@@ -122,9 +123,11 @@ in
       default = null;
       example = "example.com";
       description = ''
-        Public base domain for exposed services. When an instance has no
-        explicit `ingress.host`, `kix.expose` derives
-        `<instance>.<domain>`. When null, it creates no Ingress or HTTPRoute.
+        Public base domain for exposed services. When a route's option set
+        (`ingress`, or `<route>.ingress` for a named route) has no `host`,
+        `kix.expose` derives `<name>.<domain>`, where `<name>` is the
+        instance name, or `<instance>-<route>` for a named route. When null,
+        it creates no Ingress or HTTPRoute.
       '';
     };
 
@@ -287,6 +290,48 @@ in
                   exceed the cluster default up to what the substrate allows.
                   "none" is the operator's escape hatch for a workload whose
                   replicas are not about availability.
+                '';
+              };
+              replicasPerDomain = lib.mkOption {
+                type = lib.types.attrsOf lib.types.raw;
+                default = { };
+                example = lib.literalExpression ''
+                  { "Deployment/api" = { count = 3; reason = "Twelve replicas carry peak load across four nodes."; }; }
+                '';
+                description = ''
+                  Maximum replicas per node (at availability `"node"`) or per
+                  zone (at `"zone"`) for specific Deployments and StatefulSets
+                  in this instance, keyed by `"<Kind>/<name>"`. Without an
+                  entry, Kix allows at most 1 replica per node or zone.
+
+                  Set each entry to `{ count; reason; }`, where `count` is an
+                  integer of 2 or more and `reason` explains why multiple
+                  replicas can share a node or zone. At `"node"`, Kix also sets
+                  `maxUnavailable = count` on the workload's derived
+                  `PodDisruptionBudget` so a node drain can evict all replicas
+                  on one node. At `"zone"`, `count` applies per zone while each
+                  node still holds at most 1 replica.
+                  Overrides `replicasPerDomain` on the workload builder.
+                  Ignored at `"none"` and `"pod"`.
+                '';
+              };
+              surge = lib.mkOption {
+                type = lib.types.attrsOf lib.types.raw;
+                default = { };
+                example = lib.literalExpression ''
+                  { "Deployment/web" = { reason = "Each pod warms its cache before the old pod stops."; }; }
+                '';
+                description = ''
+                  Allows specific Deployments in this instance, keyed by
+                  `"Deployment/<name>"`, to start surge pods above
+                  `spec.replicas` during a rollout at availability `"node"` or
+                  `"zone"`.
+
+                  Set each entry to `{ reason; }` explaining why new pods must
+                  start before old pods stop. Without an entry, any Deployment
+                  at `"node"` or `"zone"` whose `spec.strategy` allows
+                  `maxSurge > 0` fails the build (`[K1335]`). Overrides `surge`
+                  on the workload builder.
                 '';
               };
               labelStyle = lib.mkOption {
@@ -1202,7 +1247,15 @@ in
                         ]
                       );
                       default = null;
-                      description = "The Pod Security level of the namespaces this entry grants.";
+                      description = ''
+                        The Pod Security level of the namespaces this entry
+                        grants. Kix refuses a consumer's build with a looser
+                        level. With null here and on a pattern that matches
+                        the name, the consumer chooses the level and may run
+                        privileged pods, and Kix warns in this cluster's
+                        build. If consumers share nodes, set both
+                        a level and a `quota`.
+                      '';
                     };
                     quota = lib.mkOption {
                       type = lib.types.attrsOf lib.types.str;
@@ -1214,7 +1267,17 @@ in
                       description = ''
                         The ResourceQuota `hard` limits of each namespace this
                         entry grants, with Kubernetes' key names. Each
-                        namespace gets its own quota of these limits.
+                        namespace gets its own quota of these limits, so a
+                        pattern allows this much for every namespace that
+                        matches it. Kix refuses a consumer's build with a
+                        higher limit or without one of them.
+
+                        `limits.memory` and `limits.cpu` bound what the pods
+                        may use, and `requests.*` what they reserve. A pod
+                        can get round a quota on limits, with a limit of 0 or
+                        with resources set on the pod and not on its
+                        containers. To prevent that, set a small `min` and a
+                        `default` for the same resource in `limitRange`.
                       '';
                     };
                     limitRange = lib.mkOption {
@@ -1225,6 +1288,11 @@ in
                         namespace this entry grants, such as default container
                         CPU and memory requests or limits. When non-empty, the
                         consumer cluster creates `LimitRange/<namespace>-limits`.
+                        Kix refuses a consumer's build without the `min`,
+                        `max`, and `maxLimitRequestRatio` set here, or without
+                        a `default` or `max` for a resource that has a
+                        `default` here. This list
+                        replaces the consumer's own.
                         Any `type = "Container"` defaults satisfy unset
                         container requests and limits during build-time
                         `ResourceQuota` checks.
@@ -1331,6 +1399,27 @@ in
       '';
     };
 
+    protectConsumerNamespaces = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Refuse changes to a consumer's Namespace, and to the ResourceQuotas
+        and LimitRanges in it, from an account whose right to make them
+        comes only from a RoleBinding in that namespace. Without this, a Role in the
+        consumer's build can let its own pods loosen the Pod Security level
+        or raise the quota. An account with a ClusterRoleBinding that allows
+        these changes can still make them, and so can every pod that runs as
+        such an account.
+
+        Kix adds two ValidatingAdmissionPolicies to a cluster with
+        `consumers`. They match only namespaces of its consumers.
+
+        Set this to false if a consumer is deployed by an account that has
+        these rights only through a RoleBinding. Then deploy this cluster with
+        `kix deploy --prune`, which deletes the policies.
+      '';
+    };
+
     reservedNamespaces = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -1401,15 +1490,18 @@ in
           `mkStatefulSet`, `mkDaemonSet`, `mkJob`, `mkCronJob`, and
           `mkHelmWorkload` before Kix seals the workload manifest. Each entry
           is a function
-          `ctx -> { requires ? [ ]; resources ? [ ]; warnings ? [ ]; podSpec ? { }; marks ? { }; }`
+          `ctx -> { requires ? [ ]; resources ? [ ]; warnings ? [ ]; podSpec ? { }; spec ? { }; marks ? { }; }`
           (or `{ priority ? 1000; fn; }`).
 
           `requires` entries are added to the workload's `requires` before
           sealing, so they deploy before the workload. `podSpec` fields are
           merged into the pod spec (`spec.template.spec`, or
-          `spec.jobTemplate.spec.template.spec` on a CronJob); fields already
-          set on the workload
-          take precedence, and earlier interceptors override later ones.
+          `spec.jobTemplate.spec.template.spec` on a CronJob), and `spec`
+          fields are merged into the workload's `spec` (for example, `strategy`
+          on a Deployment). `spec` cannot set `selector`, `template`, or
+          `jobTemplate`. In both `podSpec` and `spec`, fields already set on
+          the workload take precedence, and earlier interceptors override later
+          ones.
           `resources` are attached via `_build.injectedResources` and added to the
           instance's resources without making the workload depend on them.
           `warnings` are reported on the instance as `library.hookWarning`.
@@ -1421,6 +1513,9 @@ in
           An interceptor receives only `ctx` (the unsealed workload input,
           cluster metadata, and instance metadata) and must not evaluate the
           workload under construction, which would cause infinite recursion.
+          `ctx.availability` holds the workload's resolved availability record,
+          `ctx.replicasPerDomain` holds `{ count; reason; }` or `null`, and
+          `ctx.surge` holds `{ reason; }` or `null`.
           Build companion resources with `ctx.emit` (`mkResource`,
           `mkClusterResource`, and `inNamespace`), which sets the derived-by
           annotation (`kixKeys.derivedBy`) to the hook's name.

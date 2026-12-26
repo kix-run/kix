@@ -40,10 +40,11 @@ let
         ...
       }:
       {
+        # The ScaledObject sets the replica count, so the Deployment leaves
+        # `spec.replicas` out.
         source = scope.mkDeployment {
           name = "source";
           spec = {
-            replicas = 1;
             selector.matchLabels = scope.selectorLabels;
             template.spec.containers = [
               {
@@ -231,7 +232,7 @@ in
         "ScaledObject"
         "TriggerAuthentication"
       ]
-      && out.version == "2.21.1"
+      && out.version == "2.21.2"
     )
     || throw "keda out: ${builtins.toJSON (builtins.attrNames out.crds)}";
 
@@ -454,11 +455,11 @@ in
   # the operator's tag is checked through it.
   keda-release-check =
     (
-      failedAssertions (tags "2.21.1" "2.21.1" "2.21.1") == [ ]
+      failedAssertions (tags "2.21.2" "2.21.2" "2.21.2") == [ ]
       && failedAssertions (tags "2.21.3" "2.21.3" "2.21.3") == [ ]
       && builtins.length (failedAssertions (tags "2.20.2" "2.20.2" "2.20.2")) == 1
-      && builtins.length (failedAssertions (tags "2.21.1" "2.20.2" "2.21.1")) == 1
-      && builtins.length (failedAssertions (tags "2.21.1" "2.21.1" "2.22.0")) == 1
+      && builtins.length (failedAssertions (tags "2.21.2" "2.20.2" "2.21.2")) == 1
+      && builtins.length (failedAssertions (tags "2.21.2" "2.21.2" "2.22.0")) == 1
     )
     || throw "keda release check: ${
       builtins.toJSON (failedAssertions (tags "2.20.2" "2.20.2" "2.20.2"))

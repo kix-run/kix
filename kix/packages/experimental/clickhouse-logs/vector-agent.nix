@@ -15,14 +15,14 @@
 # directory: `kubernetes_logs/checkpoints.json` for pod log files, and in
 # loki-logs a journal cursor and the audit log's position. Upstream says
 # nothing about upgrading or going back between releases. In a test of the
-# pod log positions, 0.63.0 took over the read positions 0.62.0
+# pod log positions, 0.64.0 took over the read positions 0.63.0
 # had written and shipped every line once, with none lost or repeated, and
-# 0.62.0 did the same with the positions 0.63.0 wrote. To go back, deploy
+# 0.63.0 did the same with the positions 0.64.0 wrote. To go back, deploy
 # the previous package version.
 
 { lib, kix }:
 let
-  version = "0.63.0";
+  version = "0.64.0";
   metricsPort = 9598;
   # Vector 0.59 moved `kubernetes_logs` to the Kubernetes 1.32 API bindings
   # and dropped 1.31, and names no upper bound. Move it with `version`.
@@ -88,7 +88,7 @@ in
     image = kix.options.image {
       repository = "docker.io/timberio/vector";
       tag = "${version}-distroless-libc";
-      digest = "sha256:5f46b23416108245581f8b87550ca1c1b23be78fb7dac9c4f51207ad03afc904";
+      digest = "sha256:f75f686abdee401e65ea3c09f8d7cb404ee26b06716ff205b83c2835ceba1ad3";
     };
 
     resources = kix.options.resources {

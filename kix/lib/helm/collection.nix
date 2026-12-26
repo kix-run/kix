@@ -84,7 +84,7 @@ in
             in
             if found == null then
               failChart {
-                message = "importChart (${releaseName}): `get \"${kind}\" \"${name}\"` matched no resource rendered by the chart, so Kix stopped the build.";
+                message = "importChart (${releaseName}): `get \"${kind}\" \"${name}\"` matched no resource rendered by the chart.";
                 fix = "Pass the kind and name of a resource the chart renders, or call `find` when the resource is optional (`find` returns `null` if it is missing).";
               }
             else
@@ -131,12 +131,12 @@ in
             in
             if !(builtins.any (r: r.kind == kind && r.name == name) wrappedResources) then
               failChart {
-                message = "importChart (${releaseName}): `replaceResource \"${kind}\" \"${name}\"` matched no resource rendered by the chart, so Kix stopped the build.";
+                message = "importChart (${releaseName}): `replaceResource \"${kind}\" \"${name}\"` matched no resource rendered by the chart.";
                 fix = "Pass the kind and name of a resource the chart renders.";
               }
             else if needs ? ${key} then
               failChart {
-                message = "importChart (${releaseName}): `needs.\"${key}\"` is set on `importChart`, and `replaceResource` replaces `${key}`. Kix stopped the build because `importChart` entries do not apply to a replacement resource.";
+                message = "importChart (${releaseName}): `needs.\"${key}\"` is set on `importChart`, and `replaceResource` replaces `${key}`. `importChart` entries do not apply to a replacement resource.";
                 fix = "Remove `needs.\"${key}\"` from `importChart` and pass `needs` on the replacement resource's builder call.";
               }
             else

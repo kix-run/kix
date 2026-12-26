@@ -1,6 +1,6 @@
 # Tests for kix/packages/experimental/mayastor: where etcd's StorageClass comes from, the
-# pool, class, toleration, and resource checks, and the flags and env
-# variables the package owns. Refusals raised by `throw` in the build are
+# pool, class, toleration, and resource checks, the zone spread of replicas,
+# and the flags and env variables the package owns. Refusals raised by `throw` in the build are
 # checked with evalFails beside a control that changes only the refused
 # field; refusals raised as package assertions are checked by their text.
 
@@ -14,6 +14,8 @@
   byName,
   evalFails,
   storageClassImport,
+  multiZone,
+  kixKeys,
   ...
 }:
 
@@ -89,14 +91,17 @@ let
   # The package's `assertions` called directly with a config evaluated
   # against its options. tryEval drops a throw's message, so this is how the
   # tests read the message text. `deps` stands in for resolved dependencies.
-  mayastor = mayastorPackage {
-    scope = {
-      instanceName = "mayastor";
-      namespaceName = "mayastor";
+  mayastorAt =
+    availability:
+    mayastorPackage {
+      scope = {
+        instanceName = "mayastor";
+        namespaceName = "mayastor";
+      };
+      inherit lib availability;
+      kix = kixlib;
     };
-    inherit lib;
-    kix = kixlib;
-  };
+  mayastor = mayastorAt "node";
   configOf =
     config:
     eval.evaluateInstanceConfig {
@@ -115,6 +120,7 @@ let
         mayastor.assertions {
           config = configOf config;
           inherit deps;
+          clusterConfig.cluster.capabilities = { };
         }
       )
     );
@@ -273,6 +279,26 @@ in
     in
     builtins.all (v: v) (builtins.attrValues cases)
     || throw "etcd class checks (true is the expected result for each): ${builtins.toJSON cases}";
+
+  # A DiskPool is ready while its pool_status is Online, whatever its
+  # PoolReady condition says, and the deploy does not wait for an
+  # observedGeneration the DiskPool status never carries.
+  mayastor-diskpool-readiness =
+    let
+      c = clusterWith {
+        extra.cluster.nodes.node1.labels."openebs.io/engine" = "mayastor";
+        config.diskPools.pool-1 = pool "node1" "/dev/sdb";
+      };
+      rule =
+        builtins.fromJSON
+          (byName "pool-1" (ofKind "DiskPool" (ms c))).metadata.annotations.${kixKeys.readiness};
+    in
+    rule == {
+      path = "/status/pool_status";
+      equals = "Online";
+      observedGeneration = false;
+    }
+    || throw "DiskPool readiness: ${builtins.toJSON rule}";
 
   # Pools are checked against cluster.nodes while the cluster lists its
   # nodes and does not autoscale them.
@@ -509,4 +535,208 @@ in
       && !(builtins.elem "csi-snapshotter" (sidecars withoutApi))
     )
     || throw "snapshot classes: VolumeSnapshotClass ${builtins.toJSON vsc}, sidecars ${builtins.toJSON (sidecars withApi)}";
+  # At availability `zone`, a class with two or more replicas spreads them
+  # by the cluster's zone label unless it sets a topology parameter itself,
+  # and the node-labels Job copies each spread key to Mayastor's nodes.
+  mayastor-zone-spread-classes =
+    let
+      c = clusterWith {
+        extra = multiZone;
+        config = {
+          diskPools = {
+            pool-1 = pool "node1" "/dev/sdb";
+            pool-2 = pool "node2" "/dev/sdb";
+          };
+          storageClasses = {
+            ms-2.parameters.repl = "2";
+            ms-1.parameters.repl = "1";
+            ms-off.parameters = {
+              repl = "2";
+              nodeSpreadTopologyKey = null;
+            };
+            ms-rack.parameters = {
+              repl = "2";
+              nodeSpreadTopologyKey = "example.com/rack";
+            };
+            ms-pool.parameters = {
+              repl = "2";
+              poolHasTopologyKey = "example.com/tier";
+            };
+          };
+        };
+      };
+      params = name: (byName name (ofKind "StorageClass" (ms c))).parameters;
+      job = byName "mayastor-node-labels" (ofKind "Job" (ms c));
+      envOf =
+        n: (lib.findFirst (e: e.name == n) { } (builtins.head job.spec.template.spec.containers).env).value;
+      role = byName "mayastor-node-labels" (ofKind "ClusterRole" (ms c));
+      jobHash = builtins.unsafeDiscardStringContext c.instances.mayastor.mayastor.raw.nodeLabels.out.identityHash;
+      waitsForJob =
+        name:
+        lib.hasInfix jobHash (
+          (byName name (ofKind "StorageClass" (ms c))).metadata.annotations.${kixKeys.dependsOn} or ""
+        );
+      cases = {
+        zoneByDefault = (params "ms-2").nodeSpreadTopologyKey or null == "topology.kubernetes.io/zone";
+        oneReplicaUnspread = !((params "ms-1") ? nodeSpreadTopologyKey);
+        nullLeftOut = !((params "ms-off") ? nodeSpreadTopologyKey);
+        ownKey = (params "ms-rack").nodeSpreadTopologyKey or null == "example.com/rack";
+        otherTopologyParameter =
+          !((params "ms-pool") ? nodeSpreadTopologyKey)
+          && (params "ms-pool").poolHasTopologyKey == "example.com/tier";
+        jobKeys =
+          lib.sort lib.lessThan (lib.splitString " " (envOf "LABEL_KEYS")) == [
+            "example.com/rack"
+            "topology.kubernetes.io/zone"
+          ];
+        jobNodes = envOf "NODES" == "node1 node2";
+        jobDialsApiRest = envOf "REST_URL" == "http://mayastor-api-rest.mayastor.svc.cluster.local:8081";
+        roleReadsPoolNodes =
+          role.rules == [
+            {
+              apiGroups = [ "" ];
+              resources = [ "nodes" ];
+              resourceNames = [
+                "node1"
+                "node2"
+              ];
+              verbs = [ "get" ];
+            }
+          ];
+        classesWaitForJob = waitsForJob "ms-2" && waitsForJob "ms-1";
+      };
+    in
+    builtins.all (v: v) (builtins.attrValues cases)
+    || throw "zone spread (true is the expected result for each): ${builtins.toJSON cases}";
+
+  # `cluster.topology.zoneKey` names the label the classes spread by.
+  mayastor-zone-spread-custom-zone-key =
+    let
+      c = clusterWith {
+        extra = lib.recursiveUpdate multiZone {
+          cluster.topology.zoneKey = "example.com/zone";
+        };
+        config = {
+          diskPools.pool-1 = pool "node1" "/dev/sdb";
+          storageClasses.ms-2.parameters.repl = "2";
+        };
+      };
+      key = (byName "ms-2" (ofKind "StorageClass" (ms c))).parameters.nodeSpreadTopologyKey or null;
+    in
+    key == "example.com/zone" || throw "spread key with a custom zoneKey: ${builtins.toJSON key}";
+
+  # Below `zone`, classes keep their parameters and no Job is rendered:
+  # Mayastor already puts each replica on a different node.
+  mayastor-node-level-no-spread =
+    let
+      c = clusterWith {
+        config = {
+          diskPools.pool-1 = pool "node1" "/dev/sdb";
+          storageClasses.ms-2.parameters.repl = "2";
+        };
+      };
+      params = (byName "ms-2" (ofKind "StorageClass" (ms c))).parameters;
+      jobs = ofKind "Job" (ms c);
+    in
+    (
+      params == {
+        repl = "2";
+        protocol = "nvmf";
+      }
+      && jobs == [ ]
+    )
+    || throw "node level: parameters ${builtins.toJSON params}, ${toString (builtins.length jobs)} Job(s)";
+
+  # A zone-spread class with more replicas than the cluster has zones is
+  # refused, because Mayastor would refuse every volume of it. Lowering
+  # the replicas or turning the spread off builds. The built clusters have
+  # three zones, because the three etcd members need one zone each at
+  # availability `zone`.
+  mayastor-zone-spread-too-few-zones =
+    let
+      threeZones = {
+        cluster.capabilities.multiNode = true;
+        cluster.capabilities.availabilityZones = [
+          "a"
+          "b"
+          "c"
+        ];
+      };
+      withClass = parameters: {
+        extra = threeZones;
+        config.storageClasses.ms.parameters = parameters;
+      };
+      zoneConfig = {
+        cluster = {
+          topology.zoneKey = "topology.kubernetes.io/zone";
+          capabilities.availabilityZones = [
+            "a"
+            "b"
+          ];
+        };
+      };
+      messages = map (a: "[${a.id or ""}] ${a.message}") (
+        builtins.filter (a: !a.assertion) (
+          (mayastorAt "zone").assertions {
+            config = configOf { storageClasses.ms.parameters.repl = "3"; };
+            deps = { };
+            clusterConfig = zoneConfig;
+          }
+        )
+      );
+      cases = {
+        refused = evalFails (
+          clusterWith (withClass {
+            repl = "4";
+          })
+        );
+        fewerReplicas = builds (
+          clusterWith (withClass {
+            repl = "3";
+          })
+        );
+        spreadOff = builds (
+          clusterWith (withClass {
+            repl = "4";
+            nodeSpreadTopologyKey = null;
+          })
+        );
+        message = someMessageHas [
+          "[K6957]"
+          "StorageClass \"ms\" (storageClasses.ms) requires 3 replicas across separate zones"
+          "lists 2 zone(s)"
+        ] messages;
+      };
+    in
+    builtins.all (v: v) (builtins.attrValues cases)
+    || throw "too few zones (true is the expected result for each): ${builtins.toJSON cases}";
+
+  # The pool nodes' zone labels in cluster.nodes show fewer zones than a
+  # zone-spread class has replicas.
+  mayastor-too-few-pool-zones-warns =
+    let
+      zoneWarnings =
+        zoneOfNode2:
+        builtins.filter (w: builtins.isAttrs w && (w.rule or null) == "tooFewPoolZones") (
+          (mayastorAt "zone").warnings {
+            config = configOf {
+              diskPools = {
+                pool-1 = pool "node1" "/dev/sdb";
+                pool-2 = pool "node2" "/dev/sdb";
+              };
+              storageClasses.ms-2.parameters.repl = "2";
+            };
+            clusterConfig.cluster = {
+              topology.zoneKey = "topology.kubernetes.io/zone";
+              nodes = {
+                node1.labels."topology.kubernetes.io/zone" = "a";
+                node2.labels."topology.kubernetes.io/zone" = zoneOfNode2;
+              };
+              capabilities.nodeAutoscaling = false;
+            };
+          }
+        );
+    in
+    (builtins.length (zoneWarnings "a") == 1 && zoneWarnings "b" == [ ])
+    || throw "too few pool zones warning: ${builtins.toJSON (zoneWarnings "a")}";
 }

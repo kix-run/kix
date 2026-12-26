@@ -1,4 +1,5 @@
 import { defineConfig } from 'astro/config';
+import { unified } from '@astrojs/markdown-remark';
 import starlight from '@astrojs/starlight';
 import kixLlmsTxt from './src/lib/llms-txt.ts';
 // Vendored locally. See src/lib/sidebar-topics/README-VENDOR.md.
@@ -49,9 +50,24 @@ export default defineConfig({
     '/how-to/policy-ci-and-compliance/generate-pr-review-markdown-from-kix-diff': under('/how-to/policy-ci-and-compliance/generate-pr-review-markdown-from-kix-plan'),
     ...packageRedirects(),
   },
+  // Keep the space that a line break between inline elements makes. The
+  // default removes it and joins words.
+  compressHTML: true,
+  // Write scoped styles as `:where(.astro-…)`, so that kix.css can override
+  // a component's style with a plain class selector.
+  scopedStyleStrategy: 'where',
+  vite: {
+    // Keep the prefixed CSS that Safari before 18 needs, such as
+    // -webkit-backdrop-filter. Astro's default target removes it.
+    build: { cssTarget: ['chrome111', 'edge111', 'firefox114', 'safari16.4', 'ios16.4'] },
+  },
   markdown: {
-    remarkPlugins: [[remarkDocsBase, { base }]],
-    rehypePlugins: [rehypeTableWrap, [rehypeLinkTypes, { base }]],
+    // The three plugins are remark and rehype plugins, which Astro's default
+    // processor does not run.
+    processor: unified({
+      remarkPlugins: [[remarkDocsBase, { base }]],
+      rehypePlugins: [rehypeTableWrap, [rehypeLinkTypes, { base }]],
+    }),
   },
   integrations: [
     starlight({

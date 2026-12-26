@@ -71,7 +71,7 @@ let
         in
         if parsed == null then
           fail {
-            message = "Quota usage `${key} = ${builtins.toJSON v}` is not a valid Kubernetes quantity, so Kix stopped evaluation.";
+            message = "Quota usage `${key} = ${builtins.toJSON v}` is not a valid Kubernetes quantity.";
             fix = "Set `${key}` to an integer or a Kubernetes quantity string (such as `\"500m\"` or `\"20Gi\"`).";
           }
         else

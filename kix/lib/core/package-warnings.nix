@@ -42,7 +42,7 @@ rec {
 
       nameProblems =
         lib.optional (nameGiven && !(isPackageName packageName)) {
-          message = "meta.name is ${builtins.toJSON packageName}, which is not a valid package name. Kix stopped the build.";
+          message = "meta.name is ${builtins.toJSON packageName}, which is not a valid package name.";
           fix = "Set meta.name to lowercase letters, digits, and hyphens, starting and ending with a letter or digit, such as \"my-package\".";
         }
         # Checked whatever form `meta.warnings` has, so that a package with
@@ -50,9 +50,9 @@ rec {
         ++ lib.optional (!nameGiven && declared != { } && declared != [ ]) {
           message =
             if builtins.isAttrs declared then
-              "meta.warnings declares ${quoted (builtins.attrNames declared)}, but meta.name is not set. Kix needs meta.name to form each full warning name (`package.<meta.name>.<shortName>`), so Kix stopped the build."
+              "meta.warnings declares ${quoted (builtins.attrNames declared)}, but meta.name is not set. Kix needs meta.name to form each full warning name (`package.<meta.name>.<shortName>`)."
             else
-              "meta.warnings is set, but meta.name is not set. Kix needs meta.name to form each full warning name (`package.<meta.name>.<shortName>`), so Kix stopped the build.";
+              "meta.warnings is set, but meta.name is not set. Kix needs meta.name to form each full warning name (`package.<meta.name>.<shortName>`).";
           fix = "Set meta.name to the package's name, such as \"my-package\".";
         };
 
@@ -68,39 +68,39 @@ rec {
         in
         if !(isShortName short) then
           {
-            message = "meta.warnings declares `${short}`, which is not a valid warning name. Kix stopped the build.";
+            message = "meta.warnings declares `${short}`, which is not a valid warning name.";
             fix = "Rename `${short}` to lowerCamelCase using letters and digits only, starting with a lowercase letter, such as `diskTooSmall`.";
           }
         else if !builtins.isAttrs entry then
           {
-            message = "meta.warnings.${short} must be an attribute set, got `${builtins.typeOf entry}`. Kix stopped the build.";
+            message = "meta.warnings.${short} must be an attribute set, got `${builtins.typeOf entry}`.";
             fix = "Set `meta.warnings.${short} = { description = \"...\"; level = \"warning\"; };`.";
           }
         else if unknown != [ ] then
           {
             message = "meta.warnings.${short} sets unknown ${
               if builtins.length unknown == 1 then "field" else "fields"
-            } ${quoted unknown}. Allowed fields are `description` and `level`, so Kix stopped the build.";
+            } ${quoted unknown}. Allowed fields are `description` and `level`.";
             fix = "Remove ${quoted unknown} from meta.warnings.${short}, and set only `description` and optional `level`.";
           }
         else if !(entry ? description) then
           {
-            message = "meta.warnings.${short} is missing `description`. Kix stopped the build.";
+            message = "meta.warnings.${short} is missing `description`.";
             fix = "Set meta.warnings.${short}.description to a non-empty string describing what the warning reports.";
           }
         else if !builtins.isString description then
           {
-            message = "meta.warnings.${short}.description must be a string, got `${builtins.typeOf description}`. Kix stopped the build.";
+            message = "meta.warnings.${short}.description must be a string, got `${builtins.typeOf description}`.";
             fix = "Set meta.warnings.${short}.description to a non-empty string describing what the warning reports.";
           }
         else if builtins.match "[[:space:]]*" description != null then
           {
-            message = "meta.warnings.${short}.description cannot be empty. Kix stopped the build.";
+            message = "meta.warnings.${short}.description cannot be empty.";
             fix = "Set meta.warnings.${short}.description to a non-empty string describing what the warning reports.";
           }
         else if !(builtins.elem (entry.level or "warning") levels) then
           {
-            message = "meta.warnings.${short}.level is ${builtins.toJSON entry.level}, which is not a valid built-in warning level. Kix stopped the build.";
+            message = "meta.warnings.${short}.level is ${builtins.toJSON entry.level}, which is not a valid built-in warning level.";
             fix = "Set meta.warnings.${short}.level to \"info\", \"warning\", or \"error\", or omit `level` to default to \"warning\".";
           }
         else
@@ -126,7 +126,7 @@ rec {
       problems =
         nameProblems
         ++ lib.optional (!builtins.isAttrs declared) {
-          message = "meta.warnings must be an attribute set, got `${builtins.typeOf declared}`. Kix stopped the build.";
+          message = "meta.warnings must be an attribute set, got `${builtins.typeOf declared}`.";
           fix = "Set `${example}`.";
         }
         ++ builtins.filter (p: p != null) (builtins.attrValues problemOf);
@@ -163,7 +163,7 @@ rec {
       r // { rule = byShort.${rule}; }
     else if lib.hasPrefix "package." rule then
       failHere {
-        message = "Warning sets `rule = \"${rule}\"`, which includes the `package.` prefix. Package warnings take the short name from meta.warnings, and Kix adds `package.<meta.name>.` automatically, so Kix stopped evaluation. Warning message: ${message}";
+        message = "Warning sets `rule = \"${rule}\"`, which includes the `package.` prefix. Package warnings take the short name from meta.warnings, and Kix adds `package.<meta.name>.` automatically. Warning message: ${message}";
         fix =
           if !(packageMeta ? name) then
             "Declare the warning in meta.warnings, set meta.name, and set `rule` to the short name, or omit `rule`."
@@ -176,7 +176,7 @@ rec {
       r
     else
       failHere {
-        message = "Warning sets `rule = \"${rule}\"`, which is not declared in meta.warnings. Kix stopped evaluation. Warning message: ${message}";
+        message = "Warning sets `rule = \"${rule}\"`, which is not declared in meta.warnings. Warning message: ${message}";
         fix =
           let
             declareStep =
@@ -227,7 +227,7 @@ rec {
           show = e: "${e.instance} declares level `${e.level}`";
         in
         {
-          message = "Two packages in this cluster declare warning `${name}` with different levels: ${show first}, while ${show other}. A setting for `${name}` in `scorecard.levels` or `scorecard.exceptions` would apply to both, so Kix stopped the build.";
+          message = "Two packages in this cluster declare warning `${name}` with different levels: ${show first}, while ${show other}. A setting for `${name}` in `scorecard.levels` or `scorecard.exceptions` would apply to both.";
           fix = "Give one package a different `meta.name`, or give both declarations the same `level`.";
         }
       ) conflicts;

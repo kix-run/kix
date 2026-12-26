@@ -58,12 +58,14 @@
   availability,
 }:
 let
-  release = "v1.157.0";
+  release = "v1.159.0";
   name = scope.instanceName;
 
   inherit (import ../victoria-metrics-operator/cr-image.nix { inherit lib kix; }) crImage;
   inherit (import ../victoria-metrics-operator/operand-placement.nix { inherit lib kix; })
     operandPlacement
+    placementProblems
+    replicasOf
     ;
 in
 {
@@ -100,7 +102,7 @@ in
     image = kix.options.image {
       repository = "docker.io/victoriametrics/vmagent";
       tag = release;
-      digest = "sha256:cd0b125ac86821cbd6a020fc048908b2fc138d2ac121485c621a40ee63c93070";
+      digest = "sha256:0ee1ecd8af77abec18f81a3905ea92f8dca3480bdbc4d85f178bab3ad4ac621e";
       pullPolicy = null;
     };
     replicaCount = lib.mkOption {
@@ -156,7 +158,7 @@ in
     extraSpec = lib.mkOption {
       type = lib.types.attrsOf lib.types.anything;
       default = { };
-      description = "Extra fields deep-merged into the VMAgent CR spec. The package refuses `remoteWrite` and `scrapeInterval`, which come from the vmCluster dependency, and `image`, `replicaCount`, `selectAllByDefault`, `resources`, and `extraArgs`, which have options of their own. Setting `topologySpreadConstraints` here replaces the default pod spread constraints set from the availability level.";
+      description = "Extra fields deep-merged into the VMAgent CR spec. The package refuses `remoteWrite` and `scrapeInterval`, which come from the vmCluster dependency, and `image`, `replicaCount`, `selectAllByDefault`, `resources`, and `extraArgs`, which have options of their own. Setting `topologySpreadConstraints` here replaces the default pod spread constraints derived from the availability level; at `\"node\"` and `\"zone\"`, custom constraints must still keep replicas on separate nodes or zones (`[K3077]`), and `rollingUpdate` must not allow surge pods (`[K1335]`). When `hpa` is set, Kix treats the agent as autoscaled at `\"node\"` and `\"zone\"` regardless of `replicaCount`, applying spread constraints, a `PodDisruptionBudget`, and a no-surge rollout strategy.";
     };
 
     # The operator scrapes the agent whatever this says; `enabled` only
@@ -233,28 +235,45 @@ in
             "app.kubernetes.io/name" = "vmagent";
             "app.kubernetes.io/instance" = name;
           };
-          replicas = config.replicaCount;
+          # An `hpa` in extraSpec sets the count.
+          replicas = replicasOf ({ inherit (config) replicaCount; } // config.extraSpec);
+          kind = "Deployment";
         }
         // lib.optionalAttrs (config.externalLabels != { }) {
           externalLabels = config.externalLabels;
         };
+        spec = kix.mergeGuarded {
+          inherit scope;
+          locked = map lib.toList [
+            "remoteWrite"
+            "scrapeInterval"
+            "image"
+            "replicaCount"
+            "selectAllByDefault"
+            "resources"
+            "extraArgs"
+          ];
+        } baseSpec config.extraSpec;
       in
       {
-        vmAgent = vmOperator.out.mkVMAgent scope {
-          inherit name;
-          spec = kix.mergeGuarded {
-            inherit scope;
-            locked = map lib.toList [
-              "remoteWrite"
-              "scrapeInterval"
-              "image"
-              "replicaCount"
-              "selectAllByDefault"
-              "resources"
-              "extraArgs"
-            ];
-          } baseSpec config.extraSpec;
-        };
+        vmAgent =
+          let
+            problems = placementProblems {
+              inherit availability clusterConfig spec;
+              kind = "Deployment";
+              selector = {
+                "app.kubernetes.io/name" = "vmagent";
+                "app.kubernetes.io/instance" = name;
+              };
+              what = "The vmagent Deployment of VMAgent `${name}`";
+              option = "extraSpec";
+              namespace = scope.namespaceName;
+            };
+          in
+          if problems != [ ] then
+            scope.fail problems
+          else
+            vmOperator.out.mkVMAgent scope { inherit name spec; };
 
         # The operator creates the agent pods, so no workload policy is
         # derived for them. Kubernetes service discovery and the

@@ -422,7 +422,7 @@ in
     in
     "This instance needs cluster approval for ${toString count} setting${
       lib.optionalString (count != 1) "s"
-    }, so Kix stopped evaluation:"
+    }:"
     + lib.concatMapStrings objectBlock (lib.unique (map (m: m.object) missing))
     + "\nSet:  instances.${
       builtins.replaceStrings [ "/" ] [ "." ] instance

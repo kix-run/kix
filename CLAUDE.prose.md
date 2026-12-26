@@ -154,9 +154,10 @@ version" rather than "the same release" when two parts must agree.
 
 - Name what failed and the affected resource, instance, field, or file. Keep
   identifiers users need to locate the problem.
-- Explain the consequence in plain language. Prefer "dependency" to "edge",
-  "built resources" to "closure", and "cluster capability" to "axiom" unless
-  the internal term is itself the API the user must edit.
+- Explain the consequence in plain language when the reader cannot see it.
+  Prefer "dependency" to "edge", "built resources" to "closure", and "cluster
+  capability" to "axiom" unless the internal term is itself the API the user
+  must edit.
 - Give a concrete next step when one is known. Check command names, flags,
   and configuration fields against the code before recommending them.
 - Distinguish what Kix knows from what it cannot verify. A failed registry
@@ -164,6 +165,14 @@ version" rather than "the same release" when two parts must agree.
   not prove its annotations are unused.
 - For warnings, say what Kix skips, assumes, or continues doing. For errors,
   preserve the underlying cause instead of replacing it with generic text.
+- An error does not say that Kix stopped the build or the evaluation. The
+  reader can see that. Kix does not refer to itself unless the sentence needs
+  it as the subject ("so Kix cannot create the DbInstance resource").
+- Repeat a noun rather than leave "which" or "it" unclear: "but input
+  `kix-stable` is missing from flake.nix", not "which is missing".
+- Write each message with the `writing-messages` skill
+  (`.claude/skills/writing-messages/SKILL.md`), and match the shape and
+  length of its approved examples.
 - Keep routine messages short. Put the explanation next to the failure;
   avoid internal design history, issue numbers, mathematical shorthand,
   and implementation vocabulary that does not help the user fix it.

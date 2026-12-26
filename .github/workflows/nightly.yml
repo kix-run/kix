@@ -1,0 +1,143 @@
+name: Nightly
+
+# Publishes a nightly build of Kix from the head of main once a day, when main
+# has changed since the last nightly. It does not wait for main's checks, so a
+# commit that must not reach a nightly has to be reverted on main. GitHub can
+# start the scheduled run hours after the time below. For a build during the
+# day, start it by hand: `gh workflow run nightly.yml`.
+# scripts/nightly.py decides and says in the log why a run publishes nothing.
+#
+# A nightly is a prerelease, such as 0.14.0-nightly.202612190317, with its version
+# in a commit made on top of main and pushed to the branch `nightly`. Main
+# gets no commit. This workflow then starts cli-tests.yml on that branch with
+# the `nightly` input, and its `publish` job signs the build, publishes it
+# in kix-run/kix-nightly, and tags the commit v<version> in this repository.
+# Kix and projects read that tag. The release list of this repository never
+# shows a nightly.
+#
+# The `prune` job deletes the nightlies in kix-run/kix-nightly that are more
+# than KEEP_DAYS old. kix.run lists only the nightlies that are still there.
+# The tags stay, because the "Protect release tags" ruleset forbids deleting
+# a v* tag. The kix-run-bump GitHub App gives the token for
+# kix-run/kix-nightly, where it has Contents write.
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Decide and say why, but commit and publish nothing.
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - 'scripts/nightly.py'
+      - 'scripts/test_nightly.py'
+      - '.github/workflows/nightly.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+env:
+  KEEP_DAYS: 90
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Unit tests
+        working-directory: scripts
+        run: python3 -m unittest -v test_nightly
+
+  nightly:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    # Write, to push the branch `nightly` and to start cli-tests.yml on it.
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Reads the release tags.
+          fetch-depth: 0
+
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          python3 scripts/nightly.py decide --stamp "$(date -u +%Y%m%d%H%M)" > decision.json
+          cat decision.json
+          skip=$(jq -r '.skip // empty' decision.json)
+          if [ -z "$skip" ] && [ "$GITHUB_REF" != refs/heads/main ] && [ "$DRY_RUN" != true ]; then
+            skip="This run is on $GITHUB_REF. Only main publishes a nightly. Run with dry-run to try another branch."
+          fi
+          if [ -n "$skip" ]; then
+            echo "::notice title=No nightly::$skip"
+            exit 0
+          fi
+          version=$(jq -r .version decision.json)
+          if [ "$DRY_RUN" = true ]; then
+            echo "::notice title=Dry run::This run would publish Kix $version from $(git rev-parse --short HEAD)."
+            exit 0
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Commit the version to the branch nightly
+        if: steps.decide.outputs.version != ''
+        env:
+          VERSION: ${{ steps.decide.outputs.version }}
+        run: |
+          python3 scripts/nightly.py set-version "$VERSION"
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -a -m "Nightly $VERSION" -m "Built from main at $GITHUB_SHA."
+          git push --force origin HEAD:refs/heads/nightly
+
+      # A workflow_dispatch event is the one kind this job's token can start.
+      - name: Build and publish
+        if: steps.decide.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.decide.outputs.version }}
+        run: |
+          gh workflow run cli-tests.yml --repo "$GITHUB_REPOSITORY" --ref nightly -f nightly=true
+          echo "::notice title=Nightly started::cli-tests.yml builds and publishes Kix $VERSION from the branch nightly."
+
+  prune:
+    needs: test
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry-run)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get a token for kix-run/kix-nightly
+        id: nightly-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.BUMP_APP_ID }}
+          private-key: ${{ secrets.BUMP_APP_PRIVATE_KEY }}
+          owner: kix-run
+          repositories: kix-nightly
+
+      - name: Delete old nightlies
+        env:
+          GH_TOKEN: ${{ steps.nightly-token.outputs.token }}
+        run: |
+          cutoff=$(date -u -d "$KEEP_DAYS days ago" +%Y-%m-%dT%H:%M:%SZ)
+          gh release list --repo kix-run/kix-nightly --limit 1000 --json tagName,publishedAt \
+            --jq ".[] | select(.publishedAt < \"$cutoff\") | .tagName" > old.txt
+          while read -r tag; do
+            echo "Deleting $tag, published before $cutoff."
+            gh release delete "$tag" --repo kix-run/kix-nightly --yes --cleanup-tag
+          done < old.txt

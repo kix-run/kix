@@ -944,7 +944,7 @@ mod tests {
     /// The graph is what `kix graph -o json` prints.
     #[test]
     fn the_graph_is_kix_graphs_json() {
-        let (graph, _) = stamp(&kix_enterprise_test());
+        let (graph, _) = stamp(&bundle_test());
         let mut manifests: Vec<Value> = graph
             .resources
             .values()

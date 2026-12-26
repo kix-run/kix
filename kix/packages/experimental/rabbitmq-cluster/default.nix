@@ -42,12 +42,14 @@
 # Upgrades: RabbitMQ supports a rolling upgrade from 4.3.x to 4.4.x when
 # every stable feature flag is enabled first. The operator enables all
 # flags when it creates a cluster, so a cluster created by this package
-# meets that. A deploy rolls the pods to 4.4.1 one at a time, and queues,
+# meets that. A deploy rolls the pods to 4.4.2 one at a time, and queues,
 # messages, users, and policies stay. The operator enables no flag after an
 # upgrade, so the 4.4 flag `rabbitmq_4.4.0` stays disabled. Run
 # `rabbitmqctl enable_feature_flag all` in a pod before the next minor
-# upgrade. Going back to 4.3 does not work. Upstream supports no
-# downgrade, and says a node that holds classic queue files in the 4.4
+# upgrade. Going back to 4.3 does not work, and a deploy with an older
+# major.minor version stops with `[K3398]`. Going back from 4.4.2 to 4.4.1
+# worked in a test on kind, with queues and users kept. Upstream supports
+# no downgrade, and says a node that holds classic queue files in the 4.4
 # format cannot go back to 4.3. Deployed over a cluster that 4.4.1 had
 # run, 4.3.6 pods stop at boot after five minutes with `{error,timeout}`
 # and restart in a loop. Deploying 4.4.1 again recovers the cluster with
@@ -119,7 +121,7 @@
 # from the first boot. Evaluation warns about such a `storage.size`.
 # The rules derive from the cluster-operator 2.23.3 rules in
 # observability/prometheus/rules/rabbitmq, rewritten to select the instance.
-# Left out: the file descriptor alarm rule, whose metric RabbitMQ 4.4.1
+# Left out: the file descriptor alarm rule, whose metric RabbitMQ 4.4.2
 # does not report; queues without consumers, growing queues, unroutable
 # messages, and connection churn, which need per-queue metrics or depend on
 # the application; and nodes not ready, full volumes, and crash
@@ -171,7 +173,7 @@ let
 
   # meta.version and the default image tag: the RabbitMQ release the
   # cluster runs.
-  release = "4.4.1";
+  release = "4.4.2";
 
   # The RabbitmqCluster fields this package writes are those of the
   # operator's 2.23 release.
@@ -186,6 +188,17 @@ let
   # RabbitmqCluster spec paths the options own.
   locked = [
     [ "replicas" ]
+    # The operator takes the StatefulSet's replica count from the override
+    # over `replicas`, which the spread and the zone check read.
+    {
+      path = [
+        "override"
+        "statefulSet"
+        "spec"
+        "replicas"
+      ];
+      use = "replicas";
+    }
     [ "image" ]
     [ "resources" ]
     [
@@ -367,7 +380,7 @@ in
     image = kix.options.image {
       repository = "docker.io/library/rabbitmq";
       tag = "${release}-management";
-      digest = "sha256:61f90c401a5b5ed2486771973ea92ad66046471eacab9c9149f1a6e091c91677";
+      digest = "sha256:55a4d0c7057da93a9888eaba861745a673c863b6fd161e2bb01f0de4802c1df5";
       description = "RabbitMQ image (`spec.image`). The operator enables the management, Prometheus, and Kubernetes peer discovery plugins, which the official image ships.";
     };
 
@@ -432,7 +445,8 @@ in
         rabbitmq.additionalPlugins = [ "rabbitmq_shovel" ];
       };
       description = ''
-        Merged over the RabbitmqCluster spec. Refused: `replicas`, `image`,
+        Merged over the RabbitmqCluster spec. Refused: `replicas` (and
+        `override.statefulSet.spec.replicas`; use `replicas`), `image`,
         `resources`, `persistence.storage`, `persistence.storageClassName`,
         `rabbitmq.additionalConfig` (use `settings`), `secretBackend`, and
         `tls.disableNonTLSListeners`, the pod template's
@@ -444,8 +458,12 @@ in
         not checked: a listener port it moves leaves network policy on the
         old port.
         `override.statefulSet.spec.template.spec.topologySpreadConstraints`
-        replaces the spread the package derives from the availability
-        level.
+        replaces the spread constraints derived from the availability level;
+        at `"node"` and `"zone"`, custom constraints must still keep replicas
+        on separate nodes or zones (`[K3077]`). At `"node"` and `"zone"`,
+        strategic-merge directives (any key starting with `$`, such as `$patch`)
+        anywhere under `override.statefulSet` also fail the build, because they
+        could remove the spread constraints at runtime.
       '';
     };
   };
@@ -519,6 +537,59 @@ in
           inherit scope locked;
         } baseSpec config.extraSpec;
 
+        # The operator applies `override.statefulSet` as a strategic merge
+        # patch, so a directive such as `$patch: delete` in it can remove
+        # the spread while the values Kix reads still show one. At `node`
+        # and `zone` any `$` key in it is refused. Return the paths of such
+        # keys in `v`, below `path`.
+        directivePaths =
+          path: v:
+          if builtins.isAttrs v then
+            builtins.concatLists (
+              lib.mapAttrsToList (
+                k: x: (lib.optional (lib.hasPrefix "$" k) (path ++ [ k ])) ++ directivePaths (path ++ [ k ]) x
+              ) v
+            )
+          else if builtins.isList v then
+            builtins.concatLists (lib.imap0 (i: directivePaths (path ++ [ "[${toString i}]" ])) v)
+          else
+            [ ];
+        directives = directivePaths [
+          "override"
+          "statefulSet"
+        ] (config.extraSpec.override.statefulSet or { });
+        directiveProblem =
+          lib.optional (kix.availability.atLeast "node" availability && directives != [ ])
+            {
+              option = "extraSpec";
+              message =
+                "extraSpec sets strategic-merge ${
+                  if builtins.length directives == 1 then "directive" else "directives"
+                } ${
+                  lib.concatMapStringsSep ", " (p: "`${lib.concatStringsSep "." p}`") directives
+                } on RabbitMQ StatefulSet `${name}-server`. "
+                + "At availability \"${availability}\", strategic-merge directives can remove or replace the spread constraints that keep replicas on separate nodes or zones, and Kix cannot verify the resulting StatefulSet.";
+              fix = "Remove `$` directive keys from `extraSpec.override.statefulSet` and declare the desired fields directly, or lower `availability` on this instance to \"pod\".";
+            };
+
+        # The spread `extraSpec` leaves, checked as Kix checks the
+        # StatefulSets it renders.
+        placementProblems =
+          directiveProblem
+          ++ kix.availability.operandProblems {
+            level = availability;
+            what = "The RabbitMQ StatefulSet `${name}-server`";
+            option = "extraSpec";
+            inherit (spec) replicas;
+            podSpec =
+              lib.optionalAttrs (spec ? affinity) { inherit (spec) affinity; }
+              // (spec.override.statefulSet.spec.template.spec or { });
+            podLabels = operandSelector;
+            namespace = ns;
+            topology = clusterConfig.cluster.topology;
+            zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+          };
+
         # Read only when the scope has an enforcer (kix.operandPolicy).
         netpol = scope.networkPolicyEnforcer.netpol;
         tcp = port: {
@@ -533,10 +604,15 @@ in
         operatorNamespace = (scope.forService rabbitmqOperator).namespaceName;
       in
       {
-        cluster = scope.mkCR operator.crds.RabbitmqCluster {
-          inherit name spec;
-          annotations."rabbitmq.com/disable-default-topology-spread-constraints" = "true";
-        };
+        cluster =
+          if placementProblems != [ ] then
+            scope.fail placementProblems
+          else
+            scope.mkCR operator.crds.RabbitmqCluster {
+              inherit name spec;
+              dataVersion = kix.image.minorVersion config.image;
+              annotations."rabbitmq.com/disable-default-topology-spread-constraints" = "true";
+            };
 
         client = scope.mkServiceRef {
           inherit name;

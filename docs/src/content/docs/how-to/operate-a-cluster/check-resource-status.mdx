@@ -136,10 +136,16 @@ succeeds. Fix the cause of the failure and run `kix deploy` again.
 ## What readiness does not show
 
 Kix checks the status that Kubernetes and cluster controllers report for each
-object. A Deployment is ready when its pods are updated and pass their
-readiness probes. A `LoadBalancer` Service is ready once its load balancer
+object. A Deployment is ready when its pods are updated and available: they
+pass their readiness probes and have stayed ready for the Deployment's
+`spec.minReadySeconds`. Kix counts a pod with no readiness or startup probe
+as soon as its containers start, unless the Deployment sets
+`minReadySeconds`. A `LoadBalancer` Service is ready once its load balancer
 gives it an address. A custom resource is ready when its controller sets the
-ready state its package declares. Because Kix does not test the external
+ready state its package declares. If the package declares none, Kix reads the
+`Ready` and `Available` conditions, and counts a resource with neither as ready
+(see [Declare readiness for custom resources](/docs/how-to/author-packages-and-clusters/declare-readiness-for-custom-resources/)).
+Because Kix does not test the external
 services your pods call, every object can report ready while part of a workload
 is failing:
 

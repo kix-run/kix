@@ -42,6 +42,63 @@ rec {
     else
       config.ioEngine.nodeSelector;
 
+  # The StorageClass parameters that place a volume's replicas by node or
+  # pool labels. The CSI controller refuses to create a volume whose class
+  # sets more than one of them (validate_single_topology_param in
+  # control-plane/csi-driver/src/context.rs upstream).
+  topologyParameters = [
+    "nodeSpreadTopologyKey"
+    "nodeHasTopologyKey"
+    "nodeAffinityTopologyLabel"
+    "poolHasTopologyKey"
+    "poolAffinityTopologyLabel"
+  ];
+
+  # Return `config.storageClasses` as the package renders them. At
+  # availability `zone`, a class with two or more replicas that sets no
+  # topology parameter gets `nodeSpreadTopologyKey` set to the cluster's
+  # zone label, so Mayastor puts each replica of a volume in a different
+  # zone. A class that sets `nodeSpreadTopologyKey`, even to null, keeps
+  # its own value. Without the parameter Mayastor still puts each replica
+  # on a different node, which is what `node` needs.
+  classes =
+    {
+      config,
+      availability,
+      clusterConfig,
+    }:
+    lib.mapAttrs (
+      _: cls:
+      let
+        p = cls.parameters;
+        chosen = p ? nodeSpreadTopologyKey || builtins.any (k: (p.${k} or null) != null) topologyParameters;
+      in
+      if availability == "zone" && lib.toInt p.repl >= 2 && !chosen then
+        cls
+        // {
+          parameters = p // {
+            nodeSpreadTopologyKey = clusterConfig.cluster.topology.zoneKey;
+          };
+        }
+      else
+        cls
+    ) config.storageClasses;
+
+  # Return the node label keys a class spreads replicas by: the lines of
+  # its `nodeSpreadTopologyKey`, each a key or `key: value`, as upstream's
+  # parse_topology_param reads them.
+  spreadKeys =
+    cls:
+    let
+      value = cls.parameters.nodeSpreadTopologyKey or null;
+    in
+    if value == null then
+      [ ]
+    else
+      builtins.filter (k: k != "") (
+        map (line: lib.trim (builtins.head (lib.splitString ":" line))) (lib.splitString "\n" value)
+      );
+
   # The poolEncryptionKey dependency with its key checked, or null when it
   # is not wired.
   poolKey =

@@ -407,7 +407,7 @@ in
   scorecard-accept-requires-a-reason =
     refuses
       [
-        "scope.mkDeployment for Deployment 'web': the `accept` entry for `reliability.hasLivenessProbe` must set `reason` to a string containing text, not an empty or whitespace-only string. Kix stopped evaluation."
+        "scope.mkDeployment for Deployment 'web': the `accept` entry for `reliability.hasLivenessProbe` must set `reason` to a string containing text, not an empty or whitespace-only string."
         "Set `reason = \"...\";`"
       ]
       [ { rule = probes; } ]
@@ -498,7 +498,7 @@ in
   scorecard-accept-refuses-an-unknown-rule =
     refuses
       [
-        "`accept` names unknown scorecard rule `reliability.hasLivenesProbe`. Kix stopped evaluation."
+        "`accept` names unknown scorecard rule `reliability.hasLivenesProbe`."
         "Did you mean `reliability.hasLivenessProbe`?"
       ]
       [
@@ -528,7 +528,7 @@ in
     &&
       refuses
         [
-          "unknown field `containers` in `accept` entry. Allowed fields are `rule`, `container`, and `reason`, so Kix stopped evaluation."
+          "unknown field `containers` in `accept` entry. Allowed fields are `rule`, `container`, and `reason`."
         ]
         [
           {
@@ -537,11 +537,8 @@ in
             containers = [ "web" ];
           }
         ]
-    &&
-      refuses
-        [ "an `accept` entry is missing a string `rule` name. Kix stopped evaluation." ]
-        [ { inherit reason; } ]
-    && refuses [ "`accept` must be a list of attribute sets, got set. Kix stopped evaluation." ] {
+    && refuses [ "an `accept` entry is missing a string `rule` name." ] [ { inherit reason; } ]
+    && refuses [ "`accept` must be a list of attribute sets, got set." ] {
       ${probes} = reason;
     }
     && builds [
@@ -556,7 +553,7 @@ in
   scorecard-accept-refuses-a-guard =
     refuses
       [
-        "`accept` cannot suppress `validation.serviceSelectsPods`. Validation and Pod Security checks report objects that would be rejected by Kubernetes, would do nothing, or break a rule Kix depends on, and no package or setting can waive one, so Kix stopped evaluation."
+        "`accept` cannot suppress `validation.serviceSelectsPods`. Validation and Pod Security checks report objects that would be rejected by Kubernetes, would do nothing, or break a rule Kix depends on, and no package or setting can waive one."
         "Remove this `accept` entry and fix the resource."
       ]
       [
@@ -585,7 +582,7 @@ in
         ]
     &&
       refuses
-        [ "packages cannot accept `scorecard.unusedAcceptance`, so Kix stopped evaluation." ]
+        [ "packages cannot accept `scorecard.unusedAcceptance`." ]
         [
           {
             rule = "scorecard.unusedAcceptance";
@@ -598,7 +595,7 @@ in
   scorecard-accept-refuses-an-error-level-rule =
     refuses
       [
-        "`accept` cannot suppress `security.nonRoot` because its default severity is `error`. Packages can accept only `warning` and `info` scorecard rules, so Kix stopped evaluation."
+        "`accept` cannot suppress `security.nonRoot` because its default severity is `error`. Packages can accept only `warning` and `info` scorecard rules."
         "scorecard.exceptions"
       ]
       [
@@ -619,12 +616,12 @@ in
     &&
       refuses
         [
-          "`accept` names `reliability.volumeHasSource`, a scorecard rule that was removed"
-          "validation.volumeHasSource"
+          "`accept` names `security.noPrivileged`, a scorecard rule that was removed"
+          "podSecurity.approve"
         ]
         [
           {
-            rule = "reliability.volumeHasSource";
+            rule = "security.noPrivileged";
             inherit reason;
           }
         ]
@@ -753,7 +750,7 @@ in
     in
     refuses
       [
-        "`accept` has duplicate entries for `reliability.hasLivenessProbe` and container 'web'. Kix stopped evaluation."
+        "`accept` has duplicate entries for `reliability.hasLivenessProbe` and container 'web'."
         "Remove the duplicate `accept` entry."
       ]
       [
@@ -763,7 +760,7 @@ in
     &&
       refuses
         [
-          "`accept` has duplicate entries for `reliability.hasLivenessProbe` that name no container. Kix stopped evaluation."
+          "`accept` has duplicate entries for `reliability.hasLivenessProbe` that name no container."
         ]
         [
           (entry null)
@@ -778,7 +775,7 @@ in
   # the report of its own unused entries.
   scorecard-accept-refuses-a-rule-that-is-not-acceptable =
     refuses
-      [ "packages cannot accept `scorecard.unusedAcceptance`, so Kix stopped evaluation." ]
+      [ "packages cannot accept `scorecard.unusedAcceptance`." ]
       [
         {
           rule = "scorecard.unusedAcceptance";

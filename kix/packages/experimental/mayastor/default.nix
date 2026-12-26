@@ -5,7 +5,8 @@
 # `operator-diskpool`, and `csi-controller`), its `etcd` StatefulSet, the node
 # agents (`io-engine`, `csi-node`, and `agent-ha-node`), CSIDriver
 # `io.openebs.csi-mayastor`, component ServiceAccounts and RBAC, and the
-# declared StorageClasses, VolumeSnapshotClasses, and DiskPools.
+# declared StorageClasses, VolumeSnapshotClasses, and DiskPools, and the
+# `node-labels` Job when a class spreads replicas by a node label.
 #
 #   instances.mayastor = {
 #     local-path.package = kix.mkImport { out.storageClassName = "local-path"; };
@@ -27,6 +28,20 @@
 #   hugepages pre-allocated, free host ports 10124, 8420, and 4421,
 #   `nvme_core.multipath=Y`, and dedicated unpartitioned pool disks.
 #
+# Replica placement: Mayastor never puts two replicas of a volume on one
+# node. At availability `zone`, a class with two or more replicas and no
+# topology parameter of its own also gets `nodeSpreadTopologyKey` set to
+# `cluster.topology.zoneKey`, so each replica goes to a different zone. That
+# parameter reads Mayastor's own node labels, which io-engine registers
+# empty, so the `node-labels` Job copies each key a class spreads by from
+# the Kubernetes Node of every pool node to Mayastor's node of the same
+# name, and the classes wait for it. The Job fails when a pool node's
+# Kubernetes Node lacks the key. Mayastor refuses to create a volume it
+# cannot spread: with fewer zones holding pools than replicas, every volume
+# of the class stays Pending. The build refuses a class with more replicas
+# than `cluster.capabilities.availabilityZones` lists, and warns when the
+# pool nodes' labels in `cluster.nodes` show too few zones.
+#
 # Dependencies:
 #   storageClasses (optional)     etcd's StorageClass (must not be Mayastor's).
 #   snapshotController (optional) Snapshot API (`csi-snapshotter` and
@@ -40,6 +55,14 @@
 #   out.provisioner, out.storageClasses, out.storageClassName,
 #   out.volumeSnapshotClasses, out.diskPools, and out.crds.DiskPool.
 #   out.version is the Mayastor version `image.tag` names.
+#
+# Limits: the `node-labels` Job runs again only when its pool nodes or label
+# keys change, so a Kubernetes Node relabelled later keeps its old value in
+# Mayastor until the next such change. Kix labels only the nodes of the
+# pools this instance declares. Kubernetes refuses a change to a live
+# StorageClass's parameters, so turning the zone spread on for an existing
+# class makes the deploy replace the class. Volumes already created keep
+# their placement.
 #
 # Upgrades: 2.12.2 is a patch release. Its control-plane and io-engine source
 # is identical to 2.12.1, and its chart changes only the Loki and MinIO
@@ -55,6 +78,8 @@
   scope,
   lib,
   kix,
+  availability,
+  ...
 }:
 
 let
@@ -90,6 +115,7 @@ in
       poolNodeUnlabelled.description = "A disk pool is on a node whose labels in `cluster.nodes` do not match `ioEngine.nodeSelector`";
       tooFewPoolNodes.description = "A storage class asks for more replicas than there are nodes with a disk pool";
       noEncryptedPool.description = "A storage class asks for encryption and no disk pool is encrypted";
+      tooFewPoolZones.description = "A storage class spreads replicas across zones and asks for more replicas than there are zones with a disk pool";
     };
     version = release;
     description = "OpenEBS Mayastor: replicated NVMe-oF block storage from DiskPools on labelled nodes";
@@ -147,7 +173,12 @@ in
     });
 
   assertions =
-    { config, deps, ... }:
+    {
+      config,
+      deps,
+      clusterConfig,
+      ...
+    }:
     let
       res = config.ioEngine.resources;
       setByPackage =
@@ -182,6 +213,23 @@ in
       reservedPools = builtins.filter (n: n == "root" || n == "meta") (
         builtins.attrNames config.diskPools
       );
+
+      # Mayastor refuses to create a volume when it cannot put each replica
+      # in a different zone (create_volume_replicas in
+      # control-plane/agents/src/bin/core/volume/specs.rs upstream).
+      zoneKey = clusterConfig.cluster.topology.zoneKey;
+      zones = clusterConfig.cluster.capabilities.availabilityZones or null;
+      zoneCount = if zones == null then 0 else builtins.length zones;
+      tooFewZones = lib.mapAttrsToList (cls: def: {
+        assertion =
+          zones == null
+          || !(builtins.elem zoneKey (c.spreadKeys def))
+          || lib.toInt def.parameters.repl <= zoneCount;
+        id = "K6957";
+        option = "storageClasses.${cls}.parameters.repl";
+        message = "StorageClass \"${cls}\" (storageClasses.${cls}) requires ${def.parameters.repl} replicas across separate zones (${zoneKey} in parameters.nodeSpreadTopologyKey), but cluster.capabilities.availabilityZones lists ${toString zoneCount} zone(s). Mayastor will not create a volume unless each replica can go in a different zone.";
+        fix = "Lower storageClasses.${cls}.parameters.repl to match the ${toString zoneCount} configured zone(s), add any missing zones to cluster.capabilities.availabilityZones, or set storageClasses.${cls}.parameters.nodeSpreadTopologyKey = null to keep ${def.parameters.repl} replicas without spreading across zones.";
+      }) (c.classes { inherit config availability clusterConfig; });
     in
     map
       (message: {
@@ -221,6 +269,7 @@ in
         } cannot be built. Rename ${if builtins.length reservedPools == 1 then "it" else "them"}.";
       }
     ]
+    ++ tooFewZones
     # A follower that keeps image.tag is covered by the check on image.tag.
     ++
       map
@@ -247,6 +296,16 @@ in
 
       nodes = checkedNodes clusterConfig;
       ioEngineLabels = c.ioEngineLabels config;
+
+      # The zones of the pool nodes by their labels in cluster.nodes, or
+      # null when Kix does not check nodes or a pool node has no zone label
+      # there.
+      zoneKey = clusterConfig.cluster.topology.zoneKey;
+      poolZones =
+        let
+          zones = map (n: nodes.${n}.labels.${zoneKey} or null) poolNodes;
+        in
+        if nodes == null || builtins.elem null zones then null else lib.unique zones;
       unlabelledPool =
         poolName: pool:
         let
@@ -274,7 +333,20 @@ in
             rule = "noEncryptedPool";
             message = "storageClasses.${cls} sets encrypted = \"true\", but no pool in diskPools is encrypted, so its volumes cannot be placed. This counts only pools this instance declares.";
           }
-        ) config.storageClasses
+          ++
+            lib.optional
+              (
+                builtins.elem zoneKey (c.spreadKeys def)
+                && poolZones != null
+                && lib.toInt def.parameters.repl > builtins.length poolZones
+              )
+              {
+                rule = "tooFewPoolZones";
+                option = "storageClasses.${cls}.parameters.repl";
+                message = "StorageClass \"${cls}\" (storageClasses.${cls}) requires ${def.parameters.repl} replicas across separate zones, but this instance's diskPools span ${toString (builtins.length poolZones)} zone(s) according to ${zoneKey} in cluster.nodes (${lib.concatStringsSep ", " poolZones}). Kix checked only this instance's diskPools and still built the StorageClass; volumes using it will stay Pending unless pools exist in ${def.parameters.repl} zones.";
+                fix = "Add diskPools in other zones, update ${zoneKey} under cluster.nodes, lower storageClasses.${cls}.parameters.repl, or set storageClasses.${cls}.parameters.nodeSpreadTopologyKey = null.";
+              }
+        ) (c.classes { inherit config availability clusterConfig; })
       )
     );
 
@@ -283,6 +355,7 @@ in
     ./etcd.nix
     ./control-plane.nix
     ./node.nix
+    ./node-labels.nix
 
     (
       {
@@ -300,13 +373,16 @@ in
         sc = kix.storage.mkClasses {
           inherit scope clusterConfig;
           optionPath = "storageClasses";
-          classes = config.storageClasses;
+          classes = c.classes { inherit config availability clusterConfig; };
           parts = self.classes;
           provisioner = self.csiDriver.out.name;
+          # A class that spreads replicas waits until Mayastor's nodes carry
+          # the labels it spreads by.
           requires = [
             self.csiController
             self.csiNode
-          ];
+          ]
+          ++ lib.optional (self.nodeLabels != null) self.nodeLabels;
         };
 
         key = c.poolKey poolEncryptionKey;
@@ -360,9 +436,15 @@ in
           holdsData = true;
           # The io-engine on the node serves the pool; no pod is created for it.
           usesAtLeast = _: { };
-          readiness.condition = {
-            type = "PoolReady";
-            status = "True";
+          # Ready while Mayastor reports the pool Online. The operator writes
+          # PoolReady=False when it loses the pool's node and never writes it
+          # back to True once the pool is Online again, so the condition can
+          # stay False on a healthy pool. It refreshes `pool_status` on every
+          # check. A DiskPool's status has no observedGeneration.
+          readiness = {
+            path = "/status/pool_status";
+            equals = "Online";
+            observedGeneration = false;
           };
         };
 

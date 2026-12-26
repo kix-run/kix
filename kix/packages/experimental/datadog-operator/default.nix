@@ -22,6 +22,8 @@
 #     APIServices;
 #   - create, update, and delete on ClusterRoles, ClusterRoleBindings,
 #     Roles, and RoleBindings;
+#   - delete on Jobs, and patch on CronJobs, HorizontalPodAutoscalers, and
+#     WatermarkPodAutoscalers;
 #   - create, update, and delete on every karpenter.sh kind.
 # The operator writes the agents' ClusterRoles, and the API server lets a
 # role's author grant only permissions it holds, so the role cannot simply
@@ -79,8 +81,13 @@
 # the new DatadogAgent definition has.
 #
 # Upgrades: the operator keeps no state of its own. A new operator
-# reconciles the existing DatadogAgents, which can roll the agents when it
-# renders their pods differently. To go back, deploy the older package.
+# reconciles the existing DatadogAgents and restarts their node agents and
+# Cluster Agents, because the pods mount a ConfigMap that holds the
+# operator's version (<DatadogAgent>-install-info) and their templates
+# carry its hash. When the pods change in another way too, the node agents
+# can restart twice. The restarts begin once the new operator holds the
+# leader lease, which can be after the deploy has finished. To go back,
+# deploy the older package.
 
 {
   scope,
@@ -92,13 +99,12 @@
 let
   # meta.version, the default image.tag, and the tag in crds/sources.txt and
   # rbac/sources.txt.
-  release = "1.32.0";
+  release = "1.33.0";
 
   name = scope.instanceName;
   ns = scope.namespaceName;
 
   vendored = file: (builtins.fromJSON (builtins.readFile ./crds/${file})).spec;
-  readJSON = file: builtins.fromJSON (builtins.readFile file);
 
   podLabels = scope.selectorLabels;
 
@@ -129,6 +135,14 @@ in
     description = "Datadog Operator: deploys and manages the Datadog Agent and Cluster Agent from DatadogAgent resources";
     owner = "platform";
     defaultAliases = [ "datadogOperator" ];
+    # Upstream supports each release on the Kubernetes versions its
+    # end-to-end tests run on, from the lowest to the highest. No version
+    # outside them is known to fail. Move `supported` with `release`.
+    k8s.supported = {
+      minVersion = "1.19";
+      maxVersion = "1.36";
+      source = "the Datadog Operator's installation page (docs/installation.md), which points to the versions in .gitlab/ci/e2e-kubernetes-versions.yml";
+    };
     conflictsWith = [
       {
         key = "cluster:datadogOperator";
@@ -152,7 +166,7 @@ in
     image = kix.options.image {
       repository = "registry.datadoghq.com/operator";
       tag = release;
-      digest = "sha256:20e54617bbc599fadf08ded288829f854c999d4f996698c1246d00ecac59a879";
+      digest = "sha256:75604ab3033a744e9bd4754a03a906721c2c103b7d3b483856be0f743382a630";
       description = "Container image for the Datadog Operator. Its major and minor version must match the CRDs and RBAC roles bundled in this package.";
     };
 
@@ -252,12 +266,12 @@ in
 
         clusterRole = mkClusterRoleSet scope {
           inherit subjects;
-          roles.${name} = (readJSON ./rbac/clusterrole-manager-role.json).rules;
+          roles.${name} = (scope.rbac.vendored ./rbac/clusterrole-manager-role.json).rules;
         };
 
         leaderElectionRole = mkRoleSet scope {
           inherit subjects;
-          roles."${name}-leader-election" = (readJSON ./rbac/role-leader-election-role.json).rules;
+          roles."${name}-leader-election" = (scope.rbac.vendored ./rbac/role-leader-election-role.json).rules;
         };
 
         # The operator watches both kinds, so both are applied. Deleting a
@@ -312,7 +326,8 @@ in
               metadata.labels = podLabels;
               spec = {
                 serviceAccount = self.serviceAccount;
-                # Long enough to release the Lease.
+                # Upstream's manifest sets 10. The operator does not release its
+                # Lease when it stops, so the next leader waits for it to expire.
                 terminationGracePeriodSeconds = 10;
                 securityContext = {
                   runAsNonRoot = true;

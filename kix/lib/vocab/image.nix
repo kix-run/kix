@@ -42,6 +42,17 @@ in
     in
     if tag == null then null else versions.ofTag (builtins.unsafeDiscardStringContext tag);
 
+  # Return the major.minor version the image's tag names, such as "9.2" for
+  # `9.2.2-alpine`, or null when the tag names none. A package gives it as
+  # `dataVersion` when patch releases share a data format.
+  minorVersion =
+    image:
+    let
+      tag = image.tag or null;
+      minor = if tag == null then null else versions.minorOf (builtins.unsafeDiscardStringContext tag);
+    in
+    if minor == null then null else lib.concatMapStringsSep "." toString minor;
+
   # Return true when `image.digest` is present and non-null.
   isPinned = image: (image.digest or null) != null;
 
@@ -88,7 +99,7 @@ in
       {
         assertion = builtins.elem tagMinor accepted;
         option = path;
-        message = "${path} \"${tag}\" is not a ${acceptedText} release. Kix rejected it because ${reason}.";
+        message = "${path} \"${tag}\" is not a ${acceptedText} release. It must be one because ${reason}.";
         fix =
           "Set ${path} to a tag from the ${acceptedText} release series, or remove ${path} to use the default."
           + lib.optionalString (fix != null) " ${fix}";

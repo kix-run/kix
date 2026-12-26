@@ -32,12 +32,33 @@ let
     in
     month >= 1 && month <= 12 && day >= 1 && day <= builtins.elemAt monthDays (month - 1)
   );
+
+  streamType = lib.types.submodule {
+    options = {
+      selector = lib.mkOption {
+        type = lib.types.strMatching "[{].*[}]";
+        example = ''{job="k8s-audit"}'';
+        description = "LogQL stream selector containing only label matchers, such as `{job=\"k8s-audit\"}`.";
+      };
+      period = lib.mkOption {
+        type = kix.types.promDuration;
+        example = "8760h";
+        description = "How long Loki keeps matching streams, as a whole-day Prometheus duration of at least `24h` (such as `\"24h\"`, `\"30d\"`, or `\"8760h\"`).";
+      };
+      priority = lib.mkOption {
+        type = lib.types.int;
+        default = 0;
+        description = "Precedence when multiple entries match the same stream. Higher numbers win; ties use the shorter `period`.";
+      };
+    };
+  };
 in
 {
   image = kix.options.image {
     repository = "docker.io/grafana/loki";
     tag = release;
     digest = "sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e";
+    description = "Loki container image. With a bucket, the build refuses a `tag` that names a version before 3.7.0, because Loki releases before 3.7.0 exit at start on `compactor.deletion_marker_object_store_prefix`, which the package then sets. The check reads the tag as a Loki version, so tag an image of your own build with the Loki version it was built from (such as `3.7.11-<suffix>`). A tag that names no version, such as `latest` or a build of a branch, is not checked.";
   };
 
   settings = lib.mkOption {
@@ -50,7 +71,8 @@ in
       Loki configuration (`config.yaml` keys) merged over the package's
       own. A null removes a key the package sets. A list replaces the
       package's list whole, so a new `schema_config.configs` period
-      restates the earlier ones. The package locks `auth_enabled`,
+      restates the earlier ones. The package locks `auth_enabled` (set
+      it with `tenants.enabled`),
       `server.http_listen_port`, `common.path_prefix`, `ingester.wal.dir`,
       `storage_config.tsdb_shipper.active_index_directory`,
       `compactor.working_directory`, `common.storage.filesystem`,
@@ -75,7 +97,22 @@ in
       in `settings` if needed). Every `schema_config.configs` period before
       `bucketFrom` must set `object_store = "filesystem"`, one period must
       start on `bucketFrom`, and every period from `bucketFrom` onward must
-      set `object_store = "s3"`.
+      set `object_store = "s3"`, except when `schema_config.configs`
+      contains no `filesystem` period (for example, when adopting a bucket
+      written by another Loki installation), in which case periods before
+      `bucketFrom` may also use `object_store = "s3"`. Every bucket period
+      must set `store = "tsdb"`, while `filesystem` periods must keep
+      `index.prefix = "index_"` and `index.period = "24h"`.
+
+      When `tenants.overrides` is non-empty, the package also locks
+      `runtime_config.file`. When `rules` is non-empty, it locks
+      `ruler.storage`, `ruler.rule_path`, `ruler.wal.dir`, and
+      `storage_config.use_thanos_objstore`; alerting rules with
+      `deps.alertmanager` also lock `ruler.alertmanager_url` and
+      `ruler.enable_alertmanager_discovery`, and recording rules lock
+      `ruler.remote_write.enabled` (plus
+      `ruler.remote_write.clients.prometheusServer` when
+      `deps.prometheusServer` provides `out.remoteWriteUrl`).
 
       Loki runs with `-config.expand-env=true`, so `''${NAME}` in a value
       reads the container's env var NAME (set it through `env`); an unset
@@ -104,10 +141,31 @@ in
       `-use-thanos-objstore`, `-local.chunk-directory`,
       `-compactor.delete-request-store`, and
       `-compactor.deletion-marker-object-store-prefix` also fail evaluation.
+      `-runtime-config.file` is also rejected when `tenants.overrides` is
+      non-empty. When `rules` is non-empty, `-ruler.storage.*`,
+      `-ruler.rule-path`, `-ruler.wal.dir`, and `-use-thanos-objstore` are
+      rejected, along with `-ruler.alertmanager-url` and
+      `-ruler.alertmanager-discovery` (for alerting rules with
+      `deps.alertmanager`) and `-ruler.remote-write.enabled` (for recording
+      rules).
     '';
   };
 
   env = kix.options.env;
+
+  storage = {
+    size = lib.mkOption {
+      type = kix.types.quantity;
+      default = "10Gi";
+      example = "20Gi";
+      description = "Size of each pod's PersistentVolumeClaim when the instance runs several replicas (with `deps.s3Bucket`, above availability `none`). The claim holds the write-ahead log, the index Loki is building and the index it has downloaded, and the compactor's and ruler's working files. One replica mounts the claim of `deps.storage` instead. Kubernetes cannot resize a StatefulSet's `volumeClaimTemplates` in place, so changing `storage.size` does not resize existing claims.";
+    };
+    storageClassName = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "StorageClass for each pod's claim when the instance runs several replicas. When `null`, Kix uses the `storageClasses` dependency if one is bound, or the cluster's default StorageClass.";
+    };
+  };
 
   bucketGuard.image = kix.options.image {
     inherit (kix.healthCheck.runtimes.python.image) repository tag digest;
@@ -144,27 +202,7 @@ in
       description = "Default log retention period for streams not matched by `retention.streams`, as a whole-day Prometheus duration (such as `\"168h\"` or `\"30d\"`). Set `\"0s\"` to keep logs indefinitely. Sets `limits_config.retention_period`; Loki's compactor deletes expired logs every `compactor.apply_retention_interval`.";
     };
     streams = lib.mkOption {
-      type = lib.types.listOf (
-        lib.types.submodule {
-          options = {
-            selector = lib.mkOption {
-              type = lib.types.strMatching "[{].*[}]";
-              example = ''{job="k8s-audit"}'';
-              description = "LogQL stream selector containing only label matchers, such as `{job=\"k8s-audit\"}`.";
-            };
-            period = lib.mkOption {
-              type = kix.types.promDuration;
-              example = "8760h";
-              description = "How long Loki keeps matching streams, as a whole-day Prometheus duration of at least `24h` (such as `\"24h\"`, `\"30d\"`, or `\"8760h\"`).";
-            };
-            priority = lib.mkOption {
-              type = lib.types.int;
-              default = 0;
-              description = "Precedence when multiple entries match the same stream. Higher numbers win; ties use the shorter `period`.";
-            };
-          };
-        }
-      );
+      type = lib.types.listOf streamType;
       default = [ ];
       example = [
         {
@@ -176,6 +214,10 @@ in
       description = "Per-stream retention rules matched by LogQL selector, overriding `retention.period` (for example, keeping audit logs for one year). Sets `limits_config.retention_stream`.";
     };
   };
+
+  tenants = (import ./tenants.nix { inherit lib kix; }).options { inherit streamType; };
+
+  rules = (import ./rules.nix { inherit lib kix; }).options;
 
   # Loki 3.7.8 with this config, run outside Kubernetes: about 140 MB
   # resident when idle, and a 484 MB peak over 21 minutes of 100 KB/s

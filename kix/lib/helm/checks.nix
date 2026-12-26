@@ -33,7 +33,7 @@
           accept
         else
           failChart {
-            message = "importChart (${releaseName}): `accept` must be an attribute set keyed by `<Kind>/<name>`, got ${builtins.typeOf accept}. Kix stopped evaluation.";
+            message = "importChart (${releaseName}): `accept` must be an attribute set keyed by `<Kind>/<name>`, got ${builtins.typeOf accept}.";
             fix = "Key each list of accepted findings by resource, such as `accept.\"<Kind>/<name>\" = [ { rule = \"reliability.hasLivenessProbe\"; reason = \"...\"; } ];`.";
           };
 
@@ -48,7 +48,7 @@
         in
         if builtins.length parts < 2 || object.kind == "" || object.name == "" then
           failChart {
-            message = "importChart (${releaseName}): invalid `accept` key `${key}`. Each key must identify a chart resource as `<Kind>/<name>`, so Kix stopped evaluation.";
+            message = "importChart (${releaseName}): invalid `accept` key `${key}`. Each key must identify a chart resource as `<Kind>/<name>`.";
             fix = "Include the resource kind and name in the key, such as `accept.\"Deployment/${key}\"`.";
           }
         else
@@ -65,12 +65,12 @@
         in
         if !(builtins.isAttrs needs) then
           failChart {
-            message = "importChart (${releaseName}): `needs` must be an attribute set keyed by `<Kind>/<name>`, got ${builtins.typeOf needs}. Kix stopped the build.";
+            message = "importChart (${releaseName}): `needs` must be an attribute set keyed by `<Kind>/<name>`, got ${builtins.typeOf needs}.";
             fix = "Set `needs` to an attribute set keyed by `<Kind>/<name>`, such as `needs.\"DaemonSet/<name>\" = { hostPath = \"<reason>\"; };`.";
           }
         else if absent != [ ] then
           failChart {
-            message = "importChart (${releaseName}): `needs.\"${builtins.head absent}\"` does not match any resource rendered by the chart, so Kix stopped the build.";
+            message = "importChart (${releaseName}): `needs.\"${builtins.head absent}\"` does not match any resource rendered by the chart.";
             fix = "Match the `<Kind>/<name>` key to a workload the chart renders, or remove the entry. If chart values disable the workload, guard the entry with `lib.optionalAttrs`.";
           }
         else
