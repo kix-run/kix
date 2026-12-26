@@ -96,6 +96,7 @@ All resource-backed mount constructors (`kix.mount.pvc`, `kix.mount.configMap`, 
 | `kix.mount.secret` | `sec -> { mountPath, name ? sec.out.name, readOnly ? false, subPath ? null, defaultMode ? null, items ? null }` | Mounts a `Secret` (`secret.secretName = sec.out.name`). |
 | `kix.mount.emptyDir` | `{ name, mountPath, medium ? null, sizeLimit ? null, readOnly ? false, subPath ? null }` | Mounts a scratch `emptyDir` volume named `name`. |
 | `kix.mount.hostPath` | `{ name, mountPath, hostPath, type ? "DirectoryOrCreate", readOnly ? false, subPath ? null }` | Mounts the node path `hostPath` as a volume named `name`. |
+| `kix.mount.image` | `{ name, mountPath, image, subPath ? null }` | Mounts the files of a container image, read-only, as a volume named `name`. `image` is `{ repository; tag; digest?; pullPolicy?; }` or a reference as a string. Needs Kubernetes 1.35, or 1.33 with the `ImageVolume` feature gate, and a container runtime with image volumes, such as containerd 2.1. |
 
 `readOnly = true` sets `readOnly` on the container's `volumeMounts` entry. Set it on each mount record separately: a mount record carries one `readOnly` value, so a container that writes a volume and one that only reads it take two records of the same volume, which `kix.withMountsOn` declares once.
 
