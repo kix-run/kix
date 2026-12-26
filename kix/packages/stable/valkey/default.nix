@@ -247,8 +247,8 @@ in
       };
       image = kix.options.image {
         repository = "docker.io/oliver006/redis_exporter";
-        tag = "v1.93.0";
-        digest = "sha256:6ca518a72f30f7f576ef92963de1b91d3c3f5fd3aeac949f878bfda183587820";
+        tag = "v1.100.0";
+        digest = "sha256:726d1dfe7f19aba7118541081a4991e367f6e6fda012756ab3cea3a3a9852ea9";
         description = "Image of the metrics exporter sidecar.";
       };
       resources = kix.options.resources {
