@@ -601,10 +601,14 @@ in
       in
       {
         crds = {
-          # The controller writes a Backend's Accepted condition only while
-          # settings.extensionApis.enableBackend is true
-          # (internal/provider/kubernetes/controller.go), so the kind
-          # declares no readiness that a default install would never meet.
+          # The controller writes a Backend's status only while
+          # settings.extensionApis.enableBackend is true and another object,
+          # such as a route, refers to the Backend
+          # (internal/provider/kubernetes/controller.go). When it refuses a
+          # Backend, it adds a condition of type Invalid with status False,
+          # and an earlier Accepted=True stays
+          # (internal/gatewayapi/status/backend.go). So the kind declares no
+          # readiness: no rule reads both verdicts correctly.
           backends = scope.mkCRD {
             spec = vendored "backends.gateway.envoyproxy.io.json";
             controller = self.deployment;

@@ -271,12 +271,13 @@ pub fn declared_rule(obj: &DynamicObject) -> Option<&str> {
 /// Ignore malformed annotations and fall back to kind-based readiness so
 /// manifests produced by a different library version still work. A custom
 /// resource with no recognized readiness rule uses `check_generic_ready`, which
-/// treats an empty status as ready. A `failed` entry that does not parse is
-/// dropped on its own, so a shape this CLI does not know can only make the
-/// deploy wait longer, never fail it. A malformed `pendingRestart` is dropped
-/// in the same way. A malformed `observedGeneration` makes the whole
-/// annotation unreadable, as a malformed ready rule does, because reading
-/// another field than the package named could take a stale status as current.
+/// treats a status without a `Ready` or `Available` condition as ready. A
+/// `failed` entry that does not parse is dropped on its own, so a shape this
+/// CLI does not know can only make the deploy wait longer, never fail it. A
+/// malformed `pendingRestart` is dropped in the same way. A malformed
+/// `observedGeneration` makes the whole annotation unreadable, as a malformed
+/// ready rule does, because reading another field than the package named
+/// could take a stale status as current.
 pub(super) fn declared_readiness(obj: &DynamicObject) -> Option<DeclaredReadiness> {
     parse_readiness(declared_rule(obj)?)
 }
@@ -1099,21 +1100,19 @@ pub(super) fn unserved_crd_versions(data: &Value, wanted: &[String]) -> Vec<Stri
         .collect()
 }
 
-/// Check `.status.conditions` for `Ready=True` or `Available=True` on a generic
-/// custom resource, treating an absent or empty conditions list as ready.
+/// Check a custom resource of a kind that declares no readiness rule: with a
+/// `Ready` or `Available` condition, one of them is `True`. Without either,
+/// its controller reports nothing Kix can read, so the object is ready, as it
+/// is before the controller writes any status.
 fn check_generic_ready(data: &Value) -> bool {
-    if let Some(conditions) = data.pointer("/status/conditions").and_then(Value::as_array) {
-        if conditions.is_empty() {
-            return true;
-        }
-        let has_ready = conditions.iter().any(|c| {
-            let ctype = c.get("type").and_then(Value::as_str).unwrap_or("");
-            let status = c.get("status").and_then(Value::as_str).unwrap_or("");
-            (ctype == "Ready" || ctype == "Available") && status == "True"
-        });
-        return has_ready;
-    }
-    true
+    let mut known = generic_conditions(data).peekable();
+    known.peek().is_none() || known.any(|c| c.get("status").and_then(Value::as_str) == Some("True"))
+}
+
+/// Return the conditions Kix reads for a kind that declares no readiness rule.
+fn generic_conditions(data: &Value) -> impl Iterator<Item = &Value> {
+    let conditions = status_conditions(data);
+    conditions_of_type(conditions, "Ready").chain(conditions_of_type(conditions, "Available"))
 }
 
 /// Return the entry in `status.conditions` whose `type` matches `condition_type`.
@@ -1452,31 +1451,20 @@ pub fn not_ready_reason(obj: &DynamicObject, kind: GroupKind<'_>) -> String {
             None => "no load balancer address in status.loadBalancer.ingress yet".to_string(),
         },
         _ => {
-            // Show condition types when a generic custom resource has neither
-            // Ready nor Available, so the missing readiness convention is visible.
-            let seen: Vec<String> = obj
-                .data
-                .pointer("/status/conditions")
-                .and_then(Value::as_array)
-                .map(|conds| {
-                    conds
-                        .iter()
-                        .filter_map(|c| {
-                            let t = c.get("type").and_then(Value::as_str)?;
-                            let st = c.get("status").and_then(Value::as_str).unwrap_or("?");
-                            Some(format!("{t}={st}"))
-                        })
-                        .collect()
+            let seen: Vec<String> = generic_conditions(&obj.data)
+                .map(|c| {
+                    let field = |key| c.get(key).and_then(Value::as_str).unwrap_or("?");
+                    let state = format!("{}={}", field("type"), field("status"));
+                    match condition_message(c) {
+                        Some(message) => format!("{state} ({message})"),
+                        None => state,
+                    }
                 })
-                .unwrap_or_default();
+                .collect();
             if seen.is_empty() {
                 "not ready".to_string()
             } else {
-                format!(
-                    "no Ready or Available condition (conditions: {seen}). The package that defines {kind} can declare how Kix should read its readiness.",
-                    seen = seen.join(", "),
-                    kind = kind.kind
-                )
+                format!("currently {}", seen.join(", "))
             }
         }
     }

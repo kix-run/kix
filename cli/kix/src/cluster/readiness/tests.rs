@@ -277,18 +277,15 @@ fn declared_condition_message_shapes() {
 #[test]
 fn malformed_annotation_falls_through_to_kind_rules() {
     // Malformed annotations fall through for version compatibility. The CR
-    // then uses check_generic_ready, which treats an empty status as ready.
+    // then uses check_generic_ready, which reads only Ready and Available.
     let no_status = make_annotated_obj("not json", json!({}));
     assert!(check_readiness(&no_status, gk("VMCluster")));
 
-    // ...and unrecognized condition vocabulary as not-ready.
-    let stamped = make_annotated_obj(
+    let pending = make_annotated_obj(
         "not json",
-        json!({"status": {"conditions": [
-            {"type": "x.example.com/Applied", "status": "True"}
-        ]}}),
+        json!({"status": {"conditions": [{"type": "Ready", "status": "False"}]}}),
     );
-    assert!(!check_readiness(&stamped, gk("VMCluster")));
+    assert!(!check_readiness(&pending, gk("VMCluster")));
 }
 
 // A boolean or number at the path matches by its JSON text, as
@@ -1026,19 +1023,42 @@ fn a_rule_an_operator_copied_does_not_judge_the_copy() {
     assert!(!check_readiness(&applied, gk("StatefulSet")));
 }
 
+/// Without a declared rule, Kix reads only `Ready` and `Available`. A status
+/// with neither says nothing Kix can read, so it counts as ready, whichever
+/// other conditions the controller has written by then.
 #[test]
 fn undeclared_custom_kind_uses_generic_conditions() {
-    // Without a declaration the CLI knows nothing about an operator's
-    // vocabulary: Valid=True is not readiness, Ready=True is.
-    let valid_only = make_obj(json!({
-        "status": {"conditions": [{"type": "Valid", "status": "True"}]}
-    }));
-    assert!(!check_readiness(&valid_only, gk("CiliumNetworkPolicy")));
+    let with = |conditions: &[(&str, &str)]| {
+        let conditions: Vec<Value> = conditions
+            .iter()
+            .map(|(kind, status)| json!({"type": kind, "status": status}))
+            .collect();
+        let obj = make_obj(json!({"status": {"conditions": conditions}}));
+        check_readiness(&obj, gk("SomeCustomResource"))
+    };
+    assert!(with(&[]));
+    assert!(with(&[("Accepted", "True")]));
+    assert!(with(&[("Accepted", "False")]));
+    assert!(with(&[("Accepted", "True"), ("Ready", "True")]));
+    assert!(with(&[("Available", "True"), ("Ready", "False")]));
+    for status in ["False", "Unknown"] {
+        assert!(!with(&[("Accepted", "True"), ("Ready", status)]));
+        assert!(!with(&[("Available", status)]));
+    }
+}
 
-    let ready = make_obj(json!({
-        "status": {"conditions": [{"type": "Ready", "status": "True"}]}
-    }));
-    assert!(check_readiness(&ready, gk("CiliumNetworkPolicy")));
+/// While Kix waits for a kind without a rule, it says what the conditions it
+/// reads report.
+#[test]
+fn undeclared_custom_kind_reports_the_conditions_kix_reads() {
+    let obj = make_obj(json!({"status": {"conditions": [
+        {"type": "Accepted", "status": "True"},
+        {"type": "Ready", "status": "False", "message": "no endpoint yet"},
+    ]}}));
+    assert_eq!(
+        not_ready_reason(&obj, gk("SomeCustomResource")),
+        "currently Ready=False (no endpoint yet)"
+    );
 }
 
 #[test]

@@ -3500,6 +3500,51 @@ mod tests {
             );
         }
 
+        /// A deploy also checks an object that nothing refers to, and one of
+        /// a kind without a readiness rule passes when its controller writes
+        /// neither `Ready` nor `Available`. One whose `Ready` is not `True`
+        /// fails the deploy.
+        #[tokio::test]
+        async fn an_unreferenced_resource_without_a_ready_condition_passes() {
+            use crate::cluster::scheduler::OnErrorPolicy;
+            let build = |record: &str, other: &str| {
+                let mut backend = config_map("backend", "1");
+                backend["apiVersion"] = json!("example.kix.test/v1");
+                backend["kind"] = json!("Gizmo");
+                release_at(
+                    record,
+                    &[
+                        (hash('b'), backend),
+                        (hash('t'), config_map("other", other)),
+                    ],
+                )
+            };
+            let api = FakeApi::new([]);
+            api.track_owners();
+            let run = async |graph: &StoreGraph| {
+                let checked = cli_plan(&api, graph).await;
+                let written = writes(&checked);
+                let config = checking_config(OnErrorPolicy::Stop);
+                (written, cli_run_with(&api, "a", checked, config).await)
+            };
+            let report = |kind: &'static str, status: &'static str| {
+                api.patch_object("Gizmo", "backend", |o| {
+                    o["status"] = json!({"conditions": [{"type": kind, "status": status}]});
+                });
+            };
+            run(&build("a-v1", "1")).await.1.unwrap();
+
+            report("Accepted", "True");
+            let (written, result) = run(&build("a-v2", "2")).await;
+            assert_eq!(written, ["other"]);
+            assert_eq!(result.unwrap().failed, 0);
+
+            report("Ready", "False");
+            let (written, result) = run(&build("a-v3", "3")).await;
+            assert_eq!(written, ["other"]);
+            assert_eq!(result.unwrap_err().partial().failed_last_checks, 1);
+        }
+
         /// Return `set` as an earlier build of Kix wrote it, in format 1:
         /// each marker among the objects, with no `needs`, no `imports`, and
         /// no lifecycle.
