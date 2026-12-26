@@ -7,7 +7,7 @@ import Command from '/src/components/Command.astro';
 import rollbackList from '/src/command-output/how-to/application-rollback/list.json';
 import rollbackListJson from '/src/command-output/how-to/application-rollback/list-json.json';
 
-Use `kix rollback` to reapply the manifests from an earlier Activation. A
+Use `kix rollback` to reapply the manifests from a Superseded Activation. A
 direct rollback requires that Activation's build output to remain available in
 Kix's local store.
 
@@ -17,7 +17,7 @@ Start with `kix history`, which lists the earlier deploys and changes nothing:
 
 <Command {...rollbackList} />
 
-The output marks the current Activation and lists earlier Activations from
+The output marks the current Activation and lists Superseded Activations from
 most recent to oldest. Check the deployment time and the local availability of
 each target. A target marked `build not on this machine` cannot be restored by a
 direct rollback on this machine.
@@ -57,12 +57,9 @@ default. Add `--prune` when the rollback must also remove them:
 
 Review those removals carefully, especially for stateful resources.
 
-If the rollback fails because an object is not ready, fix the object, then run
-the same command again. It tries the same target again.
-
 ## Roll back non-interactively
 
-`--yes` selects the most recent earlier Activation and skips confirmation:
+`--yes` selects the most recent Superseded Activation and skips confirmation:
 
 <Command commands={["kix rollback how-to-application --yes"]} cwd="kix-examples/" />
 

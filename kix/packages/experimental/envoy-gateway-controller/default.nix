@@ -668,9 +668,8 @@ in
                       };
                       # The new policy exists by now, so deleting the old
                       # one leaves no moment without a policy. `--prune`
-                      # cannot delete it: it waits until every object in
-                      # the build is ready.
-                      hint = "If both policies are in your build, remove one. Otherwise, delete the other policy with `kubectl`, then deploy again.";
+                      # deletes nothing when anything in the deploy fails.
+                      hint = "If the other policy left your build, for example because you renamed it, first fix any other failure in this deploy, then run `kix deploy <cluster> --prune` to delete it. This also deletes other objects that left the build. If both policies are in your build, remove one from it, then deploy with `--prune`. If Kix did not create the other policy, delete that policy, then deploy again.";
                     }
                   ];
                   # The controller writes the status only once the Gateway

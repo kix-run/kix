@@ -474,20 +474,13 @@ impl LivePlan {
     /// record alone. The run never marks the record Failed. The operator
     /// counts the runs that stop and decides when to stop retrying.
     pub async fn run(
-        mut self,
+        self,
         lock: Arc<crate::cluster::head::Lock>,
         manage_lifecycle: bool,
         config: SchedulerConfig,
         observer: Arc<dyn DeployObserver>,
     ) -> Result<DeployResult, DeployError> {
         lock.stop_with(&config.cancel);
-        let writes = self
-            .plan
-            .nodes()
-            .iter()
-            .any(|n| n.action.written().is_some());
-        self.plan.checks_build =
-            manage_lifecycle && (writes || !self.orphans.is_empty() || !self.record.ended_well());
         if !manage_lifecycle {
             // A revision whose name and content the record already names
             // changes nothing a deploy of the record would not write.
@@ -1789,33 +1782,14 @@ mod tests {
             plan: LivePlan,
             on_error: crate::cluster::scheduler::OnErrorPolicy,
         ) -> crate::cluster::stream::DeployResult {
-            let config = SchedulerConfig {
-                on_error,
-                ..test_config()
-            };
-            operator_run_with(api, plan, None, config).await.unwrap()
-        }
-
-        /// Run the operator's `plan` with `config`: as a deploy of the
-        /// record named `deploys`, or as a repair.
-        async fn operator_run_with(
-            api: &FakeApi,
-            plan: LivePlan,
-            deploys: Option<&str>,
-            config: SchedulerConfig,
-        ) -> Result<crate::cluster::stream::DeployResult, DeployError> {
-            use crate::cluster::head::Purpose;
             let client = api.client();
             let lock = crate::cluster::head::take(
                 &client,
                 crate::cluster::head::Request {
                     cluster: "a".into(),
                     holder: crate::cluster::head::Holder::operator("kix", None),
-                    purpose: match deploys {
-                        Some(_) => Purpose::Deploy,
-                        None => Purpose::Repair,
-                    },
-                    activation: deploys.map(str::to_string),
+                    purpose: crate::cluster::head::Purpose::Repair,
+                    activation: None,
                     expect: None,
                 },
                 crate::cluster::head::system_clock(),
@@ -1824,65 +1798,21 @@ mod tests {
             .await
             .unwrap();
             let lock = Arc::new(lock);
+            let config = SchedulerConfig {
+                on_error,
+                ..test_config()
+            };
             let result = plan
                 .run(
                     lock.clone(),
-                    deploys.is_some(),
+                    false,
                     config,
                     Arc::new(crate::cluster::stream::NullObserver),
                 )
-                .await;
-            lock.release().await.unwrap();
-            result
-        }
-
-        /// The operator's deploy follows the command line's rule: over a
-        /// record whose last deploy did not end well, it checks the whole
-        /// build although it writes nothing, and only a deploy that ends
-        /// well settles that. A repair does neither.
-        #[tokio::test]
-        async fn an_operator_deploy_checks_the_build_and_a_repair_does_not() {
-            use crate::cluster::scheduler::OnErrorPolicy;
-            use crate::manifest::lifecycle::RECORD_KIND;
-            let api = FakeApi::new([secret("creds")]);
-            api.track_owners();
-            let graph = needs_creds("a-v1", "1", "1");
-            cli_deploy(&api, &graph).await.unwrap();
-            let name = current_baseline(&api.client()).await.active.unwrap().name;
-            let unfinished = |api: &FakeApi| {
-                let record = api.object(RECORD_KIND, &name).unwrap();
-                record["status"]["unfinishedSince"].is_string()
-            };
-            let deploy = || checking_config(OnErrorPolicy::Stop);
-            let repair = || SchedulerConfig {
-                check_unchanged: false,
-                ..deploy()
-            };
-            assert!(!unfinished(&api));
-
-            // The import `user` needs is gone, and a deploy started.
-            api.patch_object(RECORD_KIND, &name, |r| {
-                r["status"]["unfinishedSince"] = json!("2026-11-25T10:00:00Z");
-            });
-            api.patch_object("Secret", "creds", |o| o["metadata"]["name"] = json!("gone"));
-            let plan = operator_plan(&api, &graph).await;
-            let repaired = operator_run_with(&api, plan, None, repair()).await.unwrap();
-            assert_eq!(repaired.failed, 0, "{repaired:?}");
-            assert!(unfinished(&api), "a repair settles nothing");
-
-            let plan = operator_plan(&api, &graph).await;
-            let error = operator_run_with(&api, plan, Some(&name), deploy())
-                .await
-                .unwrap_err();
-            assert_eq!(error.partial().failed_last_checks, 1, "{error:?}");
-            assert!(unfinished(&api));
-
-            api.patch_object("Secret", "gone", |o| o["metadata"]["name"] = json!("creds"));
-            let plan = operator_plan(&api, &graph).await;
-            operator_run_with(&api, plan, Some(&name), deploy())
                 .await
                 .unwrap();
-            assert!(!unfinished(&api));
+            lock.release().await.unwrap();
+            result
         }
 
         fn writes(plan: &crate::plan::CheckedPlan) -> Vec<String> {
@@ -3448,11 +3378,10 @@ mod tests {
             })
         }
 
-        /// A deploy checks that an import's target exists before it writes
-        /// an object that depends on the import, and otherwise after its
-        /// last write. With the Secret gone, a deploy that changes only
-        /// `other` writes it and then fails, and one that changes `user`
-        /// stops before it writes `user`.
+        /// A deploy checks that an import's target exists only when it
+        /// writes an object that depends on the import. With the Secret
+        /// gone, a deploy that changes only `other` succeeds, and one that
+        /// changes `user` stops before it writes `user`.
         #[tokio::test]
         async fn a_missing_import_target_stops_only_a_write_that_needs_it() {
             use crate::cluster::scheduler::OnErrorPolicy;
@@ -3472,10 +3401,8 @@ mod tests {
             assert_eq!(writes(&checked), ["other"]);
             let second = cli_run_with(&api, "a", checked, checking_config(OnErrorPolicy::Stop))
                 .await
-                .unwrap_err();
-            let second = second.partial();
-            assert_eq!((second.configured, second.failed), (2, 1), "{second:?}");
-            assert_eq!(second.failed_last_checks, 1, "{second:?}");
+                .unwrap();
+            assert_eq!(second.failed, 0, "{second:?}");
             assert!(written_to(&api, before, "/configmaps/other"));
 
             let before = api.requests().len();

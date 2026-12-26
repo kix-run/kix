@@ -753,13 +753,6 @@ pub(super) fn closing(r: &DeployResult, c: &Closing<'_>) -> String {
             failures(&mut out);
             let _ = writeln!(out);
             let _ = writeln!(out, "  Cluster state:");
-            if r.failed > 0 && r.failed == r.failed_last_checks && r.cancelled == 0 {
-                let _ = writeln!(
-                    out,
-                    "    - Every object in the build was written to the cluster, but {} object(s) are not ready (listed above).",
-                    r.failed
-                );
-            }
             let _ = writeln!(
                 out,
                 "    - {} created and {} configured object(s) from this run are ready on the cluster. {} failed{}, and {} were never sent to the cluster.",

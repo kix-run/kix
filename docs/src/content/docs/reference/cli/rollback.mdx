@@ -5,7 +5,7 @@ description: "Re-apply a previous activation of a cluster from Kix's local store
 
 import Command from '/src/components/Command.astro';
 
-`kix rollback` switches a cluster back to an activation that was active before.
+`kix rollback` switches a cluster back to one of its Superseded activations.
 It does not build: it finds the target activation's build in Kix's local
 store and applies it through the same engine as `kix deploy`. To see the
 activations it can roll back to, run
@@ -23,7 +23,7 @@ kix rollback <CLUSTER> [-y] [--dry-run] [--prune] [--force-conflicts] [--accept-
 | Argument or flag | Meaning |
 | --- | --- |
 | `<CLUSTER>` | Cluster name, as recorded on its Activation records. |
-| `-y`, `--yes` | Roll back to the most recent earlier activation without prompting. |
+| `-y`, `--yes` | Roll back to the most recent Superseded activation without prompting. |
 | `--dry-run` | Print the plan and stop. |
 | `--prune` | Delete resources the current activation has and the target does not, and orphans earlier deploys kept. Without it they are listed and kept, and the target Activation records where they came from, as a deploy does. |
 | `--force-conflicts` | Take fields that another field manager owns, such as a replica count set with `kubectl scale`. Without it, a conflict stops the rollback before it writes anything. |
@@ -35,8 +35,7 @@ kix rollback <CLUSTER> [-y] [--dry-run] [--prune] [--force-conflicts] [--accept-
 ## Choosing the target
 
 Only records that were once the cluster's running state are offered. A deploy
-that never finished is never a target. If a rollback fails, its target stays
-in the list, so the same command tries the same build again.
+that stopped part way is never a target.
 
 On a terminal without `--yes`, Kix lists the candidates, newest first, and
 asks for a number; Enter picks the newest. Without a terminal it picks the

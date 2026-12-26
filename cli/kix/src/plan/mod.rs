@@ -41,7 +41,7 @@ pub(crate) use diff::partition_retired;
 pub use diff::{diff_graphs, diff_sent};
 pub use planner::{
     CheckedPlan, Connected, Differences, OldSide, Planned, Planner, Replanned, Settle, Start,
-    Target, TargetChecks, Unproven, Work, import_markers, keep_held, keep_shared, kinds_leaving,
+    Target, TargetChecks, Work, import_markers, keep_held, keep_shared, kinds_leaving,
 };
 #[cfg(test)]
 use redact::LAST_APPLIED;
