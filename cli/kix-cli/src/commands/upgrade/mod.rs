@@ -29,7 +29,7 @@ use miette::{Result, miette};
 use crate::cli::{GlobalArgs, UpgradeArgs};
 use crate::exit::Exit;
 use acknowledge::acknowledge;
-pub use acknowledge::check_deploy;
+pub use acknowledge::{Unacknowledged, check_deploy};
 use choose::{NothingToCompare, check_acknowledged, choose, conclude, pin_only, reset_moved_tag};
 use halt::{Flow, Halt, refused};
 use kix::flake_lock::INPUT;

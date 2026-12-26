@@ -42,8 +42,10 @@ pub enum Exit {
     /// at a step, or the library could not be locked at the new tag. Code 1.
     UpgradeBuildFailed,
     /// `kix plan`, or `kix deploy --plan FILE --dry-run`, found that the
-    /// deploy would stop: a write the cluster would refuse, or a stateful
-    /// migration not accepted with `--accept-migrations`. Code 3.
+    /// deploy would stop: a write the cluster would refuse, a stateful
+    /// migration not accepted with `--accept-migrations`, or, for
+    /// `kix plan`, a data migration from `kix upgrade` that no one has
+    /// acknowledged. Code 3.
     PlanWouldStop,
     /// `kix upgrade` finished or stopped, and a person must review what
     /// changed or edit `flake.nix` by hand. Code 3.

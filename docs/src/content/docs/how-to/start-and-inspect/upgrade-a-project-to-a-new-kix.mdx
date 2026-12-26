@@ -193,8 +193,9 @@ packages that none of the upgraded clusters install before or after the
 upgrade. Every stored-data change still requires acknowledgement while an
 upgrade is unfinished, after an upgrade from Kix 0.10.0-rc.4 or older, or when
 the upgraded clusters install no built-in packages. Until you acknowledge a
-required change, `kix deploy` stops with an error.
-The error prints the release note. Read it, take any backup it asks for, and
+required change, `kix deploy` stops with an error before it contacts the
+cluster, and `kix plan` says that the deploy would stop and exits `3`.
+Both print the release note. Read it, take any backup it asks for, and
 acknowledge the change by ID:
 
 <Command commands={["kix upgrade --acknowledge K0012"]} cwd="my-project/" />

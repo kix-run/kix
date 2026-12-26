@@ -48,6 +48,12 @@ pub fn run(args: &PlanArgs, save: Option<&Path>, ctx: &mut CommandContext) -> Re
     refuse_saving_operator_removed(args, save)?;
     // `Command::formats` allows only text and Markdown.
     let format = output::format();
+    // `kix deploy` refuses on these data migrations before it plans, so the
+    // plan says so and exits as a plan that would stop.
+    let unacknowledged = match super::project_dir(&ctx.global.flake) {
+        Some(dir) => super::upgrade::Unacknowledged::of(&dir, &args.cluster)?,
+        None => None,
+    };
     let Some(mut p) = prepare(args, flags_of(args), None, ctx)? else {
         // A plan file needs a plan, and a caller that asked for one must
         // not find exit 0 and no file.
@@ -56,6 +62,10 @@ pub fn run(args: &PlanArgs, save: Option<&Path>, ctx: &mut CommandContext) -> Re
                 "the build has no resources, so there is no plan to save; {} was not written",
                 path.display()
             ));
+        }
+        if let Some(u) = &unacknowledged {
+            output::progress_text(&u.plan_text());
+            return Ok(Exit::PlanWouldStop);
         }
         return Ok(Exit::Success);
     };
@@ -74,19 +84,28 @@ pub fn run(args: &PlanArgs, save: Option<&Path>, ctx: &mut CommandContext) -> Re
     }
 
     match format {
-        OutputFormat::Markdown => print!("{}", markdown(&p, &doc)),
+        OutputFormat::Markdown => {
+            let mut text = markdown(&p, &doc);
+            if let Some(u) = &unacknowledged {
+                text.push_str(&u.plan_markdown());
+            }
+            print!("{text}");
+        }
         _ => {
             if !output::quiet() {
                 print_migrations(&doc, p.checked.flags().accept_migrations);
                 // A plan exists to be read, so it always shows each change.
                 print_text(&p, &doc, true, "deploy");
+                if let Some(u) = &unacknowledged {
+                    output::progress_text(&u.plan_text());
+                }
             }
         }
     }
 
     let migrations_refused =
         !doc.migrations.items().is_empty() && !p.checked.flags().accept_migrations;
-    if doc.stops() || migrations_refused {
+    if doc.stops() || migrations_refused || unacknowledged.is_some() {
         return Ok(Exit::PlanWouldStop);
     }
     // A deploy that only records the build still writes to the cluster, so

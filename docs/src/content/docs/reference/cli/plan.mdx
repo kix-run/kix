@@ -179,6 +179,10 @@ say:
   lists up to 20 objects, those with finalizers first. Kix still allows the
   deploy, and the warning does not change the exit code.
 - `Not checked by the dry run (N)`, grouped by reason, five names per group.
+- `The deploy would stop before contacting the cluster`, when `kix-upgrade.json`
+  lists a data migration that no one has acknowledged for this cluster. It
+  prints each migration's release note and the `kix upgrade --acknowledge`
+  command to run before `kix deploy`.
 - A closing note that no preview checks whether Pods start, pull their
   images, and pass their readiness probes.
 
@@ -424,7 +428,7 @@ cannot see, and for how `kix deploy --offline` plans again once it connects.
 | --- | --- |
 | `0` | The deploy would not change or delete any objects, and would leave the active deployment unchanged |
 | `2` | The deploy would change or delete objects, or check the build and record it as the active deployment |
-| `3` | The deploy would stop: a refused write, a refused prune delete, or a stateful migration (including a replacement that deletes data, or a lower `dataVersion`) without `--accept-migrations` |
+| `3` | The deploy would stop: a refused write, a refused prune delete, a stateful migration (including a replacement that deletes data, or a lower `dataVersion`) without `--accept-migrations`, or a data migration from `kix upgrade` that no one has acknowledged |
 | `1` | Evaluation, build, or cluster error |
 
 Even when no objects need to change or be deleted, `kix plan` exits `2` if the

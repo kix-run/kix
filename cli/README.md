@@ -701,9 +701,12 @@ alone and changes no decision.
   target below the version the project is pinned to now. A resume never runs the
   version the upgrade started from, and refuses when `before` is gone.
   Another run refuses while the last state has unacknowledged
-  `dataChanges`. `check_deploy` (called from `main` for every deploy but a
-  dry run, before the runtime check) refuses while `dataChanges` holds a
-  reference not in `acknowledged`; `--acknowledge` adds to it.
+  `dataChanges`. `Unacknowledged::of` decides which `dataChanges` hold back a
+  deploy of a cluster: references not in `acknowledged`, for a cluster the
+  upgrade built. `check_deploy` (called from `main` for every deploy but a
+  dry run, before the runtime check) refuses on them, and `kix plan` prints
+  `plan_text` or `plan_markdown` and exits 3; `--acknowledge` adds to
+  `acknowledged`.
 - `halt.rs`: `Halt`, how a run ends early. Every phase returns
   `Flow<T>` (`Result<T, Halt>`): `Refused(text)` prints the text and exits
   1, `Stopped(exit)` exits with a code after the phase printed why, and
@@ -720,8 +723,8 @@ alone and changes no decision.
   `stopped_lines`), all in `phases.rs`, and `finish` (compare, notes,
   review list; `finished_status` decides the final status) in `finish.rs`.
   `subprocess.rs` runs the other Kix (`run_kix`, `clusters`,
-  `new_command_line`), and `acknowledge.rs` holds `--acknowledge` and
-  `check_deploy`. The builds live under
+  `new_command_line`), and `acknowledge.rs` holds `--acknowledge`,
+  `check_deploy`, and `Unacknowledged`. The builds live under
   `default_cache_dir()/upgrade/<sha256 of the project path, 16 hex>/`
   (`before/`, and one directory per version). `Run::step` plans the
   library move, and stops for a `flake.nix` edit, before it installs the
@@ -1304,9 +1307,11 @@ over that plan through `ops::DryRun`, so every SSA and DELETE goes with
   exits 1 before applying anything. `--on-error continue` applies the rest.
 - **Exit status.** `kix plan` exits 0 when nothing would change, 2 when
   something would (a prune `delete` fate counts, `Plan::has_changes`), and 3
-  when the deploy would stop (a refusal, or a
+  when the deploy would stop (a refusal, a
   stateful migration, a replace that deletes data and an object whose data
-  version goes back included, without `--accept-migrations`).
+  version goes back included, without `--accept-migrations`, or a data
+  migration in `kix-upgrade.json` that `kix deploy` would refuse on,
+  `upgrade::Unacknowledged`).
 - **Offline.** `--offline` connects to nothing: the plan
   compares the cached build with the new one, `made_by: builds`, and every
   write-path check, and drift, is `not_checked` with reason `builds_only`.
