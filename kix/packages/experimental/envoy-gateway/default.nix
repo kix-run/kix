@@ -389,9 +389,10 @@ in
         on top. Set only the differences. Header changes and other lists are
         combined as in `httpsClientTrafficPolicy`.
 
-        For settings that only one host needs, give the host a listener with
-        its own `hostname` in `listeners`. Of the listeners on a port, Envoy
-        uses the one with the most specific hostname that matches.
+        For settings that only one host needs, give the host an HTTPS
+        listener with its own `hostname` in `listeners`. Of the HTTPS
+        listeners on a port, Envoy uses the one with the most specific
+        hostname that matches.
 
         Kix rejects `targetRef`, `targetRefs`, and `targetSelectors`. It
         also fails evaluation when a name is not an active listener, or is an
@@ -854,24 +855,28 @@ in
             unknown = lib.subtractLists (map (l: l.name) activeListeners) (
               builtins.attrNames config.listenerClientTrafficPolicies
             );
-            # The other HTTP listeners on the port. Envoy serves them all with
-            # one connection manager, which holds these settings
-            # (validatePortOverlapForClientTrafficPolicy in the same file).
-            sharingPort = l: builtins.filter (o: o.name != l.name && o.port == l.port) httpListeners;
+            # The other HTTP listeners on the same container port. Envoy
+            # serves them all with one connection manager, which holds these
+            # settings (validatePortOverlapForClientTrafficPolicy in the same
+            # file).
+            sharingPort =
+              l:
+              builtins.filter (o: o.name != l.name && containerPort o.port == containerPort l.port) httpListeners;
+            withPort = l: "\"${l.name}\" (port ${toString l.port})";
           in
           map (n: {
             option = option n;
             message = "`${option n}` is set, but this Gateway has no active listener named \"${n}\". Its active listeners: ${
               lib.concatMapStringsSep ", " (l: l.name) activeListeners
             }. Kix omits HTTPS listeners that have neither `tls.certificateRefs` nor a `clusterIssuer` dependency.";
-            fix = "Name an active listener in `listenerClientTrafficPolicies`, or remove `${option n}`.";
+            fix = "Correct the name, remove `${option n}`, or, for an HTTPS listener that Kix omits, configure its certificate (`tls.certificateRefs` or `deps.clusterIssuer`).";
           }) unknown
           ++ map (l: {
             option = option l.name;
-            message = "`${option l.name}` is set, but HTTP listener \"${l.name}\" shares port ${toString l.port} with ${
-              lib.concatMapStringsSep ", " (o: "\"${o.name}\"") (sharingPort l)
+            message = "`${option l.name}` is set, but HTTP listener ${withPort l} shares its port on the Envoy proxies with ${
+              lib.concatMapStringsSep ", " withPort (sharingPort l)
             }. Envoy Gateway refuses a ClientTrafficPolicy for only one of the HTTP listeners on a port.";
-            fix = "Move these settings to `clientTrafficPolicy`, or give listener \"${l.name}\" a port of its own.";
+            fix = "Move these settings to `clientTrafficPolicy`, which applies to every listener, and remove `${option l.name}`, or give listener \"${l.name}\" another port.";
           }) (builtins.filter (l: hasOwnClientTraffic l && sharingPort l != [ ]) httpListeners);
         # Envoy runs unprivileged, so the controller moves a listener port
         # below 1024 up by 10000, unless proxySpec sets

@@ -1622,6 +1622,19 @@ in
       && evalFails (clusterOf (ownFor "printers"))
       && evalFails (clusterOf (ownFor "placeholder"))
       && evalFails (clusterOf (ownFor "devices"))
+      # Envoy listens for port 80 on 10080.
+      && evalFails (
+        clusterOf (
+          ownFor "http"
+          // {
+            listeners = [
+              (httpListener "http" 80)
+              (httpListener "shifted" 10080)
+              (httpsListener "https" "*.example.com")
+            ];
+          }
+        )
+      )
       && evalFails (clusterOf {
         listenerClientTrafficPolicies.admin.targetRefs = [ ];
       })
