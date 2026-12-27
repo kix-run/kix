@@ -823,6 +823,16 @@ in
               summary = "${instance} has fewer replicas than pods";
               description = "The primary has {{ $value }} connected replicas, below the ${toString (config.replicas - 1)} the StatefulSet runs.";
             };
+            # The primary counts a replica that is in the middle of a full copy
+            # as connected. The replica itself reports its link as up only
+            # when it has all the data.
+            ValkeyReplicaOutOfSync = {
+              expr = "redis_master_link_up{${sel}} == 0";
+              "for" = "5m";
+              severity = "warning";
+              summary = "${instance} has a replica that does not follow the primary";
+              description = "Replica {{ $labels.pod }} has not been in sync with the primary for 5 minutes, so it may lack recent writes. Either it cannot reach the primary, or its full copy of the data takes long or keeps starting again. Read its log: `kubectl logs -n ${scope.namespaceName} {{ $labels.pod }} -c valkey`.";
+            };
             # count() over no series is empty, so absent() supplies a zero,
             # with the namespace and service labels, when no pod is primary.
             ValkeyPrimaryCount = {
