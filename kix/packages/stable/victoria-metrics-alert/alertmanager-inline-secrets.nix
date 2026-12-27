@@ -59,29 +59,10 @@ let
     sigv4.secret_key = "sigv4 has no file form: leave `access_key` and `secret_key` unset and Alertmanager takes the AWS default credentials (a web identity token, or the credentials file that `profile` names)";
   };
 
-  # Return "<path>: <remedy>" entries for every inline secret under `v`.
-  walk =
-    path: parent: v:
-    if builtins.isAttrs v then
-      lib.concatLists (
-        lib.mapAttrsToList (
-          k: child:
-          let
-            here = "${path}.${k}";
-            remedy = secretKeysIn.${parent}.${k} or secretKeys.${k} or null;
-          in
-          if remedy != null && builtins.isString child && child != "" then
-            [ "${here} (${remedy})" ]
-          else
-            walk here k child
-        ) v
-      )
-    else if builtins.isList v then
-      lib.concatLists (lib.imap0 (i: walk "${path}[${toString i}]" parent) v)
-    else
-      [ ];
-
-  found = walk "settings" "" settings;
+  found = import ../../inline-credentials.nix { inherit lib; } {
+    option = "settings";
+    inherit secretKeys secretKeysIn;
+  } settings;
 in
 if found == [ ] then
   settings

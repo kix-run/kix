@@ -369,6 +369,7 @@ in
     in
     (
       refused { customResources.gadgets = own; }
+      && refused { customResources."gadgets.other.example" = removeAttrs own [ "metrics" ]; }
       && refused {
         customResources."gadgets.other.example" = own;
         extraArgs = [ "--custom-resource-state-config-file=/etc/own.yaml" ];

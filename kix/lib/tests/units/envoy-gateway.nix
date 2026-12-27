@@ -919,12 +919,12 @@ in
     )
     || throw "proxy egress: ${builtins.toJSON { inherit rendered proxyOut; }}";
 
-  # With `backendNamespaces`, the proxies reach the cluster's DNS, the
+  # With `backendPods`, the proxies reach the cluster's DNS, the
   # controller's xDS and Wasm ports, and the pods in the listed namespaces,
   # and the Gateway's own namespace only when it is listed. An entry can
   # narrow its namespace to pods with certain labels and to certain ports.
   # Without the option the policy is the one above.
-  envoy-gateway-backend-namespaces =
+  envoy-gateway-backend-pods =
     let
       egressOf =
         config:
@@ -936,7 +936,7 @@ in
         )).spec.egress;
       unlimited = egressOf { };
       limited = egressOf {
-        backendNamespaces = [
+        backendPods = [
           "shop"
           ns
           "shop"
@@ -956,12 +956,11 @@ in
       # Cilium's rendering of a rule for every pod in one namespace.
       cilium = import ../../../packages/experimental/cilium/netpol-rules.nix { inherit lib; };
       gatewayOut =
-        extra: backendNamespaces:
+        extra: backendPods:
         (clusterWith {
           inherit extra;
-          config = { inherit backendNamespaces; };
-        }).instances.${ns}.gw.out;
-      outOf = extra: backendNamespaces: (gatewayOut extra backendNamespaces).backendNamespaces;
+          config = { inherit backendPods; };
+        }).instances.${ns}.gw.out.backendPods;
       narrow = {
         namespace = "blog";
         podSelector.app = "web";
@@ -1000,15 +999,12 @@ in
         } == {
           toEndpoints = [ { matchLabels."k8s:io.kubernetes.pod.namespace" = "shop"; } ];
         }
-      && egressOf { backendNamespaces = null; } == unlimited
-      && outOf netpolOn [ "shop" ] == [ "shop" ]
-      && outOf { } [ "shop" ] == null
-      && outOf netpolOn null == null
-      && outOf netpolOn [ narrow ] == [ "blog" ]
-      && (gatewayOut netpolOn [ narrow ]).backendPods == [ narrow ]
-      && (gatewayOut { } [ narrow ]).backendPods == null
+      && egressOf { backendPods = null; } == unlimited
+      && gatewayOut netpolOn [ narrow ] == [ narrow ]
+      && gatewayOut { } [ narrow ] == null
+      && gatewayOut netpolOn null == null
     )
-    || throw "envoy-gateway backend namespaces: ${builtins.toJSON limited}";
+    || throw "envoy-gateway backend pods: ${builtins.toJSON limited}";
 
   # A PodDisruptionBudget set in proxySpec replaces the package's, so the
   # EnvoyProxy never carries both minAvailable and maxUnavailable.

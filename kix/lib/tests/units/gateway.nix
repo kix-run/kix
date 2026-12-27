@@ -207,8 +207,6 @@ in
     && !succeeds (contract.check scope importOut)
     && !succeeds (contract.check scope (providerOut // { podNamespace = null; }))
     && !succeeds (contract.check scope (providerOut // { podSelector = { }; }))
-    && succeeds (contract.check scope (providerOut // { backendNamespaces = [ "appns" ]; }))
-    && !succeeds (contract.check scope (providerOut // { backendNamespaces = "appns"; }))
     && succeeds (
       contract.check scope (
         providerOut
@@ -783,15 +781,15 @@ in
     && evalFails (via "web.test.local" "*.example.com" [ ])
     && urlOf (via "web.test.local" "*.test.local" [ "devices" ]) == "https://web.test.local";
 
-  # Where `backendNamespaces` names pods, an application is refused unless one
+  # Where `backendPods` names pods, an application is refused unless one
   # entry has only labels of its Service's selector, and its pod port, 8080.
   gateway-expose-needs-reachable-pods =
     let
       via =
-        backendNamespaces:
+        backendPods:
         exposedVia {
           package = envoyGateway;
-          config = { inherit backendNamespaces; };
+          config = { inherit backendPods; };
         } netpolOn;
       entry = {
         namespace = "appns";
@@ -815,26 +813,32 @@ in
     && evalFails (via [ (entry // { podSelector.app = "other"; }) ])
     && evalFails (via [ (entry // { namespace = "other"; }) ]);
 
-  # An application in a namespace that `backendNamespaces` leaves out is
+  # An application in a namespace that `backendPods` leaves out is
   # refused, and one in a listed namespace is not. Without network policy
   # nothing limits the proxies, so the list refuses nothing. An import may
   # publish the field too.
   gateway-expose-needs-a-reachable-namespace =
     let
       via =
-        backendNamespaces:
+        backendPods:
         exposedVia {
           package = envoyGateway;
           config = {
-            inherit backendNamespaces;
+            inherit backendPods;
           };
         };
       imported =
-        backendNamespaces:
+        namespace:
         exposedVia {
           package = eval.mkImport {
             out = importOut // {
-              inherit backendNamespaces;
+              backendPods = [
+                {
+                  inherit namespace;
+                  podSelector = { };
+                  ports = [ ];
+                }
+              ];
             };
           };
           aliases = [ "gateway" ];
@@ -845,8 +849,8 @@ in
     && evalFails (via [ "other" ] netpolOn)
     && evalFails (via [ ] netpolOn)
     && succeeds (manifests (via [ "other" ] { }))
-    && succeeds (manifests (imported [ "appns" ]))
-    && evalFails (imported [ "other" ]);
+    && succeeds (manifests (imported "appns"))
+    && evalFails (imported "other");
 
   # Two Gateways that both answer `gateway` are refused when a package
   # routes through the alias, so a forgotten `aliases = [ ]` cannot send a

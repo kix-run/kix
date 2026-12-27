@@ -217,11 +217,15 @@ let
         a: b:
         a
         // {
-          resource = {
-            inherit (a.resource) groupVersionKind;
-            metricNamePrefix = "";
-            metrics = standaloneMetrics a.resource ++ standaloneMetrics b.resource;
-          };
+          resource =
+            removeAttrs (a.resource // b.resource) [
+              "commonLabels"
+              "labelsFromPath"
+            ]
+            // {
+              metricNamePrefix = "";
+              metrics = standaloneMetrics a.resource ++ standaloneMetrics b.resource;
+            };
         };
     in
     map (k: builtins.foldl' join k (builtins.filter (sameKind k) own)) declared

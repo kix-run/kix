@@ -1,6 +1,6 @@
 +++
 kind = "added"
-packages = ["experimental/envoy-gateway"]
-library = ["kix.contracts.gateway"]
+packages = ["experimental/envoy-gateway", "experimental/envoy-gateway-controller"]
+library = ["kix.expose"]
 +++
-An entry of `backendNamespaces` on `envoy-gateway` can name certain pods and ports, as `{ namespace; podSelector; ports; }`, so that the network policy lets the proxies reach only the backends they serve. The `gateway` contract publishes these entries in `backendPods`, and `kix.expose` fails evaluation for a Service that no entry covers.
+`envoy-gateway` adds a `backendPods` option. With a list, the network policy lets the proxies reach only the pods it names, the cluster's DNS, and the Envoy Gateway controller. An entry is the name of a namespace, for all its pods, or `{ namespace; podSelector; ports; }`. The default, `null`, lets them reach every pod as before. `kix.expose` fails evaluation for an application with a Service that no entry covers.

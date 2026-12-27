@@ -106,51 +106,24 @@ let
     };
   };
 
-  # Settings that hold a credential in clear text (the fields of type `Secret`
-  # in config/http_config.go of prometheus/common v0.74.0). Each has a
-  # `_file` form.
-  credentialKeys = [
-    "bearer_token"
-    "client_certificate_key"
-    "client_secret"
-    "credentials"
-    "password"
-  ];
-
-  # Header names, in lower case, whose value is a login. The exporter takes
-  # headers in `headers`, `proxy_connect_header`, and a gRPC module's
-  # `metadata`. The setting `authorization` is an attribute set.
-  loginHeaders = [
-    "authorization"
-    "proxy-authorization"
-  ];
-
-  # Return true for a URL with a login in it, such as
-  # `http://user:password@proxy.example.com`.
-  hasLogin = v: builtins.isString v && builtins.match "[^/?#]*(//)?[^/?#]*@.*" v != null;
-
-  # Return the paths under `value`, the setting `parent` at `path`, that hold
-  # a credential in clear text.
-  credentialsIn =
-    path: parent: value:
-    builtins.concatLists (
-      lib.mapAttrsToList (
-        key: v:
-        let
-          here = "${path}.${key}";
-        in
-        if builtins.isAttrs v then
-          credentialsIn here key v
-        else
-          lib.optional (
-            builtins.elem key credentialKeys
-            || (parent == "tls_config" && key == "key")
-            || key == "secrets"
-            || builtins.elem (lib.toLower key) loginHeaders
-            || (key == "proxy_url" && hasLogin v)
-          ) here
-      ) value
-    );
+  # Settings that hold a credential (the fields of type `Secret` in
+  # config/http_config.go of prometheus/common v0.74.0), and the header.
+  secretKeys =
+    lib.genAttrs [
+      "bearer_token"
+      "client_certificate_key"
+      "client_secret"
+      "credentials"
+      "key"
+      "password"
+    ] (k: "use `${k}_file`")
+    // {
+      secrets = "use `files`";
+    }
+    // lib.genAttrs [
+      "Authorization"
+      "authorization"
+    ] (_: "use `authorization.credentials_file` or `basic_auth.password_file`");
 in
 {
   meta = {
@@ -173,7 +146,7 @@ in
             target = lib.mkOption {
               type = lib.types.str;
               example = "https://www.example.com/health";
-              description = "What to probe: a URL for an HTTP module, `host:port` for a TCP module.";
+              description = "What to probe: a URL for an HTTP module, `host:port` for a TCP module. It becomes a label of the probe's series, so a URL must have no login in it.";
             };
             module = lib.mkOption {
               type = lib.types.str;
@@ -230,7 +203,7 @@ in
           };
         };
       };
-      description = "Modules of the exporter's configuration, added to `http_2xx`, `tcp_connect`, and `tcp_tls`. One with the same name replaces the package's. They land in a ConfigMap, so a credential written here is refused.";
+      description = "Modules of the exporter's configuration, added to `http_2xx`, `tcp_connect`, and `tcp_tls`. One with the same name replaces the package's. They land in a ConfigMap, so name the file of a credential in place of the credential. The build refuses a setting such as `password` and an `Authorization` header. It does not look for a login in a URL or in another header.";
     };
 
     certificateWarnDays = lib.mkOption {
@@ -278,31 +251,21 @@ in
           dep = probeCredentials;
         };
 
-        inlineCredentials = credentialsIn "modules" "" config.modules;
+        inlineCredentials = import ../../inline-credentials.nix { inherit lib; } {
+          option = "modules";
+          inherit secretKeys;
+        } config.modules;
         modules =
           if inlineCredentials != [ ] then
             scope.fail {
               option = "modules";
               message = "${builtins.concatStringsSep ", " inlineCredentials} would land in a ConfigMap in clear text.";
-              fix = "Wire a secret as `deps.probeCredentials` and name its file under ${credentialsDir}: with the `_file` form of a key, with `files` in place of `secrets`, and for an Authorization header with `authorization.credentials_file` or `basic_auth.password_file`. For a proxy with a login, set `proxy_from_environment` and give `HTTPS_PROXY` in `env` from a secret.";
+              fix = "Wire a secret as `deps.probeCredentials` and name its file under ${credentialsDir}.";
             }
           else
             defaultModules // config.modules;
 
         unknown = lib.filterAttrs (_: probe: !(modules ? ${probe.module})) config.probes;
-        withLogin = builtins.attrNames (lib.filterAttrs (_: probe: hasLogin probe.target) config.probes);
-
-        # Return the namespace in the name of a Service, such as
-        # `<service>.<namespace>.svc`, or null for another name.
-        namespaceOf =
-          host:
-          let
-            labels = lib.splitString "." (
-              lib.removeSuffix ".${clusterConfig.clusterDomain}" (lib.toLower (lib.removeSuffix "." host))
-            );
-            count = builtins.length labels;
-          in
-          if count >= 3 && lib.last labels == "svc" then builtins.elemAt labels (count - 2) else null;
 
         # Return where the probe `p` goes: whether its host is inside the
         # cluster, and the TCP ports it needs, or null for any port.
@@ -318,7 +281,6 @@ in
           in
           {
             inCluster = address != null && kix.endpoints.isClusterHost clusterConfig.clusterDomain address.host;
-            namespace = if address == null then null else namespaceOf address.host;
             ports =
               if
                 address == null
@@ -340,12 +302,10 @@ in
 
         # The policy of a Service's traffic applies to the pod's port, which
         # the target does not give, so an intent for any port passes.
-        isOpen =
-          destination:
+        insideIsOpen =
           !(kix.endpoints.egressEnforced scope)
           || kix.endpoints.platformIntentCovers {
             inherit clusterConfig;
-            targetNamespace = destination.namespace;
             namespace = scope.namespaceName;
             inherit (scope) selectorLabels;
             targets = [
@@ -354,13 +314,9 @@ in
               "pods"
             ];
           };
-        closed = lib.filterAttrs (
-          _: p:
-          let
-            destination = destinationOf p;
-          in
-          destination.inCluster && !(isOpen destination)
-        ) config.probes;
+        closed = lib.optionalAttrs (!insideIsOpen) (
+          lib.filterAttrs (_: p: (destinationOf p).inCluster) config.probes
+        );
 
         # The exporter parses flags with kingpin (blackbox_exporter's main.go).
         args = kix.mergeArgs {
@@ -388,20 +344,12 @@ in
                 fix = "Add it to modules, or use one of ${builtins.concatStringsSep ", " (builtins.attrNames modules)}.";
               }) unknown
             )
-          else if withLogin != [ ] then
-            scope.fail (
-              map (probe: {
-                option = "probes.${probe}.target";
-                message = "The target of probe ${probe} has a login in it, which would land in the ServiceMonitor and in the `instance` label of its series.";
-                fix = "Take the login out of the URL, wire a secret as `deps.probeCredentials`, and use a module with `http.basic_auth` and `password_file`.";
-              }) withLogin
-            )
           else if closed != { } then
             scope.fail (
               lib.mapAttrsToList (probe: p: {
                 option = "probes.${probe}.target";
                 message = "Probe ${probe} goes to ${p.target}, inside the cluster, and the cluster's network policy stops the exporter from reaching it.";
-                fix = "Add an entry to networkPolicy.platformIntents with namespace = \"${scope.namespaceName}\", podSelector.\"app.kubernetes.io/instance\" = \"${name}\", and egress to \"pods\", or to \"apiserver\" for the API server. A rule to \"pods\" that sets `namespace` must name the target's. Give the target's pods an entry with ingress from \"all-pods\".";
+                fix = "Add an entry to networkPolicy.platformIntents with namespace = \"${scope.namespaceName}\", podSelector.\"app.kubernetes.io/instance\" = \"${name}\", and egress to \"pods\", or to \"apiserver\" for the API server. Give the target's pods an entry with ingress from \"all-pods\".";
               }) closed
             )
           else
@@ -497,22 +445,19 @@ in
               selector = self.deployment.out.selector;
               # The pods are the Deployment's, which is in the build.
               operandOf = null;
-              egress =
-                (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-                  intents.targets.egress = [
-                    (
-                      {
-                        to = "world";
-                      }
-                      // lib.optionalAttrs (!everyPort) {
-                        ports = map (number: {
-                          port = number;
-                          protocol = "TCP";
-                        }) ports;
-                      }
-                    )
-                  ];
-                }).egressRules;
+              egressIntents = [
+                (
+                  {
+                    to = "world";
+                  }
+                  // lib.optionalAttrs (!everyPort) {
+                    ports = map (number: {
+                      port = number;
+                      protocol = "TCP";
+                    }) ports;
+                  }
+                )
+              ];
             };
 
         service =
