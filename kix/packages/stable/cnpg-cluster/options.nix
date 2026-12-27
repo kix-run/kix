@@ -57,6 +57,12 @@
       example = "30s";
       description = "Maximum replay lag before `CNPGReplicationLagHigh` fires, as a Prometheus duration.";
     };
+    maxArchiveAge = lib.mkOption {
+      type = kix.types.promDuration;
+      default = "15m";
+      example = "5m";
+      description = "How long finished WAL segments may wait with none archived before `CNPGWALArchivingStalled` fires, as a Prometheus duration.";
+    };
     maxBackupAge = lib.mkOption {
       type = lib.types.nullOr kix.types.promDuration;
       default = null;

@@ -931,7 +931,7 @@ in
         service = "metricsService";
         alerts = {
           RookCephOperatorDown = {
-            expr = "sum by (namespace, service) (up{${sel}}) == 0 or absent(up{${sel}})";
+            expr = kix.targetDownExpr { selector = sel; };
             "for" = "15m";
             severity = "warning";
             summary = "The Rook operator is down.";

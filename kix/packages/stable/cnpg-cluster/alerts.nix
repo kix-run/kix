@@ -50,6 +50,7 @@ let
   runbook =
     alert:
     "https://github.com/cloudnative-pg/charts/blob/main/charts/cluster/docs/runbooks/${alert}.md";
+  archiveAge = config.metrics.maxArchiveAge;
   xidAge =
     threshold:
     "max by (namespace, job, datname) (cnpg_pg_database_xid_age{${sel}}) > ${threshold} or max by (namespace, job, datname) (cnpg_pg_database_mxid_age{${sel}}) > ${threshold}";
@@ -140,6 +141,15 @@ kix.alerts {
       severity = "warning";
       summary = "A CloudNativePG instance fails to archive WAL.";
       description = "The last WAL archive attempt of {{ $labels.pod }} in ${cluster} failed and none has succeeded since. Unarchived WAL stays on the volume until it fills, and point-in-time recovery stops at the last archived segment. Check the plugin-barman-cloud container's log in that pod and the ObjectStore ${name}-backup.";
+    };
+    # A failed attempt is CNPGWALArchivingFailing's, so this one is left to
+    # an archiver that hangs. An idle database has no segment waiting.
+    CNPGWALArchivingStalled = {
+      expr = ''max by (namespace, job, pod) (cnpg_collector_pg_wal_archive_status{${sel},value="ready"}) > 0 and on (namespace, job, pod) cnpg_pg_replication_in_recovery{${sel}} == 0 unless on (namespace, job, pod) increase(cnpg_pg_stat_archiver_archived_count{${sel}}[${archiveAge}]) > 0 unless on (namespace, job, pod) cnpg_pg_stat_archiver_last_failed_time{${sel}} > cnpg_pg_stat_archiver_last_archived_time{${sel}}'';
+      "for" = "5m";
+      severity = "warning";
+      summary = "A CloudNativePG primary has WAL waiting and archives none.";
+      description = "{{ $value }} WAL segments of primary {{ $labels.pod }} in ${cluster} wait to be archived, and none has been archived for ${archiveAge} (metrics.maxArchiveAge). No attempt has failed, so the archiver may hang. A restore reaches only the last archived segment, and the waiting ones fill the volume. Check the plugin-barman-cloud container's log in that pod and the ObjectStore ${name}-backup.";
     };
     CNPGBackupMissing = {
       expr = "time() - max by (namespace, job) (${backupTs} > 0) > ${toString (kix.durations.toSeconds backupAge)}";
