@@ -161,6 +161,21 @@ in
       name = monitorName;
     } args;
 
+  # Return the PromQL expression that is true when Prometheus reaches no
+  # target that `selector` matches, for the `expr` of an alert. `up == 0`
+  # alone never fires once every target is gone, because the series is then
+  # absent. `by` lists the labels that name the instance: `job` in the place
+  # of `service` behind a PodMonitor, whose series have no `service`.
+  targetDownExpr =
+    {
+      selector,
+      by ? [
+        "namespace"
+        "service"
+      ],
+    }:
+    "sum by (${lib.concatStringsSep ", " by}) (up{${selector}}) == 0 or absent(up{${selector}})";
+
   # Return the alert definition for a controller-runtime operator whose
   # reconciles fail, for use as one entry of `alerts`.
   #

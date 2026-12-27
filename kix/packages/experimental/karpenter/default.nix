@@ -661,7 +661,7 @@ in
         service = "metricsService";
         alerts = {
           KarpenterDown = {
-            expr = "sum by (namespace, service) (up{${sel}}) == 0 or absent(up{${sel}})";
+            expr = kix.targetDownExpr { selector = sel; };
             "for" = "10m";
             severity = "critical";
             summary = "Karpenter is down.";

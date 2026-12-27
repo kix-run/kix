@@ -84,6 +84,27 @@ in
     )
     || throw "kix.monitor alerts: ${builtins.toJSON rules}";
 
+  # kix.targetDownExpr holds when every target is down and when none is left.
+  lib-monitor-target-down-expression =
+    let
+      selector = ''namespace="ops",service="web"'';
+      exprs = [
+        (kixlib.targetDownExpr { inherit selector; })
+        (kixlib.targetDownExpr {
+          inherit selector;
+          by = [
+            "namespace"
+            "job"
+          ];
+        })
+      ];
+    in
+    exprs == [
+      ''sum by (namespace, service) (up{namespace="ops",service="web"}) == 0 or absent(up{namespace="ops",service="web"})''
+      ''sum by (namespace, job) (up{namespace="ops",service="web"}) == 0 or absent(up{namespace="ops",service="web"})''
+    ]
+    || throw "kix.targetDownExpr: ${builtins.toJSON exprs}";
+
   # kix.reconcileErrorsAlert alerts on the share of failed reconciles with a
   # floor, scopes both counters to the selector, and groups by the given
   # labels and `controller`.

@@ -763,6 +763,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | Metrics toggle that does not restart the workload | metabase:172-176, 239-248; keycloak header 30-35 |
 | `kix.monitor` with alerts | openbao:418-425; clickhouse:669-672 and `alerts.nix` |
 | `kix.alerts` over a PodMonitor | `cnpg-cluster/alerts.nix`:57 |
+| `kix.targetDownExpr` for the alert that no target answers | coredns, `CoreDNSDown`; `envoy-gateway/alerts.nix` (`job` labels) |
 | `kix.reconcileErrorsAlert` for an operator | cnpg-operator:936; victoria-metrics-operator:354 (`job` labels) |
 | `kix.healthCheck` with a script file | victoria-metrics-agent:364-381 |
 | Checksum annotations from `out.contentHash`, `enableServiceLinks = false` | metabase:277-290 |

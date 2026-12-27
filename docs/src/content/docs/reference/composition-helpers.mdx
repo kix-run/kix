@@ -365,6 +365,24 @@ For packages that define `PrometheusRule` alerts without a `ServiceMonitor` (for
 
 `kix.alerts` accepts `alerts`, `name` (defaults to `scope.instanceName`), `extraLabels`, and `rulesPart` (defaults to `"prometheusRules"`), and is gated by `config.metrics.enabled` (default `true`).
 
+### No target answers (`kix.targetDownExpr`)
+
+`kix.targetDownExpr` returns the PromQL expression for an alert that fires when Prometheus reaches none of an application's targets. `up == 0` alone does not fire once every target is gone, because the series is then absent, so the expression also tests for that.
+
+```nix
+alerts = {
+  FooDown = {
+    expr = kix.targetDownExpr { selector = ''namespace="${ns}",service="${metricsServiceName}"''; };
+    "for" = "5m";
+    severity = "critical";
+    summary = "Foo is down.";
+    description = "Foo ${ns}/${name} has not answered Prometheus for 5 minutes.";
+  };
+};
+```
+
+`by` lists the labels that name the instance, `[ "namespace" "service" ]` by default. When scraping through a `PodMonitor`, or a `VMServiceScrape` that identifies the target by `job`, pass `[ "namespace" "job" ]`. For an alert that fires when some of the targets are down, write the expression yourself.
+
 ### Operator reconcile errors (`kix.reconcileErrorsAlert`)
 
 Operators built on controller-runtime increment `controller_runtime_reconcile_errors_total` on every failed reconcile, including optimistic-lock conflicts that a busy, healthy operator immediately retries. For operators that expose `controller_runtime_reconcile_total` and `controller_runtime_reconcile_errors_total`, `kix.reconcileErrorsAlert` builds a `"warning"` alert entry for `alerts`. It fires when a controller's 30-minute failure rate exceeds 10% (with at least three errors, `> 2.5` after `increase()` extrapolation) for 15 minutes.
