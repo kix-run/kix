@@ -372,7 +372,7 @@ Kix resolves each finding's outcome in the following order (first match wins):
 1. **Narrowest matching `scorecard.exceptions` entry.** Targets rank from narrowest to widest: `container`, `object`, `instance`, `namespace`, then `owner` (an entry's specificity is determined by the narrowest target it sets). When entries have the same narrowest target, an exact `rule` name overrides a `*` pattern, so setting `"*"` to `"info"` in `kube-system` while keeping `security.nonRoot` at `"error"` uses two entries with `namespace = "kube-system"`.
 2. **Package `accept` entry**, unless `scorecard.levels."<rule>".honorPackageAcceptances = false`.
 3. **Cluster-wide `scorecard.levels."<rule>"`.**
-4. **The rule's own level**: its `severity`, falling back to `scorecard.ruleDefaults.severity`, then `"warning"`. For built-in rules, library warnings, and package warnings, Kix caps this level at `scorecard.maxDefaultLevel` (default `"warning"`). Rules that the cluster defines in `scorecard.rules` are not capped.
+4. **The rule's own level**: its `severity`, falling back to `scorecard.ruleDefaults.severity`, then `"warning"`. For built-in rules, library warnings, and package warnings, Kix caps this level at `scorecard.maxDefaultLevel` (default `"warning"`). Rules that the cluster defines in `scorecard.rules` are not capped, except one that replaces a built-in rule under the same name.
 
 Explicit levels in `scorecard.levels` and `scorecard.exceptions` apply directly without being capped by `scorecard.maxDefaultLevel`, so `scorecard.levels."reliability.hasLivenessProbe" = "error";` fails the build even under the default `"warning"` cap.
 

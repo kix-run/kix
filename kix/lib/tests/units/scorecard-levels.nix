@@ -150,6 +150,60 @@ let
   ];
 in
 {
+  # A cluster's own rule keeps its level above the cap, also in a category with
+  # a dot in its name, and its finding carries the change record's id. A level
+  # that the cluster sets carries none.
+  scorecard-levels-own-rule-above-the-cap =
+    let
+      at =
+        ruleName: settings:
+        let
+          r = scorecard.resolve {
+            inherit ruleName;
+            settings = {
+              maxDefaultLevel = "warning";
+              rules."team.a".owned = { };
+            }
+            // settings;
+            rule.severity = "error";
+          };
+        in
+        {
+          inherit (r) severity aboveCap;
+        };
+      got = {
+        own = at "team.a.owned" { };
+        library = at "library.other" { };
+        set = at "team.a.owned" { levels."team.a.owned" = "error"; };
+        ids = builtins.filter (id: id != null) (ids {
+          rules.team.owned = {
+            description = "Fires on every Deployment.";
+            level = "manifest";
+            severity = "error";
+            tags = [ "test" ];
+            check =
+              { resource, ... }: lib.optional ((resource.kind or "") == "Deployment") { message = "owned"; };
+          };
+        });
+      };
+    in
+    got == {
+      own = {
+        severity = "error";
+        aboveCap = true;
+      };
+      library = {
+        severity = "warning";
+        aboveCap = false;
+      };
+      set = {
+        severity = "error";
+        aboveCap = false;
+      };
+      ids = [ "K5849" ];
+    }
+    || throw "own rule above the cap: ${builtins.toJSON got}";
+
   # Each step of the order of precedence wins over the steps below it:
   # the narrowest exception, then the package's acceptance, then
   # `scorecard.levels`, then the built-in level under the cap.

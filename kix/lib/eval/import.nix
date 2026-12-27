@@ -523,7 +523,6 @@ rec {
         "usesAtLeast"
         "holdsData"
         "replaceOnChange"
-        "definition"
       ];
       checkCrdEntry =
         entry:

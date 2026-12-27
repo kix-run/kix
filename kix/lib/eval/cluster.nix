@@ -1128,7 +1128,6 @@ in
         # Read where each role's rules came from while the manifests still
         # carry string context.
         rbacSources = map (r: validate.rbacSourcesOf r.rawManifest) allResources;
-        crdDefinitions = builtins.filter (d: d != null) (map (r: r._crdDefinition or null) allResources);
       };
 
       outPathKey = r: if r ? outPath then pathKey r else "";

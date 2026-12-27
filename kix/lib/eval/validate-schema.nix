@@ -1,6 +1,5 @@
 # Check the custom resources of a build against the OpenAPI schemas of the
-# CRDs in the same build, and of the CRDs a reference gives as `definition`
-# (check 29). Reports what the API server refuses
+# CRDs in the same build (check 29). Reports what the API server refuses
 # whatever else runs in the cluster: a field the schema does not define, a
 # value of the wrong type, and a value outside an `enum`. A missing required
 # field is left to the deploy's dry run, because a mutating webhook can fill
@@ -124,23 +123,22 @@ let
 in
 {
   # Return the failures for `entries`, each `{ r; owner; }`: a manifest and
-  # the `<namespace>/<instance>` that owns it, or null. `definitions` are the
-  # CRDs that the build only references, as manifests.
+  # the `<namespace>/<instance>` that owns it, or null.
   schemaFailures =
-    { entries, definitions }:
+    entries:
     let
       # Schema by `<apiVersion>/<Kind>`.
       schemas = builtins.listToAttrs (
         builtins.concatMap (
-          crd:
+          e:
           map (v: {
-            name = "${crd.spec.group}/${v.name}/${crd.spec.names.kind}";
+            name = "${e.r.spec.group}/${v.name}/${e.r.spec.names.kind}";
             value = {
-              crd = crd.metadata.name;
+              crd = e.r.metadata.name;
               schema = v.schema.openAPIV3Schema;
             };
-          }) (builtins.filter (v: (v.schema or { }) ? openAPIV3Schema) (listOr (crd.spec.versions or [ ])))
-        ) (builtins.filter (r: r.kind == "CustomResourceDefinition") (map (e: e.r) entries) ++ definitions)
+          }) (builtins.filter (v: (v.schema or { }) ? openAPIV3Schema) (listOr (e.r.spec.versions or [ ])))
+        ) (builtins.filter (e: e.r.kind == "CustomResourceDefinition") entries)
       );
     in
     builtins.concatMap (

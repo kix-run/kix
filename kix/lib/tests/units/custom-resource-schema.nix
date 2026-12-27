@@ -6,7 +6,6 @@
   mkCluster,
   baseInstances,
   evalFails,
-  eval,
   ...
 }:
 
@@ -260,93 +259,5 @@ in
     }))
     && evalFails (clusterWith {
       replcas = 2;
-    });
-
-  # A reference to a CRD the build does not deploy checks the custom
-  # resources too, once it carries the CRD.
-  custom-resource-schema-of-a-reference =
-    let
-      reference = {
-        group = "example.com";
-        kind = "Gadget";
-        plural = "gadgets";
-        version = "v1";
-        holdsData = false;
-      };
-      # A cluster with one Gadget with a misspelt field, and the reference
-      # with `args` from `scope.mkCRDRef`.
-      viaRef =
-        args:
-        mkCluster [
-          baseInstances
-          {
-            instances.infra.gadget.package = {
-              meta.version = "test";
-              build =
-                { self, scope, ... }:
-                {
-                  gadgetCrd = scope.mkCRDRef (reference // { controller = null; } // args);
-                  gadget = scope.mkCR self.gadgetCrd {
-                    name = "g";
-                    spec.replcas = 2;
-                  };
-                  root = self.gadget;
-                };
-            };
-          }
-        ];
-      # The same with the reference from `kix.mkImport`.
-      viaImport =
-        args:
-        mkCluster [
-          baseInstances
-          {
-            instances.infra = {
-              gadgets.package = eval.mkImport { crds = [ (reference // args) ]; };
-              gadget.package = {
-                meta.version = "test";
-                build =
-                  {
-                    self,
-                    scope,
-                    gadgets,
-                    ...
-                  }:
-                  {
-                    gadget = scope.mkCR gadgets.out.crds.Gadget {
-                      name = "g";
-                      spec.replcas = 2;
-                    };
-                    root = self.gadget;
-                  };
-              };
-            };
-          }
-        ];
-      definition = crd gadgetSchema;
-      renamed = definition // {
-        spec = definition.spec // {
-          names.kind = "Widget";
-        };
-      };
-    in
-    !(evalFails (viaRef { }))
-    && !(evalFails (viaImport { }))
-    && evalFails (viaRef {
-      inherit definition;
-    })
-    && evalFails (viaImport {
-      inherit definition;
-    })
-    # The definition must be the one of the kind and version referenced.
-    && !(evalFails (viaRef {
-      definition = crd { type = "object"; };
-    }))
-    && evalFails (viaRef {
-      definition = renamed;
-    })
-    && evalFails (viaRef {
-      definition = crd { type = "object"; };
-      version = "v2";
     });
 }
