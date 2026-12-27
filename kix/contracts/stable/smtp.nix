@@ -137,20 +137,7 @@ let
             # The pods are the caller's own workload, which has a pod
             # template in the build.
             operandOf = null;
-            egress =
-              (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-                intents.mail.egress = [
-                  {
-                    to = "world";
-                    ports = [
-                      {
-                        port = smtp.portNumber;
-                        protocol = "TCP";
-                      }
-                    ];
-                  }
-                ];
-              }).egressRules;
+            worldPorts = [ smtp.portNumber ];
           };
 
       # Build the `mail` option set for a package that takes `smtp`.
