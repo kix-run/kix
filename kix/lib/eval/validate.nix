@@ -93,6 +93,8 @@ rec {
       # `manifests`. Null treats every role's rules as written in the
       # build.
       rbacSources ? null,
+      # The CRDs that references give as `definition`, as manifests.
+      crdDefinitions ? [ ],
     }:
     let
       resources = manifests;
@@ -1335,7 +1337,10 @@ rec {
       # --- 29. Custom resources match their CRD's schema ---
       # `eval/validate-schema.nix` owns the check.
 
-      customResourceSchemaFailures = schemaFailures entries;
+      customResourceSchemaFailures = schemaFailures {
+        inherit entries;
+        definitions = crdDefinitions;
+      };
 
       # Return the failures of one check, each with the check's name.
       named =
