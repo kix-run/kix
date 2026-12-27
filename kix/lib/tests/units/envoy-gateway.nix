@@ -334,7 +334,8 @@ in
   # each watched namespace gets a Role with the read rules, and no role
   # grants pods. The controller's network policy admits proxies from the
   # watched namespaces only. A Gateway in a namespace not watched, or a listed
-  # namespace the cluster lacks, is refused.
+  # namespace the cluster lacks, is refused. The configuration waits for the
+  # roles, because a running controller reloads it at once.
   envoy-gateway-watch-namespaces =
     let
       watching =
@@ -356,6 +357,8 @@ in
         ];
       ms = manifests (watching { });
       cfg = configOf ms;
+      configWaitsFor = dependsOn (byName "envoy-gateway-config" (ofKind "ConfigMap" ms));
+      rolePart = (watching { }).instances.${ns}.eg.raw;
       clusterRole = byName "eg-${ns}" (ofKind "ClusterRole" ms);
       resourcesOf = rules: lib.concatMap (rule: rule.resources) rules;
       watchRoles = builtins.filter (m: m.metadata.name == "eg-watch") (ofKind "Role" ms);
@@ -397,6 +400,9 @@ in
           "tokenreviews"
         ]
       && builtins.length watchRoles == 3
+      && lib.all (part: lib.hasInfix (k8s.extractStoreHash part.outPath) configWaitsFor) (
+        builtins.attrValues rolePart.clusterRole ++ builtins.attrValues rolePart.watchRole
+      )
       &&
         lib.all
           (
