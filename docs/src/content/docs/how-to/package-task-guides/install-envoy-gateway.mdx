@@ -252,10 +252,47 @@ config = {
 `httpsClientTrafficPolicy` holds only what differs on the HTTPS listeners.
 Kix adds the settings of `clientTrafficPolicy` to it, because Envoy Gateway
 applies one policy to a listener and ignores the other.
+`listenerClientTrafficPolicies` does the same
+[for one listener](#change-client-settings-for-one-host).
 
 If the proxy in front receives HTTPS and connects to the Gateway over plain
 HTTP, these settings tell the application `http`. Have the proxy connect to
 an HTTPS listener instead.
+
+## Change client settings for one host
+
+A setting in `clientTrafficPolicy` applies to every host on the Gateway. When
+only one host needs it, give that host a listener with its own `hostname`, and
+set only the differences under the listener's name:
+
+```nix
+config = {
+  listeners = [
+    # ... the other listeners
+    {
+      name = "admin";
+      port = 443;
+      protocol = "HTTPS";
+      hostname = "admin.example.com";
+      tls.certificateRefs = [ { name = "admin-example-com-tls"; } ];
+      allowedRoutes.namespaces.from = "All";
+    }
+  ];
+  listenerClientTrafficPolicies.admin.tls.clientValidation.caCertificateRefs = [
+    { name = "admin-client-ca"; }
+  ];
+};
+```
+
+Browsers then need a client certificate for `admin.example.com` and for no other
+host. Another HTTPS listener can use `*.example.com` on the same port, because
+Envoy uses the listener with the most specific hostname that matches the
+request. The check covers HTTPS only, so also set `httpsRedirect = true`, or do
+not serve the host on an HTTP listener.
+
+The listener keeps the settings of `clientTrafficPolicy` and
+`httpsClientTrafficPolicy`. An HTTP listener can have settings of its own only
+when no other HTTP listener uses its port.
 
 ## Rename a policy
 
@@ -341,8 +378,9 @@ was safe there.
 
 Use these settings only on a Gateway where no route or policy closes or
 protects a path. Two packages close paths: `glitchtip` with `metrics.enabled`,
-and the pull-only address of `harbor`. Give such an application a Gateway of its
-own.
+and the pull-only address of `harbor`. If the Gateway serves such an
+application, give the host that needs these settings a listener of its own and
+set them [for that listener only](#change-client-settings-for-one-host).
 :::
 
 ## Migrate from a Helm installation
