@@ -35,6 +35,13 @@
 #                              `ca.crt`, the CA that signed the source's
 #                              certificate. Required when `import.sslMode` is
 #                              verify-ca or verify-full.
+#   superuserPassword (optional)
+#                              Secret or secret-ref in this namespace holding
+#                              the password of the `postgres` superuser under
+#                              `password`, and `postgres` under `username`.
+#                              With it, the superuser can sign in over the
+#                              network with that password. Without it, the
+#                              operator leaves `postgres` without a password.
 #
 # Import: with `import` set, the Cluster names the source in
 # `externalClusters` and copies `import.databases` from it when it is
@@ -433,6 +440,7 @@ in
         importSource ? null,
         importPassword ? null,
         importCa ? null,
+        superuserPassword ? null,
         cloudIdentity ? null,
         ...
       }:
@@ -780,6 +788,16 @@ in
         }
         // lib.optionalAttrs (importCaRef != null) { sslRootCert = importCaRef; };
 
+        superuser = kix.contracts.secret.helpers.use {
+          inherit scope;
+          arg = "superuserPassword";
+          dep = superuserPassword;
+          keys = [
+            "username"
+            "password"
+          ];
+        };
+
         baseSpec = {
           inherit (config) instances resources;
           imageName = kix.image.ref config.image;
@@ -802,6 +820,10 @@ in
         }
         // lib.optionalAttrs (config.image.pullPolicy != null) {
           imagePullPolicy = config.image.pullPolicy;
+        }
+        // lib.optionalAttrs (superuser != null) {
+          enableSuperuserAccess = true;
+          superuserSecret.name = superuser.out.name;
         }
         // lib.optionalAttrs (config.extensions != [ ]) {
           postgresql.extensions = map (
@@ -897,6 +919,10 @@ in
               locked =
                 locked
                 ++ lib.optional backupOn [ "plugins" ]
+                ++ lib.optionals (superuser != null) [
+                  [ "enableSuperuserAccess" ]
+                  [ "superuserSecret" ]
+                ]
                 ++ [
                   [
                     "bootstrap"
