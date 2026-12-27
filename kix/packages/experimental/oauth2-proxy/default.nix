@@ -142,8 +142,24 @@ in
     { config, deps, ... }:
     let
       upstream = deps.upstream or { };
+      # Return the typed values in `v`, in nested sets and lists.
+      typedIn =
+        v:
+        if builtins.isList v then
+          builtins.concatMap typedIn v
+        else if !(builtins.isAttrs v) then
+          [ ]
+        else if v ? _type then
+          [ v ]
+        else
+          builtins.concatMap typedIn (builtins.attrValues v);
       resources = builtins.filter (r: r._type == "k8s-resource") (
-        lib.collect (v: v ? _type) (removeAttrs (upstream.raw or upstream) [ "meta" ])
+        typedIn (
+          removeAttrs (upstream.raw or upstream) [
+            "meta"
+            "root"
+          ]
+        )
       );
       isWayIn =
         m:

@@ -165,13 +165,16 @@ in
 
   # An application with an address of its own, such as the route that
   # `kix.expose` derives from `cluster.domain`, is refused, unless the part is
-  # removed or `acceptedRoutes` names it.
+  # removed or `acceptedRoutes` names it. A route in a list of resources counts
+  # too, and a published value that nothing reads stays unread.
   oauth2-proxy-refuses-another-way-in =
     let
       with' =
         {
           serviceType ? "ClusterIP",
           exposed ? true,
+          parts ? (_: { }),
+          published ? (_: { }),
           instance ? { },
           config ? { },
         }:
@@ -212,9 +215,13 @@ in
                           type = serviceType;
                         }
                         |> scope.mkResource;
-                      root = self.service;
+                      root = {
+                        resource = self.service;
+                        out = self.service.out // published scope;
+                      };
                     }
                   )
+                  ({ scope, ... }: parts scope)
                 ]
                 ++ lib.optional exposed (
                   kix.expose {
@@ -225,6 +232,20 @@ in
           }
           // instance;
         };
+      # A part that is a list with a route in it.
+      listed = scope: {
+        routes = [
+          (scope.mkResource {
+            apiVersion = "networking.k8s.io/v1";
+            kind = "Ingress";
+            name = "reports-admin";
+            spec.defaultBackend.service = {
+              name = "reports";
+              port.number = 3000;
+            };
+          })
+        ];
+      };
     in
     evalFails (with' { })
     && !(evalFails (with' {
@@ -242,6 +263,21 @@ in
     })
     && !(evalFails (with' {
       exposed = false;
+    }))
+    && evalFails (with' {
+      exposed = false;
+      parts = listed;
+    })
+    && !(evalFails (with' {
+      exposed = false;
+      parts = listed;
+      config.acceptedRoutes = [ "Ingress/reports-admin" ];
+    }))
+    && !(evalFails (with' {
+      exposed = false;
+      published = scope: {
+        adminUrl = scope.fail { message = "Nothing reads this address."; };
+      };
     }));
 
   # Each refusal has the control beside it that differs in that one setting.
