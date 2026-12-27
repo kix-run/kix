@@ -316,6 +316,7 @@ rec {
     "servedVersions"
     "crdScope"
     "installedBy"
+    "definition"
   ]
   ++ crdSharedArguments;
 
@@ -772,6 +773,9 @@ rec {
       servedVersions ? null,
       crdScope ? "Namespaced",
       installedBy ? null,
+      # The CustomResourceDefinition itself, whose schemas the build checks
+      # custom resources against. Kix does not deploy it.
+      definition ? null,
       ...
     }:
     let
@@ -815,6 +819,32 @@ rec {
             message = "${who}: crdScope is ${builtins.toJSON crdScope}.";
             fix = "Use \"Namespaced\" or \"Cluster\", as the CustomResourceDefinition's spec.scope says.";
           };
+
+      _validatedDefinition =
+        let
+          spec = definition.spec or { };
+          names = map (v: v.name) (spec.versions or [ ]);
+          absent = lib.subtractLists names _validatedServed;
+        in
+        if definition == null then
+          null
+        else if (definition.kind or null) != "CustomResourceDefinition" then
+          fail {
+            message = "${who}: definition is not a CustomResourceDefinition.";
+            fix = "Set definition to the manifest of the CRD, such as `builtins.fromJSON (builtins.readFile ./${plural}.json)`.";
+          }
+        else if (spec.group or null) != group || (spec.names.kind or null) != kind then
+          fail {
+            message = "${who}: definition is the CustomResourceDefinition of ${spec.group or "?"}/${spec.names.kind or "?"}.";
+            fix = "Pass the CustomResourceDefinition of ${group}/${kind}.";
+          }
+        else if absent != [ ] then
+          fail {
+            message = "${who}: definition has no version ${lib.concatStringsSep ", " absent}. It has ${lib.concatStringsSep ", " names}.";
+            fix = "Pass the CustomResourceDefinition of the release that runs in the cluster, or correct version and servedVersions.";
+          }
+        else
+          definition;
 
       declaration = declareKind {
         inherit
@@ -874,5 +904,6 @@ rec {
     marker
     // {
       out = marker.out // crdBuilders;
+      _crdDefinition = _validatedDefinition;
     };
 }

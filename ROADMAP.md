@@ -323,7 +323,7 @@
 
 ## Post eval validation (kix validate)
 
-- [ ] (low priority) OpenAPI schema validation of built-in kinds at build time. Custom resources are checked against the CRDs in the build (check 29, `kix/lib/eval/validate-schema.nix`); a kind whose CRD the build only references is not.
+- [ ] (low priority) OpenAPI schema validation of built-in kinds at build time. Custom resources are checked against the CRDs in the build (check 29, `kix/lib/eval/validate-schema.nix`); a kind whose CRD the build only references is checked when the reference sets `definition`.
 
 
 ## Drift detection & diffing (kix diff)
