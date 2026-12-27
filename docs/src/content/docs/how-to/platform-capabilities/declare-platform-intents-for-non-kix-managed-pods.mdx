@@ -50,8 +50,9 @@ Omitted directions remain unchanged. This intent declares no `ingress`, so it
 does not affect incoming traffic to these Pods.
 :::
 
-`to` and `from` accept fixed values rather than arbitrary selectors. `to`
-accepts `dns`, `world`, `apiserver`, `pods` (all pods, excluding nodes and the API server), and `all-pods` (pods, nodes, and the API server). `from` accepts
+`to` and `from` accept fixed values. `to` accepts `dns`, `world`, `apiserver`,
+`pods` (all pods, excluding nodes and the API server, or only the pods that the
+rule names with `namespace` and `podSelector`), and `all-pods` (pods, nodes, and the API server). `from` accepts
 `all-pods`, `world`, and `apiserver`, which admits the Kubernetes API server calling an admission
 webhook or an aggregated API in the selected Pods. Anything else fails
 evaluation with `unknown egress intent target` or `unknown ingress intent

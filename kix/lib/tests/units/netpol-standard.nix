@@ -932,6 +932,91 @@ in
     (builtins.length rules == 12 && lacking == [ ])
     || throw "intent rules without their ports: ${builtins.toJSON lacking}";
 
+  # A rule to `pods` selects the pods it names, with both enforcers, and never
+  # the pods of the policy's own namespace alone.
+  netpol-standard-named-pods =
+    let
+      peersOf =
+        np: rule:
+        (np.translateIntentRules { intents.out.egress = [ (rule // { to = "pods"; }) ]; }).egressRules;
+      standard = peersOf (rulesFor gkeFacts { });
+      cilium = peersOf (
+        (import ../../../packages/experimental/cilium/netpol-rules.nix { inherit lib; }).mkRules [ ]
+      );
+      anywhere = [
+        {
+          key = "k8s:io.kubernetes.pod.namespace";
+          operator = "Exists";
+        }
+      ];
+      got = lib.mapAttrs (_: rule: {
+        standard = map (r: r.to) (standard rule);
+        cilium = map (r: r.toEndpoints) (cilium rule);
+      }) cases;
+      cases = {
+        every = { };
+        namespace.namespace = "shop";
+        labels.podSelector.app = "web";
+        both = {
+          namespace = "shop";
+          podSelector.app = "web";
+        };
+      };
+      inShop = {
+        namespaceSelector.matchLabels."kubernetes.io/metadata.name" = "shop";
+        podSelector = { };
+      };
+      want = {
+        every = {
+          standard = [
+            [
+              {
+                namespaceSelector = { };
+                podSelector = { };
+              }
+            ]
+          ];
+          cilium = [ [ { matchExpressions = anywhere; } ] ];
+        };
+        namespace = {
+          standard = [ [ inShop ] ];
+          cilium = [ [ { matchLabels."k8s:io.kubernetes.pod.namespace" = "shop"; } ] ];
+        };
+        labels = {
+          standard = [
+            [
+              {
+                namespaceSelector = { };
+                podSelector.matchLabels.app = "web";
+              }
+            ]
+          ];
+          cilium = [
+            [
+              {
+                matchExpressions = anywhere;
+                matchLabels.app = "web";
+              }
+            ]
+          ];
+        };
+        both = {
+          standard = [ [ (inShop // { podSelector.matchLabels.app = "web"; }) ] ];
+          cilium = [
+            [
+              {
+                matchLabels = {
+                  app = "web";
+                  "k8s:io.kubernetes.pod.namespace" = "shop";
+                };
+              }
+            ]
+          ];
+        };
+      };
+    in
+    got == want || throw "named pods: ${builtins.toJSON got}";
+
   # Two intents that ask for the same rule give one rule in the policy.
   netpol-standard-duplicate-rules-written-once =
     let

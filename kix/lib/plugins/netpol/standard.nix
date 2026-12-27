@@ -615,10 +615,23 @@ let
                 # Pods in every namespace. Cilium's `cluster` entity, which
                 # Cilium writes for `all-pods`, also holds the nodes and the
                 # API server; a NetworkPolicy namespace selector holds pods only.
-                else if target == "all-pods" || target == "pods" then
+                else if target == "all-pods" then
                   mkRule {
                     direction = "egress";
                     inherit (podsAnywhere) peers;
+                  }
+                # The pods the rule names, or every pod.
+                else if target == "pods" then
+                  mkRule {
+                    direction = "egress";
+                    peers = [
+                      (
+                        (if rule ? namespace then namespacePeer rule.namespace else { namespaceSelector = { }; })
+                        // {
+                          podSelector = lib.optionalAttrs (rule ? podSelector) { matchLabels = rule.podSelector; };
+                        }
+                      )
+                    ];
                   }
                 # An address on the pod's own node, such as a cloud metadata
                 # server or a credential agent.

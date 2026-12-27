@@ -47,10 +47,12 @@
 # there. A probe whose port Kix cannot tell, such as one of a `dns` module,
 # opens every port. A target inside the cluster needs an entry in
 # `networkPolicy.platformIntents` for the exporter's pods, and the build
-# refuses the probe without one. The target's pods need an entry too, which
-# Kix does not check. The exporter probes whatever address a caller names and
-# asks for no login, so whoever reaches its Service can use it to look around
-# the network. With default deny only the scraper reaches it.
+# refuses the probe without one. Its rule with `to = "pods"` can name the
+# target's `namespace` and `podSelector`, so that the exporter reaches no other
+# pod. The target's pods need an entry too, which Kix does not check. The
+# exporter probes whatever address a caller names and asks for no login, so
+# whoever reaches its Service can use it to look around the network. With
+# default deny only the scraper reaches it.
 #
 # Alerts (all `warning`):
 #   BlackboxProbeFailed             a target has failed its probe for 5 minutes.
@@ -290,6 +292,18 @@ in
         unknown = lib.filterAttrs (_: probe: !(modules ? ${probe.module})) config.probes;
         withLogin = builtins.attrNames (lib.filterAttrs (_: probe: hasLogin probe.target) config.probes);
 
+        # Return the namespace in the name of a Service, such as
+        # `<service>.<namespace>.svc`, or null for another name.
+        namespaceOf =
+          host:
+          let
+            labels = lib.splitString "." (
+              lib.removeSuffix ".${clusterConfig.clusterDomain}" (lib.toLower (lib.removeSuffix "." host))
+            );
+            count = builtins.length labels;
+          in
+          if count >= 3 && lib.last labels == "svc" then builtins.elemAt labels (count - 2) else null;
+
         # Return where the probe `p` goes: whether its host is inside the
         # cluster, and the TCP ports it needs, or null for any port.
         destinationOf =
@@ -304,6 +318,7 @@ in
           in
           {
             inCluster = address != null && kix.endpoints.isClusterHost clusterConfig.clusterDomain address.host;
+            namespace = if address == null then null else namespaceOf address.host;
             ports =
               if
                 address == null
@@ -325,10 +340,12 @@ in
 
         # The policy of a Service's traffic applies to the pod's port, which
         # the target does not give, so an intent for any port passes.
-        insideIsOpen =
+        isOpen =
+          destination:
           !(kix.endpoints.egressEnforced scope)
           || kix.endpoints.platformIntentCovers {
             inherit clusterConfig;
+            targetNamespace = destination.namespace;
             namespace = scope.namespaceName;
             inherit (scope) selectorLabels;
             targets = [
@@ -337,9 +354,13 @@ in
               "pods"
             ];
           };
-        closed = lib.optionalAttrs (!insideIsOpen) (
-          lib.filterAttrs (_: p: (destinationOf p).inCluster) config.probes
-        );
+        closed = lib.filterAttrs (
+          _: p:
+          let
+            destination = destinationOf p;
+          in
+          destination.inCluster && !(isOpen destination)
+        ) config.probes;
 
         # The exporter parses flags with kingpin (blackbox_exporter's main.go).
         args = kix.mergeArgs {
@@ -380,7 +401,7 @@ in
               lib.mapAttrsToList (probe: p: {
                 option = "probes.${probe}.target";
                 message = "Probe ${probe} goes to ${p.target}, inside the cluster, and the cluster's network policy stops the exporter from reaching it.";
-                fix = "Add an entry to networkPolicy.platformIntents with namespace = \"${scope.namespaceName}\", podSelector.\"app.kubernetes.io/instance\" = \"${name}\", and egress to \"pods\", or to \"apiserver\" for the API server. Give the target's pods an entry with ingress from \"all-pods\".";
+                fix = "Add an entry to networkPolicy.platformIntents with namespace = \"${scope.namespaceName}\", podSelector.\"app.kubernetes.io/instance\" = \"${name}\", and egress to \"pods\", or to \"apiserver\" for the API server. A rule to \"pods\" that sets `namespace` must name the target's. Give the target's pods an entry with ingress from \"all-pods\".";
               }) closed
             )
           else

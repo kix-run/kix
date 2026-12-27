@@ -121,8 +121,42 @@ in
       innerWildcard = refusesHost "api.*.example.com";
     };
 
-  # `entities` narrows only `world`, `hosts` only `hosts`, and `cidr` only
-  # `node-local`.
+  # A rule to `pods` may name their namespace and labels. A selector written as
+  # Kubernetes writes it, or an empty one, is refused.
+  netpol-intent-fields-pods =
+    let
+      message =
+        rule: lib.concatMapStringsSep "\n" (e: e.message) (errorsOf (egress ({ to = "pods"; } // rule)));
+      labels."app.kubernetes.io/name" = "shop";
+    in
+    allPass {
+      every = message { } == "";
+      namespace = message { namespace = "shop"; } == "";
+      labels = message { podSelector = labels; } == "";
+      both =
+        message {
+          namespace = "shop";
+          podSelector = labels;
+        } == "";
+      matchLabels = lib.hasInfix "sets `podSelector`" (message {
+        podSelector.matchLabels = labels;
+      });
+      noLabels = lib.hasInfix "sets `podSelector`" (message {
+        podSelector = { };
+      });
+      noNamespace = lib.hasInfix "sets `namespace` to null" (message {
+        namespace = null;
+      });
+      twoNamespaces = lib.hasInfix "sets `namespace`" (message {
+        namespace = [
+          "shop"
+          "web"
+        ];
+      });
+    };
+
+  # `entities` narrows only `world`, `hosts` only `hosts`, `cidr` only
+  # `node-local`, and `namespace` and `podSelector` only `pods`.
   netpol-intent-fields-refuses-ignored = allPass {
     entities = refuses "sets `entities`" (egress {
       to = "all-pods";
@@ -135,6 +169,14 @@ in
     hosts = refuses "sets `hosts`" (egress {
       to = "world";
       hosts = [ "api.example.com" ];
+    });
+    namespace = refuses "sets `namespace`" (egress {
+      to = "all-pods";
+      namespace = "shop";
+    });
+    podSelector = refuses "sets `podSelector`" (ingress {
+      from = "all-pods";
+      podSelector.app = "shop";
     });
     ingressCidr = refuses "sets `cidr`" (ingress {
       from = "world";
