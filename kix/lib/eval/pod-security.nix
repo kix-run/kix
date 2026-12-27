@@ -54,6 +54,7 @@ let
     "downwardAPI"
     "emptyDir"
     "ephemeral"
+    "image"
     "persistentVolumeClaim"
     "projected"
     "secret"
