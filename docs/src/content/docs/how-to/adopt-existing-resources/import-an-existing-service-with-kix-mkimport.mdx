@@ -117,10 +117,10 @@ that already owns it.
 
 ## Deploy while the service is down
 
-Before Kix writes an object that uses the import, it waits until at least one
-pod behind the Service is ready. That suits a database an application cannot
-start without. For a service the application can do without for a while, such
-as a message broker, set `waitFor`:
+A deploy waits until at least one pod behind the imported Service is ready, and
+ends as failed when that takes longer than `--timeout`. That suits a database an
+application cannot start without. For a service the application can do without
+for a while, such as a message broker, set `waitFor`:
 
 ```nix title="cluster.nix"
 package = kix.mkImport {
@@ -132,8 +132,8 @@ package = kix.mkImport {
 };
 ```
 
-Kix then checks only that the Service exists, and still stops the deploy when
-it does not.
+Kix then checks only that the Service exists. When it does not, the deploy still
+fails.
 
 ## Import an outside service with a login
 
