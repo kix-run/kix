@@ -27,6 +27,10 @@
 #     psql -At -d app -c 'select count(*) from import_check'
 # Its superuser signs in with the password of `pg-imported-superuser`.
 #
+# `owner-db` is a cnpg-database on `pg-replicated` with no password
+# dependency: the database and owner that the operator made with the Cluster,
+# whose login is in the Secret `pg-replicated-app`.
+#
 # Each PostgreSQL instance requests 250m of CPU instead of the package's
 # one core, so the four instances and their Jobs fit on a 4-core kind node.
 #
@@ -190,7 +194,10 @@ kix.buildCluster {
           };
           app-db = {
             package = packages.experimental.cnpg-database;
-            deps.postgres = ref.data.pg-pooler;
+            deps = {
+              postgres = ref.data.pg-pooler;
+              password = ref.data.app-db-password;
+            };
             config = {
               database = "app";
               user = "app_user";
@@ -205,11 +212,19 @@ kix.buildCluster {
           };
           app-db-password = {
             package = packages.secret;
-            aliases = [ "password" ];
             # Test values only.
             config = {
               source = ./dev-secrets/cnpg-app-db.sops.yaml;
               keys = [ "password" ];
+            };
+          };
+          owner-db = {
+            package = packages.experimental.cnpg-database;
+            deps.postgres = ref.data.pg-replicated;
+            config = {
+              database = "app";
+              user = "app";
+              extensions = [ "citext" ];
             };
           };
           metabase = {
