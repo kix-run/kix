@@ -336,6 +336,7 @@ build = [
 | `path` | string | `"/metrics"` | HTTP scrape path. |
 | `scheme` | string | `"http"` | Scrape scheme (`"http"` or `"https"`). |
 | `tlsConfig` | attrset or `null` | `null` | Prometheus endpoint `tlsConfig` block. |
+| `authorization` | attrset or `null` | `null` | Prometheus endpoint `authorization` block, for a metrics path that needs a token. `{ credentials = { name; key; }; }` names a Secret in the application's namespace, and Prometheus sends its value as a bearer token. |
 | `params` | attrset of `listOf str` or `null` | `null` | URL query parameters added to scrape requests. |
 | `honorLabels` | bool or `null` | `null` | Whether Prometheus preserves labels exported by the scraped target. |
 | `extraEndpoints` | list of attrsets | `[ ]` | Additional endpoint definitions appended to `spec.endpoints` on the `ServiceMonitor`. |

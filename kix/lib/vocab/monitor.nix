@@ -74,8 +74,8 @@ in
   # Build a ServiceMonitor and optional PrometheusRule for a Service.
   #
   # Override `name`, `monitorPart`, and `rulesPart` when a package monitors
-  # multiple Services. `scheme`, `tlsConfig`, `params`, and `honorLabels`
-  # apply only to the primary endpoint. `extraEndpoints` inherit `scheme = "http"`,
+  # multiple Services. `scheme`, `tlsConfig`, `authorization`, `params`, and
+  # `honorLabels` apply only to the primary endpoint. `extraEndpoints` inherit `scheme = "http"`,
   # `path = "/metrics"`, and `config.metrics.interval`.
   monitor =
     {
@@ -84,6 +84,9 @@ in
       path ? "/metrics",
       scheme ? "http",
       tlsConfig ? null,
+      # The endpoint's `authorization`, such as `{ credentials = { name; key; }; }`
+      # for a token in a Secret of the application's namespace.
+      authorization ? null,
       params ? null,
       honorLabels ? null,
       alerts ? { },
@@ -119,6 +122,7 @@ in
           scheme
           path
           tlsConfig
+          authorization
           params
           honorLabels
           ;
