@@ -175,25 +175,31 @@ let
               inherit approve;
             };
           };
-          unusedAssertion = lib.optional (result.unused != [ ]) {
-            assertion = false;
-            rule = "podSecurity.approve";
-            instance = owner;
-            message =
-              "`approve` lists settings that this instance does not use or that `cluster.podSecurity` already allows:"
-              + lib.concatMapStrings (
-                e:
-                "\n  ${lib.optionalString e.created "createdPods."}${e.control}${
-                  if e.value == true then
-                    ""
-                  else if e.control == "hostPath" then
-                    " ${e.value.path}${lib.optionalString e.value.write " (write)"}"
-                  else
-                    " ${toString e.value}"
-                }${lib.optionalString e.allowed " (already allowed by cluster.podSecurity = \"${floor}\")"}"
-              ) result.unused
-              + "\nRemove each listed entry from `approve`.";
-          };
+          unusedAssertion = lib.optional (result.unused != [ ]) (
+            {
+              assertion = false;
+              rule = "podSecurity.approve";
+              instance = owner;
+              message =
+                "`approve` lists settings that this instance does not use or that `cluster.podSecurity` already allows:"
+                + lib.concatMapStrings (
+                  e:
+                  "\n  ${lib.optionalString e.created "createdPods."}${e.control}${
+                    if e.value == true then
+                      ""
+                    else if e.control == "hostPath" then
+                      " ${e.value.path}${lib.optionalString e.value.write " (write)"}"
+                    else
+                      " ${toString e.value}"
+                  }${lib.optionalString e.allowed " (already allowed by cluster.podSecurity = \"${floor}\")"}"
+                ) result.unused
+                + "\nRemove each listed entry from `approve`.";
+            }
+            # The change record for image volumes, which need no approval.
+            // lib.optionalAttrs (builtins.any (
+              e: e.control == "volumeTypes" && e.value == "image"
+            ) result.unused) { id = "K3522"; }
+          );
           # The level the instance's own approvals allow for the pods it
           # renders. It catches what the floor refuses beyond needs, such
           # as unset hardening fields at `restricted`, wherever the pods

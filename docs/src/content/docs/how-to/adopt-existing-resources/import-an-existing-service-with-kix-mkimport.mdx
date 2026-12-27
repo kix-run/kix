@@ -118,7 +118,10 @@ that already owns it.
 ## Deploy while the service is down
 
 A deploy waits until at least one pod behind the imported Service is ready, and
-ends as failed when that takes longer than `--timeout`. That suits a database an
+ends as failed when that takes longer than `--timeout`. A full deploy that
+changes anything does so, even when nothing it changes uses the Service, because
+it [checks every resource in the build](/docs/reference/cli/deploy/#what-a-deploy-checks).
+While the Service is down, every such deploy fails. That suits a database an
 application cannot start without. For a service the application can do without
 for a while, such as a message broker, set `waitFor`:
 

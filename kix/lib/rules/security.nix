@@ -221,10 +221,19 @@ in
     appliesTo = { resource, ... }: isWorkload resource;
     check =
       { resource, ... }:
+      let
+        hasNoDigest = image: !(lib.hasInfix "@" image);
+        volumes = builtins.filter (v: attrsOr (v.image or null) != { }) (
+          listOr ((getPodSpec resource).volumes or [ ])
+        );
+      in
       map (c: {
         container = c.name or null;
         message = "container '${c.name or "unnamed"}' uses image '${c.image or ""}' without a digest";
-      }) (builtins.filter (c: !(lib.hasInfix "@" (c.image or ""))) (getContainers resource));
+      }) (builtins.filter (c: hasNoDigest (c.image or "")) (getContainers resource))
+      ++ map (v: {
+        message = "volume '${v.name}' uses image '${v.image.reference or ""}' without a digest";
+      }) (builtins.filter (v: hasNoDigest (v.image.reference or "")) volumes);
   };
 
   # Detect known placeholder spellings and unexpanded variables in image
