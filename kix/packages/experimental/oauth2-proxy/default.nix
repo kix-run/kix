@@ -406,7 +406,7 @@ in
         service = "service";
         alerts = {
           OAuth2ProxyDown = {
-            expr = "max(up{${job}}) == 0 or absent(up{${job}})";
+            expr = kix.targetDownExpr { selector = job; };
             "for" = "5m";
             severity = "critical";
             summary = "The sign-in in front of an application is down.";
