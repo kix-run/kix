@@ -81,6 +81,36 @@ When your external identity provider has a single issuer URL, declare a `kix.mkI
 
 If the consuming application does not use OIDC discovery (such as `grafana`), also set `out.endpoints = { authorizationUrl = "..."; tokenUrl = "..."; userinfoUrl = "..."; };` on the `oidc` import.
 
+### An application with no sign-in of its own
+
+Put `oauth2-proxy` in front of it. The proxy takes the `oidc` dependency, and
+the application is its `upstream`:
+
+```nix title="cluster.nix"
+instances.tools = {
+  reports-sign-in = {
+    package = packages.experimental.oauth2-proxy;
+    deps.upstream = ref.tools.reports;
+    config = {
+      ingress.host = "reports.example.com";
+      emailDomains = [ "example.com" ];
+    };
+  };
+  reports-cookie = {
+    package = packages.secret;
+    aliases = [ "cookieSecret" ];
+    config = {
+      source = ./secrets/reports-cookie.sops.yaml;
+      keys = [ "cookie-secret" ];
+    };
+  };
+};
+```
+
+At the provider, register `https://reports.example.com/oauth2/callback` as the
+redirect address. Remove the application's own route, because a request that
+reaches the application another way needs no sign-in.
+
 ## Check the contract wiring
 
 Run `kix check` to verify that every imported `out` attribute set and referenced secret satisfies the consumer's contract:

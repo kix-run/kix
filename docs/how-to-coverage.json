@@ -40,7 +40,8 @@
         "authenticatedSmtpImport",
         "keycloakOidcClient",
         "externalOidcImport"
-      ]
+      ],
+      "unverifiedNixBlocks": 1
     },
     {
       "page": "adopt-existing-resources/handle-server-side-apply-conflicts-safely",
