@@ -4,7 +4,7 @@
 # backups, and Pooler, the webhook check that every postgresql.cnpg.io
 # custom resource waits for, the vendored sources' release, and the alert
 # rules of cnpg-operator and cnpg-cluster and what each is gated on, and
-# cnpg-database's refusal of the removed password options and its three
+# cnpg-database's refusal of the removed password options and its
 # sources of the password.
 
 {
@@ -859,7 +859,8 @@ in
     || throw "cnpg-database resources: ${builtins.toJSON { inherit role database secret; }}";
 
   # The removed `password`, `passwordSource`, and `passwordHash` options
-  # fail the build. A packages.secret with a SOPS source fills both Secrets from that file
+  # fail the build, and so does a database with no `password` dependency.
+  # A packages.secret with a SOPS source fills both Secrets from that file
   # at deploy.
   cnpg-database-password-refused =
     let
@@ -880,6 +881,9 @@ in
           passwordSource = ./cnpg.nix;
           passwordHash = "hash";
         };
+      })
+      && evalFails (cnpg {
+        password = null;
       })
       && fromSops "app-db-credentials"
       && fromSops "data-app-db-role"
@@ -935,12 +939,13 @@ in
       }
     }";
 
-  # Without a `password` dependency, CloudNativePG holds the password: it
-  # generates one for the DatabaseRole, and for the owner of the database made
-  # at bootstrap the credentials are the Secret it wrote then, with no
-  # DatabaseRole. No Secret is rendered. Outside the cluster's namespace the
-  # build fails, and with a `password` dependency it does not.
-  cnpg-database-generated-password =
+  # The owner of the database that the cluster creates at bootstrap needs no
+  # `password` dependency in the cluster's namespace: the credentials are the
+  # Secret that CloudNativePG gives that role, and neither a Secret nor a
+  # DatabaseRole renders. Any other user, and any other namespace, needs one.
+  # With one, the owner is refused while the cluster uses the Secret that the
+  # operator writes, and accepted when both read the role's Secret.
+  cnpg-database-bootstrap-owner =
     let
       databaseOf =
         args:
@@ -949,20 +954,18 @@ in
           all = ms cluster;
         in
         {
-          roles = map (r: r.spec) (ofKind "DatabaseRole" all);
+          roles = ofKind "DatabaseRole" all;
           owner = (byName "data-app-db" (ofKind "Database" all)).spec.owner;
           credentials = builtins.unsafeDiscardStringContext cluster.instances.data.app-db.raw.root.out.credentials.out.name;
           secrets = map (m: m.metadata.name) (
             builtins.filter (m: m.metadata.namespace == "data") (ofKind "Secret" all)
           );
         };
-      generated = databaseOf { };
-      defaultOwner = databaseOf {
-        database = {
-          database = "app";
-          user = "app";
-        };
+      owner = {
+        database = "app";
+        user = "app";
       };
+      defaultOwner = databaseOf { database = owner; };
       namedOwner = databaseOf {
         clusterConfig.extraSpec.bootstrap.initdb = {
           database = "orders";
@@ -974,50 +977,29 @@ in
           user = "shop";
         };
       };
-      elsewhere =
-        withPassword:
-        cnpg {
-          extra =
-            { ref, ... }:
-            {
-              instances.shop = {
-                shop-db = {
-                  package = databasePackage;
-                  deps.postgres = ref.data.postgres;
-                };
-              }
-              // lib.optionalAttrs withPassword {
-                shop-db-password = sopsPassword // {
-                  aliases = [ "password" ];
-                };
-              };
+      elsewhere = cnpg {
+        extra =
+          { ref, ... }:
+          {
+            instances.shop.shop-db = {
+              package = databasePackage;
+              deps.postgres = ref.data.postgres;
+              config = owner;
             };
-        };
+          };
+      };
+      sharedSecret = cnpg {
+        clusterConfig.extraSpec.bootstrap.initdb.secret.name = "data-app-db-role";
+        database = owner;
+      };
     in
     (
-      generated == {
-        roles = [
-          {
-            cluster.name = "postgres";
-            name = "app-db";
-            login = true;
-            password = {
-              mode = "generate";
-              secret = "data-app-db-password";
-            };
-          }
-        ];
-        owner = "app-db";
-        credentials = "data-app-db-password";
+      defaultOwner == {
+        roles = [ ];
+        owner = "app";
+        credentials = "postgres-app";
         secrets = [ ];
       }
-      &&
-        defaultOwner == {
-          roles = [ ];
-          owner = "app";
-          credentials = "postgres-app";
-          secrets = [ ];
-        }
       &&
         namedOwner == {
           roles = [ ];
@@ -1025,12 +1007,13 @@ in
           credentials = "shop-login";
           secrets = [ ];
         }
-      && evalFails (elsewhere false)
-      && !evalFails (elsewhere true)
+      && evalFails elsewhere
+      && evalFails (cnpg {
+        database = owner;
+      })
+      && !(evalFails sharedSecret)
     )
-    || throw "cnpg-database generated password: ${
-      builtins.toJSON { inherit generated defaultOwner namedOwner; }
-    }";
+    || throw "cnpg-database bootstrap owner: ${builtins.toJSON { inherit defaultOwner namedOwner; }}";
 
   # cnpg-cluster publishes the database that the operator creates with the
   # Cluster, with the operator's defaults, and null when it creates none.
@@ -1500,6 +1483,9 @@ in
       && says ''database "template1" is reserved by PostgreSQL'' reservedDatabase
       && says ''database "postgres" is reserved by PostgreSQL'' reservedByName
       && fine == [ ]
+      && evalFails (cnpg {
+        password = null;
+      })
       && evalFails (cnpg {
         database.password = "password";
       })

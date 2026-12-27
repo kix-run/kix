@@ -738,9 +738,10 @@ per cluster), `cnpg-cluster` in place of `stackgres-cluster`, and
 credentials keys, so the application package does not change
 (`clusters/test-postgres-swap`). `cnpg-database` takes no `owner` or
 `bootstrap.*` options: CloudNativePG creates the role and database itself,
-and the role always owns the database. In the cluster's namespace it needs
-no `password` dependency either: CloudNativePG makes the password and writes
-the credentials Secret. For backups, add a
+and the role always owns the database. For the owner of
+the database that the cluster creates at bootstrap (`app` by default), leave
+out the `password` dependency: the credentials are then the `<cluster>-app`
+Secret. For backups, add a
 `cnpg-barman-cloud` instance in the operator's namespace and set
 `cnpg-cluster`'s `backup`, with S3 credentials as a `storageCredentials`
 secret in the cluster's namespace. For PgBouncer, add a `cnpg-pooler` with

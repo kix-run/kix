@@ -7,9 +7,9 @@
 # role's name and password, a DatabaseRole for the role, and a Database
 # owned by it with the requested extensions. The instance manager on the
 # primary creates and updates the role and the database; when the Secret's
-# password changes, it sets the new one. Without a `password` dependency,
-# CloudNativePG writes the one Secret itself ("Where the password comes
-# from", below).
+# password changes, it sets the new one. For the owner of the database that
+# the cluster creates at bootstrap, it needs neither Secret nor DatabaseRole
+# ("Where the password comes from", below).
 #
 # The app depends on this instance rather than on the cluster: a Secret is
 # readable only in its own namespace, and CloudNativePG reads a role's
@@ -25,24 +25,14 @@
 #                            Cluster.
 #   cnpgOperator (required)  the cnpg-operator whose DatabaseRole and
 #                            Database handles the package builds from.
-#   password (optional)      the role's password, a secret with the key
+#   password (required)      the role's password, a secret with the key
 #                            `password` (kix.contracts.secret), in this
-#                            instance's namespace. Required when this
-#                            instance is outside the cluster's namespace.
+#                            instance's namespace. Left out for the owner of
+#                            the database that the cluster creates at
+#                            bootstrap.
 #
 # Where the password comes from decides what the package renders:
 #
-# - No `password` dependency, in the cluster's namespace: CloudNativePG
-#   makes the password and writes it to a Secret, so nobody else needs to
-#   hold it. The package renders no Secret. For the owner of the database
-#   that the cluster creates at bootstrap (`app` by default), that is the
-#   `<cluster>-app` Secret, and the package renders no DatabaseRole either.
-#   For any other `user`, the DatabaseRole asks for a generated password,
-#   which the operator writes to `<namespace>-<instance>-password`. The
-#   operator deletes that Secret with the DatabaseRole. The API server
-#   refuses to take the generated password off a DatabaseRole, so to give
-#   such a role a `password` dependency later, delete the DatabaseRole
-#   first. The role and its database stay.
 # - A `packages.secret` with a SOPS `source`: the package renders the
 #   credentials Secret and the role's password Secret in the cluster's
 #   namespace from that file, and the deploy fills both.
@@ -53,6 +43,25 @@
 #   namespace too, as the kubernetes.io/basic-auth Secret
 #   `<namespace>-<instance>-role` with the keys `username` (equal to `user`)
 #   and `password`, and the deploy waits for it.
+# - No `password` dependency, for the owner of the database that the cluster
+#   creates at bootstrap (`app` by default), in the cluster's namespace:
+#   CloudNativePG made that role and wrote its login to a Secret,
+#   `<cluster>-app` by default. That Secret is the credentials, and the
+#   package renders no Secret and no DatabaseRole.
+#
+# CloudNativePG gives that owner the password of its own Secret whenever a
+# primary starts, so a `password` dependency for the owner is refused
+# ([K4578]) while the cluster uses `<cluster>-app`. To keep the password you
+# have, set the cluster's `extraSpec.bootstrap.initdb.secret.name` to the
+# role's Secret, `<namespace>-<instance>-role`. To change to
+# `<cluster>-app`, remove the dependency, deploy, and then run
+#
+#   kubectl -n <namespace> annotate --overwrite secret <cluster>-app \
+#     password-applied="$(date +%s)"
+#
+# CloudNativePG sets the password of `<cluster>-app` only when that Secret
+# changes or a primary starts. Until then PostgreSQL has the old password, and
+# applications that read `<cluster>-app` cannot log in.
 #
 # Minimal instance, beside an app that takes deps.database:
 #
@@ -94,7 +103,7 @@
 #                           version.
 #   out.credentials         the credentials Secret, for `out.mkEnv`: the
 #                           one this package renders, the password
-#                           dependency, or the one CloudNativePG writes.
+#                           dependency, or the one CloudNativePG wrote.
 #   out.tls                 whether PostgreSQL serves TLS (the postgres
 #                           dependency's `out.tls`).
 #
@@ -266,6 +275,8 @@ in
       config,
       postgres,
       cnpgOperator,
+      # A missing one fails in _passwordCheck, except for the owner that the
+      # cluster creates.
       password ? null,
       ...
     }:
@@ -294,19 +305,37 @@ in
 
       passwordAdvice = "Give the password as the dependency `password`: a packages.secret instance in this namespace with source set to a SOPS file that holds `password`, and keys = [ \"password\" ], wired with deps.password = ref.<namespace>.<instance>. A secret that Kix does not fill from a SOPS file, such as a secret-ref or an external-secret, must also hold `username`, equal to the database's user, and list it in keys.";
 
-      # Without a password dependency, CloudNativePG makes the password and
-      # writes the Secret, in the cluster's namespace.
-      generated = password == null;
-
-      # Whether the role is the owner of the database that the cluster
-      # creates at bootstrap. The operator keeps that role's password equal
-      # to its own Secret, so a DatabaseRole must not set another.
+      # The database that the cluster creates at bootstrap, or null. Its owner
+      # has the password of the Secret `secretName`.
       application = postgres.out.application or null;
-      isApplicationOwner = generated && application != null && application.owner == userName;
+      isApplicationOwner = application != null && application.owner == userName;
+      usesOwnerSecret = isApplicationOwner && password == null && backendScope.namespaceName == ns;
+
+      _passwordCheck =
+        if password == null && !usesOwnerSecret then
+          scope.fail {
+            message = "has no `password` dependency.";
+            fix =
+              passwordAdvice
+              +
+                lib.optionalString (application != null)
+                  " Only user = \"${application.owner}\", the owner of the database that the cluster creates at bootstrap, needs none, in the cluster's namespace ${backendScope.namespaceName}.";
+          }
+        else if
+          password != null && isApplicationOwner && application.secretName == "${cluster.clusterName}-app"
+        then
+          scope.fail {
+            id = "K4578";
+            option = "user";
+            message = "The cluster creates the role \"${userName}\" at bootstrap, and CloudNativePG gives it the password in Secret ${application.secretName} whenever a primary starts. The password of deps.password would then stop working.";
+            fix = "Set extraSpec.bootstrap.initdb.secret.name = \"${backendName}-role\" on the cnpg-cluster, so that both use the password of deps.password. To use the password in ${application.secretName} instead, remove deps.password and follow the steps in the header of the cnpg-database package.";
+          }
+        else
+          null;
 
       # With a SOPS file Kix decrypts the password itself, so it renders the
       # Secrets in both namespaces. Otherwise the site delivers both.
-      sops = if generated then null else passwordDep.out.sops or null;
+      sops = if usesOwnerSecret then null else passwordDep.out.sops or null;
       fromSops = sops != null;
       passwordDep =
         let
@@ -318,16 +347,9 @@ in
           };
           declared = dep.out.keys or [ ];
         in
-        (
-          if generated then
-            if backendScope.namespaceName == ns then
-              null
-            else
-              scope.fail {
-                dependency = "password";
-                message = "This database has no `password` dependency, and its cluster runs in another namespace, ${backendScope.namespaceName}. CloudNativePG would write a generated password there, where applications in ${ns} cannot read it.";
-                fix = "Move this instance and its applications to ${backendScope.namespaceName}, or set deps.password. ${passwordAdvice}";
-              }
+        builtins.seq _passwordCheck (
+          if usesOwnerSecret then
+            null
           else if dep.out ? sops || builtins.elem "username" declared then
             dep
           else
@@ -343,7 +365,6 @@ in
 
       # Unique in the cluster's namespace across consumer namespaces.
       backendName = "${ns}-${name}";
-      generatedSecret = "${backendName}-password";
 
       labels = {
         "app.kubernetes.io/name" = "cnpg-database";
@@ -359,15 +380,15 @@ in
       # In the consumer's namespace. From a SOPS file, the deploy fills
       # `password`. Otherwise the password dependency is the credentials.
       credentials =
-        if generated then
+        if usesOwnerSecret then
           scope.mkSecretRef {
-            name = if isApplicationOwner then application.secretName else generatedSecret;
+            name = application.secretName;
             type = "kubernetes.io/basic-auth";
             keys = [
               "username"
               "password"
             ];
-            requires = [ postgres ] ++ lib.optional (!isApplicationOwner) self.role;
+            requires = [ postgres ];
           }
         else if fromSops then
           scope.mkSecret {
@@ -402,7 +423,7 @@ in
       # whose `username` is the role name: rendered from the same SOPS file
       # as `credentials`, or written there by the site.
       rolePassword =
-        if generated then
+        if usesOwnerSecret then
           null
         else if fromSops then
           backendScope.mkSecret {
@@ -430,7 +451,7 @@ in
           };
 
       role =
-        if isApplicationOwner then
+        if usesOwnerSecret then
           null
         else
           backendScope.mkCR crds.DatabaseRole {
@@ -440,18 +461,8 @@ in
               cluster.name = cluster.clusterName;
               name = userName;
               login = true;
-            }
-            // (
-              if generated then
-                {
-                  password = {
-                    mode = "generate";
-                    secret = generatedSecret;
-                  };
-                }
-              else
-                { passwordSecret.name = self.rolePassword.out.name; }
-            );
+              passwordSecret.name = self.rolePassword.out.name;
+            };
           };
 
       database = backendScope.mkCR crds.Database {
