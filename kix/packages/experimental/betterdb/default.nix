@@ -746,7 +746,7 @@ in
           in
           {
             BetterDBDown = {
-              expr = "sum by (${by}) (up{${sel}}) == 0 or absent(up{${sel}})";
+              expr = kix.targetDownExpr { selector = sel; };
               "for" = "5m";
               severity = "warning";
               summary = "BetterDB is down.";

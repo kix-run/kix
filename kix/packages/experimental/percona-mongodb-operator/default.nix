@@ -483,7 +483,7 @@ in
         service = "metricsService";
         alerts = {
           PerconaMongoDBOperatorDown = {
-            expr = "sum by (namespace, service) (up{${sel}}) == 0 or absent(up{${sel}})";
+            expr = kix.targetDownExpr { selector = sel; };
             "for" = "10m";
             severity = "warning";
             summary = "The Percona Operator for MongoDB is down.";

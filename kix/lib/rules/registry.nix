@@ -52,6 +52,7 @@ let
     (warning "k8sVersionOutsideSupported" "The cluster's Kubernetes version is outside the range the package's upstream project supports")
     (warning "k8sVersionOutsideWindow" "The cluster's Kubernetes version is outside the range this version of Kix supports")
     (warning "packageDeprecated" "An instance uses a deprecated package")
+    (warning "ruleLevelCapped" "A cluster's own scorecard rule has `severity = \"error\"`, but `scorecard.maxDefaultLevel` lowers it")
     (warning "noDnsInstance" "The cluster declares no DNS instance, so Kix does not wait for DNS to be ready before deploying workloads")
     (warning "consumerPodSecurityUnset" "The platform sets no Pod Security level for some namespaces of a consumer, so the consumer chooses it")
     (warning "consumerQuotaAvoidable" "The platform sets a quota for a consumer's CPU or memory limits without a `min` and `default` in `limitRange`, so a pod can run without a limit and the quota does not count it")

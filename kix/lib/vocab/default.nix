@@ -57,7 +57,12 @@ let
     options = import ./options.nix { inherit lib; };
     healthCheck = import ./health-check.nix { inherit lib; };
     inherit (exposeModule) ingress httpRoute expose;
-    inherit (monitorModule) monitor alerts reconcileErrorsAlert;
+    inherit (monitorModule)
+      monitor
+      alerts
+      reconcileErrorsAlert
+      targetDownExpr
+      ;
 
     types = durations.types // {
       # Validate Kubernetes resource quantities (`vocab/quantity.nix`).
