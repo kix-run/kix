@@ -62,6 +62,8 @@ rec {
     # Stamped only when the imported object is in another namespace than
     # the marker.
     importNamespace = key "import-namespace";
+    # Stamped with `existence` when `mkImport` sets `waitFor`.
+    importWaitFor = key "import-wait-for";
     importFqdn = key "import-fqdn";
     importSecretKeys = key "import-secret-keys";
     # Stamped on CRD ref markers (`scope.mkCRDRef` and `mkImport` `crds`) to

@@ -397,9 +397,10 @@
       `imageCatalogRef`, `resources`, `storage.size`, `storage.storageClass`,
       `affinity.enablePodAntiAffinity`, `monitoring.enablePodMonitor`,
       `bootstrap.initdb.import` (set `import` instead), when `backup` is
-      set, `plugins` and `backup.barmanObjectStore`, and, when `import` is
+      set, `plugins` and `backup.barmanObjectStore`, when `import` is
       set, `externalClusters`, `bootstrap.recovery`, and
-      `bootstrap.pg_basebackup`.
+      `bootstrap.pg_basebackup`, and, with a `superuserPassword`
+      dependency, `enableSuperuserAccess` and `superuserSecret`.
       `topologySpreadConstraints` replaces the spread derived from the
       availability level, and at `node` and `zone` must still keep the
       instances on separate nodes or zones (`[K3077]`). `enablePDB`

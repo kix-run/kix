@@ -1194,6 +1194,37 @@ fn import_marker_names_target_in_another_namespace() {
         .expect("should parse");
     assert_eq!(target.name, "kube-dns");
     assert_eq!(target.namespace.as_deref(), Some("kube-system"));
+    assert!(!target.existence_only);
+}
+
+#[test]
+fn import_marker_asks_only_for_existence() {
+    let marker = |wait_for: &str| {
+        json!({
+            "apiVersion": keys::API_VERSION,
+            "kind": "PackageInstance",
+            "metadata": {
+                "name": "broker",
+                "namespace": "queue",
+                "annotations": {
+                    keys::MODE: "import",
+                    keys::IMPORT_KIND: "Service",
+                    keys::IMPORT_API_VERSION: "v1",
+                    keys::IMPORT_NAME: "broker",
+                    keys::IMPORT_WAIT_FOR: wait_for,
+                }
+            }
+        })
+    };
+    let existence_only = |wait_for| {
+        import_target_from_manifest(&marker(wait_for))
+            .unwrap()
+            .expect("should parse")
+            .existence_only
+    };
+    assert!(existence_only("existence"));
+    // A value from a later library makes the deploy wait, as without the key.
+    assert!(!existence_only("something-else"));
 }
 
 #[test]
@@ -2687,6 +2718,7 @@ mod discovery_waits {
             namespace: None,
             expected_keys: Vec::new(),
             served_versions: vec!["v1".into()],
+            existence_only: false,
         }
     }
 
@@ -2721,6 +2753,37 @@ mod discovery_waits {
         let api = FakeApi::new([crd(&name, TWO_VERSION_GROUP, "Gizmo")]);
         let target = import("CustomResourceDefinition", "apiextensions.k8s.io/v1", &name);
         assert_eq!(wait_for_import(&api, &target).await, ReadinessResult::Ready);
+    }
+
+    /// A Service without a ready endpoint holds the deploy, unless its import
+    /// asks only that it exists. A missing one holds the deploy either way.
+    #[tokio::test(start_paused = true)]
+    async fn an_import_can_ask_only_that_its_object_exists() {
+        let service = json!({
+            "apiVersion": "v1",
+            "kind": "Service",
+            "metadata": { "name": "broker", "namespace": "queue" },
+        });
+        let target = |existence_only| ImportTarget {
+            namespace: Some("queue".into()),
+            existence_only,
+            ..import("Service", "v1", "broker")
+        };
+        let api = FakeApi::new([service]);
+        let ready = wait_for_import(&api, &target(false)).await;
+        assert!(
+            matches!(ready, ReadinessResult::TimedOut { .. }),
+            "{ready:?}"
+        );
+        assert_eq!(
+            wait_for_import(&api, &target(true)).await,
+            ReadinessResult::Ready
+        );
+        let missing = wait_for_import(&FakeApi::new([]), &target(true)).await;
+        assert!(
+            matches!(missing, ReadinessResult::TimedOut { .. }),
+            "{missing:?}"
+        );
     }
 
     /// An import of a kind discovery does not serve waits for discovery and
