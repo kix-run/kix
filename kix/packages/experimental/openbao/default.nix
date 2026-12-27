@@ -435,7 +435,7 @@ in
         params.format = [ "prometheus" ];
         alerts = {
           OpenBaoDown = {
-            expr = "sum by (${by}) (up{${sel}}) == 0 or absent(up{${sel}})";
+            expr = kix.targetDownExpr { selector = sel; };
             "for" = "10m";
             severity = "critical";
             summary = "OpenBao is down.";

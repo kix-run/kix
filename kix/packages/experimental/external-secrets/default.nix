@@ -659,7 +659,7 @@ in
         rulesPart = "controllerAlerts";
         alerts = {
           ExternalSecretsControllerDown = {
-            expr = "sum by (namespace, service) (up{${sel}}) == 0 or absent(up{${sel}})";
+            expr = kix.targetDownExpr { selector = sel; };
             "for" = "10m";
             severity = "warning";
             summary = "The External Secrets controller is down.";
@@ -707,7 +707,7 @@ in
         monitorPart = "webhookMonitor";
         rulesPart = "webhookAlerts";
         alerts.ExternalSecretsWebhookDown = {
-          expr = "sum by (namespace, service) (up{${sel}}) == 0 or absent(up{${sel}})";
+          expr = kix.targetDownExpr { selector = sel; };
           "for" = "10m";
           severity = "warning";
           summary = "The External Secrets webhook is down.";
@@ -733,7 +733,7 @@ in
         monitorPart = "certControllerMonitor";
         rulesPart = "certControllerAlerts";
         alerts.ExternalSecretsCertControllerDown = {
-          expr = "sum by (namespace, service) (up{${sel}}) == 0 or absent(up{${sel}})";
+          expr = kix.targetDownExpr { selector = sel; };
           "for" = "10m";
           severity = "warning";
           summary = "The External Secrets cert-controller is down.";

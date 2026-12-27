@@ -82,6 +82,7 @@ let
     schedules = packages;
     service = packages;
     storage = packages;
+    targetDownExpr = packages;
     tolerations = packages;
     types = packages;
     usage = packages;

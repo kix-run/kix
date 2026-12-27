@@ -349,18 +349,7 @@ let
         name = "${name}-${component}-outside";
         operandOf = null;
         selector = componentSelector component;
-        egress =
-          (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-            intents.outside.egress = [
-              {
-                to = "world";
-                ports = map (port: {
-                  inherit port;
-                  protocol = "TCP";
-                }) ports;
-              }
-            ];
-          }).egressRules;
+        worldPorts = ports;
       };
 in
 {

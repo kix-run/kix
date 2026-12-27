@@ -345,7 +345,13 @@ in
         {
           alerts = {
             VMOperatorDown = {
-              expr = "sum by (namespace, job) (up{${op}}) == 0 or absent(up{${op}})";
+              expr = kix.targetDownExpr {
+                by = [
+                  "namespace"
+                  "job"
+                ];
+                selector = op;
+              };
               "for" = "10m";
               severity = "warning";
               summary = "The VictoriaMetrics operator is down.";

@@ -1021,15 +1021,7 @@ in
               name = "${name}-backup-egress";
               operandOf = self.cluster;
               selector = instanceSelector;
-              egress =
-                (netpol.translateIntentRules {
-                  intents.store.egress = [
-                    {
-                      to = "world";
-                      ports = [ (tcp storeWorldPort) ];
-                    }
-                  ];
-                }).egressRules;
+              worldPorts = [ storeWorldPort ];
             }
           else
             null;

@@ -299,7 +299,7 @@ in
         port = "http-metrics";
         alerts = hostAlerts // {
           NodeExporterDown = {
-            expr = "sum by (namespace, service) (up{${scoped}}) == 0 or absent(up{${scoped}})";
+            expr = kix.targetDownExpr { selector = scoped; };
             "for" = "10m";
             severity = "warning";
             summary = "No node exporter is being scraped.";

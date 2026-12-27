@@ -1,7 +1,7 @@
 # Tests for the parts of generated network policy that managed clouds need:
 # the missing-enforcer error where the platform owns the pod network, and the
 # enforcer-neutral arguments of `kix.operandPolicy` (`selector`, `ingress`,
-# `egress`), the closed list of entity names, the DNS peers the `dns`
+# `egress`, `worldPorts`), the closed list of entity names, the DNS peers the `dns`
 # role provider publishes, and which namespaces get a default deny.
 
 {
@@ -324,6 +324,51 @@ in
       && map (r: r.stubRule) on.spec.egress == [ "dns-egress" ]
     )
     || throw "kix.operandPolicy selector: without enforcer ${builtins.toJSON off}, with enforcer ${builtins.toJSON on}";
+
+  # `worldPorts` adds one egress rule to any address outside the cluster on
+  # these TCP ports, after the rules in `egress`. An empty list adds none.
+  netpol-clouds-operand-policy-world-ports =
+    let
+      policyWith =
+        more: operandPolicyIn (operandCluster [ netpolOn ] (scope: peerRules scope // more scope));
+      world = policyWith (_: {
+        worldPorts = [
+          443
+          5432
+          443
+        ];
+      });
+      written = policyWith (scope: {
+        egress =
+          (peerRules scope).egress
+          ++ (scope.networkPolicyEnforcer.netpol.translateIntentRules {
+            intents.store.egress = [
+              {
+                to = "world";
+                ports = [
+                  {
+                    port = 443;
+                    protocol = "TCP";
+                  }
+                  {
+                    port = 5432;
+                    protocol = "TCP";
+                  }
+                ];
+              }
+            ];
+          }).egressRules;
+      });
+      none = policyWith (_: {
+        worldPorts = [ ];
+      });
+    in
+    (
+      world.spec == written.spec
+      && builtins.length world.spec.egress == 2
+      && builtins.length none.spec.egress == 1
+    )
+    || throw "kix.operandPolicy worldPorts: ${builtins.toJSON world.spec}";
 
   # Rules for a direction the cluster does not enforce are dropped, and a
   # policy left with no rules is null.

@@ -74,8 +74,8 @@ in
   # Build a ServiceMonitor and optional PrometheusRule for a Service.
   #
   # Override `name`, `monitorPart`, and `rulesPart` when a package monitors
-  # multiple Services. `scheme`, `tlsConfig`, `params`, and `honorLabels`
-  # apply only to the primary endpoint. `extraEndpoints` inherit `scheme = "http"`,
+  # multiple Services. `scheme`, `tlsConfig`, `authorization`, `params`, and
+  # `honorLabels` apply only to the primary endpoint. `extraEndpoints` inherit `scheme = "http"`,
   # `path = "/metrics"`, and `config.metrics.interval`.
   monitor =
     {
@@ -84,6 +84,9 @@ in
       path ? "/metrics",
       scheme ? "http",
       tlsConfig ? null,
+      # The endpoint's `authorization`, such as `{ credentials = { name; key; }; }`
+      # for a token in a Secret of the application's namespace.
+      authorization ? null,
       params ? null,
       honorLabels ? null,
       alerts ? { },
@@ -119,6 +122,7 @@ in
           scheme
           path
           tlsConfig
+          authorization
           params
           honorLabels
           ;
@@ -156,6 +160,21 @@ in
       inherit alerts extraLabels rulesPart;
       name = monitorName;
     } args;
+
+  # Return the PromQL expression that is true when Prometheus reaches no
+  # target that `selector` matches, for the `expr` of an alert. `up == 0`
+  # alone never fires once every target is gone, because the series is then
+  # absent. `by` lists the labels that name the instance: `job` in the place
+  # of `service` behind a PodMonitor, whose series have no `service`.
+  targetDownExpr =
+    {
+      selector,
+      by ? [
+        "namespace"
+        "service"
+      ],
+    }:
+    "sum by (${lib.concatStringsSep ", " by}) (up{${selector}}) == 0 or absent(up{${selector}})";
 
   # Return the alert definition for a controller-runtime operator whose
   # reconciles fail, for use as one entry of `alerts`.

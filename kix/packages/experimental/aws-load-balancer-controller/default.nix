@@ -1138,7 +1138,7 @@ in
         service = "metricsService";
         alerts = {
           AWSLoadBalancerControllerDown = {
-            expr = "sum by (namespace, service) (up{${sel}}) == 0 or absent(up{${sel}})";
+            expr = kix.targetDownExpr { selector = sel; };
             "for" = "10m";
             severity = "critical";
             summary = "The AWS Load Balancer Controller is down.";
