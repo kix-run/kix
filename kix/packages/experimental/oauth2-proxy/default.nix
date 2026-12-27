@@ -63,12 +63,15 @@
 # `--skip-auth-route=GET=^/health$`.
 #
 # What the application receives: `X-Forwarded-User`, `X-Forwarded-Email`,
-# `X-Forwarded-Preferred-Username`, and `X-Forwarded-Groups` name the visitor.
-# The proxy removes any that the visitor sent.
+# `X-Forwarded-Preferred-Username`, and `X-Forwarded-Groups` say who the
+# visitor is. The first is the provider's user ID. The proxy removes any that
+# the visitor sent.
 #
-# Headers from the entrance: the proxy believes `X-Forwarded-*` from every
-# address that reaches it, and logs a warning about that at start. To name the
-# entrance's addresses, add `--trusted-proxy-ip=<cidr>` to `extraArgs`.
+# Forwarding headers: the proxy ignores `X-Forwarded-*` and `X-Real-IP` from
+# callers, because the package tells it the address of the route. Its log then
+# names the Gateway's or the Ingress controller's pod as the client. To log the
+# visitor's address, set `--reverse-proxy=true` in `extraArgs` together with
+# `--trusted-proxy-ip` for the addresses of those pods.
 #
 # Sessions are in the visitor's cookie, encrypted with `cookieSecret`. The
 # pods keep nothing, and a new `cookieSecret` signs everyone out.
@@ -90,12 +93,6 @@
 #
 # Escape hatches: `extraArgs` takes every flag the package does not set, and
 # `env` every other setting as `OAUTH2_PROXY_<NAME>`.
-#
-# Forwarding headers: the proxy ignores `X-Forwarded-*` and `X-Real-IP` from
-# callers, because the package tells it the address of the route. Its log then
-# names the Gateway's or the Ingress controller's pod as the client. To log the
-# visitor's address, set `--reverse-proxy=true` in `extraArgs` together with
-# `--trusted-proxy-ip` for the addresses of those pods.
 #
 # Limits: one application over HTTP. An application that speaks TLS inside the
 # cluster is untested.
