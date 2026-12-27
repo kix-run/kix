@@ -899,8 +899,9 @@ in
 
   # With `backendNamespaces`, the proxies reach the cluster's DNS, the
   # controller's xDS and Wasm ports, and the pods in the listed namespaces,
-  # and the Gateway's own namespace only when it is listed. Without the
-  # option the policy is the one above.
+  # and the Gateway's own namespace only when it is listed. An entry can
+  # narrow its namespace to pods with certain labels and to certain ports.
+  # Without the option the policy is the one above.
   envoy-gateway-backend-namespaces =
     let
       egressOf =
@@ -917,6 +918,7 @@ in
           "shop"
           ns
           "shop"
+          narrow
         ];
       };
       podsIn = namespace: {
@@ -931,12 +933,18 @@ in
       };
       # Cilium's rendering of a rule for every pod in one namespace.
       cilium = import ../../../packages/experimental/cilium/netpol-rules.nix { inherit lib; };
-      outOf =
+      gatewayOut =
         extra: backendNamespaces:
         (clusterWith {
           inherit extra;
           config = { inherit backendNamespaces; };
-        }).instances.${ns}.gw.out.backendNamespaces;
+        }).instances.${ns}.gw.out;
+      outOf = extra: backendNamespaces: (gatewayOut extra backendNamespaces).backendNamespaces;
+      narrow = {
+        namespace = "blog";
+        podSelector.app = "web";
+        ports = [ 8080 ];
+      };
     in
     (
       limited == [
@@ -956,6 +964,12 @@ in
         }
         (podsIn "shop")
         (podsIn ns)
+        {
+          stubRule = "service-egress";
+          selector.app = "web";
+          namespace = "blog";
+          ports = [ (tcp 8080) ];
+        }
       ]
       &&
         cilium.mkServiceEgressRule {
@@ -968,6 +982,9 @@ in
       && outOf netpolOn [ "shop" ] == [ "shop" ]
       && outOf { } [ "shop" ] == null
       && outOf netpolOn null == null
+      && outOf netpolOn [ narrow ] == [ "blog" ]
+      && (gatewayOut netpolOn [ narrow ]).backendPods == [ narrow ]
+      && (gatewayOut { } [ narrow ]).backendPods == null
     )
     || throw "envoy-gateway backend namespaces: ${builtins.toJSON limited}";
 
