@@ -4,8 +4,8 @@
 # finding. It takes the most specific matching entry of `scorecard.exceptions`,
 # then the package's acceptance unless
 # `scorecard.levels.<rule>.honorPackageAcceptances` is false, then
-# `scorecard.levels`, then the rule's built-in level capped at
-# `scorecard.maxDefaultLevel`. The four `evaluate*Rules` functions share one
+# `scorecard.levels`, then the rule's own level, capped at
+# `scorecard.maxDefaultLevel` when Kix or a package sets it. The four `evaluate*Rules` functions share one
 # body, `evaluate`, and `resolveWarnings` puts the library's warnings through
 # `resolve` too.
 #
@@ -254,10 +254,11 @@ let
   #    finding, unless `scorecard.levels.<rule>` sets
   #    `honorPackageAcceptances = false`.
   # 3. `scorecard.levels.<rule>`.
-  # 4. The rule's built-in level, capped at `scorecard.maxDefaultLevel`.
+  # 4. The rule's own level, which `scorecard.maxDefaultLevel` caps except
+  #    for a rule that the cluster defines in `scorecard.rules`.
   #
   # `settings` holds the cluster's `scorecard` options: `levels`,
-  # `exceptions`, `maxDefaultLevel`, and `ruleDefaults`. `rule` is the rule's
+  # `exceptions`, `maxDefaultLevel`, `rules`, and `ruleDefaults`. `rule` is the rule's
   # definition. `target` says where the finding is, as `{ namespace; owner;
   # instance; object; container; }`, each null or absent when the finding
   # names none. `instance` is "<namespace>/<name>" and `object` is
@@ -279,7 +280,11 @@ let
     let
       defaultSeverity = builtInLevel settings ruleName rule;
       cap = settings.maxDefaultLevel or "error";
-      capped = if levelRank.${defaultSeverity} <= levelRank.${cap} then defaultSeverity else cap;
+      ofCluster =
+        !(builtins.elem ruleName builtInNames)
+        && lib.hasAttrByPath (lib.splitString "." ruleName) (settings.rules or { });
+      capped =
+        if ofCluster || levelRank.${defaultSeverity} <= levelRank.${cap} then defaultSeverity else cap;
       ruleSetting =
         if (settings.levels or { }) ? ${ruleName} then
           levelSetting settings.levels.${ruleName}
@@ -1084,27 +1089,6 @@ rec {
           inherit (setting) reason;
         }
       ) (settings.levels or { })
-    );
-
-  # Return the names of the cluster's own rules that have `severity =
-  # "error"` and that `scorecard.maxDefaultLevel` lowers. A built-in rule is
-  # not listed, and neither is a rule with a level in `scorecard.levels` or
-  # one that an entry of `scorecard.exceptions` sets to `error` somewhere.
-  cappedRules =
-    settings:
-    let
-      cap = settings.maxDefaultLevel or "error";
-      isCapped =
-        r:
-        !(builtins.elem r.name builtInNames)
-        && (r.rule.severity or null) == "error"
-        && (levelSetting ((settings.levels or { }).${r.name} or { })).level == null
-        && !(builtins.any (e: (e.level or null) == "error" && matchPattern e.rule r.name) (
-          settings.exceptions or [ ]
-        ));
-    in
-    lib.optionals (enabled settings && cap != "error") (
-      map (r: r.name) (builtins.filter isCapped (flattenRules (settings.rules or { })))
     );
 
   # Return what is wrong with `scorecard.levels` and `scorecard.exceptions`,

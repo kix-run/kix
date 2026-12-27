@@ -3234,13 +3234,13 @@ let
       (builtins.length findings == 1 && (builtins.head findings).instance == "web")
       || throw "derived PDB not scored: ${builtins.toJSON findings}";
 
-    # The scorecard runs by default, and the cap decides whether an
-    # error-severity finding fails the build: at the default cap the
-    # finding is reported as a warning and the cluster builds; at "error"
-    # the same cluster fails.
-    t94-scorecard-default-on-capped-at-warning =
+    # The scorecard runs by default. The cap lowers a built-in rule and not
+    # a rule of the cluster: at the default cap a finding at `error` of the
+    # cluster's own rule fails the build, and one of a built-in rule is a
+    # warning.
+    t94-scorecard-cap-lowers-built-in-rules-only =
       let
-        probe.always = {
+        probe = {
           description = "probe: fires on every ConfigMap at error";
           level = "manifest";
           severity = "error";
@@ -3248,59 +3248,37 @@ let
           check =
             { resource, ... }: if (resource.kind or "") == "ConfigMap" then [ { message = "probe"; } ] else [ ];
         };
-        withProbe = {
-          scorecard.rules.probe = probe;
-          instances.appns.web.package = mkCmPackage { name = "web-cm"; };
-        };
-        capped = mkCluster [
-          baseInstances
-          withProbe
-        ];
-        findings = builtins.filter (f: lib.hasSuffix "always" (f.rule or "") && f.instance == "web") (
-          (capped.scorecardReport or { findings = [ ]; }).findings
-        );
-        strictFails = evalFails (mkCluster [
-          baseInstances
-          withProbe
-          { scorecard.maxDefaultLevel = "error"; }
-        ]);
-        # The build says that the cap lowers the rule, until the cluster
-        # sets a level for it.
-        saysCapped = cluster: lib.any (w: w.rule == "library.ruleLevelCapped") cluster.diagnostics.warnings;
-        withLevel = mkCluster [
-          baseInstances
-          withProbe
-          {
-            scorecard.levels."probe.always" = {
+        withRule =
+          name: settings:
+          mkCluster [
+            baseInstances
+            {
+              scorecard = {
+                rules = lib.setAttrByPath (lib.splitString "." name) probe;
+              }
+              // settings;
+              instances.appns.web.package = mkCmPackage { name = "web-cm"; };
+            }
+          ];
+        builtIn = "reliability.hasLivenessProbe";
+        findings =
+          builtins.filter (f: (f.rule or "") == builtIn && f.instance == "web")
+            (withRule builtIn { }).scorecardReport.findings;
+      in
+      (
+        map (f: f.severity) findings == [ "warning" ]
+        && evalFails (withRule builtIn { maxDefaultLevel = "error"; })
+        && evalFails (withRule "probe.always" { })
+        && !(evalFails (
+          withRule "probe.always" {
+            levels."probe.always" = {
               level = "warning";
               reason = "A test.";
             };
           }
-        ];
-      in
-      (
-        saysCapped capped
-        && !(saysCapped withLevel)
-        && !(saysCapped (mkCluster [
-          baseInstances
-          withProbe
-          {
-            scorecard.exceptions = [
-              {
-                rule = "probe.*";
-                namespace = "elsewhere";
-                level = "error";
-              }
-            ];
-          }
-        ]))
-        && !(saysCapped (mkCluster [ baseInstances ]))
-        && builtins.length findings == 1
-        && (builtins.head findings).severity == "warning"
-        && (manifests capped) != [ ]
-        && strictFails
+        ))
       )
-      || throw "scorecard default: findings=${builtins.toJSON findings} strictFails=${toString strictFails}";
+      || throw "scorecard cap: ${builtins.toJSON findings}";
 
     # A spec the caller passes is rendered even when empty, since some
     # kinds require the field. A resource built without one has none.
