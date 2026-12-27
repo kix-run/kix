@@ -79,7 +79,7 @@
         "how-to/adoption-import-service/list-packages",
         "how-to/adoption-import-service/client-config"
       ],
-      "unverifiedNixBlocks": 2
+      "unverifiedNixBlocks": 3
     },
     {
       "page": "adopt-existing-resources/move-from-flux-to-kix-in-phases",
