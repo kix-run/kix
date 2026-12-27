@@ -87,11 +87,15 @@ two things from the provider:
   each time the provider's ID token expires, often after an hour.
 - It accepts the same refresh token from several requests at the same time,
   because a page sends many. If it replaces the token at each use, such a page
-  signs the visitor out. Do not set `cookieRefresh` with Dex v2.46.1, which does
-  not meet this condition.
+  signs the visitor out. With Dex v2.46.1, requests sent at the same time sign the
+  visitor out, so leave `cookieRefresh` null there.
 
-To change the 12 hours, set `env.OAUTH2_PROXY_COOKIE_EXPIRE`, such as `"8h"`. A new
-`cookie-secret` signs everyone out.
+With `cookieRefresh`, the 12 hours start again at each check that succeeds. A
+visitor who keeps using the application then stays signed in until the provider
+refuses.
+
+To change the 12 hours, set `env.OAUTH2_PROXY_COOKIE_EXPIRE`, such as `"8h"`. To
+end all access at once, deploy a new `cookie-secret`: it signs everyone out.
 
 ## Check it
 
@@ -111,4 +115,6 @@ The application receives the visitor in the headers `X-Forwarded-User`,
 - **403 after the sign-in:** the account's domain is not in `emailDomains`, or the
   provider sent none of `allowedGroups`.
 - **502 after 30 seconds:** the application needs longer to begin its answer. Set
-  `env.OAUTH2_PROXY_UPSTREAM_TIMEOUT`, such as `"5m"`.
+  `env.OAUTH2_PROXY_UPSTREAM_TIMEOUT`, such as `"5m"`. With ingress-nginx, also
+  raise `nginx.ingress.kubernetes.io/proxy-read-timeout`, in seconds, in
+  `ingress.annotations`. It is 60 by default.

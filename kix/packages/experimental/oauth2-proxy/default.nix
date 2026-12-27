@@ -11,7 +11,8 @@
 #
 # For how long: 12 hours (`env.OAUTH2_PROXY_COOKIE_EXPIRE`). Until then the
 # proxy does not ask the provider again, so somebody who is disabled there or
-# taken out of a group keeps access. `cookieRefresh` asks again at an interval.
+# taken out of a group keeps access. `cookieRefresh` asks again at an interval,
+# and each time the provider agrees, the 12 hours start again.
 #
 # What else reaches the application: nothing stops a request that goes to it
 # another way. The build stops when the application's instance has an Ingress, a
@@ -201,7 +202,7 @@ in
       type = lib.types.nullOr (lib.types.strMatching "([0-9]+[hms])+");
       default = null;
       example = "5m";
-      description = "How often the proxy asks the provider again whether a visitor may still sign in, and in which groups the visitor is. Null asks only when the session ends. The provider must give a refresh token, which some do only when `oidc.scopes` has `offline_access`. It must also accept the same token from several requests at the same time, because a page sends many. Where the provider replaces the token at each use, they sign the visitor out. Leave this null with Dex v2.46.1.";
+      description = "How often the proxy asks the provider again whether a visitor may still sign in, and in which groups the visitor is. Null: somebody removed at the provider keeps access until the session ends, at most 12 hours after the sign-in. Set: they are refused at the first request after the interval. Each time the provider agrees, the 12 hours start again. The provider must give a refresh token, which some do only when `oidc.scopes` has `offline_access`. Without one, access lasts until the ID token ends. Leave this null if the provider replaces the refresh token at each use, because requests sent at the same time then sign the visitor out. With Dex v2.46.1 they do so too, so leave it null there.";
     };
 
     acceptedRoutes = lib.mkOption {
