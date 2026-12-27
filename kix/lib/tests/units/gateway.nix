@@ -570,6 +570,7 @@ in
         ]
       && ofKind "Ingress" (manifests (viaIngress { } [ ])) != [ ]
       && evalFails (viaIngress { } [ (headers "DENY") ])
+      && evalFails (viaGateway { } extraRule.filters)
     )
     || throw "expose instance filters: ${builtins.toJSON rules}";
 

@@ -914,7 +914,7 @@ rec {
         if writesBoth then
           "This route cannot use an Ingress and an HTTPRoute at the same time. Remove `${optionPath}.primary`, and wire `deps.gateway` without `deps.ingressNginx`. ${aliasNote}"
         else
-          "Route this instance through a Gateway API package (such as `envoy-gateway` or `traefik`) instead of `ingress-nginx`, or wire `deps.gateway` in place of `deps.ingressNginx`.";
+          "Route this instance through a Gateway API package (such as `envoy-gateway` or `traefik`) instead of `ingress-nginx`, or wire `deps.gateway` in place of `deps.ingressNginx`. ${aliasNote}";
       _methodsCheck =
         if notListMethods != [ ] then
           let
@@ -956,6 +956,12 @@ rec {
       _ingressCheck =
         if _methodsCheck != null then
           _methodsCheck
+        else if builtins.any (f: (f.type or null) == "RequestRedirect") instanceFilters then
+          scope.fail {
+            option = "${optionPath}.filters";
+            message = "`${optionPath}.filters` has a `RequestRedirect` filter, but each rule that gets the filter routes to a Service. Gateway API refuses a rule that has both.";
+            fix = "Remove the `RequestRedirect` filter from `${optionPath}.filters`.";
+          }
         else if writesIngress && instanceFilters != [ ] then
           scope.fail {
             option = "${optionPath}.filters";

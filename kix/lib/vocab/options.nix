@@ -339,7 +339,7 @@ in
           ];
         }
       ];
-      description = "Gateway API `HTTPRouteFilter` entries for this instance, such as a header change or an `ExtensionRef` to a filter of the Gateway's implementation. Kix adds them to each HTTPRoute rule that routes to the application, after the package's own filters. An entry replaces the package's filters of the same type, except for `ExtensionRef` and `RequestMirror`, which a rule can have more than once. Rules that the package writes in full, such as a redirect, do not get them. Evaluation fails when Kix writes an Ingress, because an Ingress has no filters.";
+      description = "Gateway API `HTTPRouteFilter` entries for this instance, such as a header change or an `ExtensionRef` to a filter of the Gateway's implementation. Kix adds them to each HTTPRoute rule that it builds for the application's Services, after the package's own filters. Rules that the package writes in full do not get them. Only `ExtensionRef` and `RequestMirror` can be in a rule more than once, so an entry of another type replaces the package's filter of that type, and can be listed once here. Evaluation fails for a `RequestRedirect`, because these rules route to a Service, and when Kix writes an Ingress, because an Ingress has no filters.";
     };
   };
 
