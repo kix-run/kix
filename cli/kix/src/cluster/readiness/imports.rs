@@ -55,6 +55,10 @@ pub struct ImportTarget {
     /// `kix.run/crd-served-versions`. Each version must appear in the live
     /// CRD's `spec.versions` with `served: true`. Empty for non-CRD imports.
     pub served_versions: Vec<String>,
+    /// Whether it is enough that the resource exists, from
+    /// `kix.run/import-wait-for: existence`. The deploy then does not wait
+    /// for the resource to be ready.
+    pub existence_only: bool,
 }
 
 impl ImportTarget {
@@ -190,6 +194,7 @@ pub fn import_target_from_manifest(
         namespace,
         expected_keys,
         served_versions,
+        existence_only: annotation(keys::IMPORT_WAIT_FOR) == Some("existence"),
     }))
 }
 
@@ -224,6 +229,9 @@ pub(crate) async fn wait_for_import_target(
             ),
             Some(api) => match api.get_opt(&target.name).await {
                 Ok(Some(obj)) => {
+                    if target.existence_only {
+                        return Ok(ReadinessResult::Ready);
+                    }
                     if target.group_kind() == kinds::CUSTOM_RESOURCE_DEFINITION {
                         if check_crd_ready(&obj.data) {
                             // Fail immediately if the live CRD does not serve a
@@ -550,6 +558,7 @@ mod tests {
             namespace: Some("queue".into()),
             expected_keys: Vec::new(),
             served_versions: Vec::new(),
+            existence_only: false,
         };
         let message = timeout_message(&target, "Service exists, waiting for ready endpoints");
         assert_eq!(

@@ -208,6 +208,25 @@ in
       }) failing;
   };
 
+  # A registry can serve another image under the same tag, and never under the
+  # same digest.
+  hasImageDigest = {
+    description = "Image references should name a digest";
+    level = "manifest";
+    severity = "info";
+    tags = [
+      "security"
+      "operations"
+    ];
+    appliesTo = { resource, ... }: isWorkload resource;
+    check =
+      { resource, ... }:
+      map (c: {
+        container = c.name or null;
+        message = "container '${c.name or "unnamed"}' uses image '${c.image or ""}' without a digest";
+      }) (builtins.filter (c: !(lib.hasInfix "@" (c.image or ""))) (getContainers resource));
+  };
+
   # Detect known placeholder spellings and unexpanded variables in image
   # references. This cannot detect plausible but incorrect tags or digests;
   # `kix pin check` performs registry verification. The rule warns by default.

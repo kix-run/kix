@@ -27,7 +27,9 @@
 # for each one that is not. kube-state-metrics reads the file again when the
 # ConfigMap changes, without a pod restart, and its metrics are missing for
 # a few seconds while it does. It logs a kind whose
-# CustomResourceDefinition is missing and still serves everything else. To
+# CustomResourceDefinition is missing and still serves everything else.
+# `customResources` adds your own metrics to that file, and the access to
+# read their kinds. To
 # drop the series, pass `--metric-denylist=kix_custom_resource_ready` in
 # `extraArgs`. A `--custom-resource-state-config` or
 # `--custom-resource-state-config-file` there replaces the file.
@@ -115,6 +117,81 @@ in
       default = [ ];
       example = [ "--metric-labels-allowlist=pods=[app.kubernetes.io/name]" ];
       description = "kube-state-metrics flags appended after the package's, such as `--resources` or `--metric-labels-allowlist`. `--port`, `--telemetry-port`, and the sharding flags are refused: the probes and the Service use the ports, and the package runs one unsharded replica.";
+    };
+    customResources = lib.mkOption {
+      type = lib.types.attrsOf (
+        lib.types.submodule {
+          options = {
+            kind = lib.mkOption {
+              type = lib.types.str;
+              example = "Certificate";
+              description = "Kind of the custom resource.";
+            };
+            version = lib.mkOption {
+              type = lib.types.str;
+              example = "v1";
+              description = "API version to read, without the group. The CustomResourceDefinition must serve it.";
+            };
+            metricNamePrefix = lib.mkOption {
+              type = lib.types.str;
+              default = "kube_customresource";
+              description = "Prefix of each metric's name. Kix joins the two with an underscore. An empty string adds none.";
+            };
+            commonLabels = lib.mkOption {
+              type = lib.types.attrsOf lib.types.str;
+              default = { };
+              description = "Labels with a fixed value for every metric of this kind.";
+            };
+            labelsFromPath = lib.mkOption {
+              type = lib.types.attrsOf (lib.types.listOf lib.types.str);
+              default = { };
+              example = {
+                name = [
+                  "metadata"
+                  "name"
+                ];
+              };
+              description = "Labels for every metric of this kind, each read from a field of the object. Without a label that tells two objects apart, their series are the same, and Prometheus keeps one of them.";
+            };
+            metrics = lib.mkOption {
+              type = lib.types.nonEmptyListOf (lib.types.attrsOf lib.types.anything);
+              description = "The metrics, as kube-state-metrics' custom resource configuration writes them (`name`, `help`, and `each`).";
+            };
+          };
+        }
+      );
+      default = { };
+      example = {
+        "certificates.cert-manager.io" = {
+          kind = "Certificate";
+          version = "v1";
+          metricNamePrefix = "certificate";
+          labelsFromPath = {
+            namespace = [
+              "metadata"
+              "namespace"
+            ];
+            name = [
+              "metadata"
+              "name"
+            ];
+          };
+          metrics = [
+            {
+              name = "not_after_timestamp_seconds";
+              help = "When the certificate ends, as a Unix time.";
+              each = {
+                type = "Gauge";
+                gauge.path = [
+                  "status"
+                  "notAfter"
+                ];
+              };
+            }
+          ];
+        };
+      };
+      description = "More metrics to read from custom resources, keyed by the name of the kind's CustomResourceDefinition (`<plural>.<group>`). Kix lets kube-state-metrics list and watch each kind in every namespace. The kinds need not come from Kix.";
     };
     metrics = kix.options.monitor;
   };
@@ -219,6 +296,40 @@ in
             }
           ];
         } config.extraArgs;
+
+        ownConfigFlags = builtins.filter (lib.hasPrefix "--custom-resource-state-config") config.extraArgs;
+
+        # The entries of `customResources` for the configuration the library
+        # writes.
+        customResourceEntries = lib.mapAttrsToList (
+          crd: resource:
+          let
+            parts = builtins.match "([^.]+)\\.(.+)" crd;
+            group = builtins.elemAt parts 1;
+          in
+          if parts == null then
+            scope.fail {
+              message = "customResources.\"${crd}\" is not the name of a CustomResourceDefinition.";
+              fix = "Write the key as <plural>.<group>, such as \"certificates.cert-manager.io\".";
+            }
+          else
+            {
+              inherit group;
+              plural = builtins.head parts;
+              resource = {
+                groupVersionKind = {
+                  inherit group;
+                  inherit (resource) version kind;
+                };
+                inherit (resource)
+                  metricNamePrefix
+                  commonLabels
+                  labelsFromPath
+                  metrics
+                  ;
+              };
+            }
+        ) config.customResources;
 
         probe = {
           httpGet = {
@@ -455,6 +566,14 @@ in
             version = kix.image.version config.image;
             customResourceMetrics = customResourceConfig // {
               serviceAccountName = self.serviceAccount.out.name;
+              entries =
+                if customResourceEntries != [ ] && ownConfigFlags != [ ] then
+                  scope.fail {
+                    message = "extraArgs sets ${builtins.head ownConfigFlags}, which replaces the file that customResources writes to.";
+                    fix = "Move that configuration into customResources, or remove customResources.";
+                  }
+                else
+                  customResourceEntries;
             };
           };
           requires = [

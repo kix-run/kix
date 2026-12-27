@@ -78,28 +78,16 @@ pub fn run(args: &ListImagesArgs, ctx: &mut CommandContext) -> Result<()> {
             .and_then(|v| v.as_str())
             .unwrap_or("_cluster");
 
-        if let Some(pod_spec) = kix::manifest::workload::pod_spec(manifest) {
-            for field in ["containers", "initContainers", "ephemeralContainers"] {
-                if let Some(containers) = pod_spec.get(field).and_then(|v| v.as_array()) {
-                    for container in containers {
-                        if let Some(image) = container.get("image").and_then(|v| v.as_str()) {
-                            let container_name = container
-                                .get("name")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("<unnamed>");
-                            image_map
-                                .entry(image.to_string())
-                                .or_default()
-                                .push(ImageSource {
-                                    kind: kind.to_string(),
-                                    namespace: namespace.to_string(),
-                                    name: name.to_string(),
-                                    container: container_name.to_string(),
-                                });
-                        }
-                    }
-                }
-            }
+        for (container, image) in kix::manifest::workload::images(manifest) {
+            image_map
+                .entry(image.to_string())
+                .or_default()
+                .push(ImageSource {
+                    kind: kind.to_string(),
+                    namespace: namespace.to_string(),
+                    name: name.to_string(),
+                    container: container.to_string(),
+                });
         }
     }
 

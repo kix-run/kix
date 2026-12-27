@@ -40,7 +40,8 @@
         "authenticatedSmtpImport",
         "keycloakOidcClient",
         "externalOidcImport"
-      ]
+      ],
+      "unverifiedNixBlocks": 1
     },
     {
       "page": "adopt-existing-resources/handle-server-side-apply-conflicts-safely",
@@ -79,7 +80,7 @@
         "how-to/adoption-import-service/list-packages",
         "how-to/adoption-import-service/client-config"
       ],
-      "unverifiedNixBlocks": 2
+      "unverifiedNixBlocks": 3
     },
     {
       "page": "adopt-existing-resources/move-from-flux-to-kix-in-phases",
@@ -661,7 +662,7 @@
       "liveCaptures": [
         "how-to/package-envoy-gateway/gateway-resources"
       ],
-      "unverifiedNixBlocks": 5,
+      "unverifiedNixBlocks": 6,
       "packages": [
         "experimental/gateway-api",
         "experimental/envoy-gateway-controller",
@@ -718,7 +719,7 @@
         "how-to/package-monitoring/check",
         "how-to/package-monitoring/packages"
       ],
-      "unverifiedNixBlocks": 5,
+      "unverifiedNixBlocks": 7,
       "packages": [
         "experimental/prometheus-operator",
         "experimental/prometheus",

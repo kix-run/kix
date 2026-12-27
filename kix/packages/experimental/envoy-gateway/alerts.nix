@@ -25,7 +25,13 @@ kix.alerts {
   rulesPart = "proxyPrometheusRules";
   alerts = {
     EnvoyProxyDown = {
-      expr = "sum by (namespace, job) (up{${proxySel}}) == 0 or absent(up{${proxySel}})";
+      expr = kix.targetDownExpr {
+        by = [
+          "namespace"
+          "job"
+        ];
+        selector = proxySel;
+      };
       "for" = "5m";
       severity = "critical";
       summary = "The Envoy proxies of a Gateway are down.";

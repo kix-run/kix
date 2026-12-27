@@ -332,7 +332,8 @@ in
   # With `watchNamespaces`, the controller watches its own namespace and
   # the listed ones. The ClusterRole keeps only the cluster-scoped kinds,
   # each watched namespace gets a Role with the read rules, and no role
-  # grants pods. A Gateway in a namespace not watched, or a listed
+  # grants pods. The controller's network policy admits proxies from the
+  # watched namespaces only. A Gateway in a namespace not watched, or a listed
   # namespace the cluster lacks, is refused.
   envoy-gateway-watch-namespaces =
     let
@@ -365,6 +366,14 @@ in
           ofKind "RoleBinding" ms
         );
       allRules = lib.concatMap (m: m.rules) (ofKind "Role" ms ++ ofKind "ClusterRole" ms);
+      controllerIn =
+        (byName "eg-controller-from-proxies" (ofKind "CiliumNetworkPolicy" (manifests (watching netpolOn))))
+        .spec.ingress;
+      callersOf =
+        name:
+        map (rule: rule.callerNamespace) (
+          builtins.filter (rule: rule.callerSelector."app.kubernetes.io/name" == name) controllerIn
+        );
       plainCfg = configOf plain;
       plainRole = byName "eg-${ns}" (ofKind "ClusterRole" plain);
     in
@@ -418,6 +427,13 @@ in
           "edge"
           "shop"
         ]
+      &&
+        callersOf "envoy" == [
+          ns
+          "edge"
+          "shop"
+        ]
+      && callersOf "envoy-ratelimit" == [ ns ]
       # Without the option, the controller watches everything, as before.
       && !(plainCfg.provider.kubernetes ? watch)
       && builtins.elem "secrets" (resourcesOf plainRole.rules)
@@ -899,8 +915,9 @@ in
 
   # With `backendNamespaces`, the proxies reach the cluster's DNS, the
   # controller's xDS and Wasm ports, and the pods in the listed namespaces,
-  # and the Gateway's own namespace only when it is listed. Without the
-  # option the policy is the one above.
+  # and the Gateway's own namespace only when it is listed. An entry can
+  # narrow its namespace to pods with certain labels and to certain ports.
+  # Without the option the policy is the one above.
   envoy-gateway-backend-namespaces =
     let
       egressOf =
@@ -917,6 +934,7 @@ in
           "shop"
           ns
           "shop"
+          narrow
         ];
       };
       podsIn = namespace: {
@@ -931,12 +949,18 @@ in
       };
       # Cilium's rendering of a rule for every pod in one namespace.
       cilium = import ../../../packages/experimental/cilium/netpol-rules.nix { inherit lib; };
-      outOf =
+      gatewayOut =
         extra: backendNamespaces:
         (clusterWith {
           inherit extra;
           config = { inherit backendNamespaces; };
-        }).instances.${ns}.gw.out.backendNamespaces;
+        }).instances.${ns}.gw.out;
+      outOf = extra: backendNamespaces: (gatewayOut extra backendNamespaces).backendNamespaces;
+      narrow = {
+        namespace = "blog";
+        podSelector.app = "web";
+        ports = [ 8080 ];
+      };
     in
     (
       limited == [
@@ -956,6 +980,12 @@ in
         }
         (podsIn "shop")
         (podsIn ns)
+        {
+          stubRule = "service-egress";
+          selector.app = "web";
+          namespace = "blog";
+          ports = [ (tcp 8080) ];
+        }
       ]
       &&
         cilium.mkServiceEgressRule {
@@ -968,6 +998,9 @@ in
       && outOf netpolOn [ "shop" ] == [ "shop" ]
       && outOf { } [ "shop" ] == null
       && outOf netpolOn null == null
+      && outOf netpolOn [ narrow ] == [ "blog" ]
+      && (gatewayOut netpolOn [ narrow ]).backendPods == [ narrow ]
+      && (gatewayOut { } [ narrow ]).backendPods == null
     )
     || throw "envoy-gateway backend namespaces: ${builtins.toJSON limited}";
 
@@ -1506,9 +1539,145 @@ in
     )
     || throw "envoy-gateway HTTPS policy: ${builtins.toJSON { inherit https http; }}";
 
+  # listenerClientTrafficPolicies renders a ClientTrafficPolicy per listener
+  # it names, and the Gateway waits for it. It holds the settings of
+  # clientTrafficPolicy, on an HTTPS listener those of
+  # httpsClientTrafficPolicy, and the listener's own on top. No listener is in
+  # two policies, because Envoy Gateway refuses the second.
+  envoy-gateway-listener-client-traffic-policies =
+    let
+      httpsListener = name: hostname: {
+        inherit name hostname;
+        port = 443;
+        protocol = "HTTPS";
+        tls.certificateRefs = [ { name = "${name}-tls"; } ];
+      };
+      httpListener = name: port: {
+        inherit name port;
+        protocol = "HTTP";
+      };
+      listeners = [
+        (httpListener "http" 80)
+        (httpListener "devices" 80)
+        (httpListener "internal" 8080)
+        (httpsListener "https" "*.example.com")
+        (httpsListener "admin" "admin.example.com")
+        {
+          name = "placeholder";
+          port = 443;
+          protocol = "HTTPS";
+          hostname = "*.example.net";
+        }
+      ];
+      set = name: value: { inherit name value; };
+      clusterOf =
+        config:
+        clusterWith {
+          config = {
+            inherit listeners;
+            clientTrafficPolicy = {
+              tls.minVersion = "1.3";
+              headers.earlyRequestHeaders.set = [
+                (set "X-Forwarded-Proto" "http")
+                (set "X-Via" "gateway")
+              ];
+            };
+            httpsClientTrafficPolicy = {
+              path.disableMergeSlashes = true;
+              headers.earlyRequestHeaders.set = [ (set "X-Forwarded-Proto" "https") ];
+            };
+          }
+          // config;
+        };
+      policies = config: ofKind "ClientTrafficPolicy" (manifests (clusterOf config));
+      specOf = name: config: (byName name (policies config)).spec;
+      own = {
+        listenerClientTrafficPolicies = {
+          admin = {
+            tls.clientValidation.caCertificateRefs = [ { name = "admin-ca"; } ];
+            headers.earlyRequestHeaders.set = [ (set "x-via" "admin") ];
+          };
+          internal.path.escapedSlashesAction = "KeepUnchanged";
+        };
+      };
+      ownFor = name: { listenerClientTrafficPolicies.${name}.path.disableMergeSlashes = true; };
+      admin = specOf "gw-listener-admin" own;
+      internal = specOf "gw-listener-internal" own;
+      sections = spec: map (t: t.sectionName or null) spec.targetRefs;
+      gateway = byName "gw" (ofKind "Gateway" (manifests (clusterOf own)));
+      partHashOf =
+        listener:
+        k8s.extractStoreHash
+          (clusterOf own).instances.${ns}.gw.raw.listenerClientTrafficPolicies.${listener}.outPath;
+      everyHttps = lib.recursiveUpdate (ownFor "https") (ownFor "admin");
+    in
+    (
+      removeAttrs admin [ "targetRefs" ] == {
+        tls = {
+          minVersion = "1.3";
+          clientValidation.caCertificateRefs = [ { name = "admin-ca"; } ];
+        };
+        path.disableMergeSlashes = true;
+        headers.earlyRequestHeaders.set = [
+          (set "X-Forwarded-Proto" "https")
+          (set "x-via" "admin")
+        ];
+      }
+      # An HTTP listener does not get the settings of httpsClientTrafficPolicy.
+      &&
+        removeAttrs internal [ "targetRefs" ] == {
+          tls.minVersion = "1.3";
+          path.escapedSlashesAction = "KeepUnchanged";
+          headers.earlyRequestHeaders.set = [
+            (set "X-Forwarded-Proto" "http")
+            (set "X-Via" "gateway")
+          ];
+        }
+      && sections admin == [ "admin" ]
+      && sections internal == [ "internal" ]
+      && sections (specOf "gw-https" own) == [ "https" ]
+      && sections (specOf "gw" own) == [ null ]
+      && lib.all (l: lib.hasInfix (partHashOf l) (dependsOn gateway)) [
+        "admin"
+        "internal"
+      ]
+      # Without the option nothing changes, and with a policy for every
+      # HTTPS listener none is left for the shared one.
+      &&
+        sections (specOf "gw-https" { }) == [
+          "https"
+          "admin"
+        ]
+      && byName "gw-https" (policies everyHttps) == null
+      && builtins.length (policies everyHttps) == 3
+      # A listener that is not there or not active, an HTTP listener that
+      # shares its port, and the fields Kix sets are refused.
+      && evalFails (clusterOf (ownFor "printers"))
+      && evalFails (clusterOf (ownFor "placeholder"))
+      && evalFails (clusterOf (ownFor "devices"))
+      # Envoy listens for port 80 on 10080.
+      && evalFails (
+        clusterOf (
+          ownFor "http"
+          // {
+            listeners = [
+              (httpListener "http" 80)
+              (httpListener "shifted" 10080)
+              (httpsListener "https" "*.example.com")
+            ];
+          }
+        )
+      )
+      && evalFails (clusterOf {
+        listenerClientTrafficPolicies.admin.targetRefs = [ ];
+      })
+    )
+    || throw "envoy-gateway listener policies: ${builtins.toJSON { inherit admin internal; }}";
+
   # httpsRedirect attaches a redirect route to the HTTP listener by name
-  # and closes that listener to routes of other namespaces. It is refused
-  # on a Gateway with no HTTPS listener; the control has one.
+  # and closes that listener to routes of other namespaces. The redirect
+  # answers 301 unless httpsRedirectStatusCode names another code. It is
+  # refused on a Gateway with no HTTPS listener; the control has one.
   envoy-gateway-https-redirect =
     let
       listeners = [
@@ -1533,7 +1702,17 @@ in
           httpsRedirect = true;
         };
       };
-      route = byName "gw-https-redirect" (ofKind "HTTPRoute" ms);
+      routeOf = byName "gw-https-redirect";
+      route = routeOf (ofKind "HTTPRoute" ms);
+      redirectOf = r: (builtins.head (builtins.head r.spec.rules).filters).requestRedirect;
+      withStatusCode =
+        httpsRedirectStatusCode:
+        clusterWith {
+          config = {
+            inherit listeners httpsRedirectStatusCode;
+            httpsRedirect = true;
+          };
+        };
       gateway = byName "gw" (ofKind "Gateway" ms);
       listener = n: lib.findFirst (l: l.name == n) null gateway.spec.listeners;
     in
@@ -1545,10 +1724,16 @@ in
         }
       ]
       &&
-        (builtins.head (builtins.head route.spec.rules).filters).requestRedirect == {
+        redirectOf route == {
           scheme = "https";
           statusCode = 301;
         }
+      &&
+        redirectOf (routeOf (ofKind "HTTPRoute" (manifests (withStatusCode 308)))) == {
+          scheme = "https";
+          statusCode = 308;
+        }
+      && evalFails (withStatusCode 200)
       && (listener "http").allowedRoutes.namespaces.from == "Same"
       && (listener "https").allowedRoutes.namespaces.from == "All"
       && ofKind "HTTPRoute" plain == [ ]

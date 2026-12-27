@@ -1,36 +1,59 @@
-# Tests for the rules kix.monitor renders from its `alerts` argument.
+# Tests for the rules kix.monitor renders from its `alerts` argument, and for
+# the `authorization` of its endpoint.
 
 { lib, kixlib, ... }:
 
 let
-  # The PrometheusRule arguments kix.monitor builds for `alerts`, with a
-  # prometheus stub whose builders return the arguments they were given.
-  rulesOf =
-    alerts:
-    let
-      parts =
-        kixlib.monitor
-          {
-            service = "metricsService";
-            inherit alerts;
-          }
-          {
-            inherit lib;
-            self.metricsService.out.selector.app = "foo";
-            config.metrics.enabled = true;
-            scope = {
-              instanceName = "foo";
-              namespaceName = "foo";
-            };
-            prometheus.out = {
-              mkServiceMonitor = _scope: args: args;
-              mkPrometheusRule = _scope: args: args;
-            };
-          };
-    in
-    parts.prometheusRules;
+  # The PrometheusRule arguments kix.monitor builds for `alerts`.
+  rulesOf = alerts: (partsOf { inherit alerts; }).prometheusRules;
+
+  # The parts kix.monitor builds from `args`, with a prometheus stub whose
+  # builders return the arguments they were given.
+  partsOf =
+    args:
+    kixlib.monitor
+      (
+        {
+          service = "metricsService";
+        }
+        // args
+      )
+      {
+        inherit lib;
+        self.metricsService.out.selector.app = "foo";
+        config.metrics.enabled = true;
+        scope = {
+          instanceName = "foo";
+          namespaceName = "foo";
+        };
+        prometheus.out = {
+          mkServiceMonitor = _scope: args: args;
+          mkPrometheusRule = _scope: args: args;
+        };
+      };
 in
 {
+  # `authorization` is set on the primary endpoint only, and is absent when
+  # it is not given.
+  lib-monitor-authorization =
+    let
+      authorization.credentials = {
+        name = "foo-metrics";
+        key = "token";
+      };
+      endpointsOf = args: (partsOf args).serviceMonitor.spec.endpoints;
+      endpoints = endpointsOf {
+        inherit authorization;
+        extraEndpoints = [ { port = "other"; } ];
+      };
+    in
+    (
+      (builtins.head endpoints).authorization == authorization
+      && !(builtins.elemAt endpoints 1 ? authorization)
+      && !(builtins.head (endpointsOf { }) ? authorization)
+    )
+    || throw "kix.monitor authorization: ${builtins.toJSON endpoints}";
+
   # severity defaults to warning; for and keep_firing_for pass through only
   # when given; the rule and its single group are named <instance>-alerts.
   lib-monitor-alerts-fields =
@@ -60,6 +83,27 @@ in
       && !(byAlert.FooSlow ? keep_firing_for)
     )
     || throw "kix.monitor alerts: ${builtins.toJSON rules}";
+
+  # kix.targetDownExpr holds when every target is down and when none is left.
+  lib-monitor-target-down-expression =
+    let
+      selector = ''namespace="ops",service="web"'';
+      exprs = [
+        (kixlib.targetDownExpr { inherit selector; })
+        (kixlib.targetDownExpr {
+          inherit selector;
+          by = [
+            "namespace"
+            "job"
+          ];
+        })
+      ];
+    in
+    exprs == [
+      ''sum by (namespace, service) (up{namespace="ops",service="web"}) == 0 or absent(up{namespace="ops",service="web"})''
+      ''sum by (namespace, job) (up{namespace="ops",service="web"}) == 0 or absent(up{namespace="ops",service="web"})''
+    ]
+    || throw "kix.targetDownExpr: ${builtins.toJSON exprs}";
 
   # kix.reconcileErrorsAlert alerts on the share of failed reconciles with a
   # floor, scopes both counters to the selector, and groups by the given

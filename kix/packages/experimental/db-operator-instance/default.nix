@@ -272,7 +272,6 @@ in
         ];
       } baseSpec config.extraSpec;
 
-      netpol = scope.networkPolicyEnforcer.netpol;
     in
     builtins.seq _external (
       builtins.seq portNumber {
@@ -295,20 +294,7 @@ in
               name = "${name}-db-operator-egress";
               operandOf = null;
               selector = dbOperator.out.podSelector;
-              egress =
-                (netpol.translateIntentRules {
-                  intents.server.egress = [
-                    {
-                      to = "world";
-                      ports = [
-                        {
-                          port = portNumber;
-                          protocol = "TCP";
-                        }
-                      ];
-                    }
-                  ];
-                }).egressRules;
+              worldPorts = [ portNumber ];
             }
           else
             null;

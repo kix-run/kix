@@ -40,9 +40,7 @@ rec {
   ];
 
   sel = s: ''namespace="${ns}",service="${s}"'';
-  down = lib.concatMapStringsSep " or " (
-    s: "sum by (namespace, service) (up{${sel s}}) == 0 or absent(up{${sel s}})"
-  );
+  down = lib.concatMapStringsSep " or " (s: kix.targetDownExpr { selector = sel s; });
 
   alerts = {
     HarborHealthCheckFailed = {

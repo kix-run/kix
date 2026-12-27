@@ -4,6 +4,7 @@
 
 let
   inherit (import ../core/error.nix { inherit lib; }) fail;
+  inherit (import ./image.nix { inherit lib; }) ref;
 
   resourceNamespace =
     resource:
@@ -49,6 +50,8 @@ let
       "an emptyDir${lib.optionalString (src.emptyDir != { }) " with ${builtins.toJSON src.emptyDir}"}"
     else if src ? hostPath then
       "the hostPath '${src.hostPath.path}'"
+    else if src ? image then
+      "the image '${src.image.reference}'"
     else
       builtins.toJSON src;
 
@@ -366,6 +369,30 @@ in
           path = hostPath;
           inherit type;
         };
+      };
+
+    # Mount the files of a container image, read-only. `image` is the set
+    # `{ repository; tag; digest?; pullPolicy?; }`, or a reference as text.
+    image =
+      {
+        mountPath,
+        name,
+        image,
+        subPath ? null,
+      }:
+      {
+        _type = "kix-mount";
+        inherit name mountPath;
+        readOnly = true;
+        ${if subPath != null then "subPath" else null} = subPath;
+        source.image =
+          if builtins.isString image then
+            { reference = image; }
+          else
+            {
+              reference = ref image;
+            }
+            // lib.optionalAttrs (image.pullPolicy or null != null) { inherit (image) pullPolicy; };
       };
   };
 

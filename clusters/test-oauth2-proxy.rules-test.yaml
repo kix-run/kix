@@ -1,0 +1,73 @@
+# promtool unit tests for the oauth2-proxy alert rules test-oauth2-proxy.nix
+# renders (app/sign-in). The rules-cluster-oauth2-proxy check runs them from
+# the rendered rules, so each rule_files entry is <namespace>/<file> in the
+# cluster's manifests.
+rule_files:
+  - app/sign-in-alerts-prometheusrule.yaml
+evaluation_interval: 1m
+tests:
+  # One of two pods is gone, and one answer in a hundred is a server error.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="sign-in",namespace="app",service="sign-in",pod="a"}'
+        values: '1x60'
+      - series: 'up{job="sign-in",namespace="app",service="sign-in",pod="b"}'
+        values: '0x60'
+      - series: 'oauth2_proxy_requests_total{job="sign-in",namespace="app",service="sign-in",pod="a",code="200"}'
+        values: '0+990x60'
+      - series: 'oauth2_proxy_requests_total{job="sign-in",namespace="app",service="sign-in",pod="a",code="502"}'
+        values: '0+10x60'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: OAuth2ProxyDown
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: OAuth2ProxyServerErrors
+        exp_alerts: []
+  # No pod answers, and before that half of the answers were server errors.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="sign-in",namespace="app",service="sign-in",pod="a"}'
+        values: '1x30 0x30'
+      - series: 'oauth2_proxy_requests_total{job="sign-in",namespace="app",service="sign-in",pod="a",code="200"}'
+        values: '0+60x30'
+      - series: 'oauth2_proxy_requests_total{job="sign-in",namespace="app",service="sign-in",pod="a",code="502"}'
+        values: '0+60x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: OAuth2ProxyDown
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: OAuth2ProxyServerErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "The sign-in in front of an application answers with server errors."
+              description: "50% of the answers of oauth2-proxy app/sign-in are server errors. Either the application behind it does not answer (502), or the sign-in fails at the provider (500). The pods' logs say which."
+      - eval_time: 45m
+        alertname: OAuth2ProxyDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: app
+              service: sign-in
+            exp_annotations:
+              summary: "The sign-in in front of an application is down."
+              description: "No oauth2-proxy pod of app/sign-in answers its scrape, so nobody reaches the application behind it. Read the pods' logs: a pod stops at start when it cannot read the provider's configuration."
+  # The scrape target disappears altogether.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="sign-in",namespace="app",service="sign-in",pod="a"}'
+        values: '1x10 _x50'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: OAuth2ProxyDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: sign-in
+              namespace: app
+            exp_annotations:
+              summary: "The sign-in in front of an application is down."
+              description: "No oauth2-proxy pod of app/sign-in answers its scrape, so nobody reaches the application behind it. Read the pods' logs: a pod stops at start when it cannot read the provider's configuration."
