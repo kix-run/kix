@@ -78,18 +78,6 @@ let
           && builtins.isBool v.${k}
         ) (builtins.attrNames v);
     };
-    # Off by default, because it needs a setting on every node.
-    egress = {
-      required = false;
-      providerMayOmit = true;
-      shape = "\"port\" to let applications reach any address on the store's port, or \"host\" for the store alone";
-      test =
-        v:
-        builtins.elem v [
-          "port"
-          "host"
-        ];
-    };
     credentials = credentialsField {
       keys = [
         "accessKeyId"
@@ -98,12 +86,14 @@ let
     };
   };
 
-  # Return the TCP port of the bucket `dep` when its host is outside the
-  # cluster. Return null for a bucket inside the cluster when Kix derives the
-  # policy from the edge the URL carries, as for a garage-bucket, or when
-  # egress is not enforced. Refuse a host inside the cluster with no edge
-  # under enforced egress, because no policy can reach it.
-  outsidePort =
+  # Return the TCP port to open to the world for the pods that read the
+  # bucket `dep`, which the consumer in `scope` takes as dependency
+  # `dependency`: the port of its `out.url` when the host is outside the
+  # cluster. Return null for a bucket inside the cluster when Kix derives
+  # the policy from the edge the URL carries, as for a garage-bucket, or
+  # when egress is not enforced. Refuse a host inside the cluster with no
+  # edge under enforced egress, because no policy can reach it.
+  worldPort =
     {
       scope,
       clusterDomain,
@@ -132,67 +122,24 @@ mkContract {
   remedyNoun = "S3 bucket";
   inherit fields;
   helpers = {
-    # Return what `kix.operandPolicy` needs to let pods reach the bucket
-    # `dep`, which the consumer in `scope` takes as dependency `dependency`:
-    # `worldPorts` and `egressIntents`. Both are empty for a bucket inside the
-    # cluster, whose policy Kix derives. With `out.egress = "host"` the rule
-    # names the two hosts a client may use, with the bucket in the path and in
-    # the host name.
-    egress =
-      {
-        scope,
-        clusterDomain,
-        dep,
-        dependency ? "s3Bucket",
-      }@args:
-      let
-        port = outsidePort args;
-        inherit (endpoints.parseUrl dep.out.url) host;
-        byHost = (dep.out.egress or "port") == "host";
-      in
-      {
-        worldPorts = if port == null || byHost then [ ] else [ port ];
-        egressIntents =
-          if port == null || !byHost then
-            [ ]
-          else
-            [
-              {
-                to = "hosts";
-                hosts = [
-                  host
-                  "${dep.out.bucket}.${host}"
-                ];
-                ports = [
-                  {
-                    inherit port;
-                    protocol = "TCP";
-                  }
-                ];
-              }
-            ];
-      };
+    inherit worldPort;
 
-    # Return the port of a bucket outside the cluster, or null. A package that
-    # opens it to the world cannot keep `out.egress = "host"`, so that is
-    # refused. Use `egress` in new packages.
-    worldPort =
-      {
-        scope,
-        clusterDomain,
-        dep,
-        dependency ? "s3Bucket",
-      }@args:
+    # Return the `outside` list of `kix.operandPolicy` for the pods that use
+    # the bucket. It is empty where `worldPort` returns null.
+    outside =
+      { dep, ... }@args:
       let
-        port = outsidePort args;
+        port = worldPort args;
       in
-      if port != null && (dep.out.egress or "port") == "host" then
-        scope.fail {
-          inherit dependency;
-          message = "deps.${dependency} sets `out.egress = \"host\"`, and this package can open only the store's port to every address.";
-          fix = "Remove `egress` from the bucket that deps.${dependency} points at, or give this instance a kix.mkImport of its own without it.";
-        }
+      if port == null then
+        [ ]
       else
-        port;
+        [
+          (endpoints.outsideBucket {
+            inherit (endpoints.parseUrl dep.out.url) host;
+            inherit (dep.out) bucket;
+            inherit port;
+          })
+        ];
   };
 }

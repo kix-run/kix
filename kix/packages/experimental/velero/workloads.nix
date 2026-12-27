@@ -23,7 +23,7 @@ let
     metricsPort
     componentLabels
     dataPathLabels
-    urlPort
+    storeOutside
     renderPolicy
     withDataPathLabels
     readCloudCredentials
@@ -79,18 +79,18 @@ let
 
   bsl = config.backupStorageLocation;
 
-  # Ports opened outside the cluster: the store on the port of `s3Url`
-  # (443 when unset, the AWS endpoints), and HTTPS for a snapshot
-  # location's cloud API. An in-cluster store wired as `objectStorage`
-  # is opened by the location's operand policy instead.
-  externalPorts = lib.unique (
-    builtins.filter (port: port != null) (
-      lib.optional (objectStorage == null) (
-        if bsl.config ? s3Url then urlPort clusterConfig.clusterDomain bsl.config.s3Url else 443
-      )
-      ++ lib.optional (config.volumeSnapshotLocation != null) 443
+  # What the pods reach outside the cluster: the store at `s3Url` (port 443
+  # when unset, for the AWS endpoints), and HTTPS for a snapshot location's
+  # cloud API. An in-cluster store wired as `objectStorage` is opened by the
+  # location's operand policy instead.
+  outside =
+    lib.optionals (objectStorage == null) (
+      if bsl.config ? s3Url then
+        storeOutside clusterConfig.clusterDomain bsl.objectStorage.bucket bsl.config.s3Url
+      else
+        [ 443 ]
     )
-  );
+    ++ lib.optional (config.volumeSnapshotLocation != null) 443;
 
   credentialFile = creds.file;
 
@@ -674,10 +674,9 @@ in
             .egressRules;
       };
 
-  # Egress outside the cluster for every pod of the instance; see
-  # externalPorts.
+  # Egress outside the cluster for every pod of the instance.
   externalStoreEgress =
-    if externalPorts == [ ] then
+    if outside == [ ] then
       null
     else
       kix.operandPolicy {
@@ -685,6 +684,6 @@ in
         name = "${name}-external-store";
         operandOf = null;
         selector = scope.selectorLabels;
-        worldPorts = externalPorts;
+        inherit outside;
       };
 }

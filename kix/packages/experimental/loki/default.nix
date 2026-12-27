@@ -906,19 +906,17 @@ in
           if !onBucket then
             null
           else
-            kix.operandPolicy (
-              {
-                inherit scope;
-                name = "${name}-object-storage";
-                operandOf = null;
-                selector = scope.selectorLabels;
-              }
-              // kix.contracts.s3Bucket.helpers.egress {
+            kix.operandPolicy {
+              inherit scope;
+              name = "${name}-object-storage";
+              operandOf = null;
+              selector = scope.selectorLabels;
+              outside = kix.contracts.s3Bucket.helpers.outside {
                 inherit scope;
                 inherit (clusterConfig) clusterDomain;
                 dep = bucket;
-              }
-            );
+              };
+            };
 
         serviceAccount = scope.mkResource {
           apiVersion = "v1";

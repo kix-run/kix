@@ -477,15 +477,15 @@ in
         # cluster: on the port of customS3Endpoint when it is set, else on
         # 443. An `fs://` destination is a local volume and needs no egress.
         vmBackup = spec.vmstorage.vmBackup or null;
-        backupPort =
+        backupOutside =
           let
             endpoint = vmBackup.customS3Endpoint or null;
             parsed = if endpoint == null then null else kix.endpoints.parseUrl endpoint;
           in
           if vmBackup == null || lib.hasPrefix "fs://" (vmBackup.destination or "") then
-            null
+            [ ]
           else if endpoint == null then
-            443
+            [ 443 ]
           else if parsed == null then
             scope.fail {
               option = "extraSpec.vmstorage.vmBackup.customS3Endpoint";
@@ -511,7 +511,7 @@ in
                 targets = [ "all-pods" ];
               }
             then
-              null
+              [ ]
             else
               scope.fail {
                 id = "K0607";
@@ -520,7 +520,12 @@ in
                 fix = "Allow egress from the vmstorage pods in networkPolicy.platformIntents (replace <store pod port> with the container port the store's pods listen on): vmbackup-store = { namespace = \"${scope.namespaceName}\"; podSelector = { ${selectorText}}; egress = [ { to = \"all-pods\"; ports = [ { port = <store pod port>; protocol = \"TCP\"; } ]; } ]; };";
               }
           else
-            parsed.port;
+            [
+              (kix.endpoints.outsideBucket {
+                inherit (parsed) host port;
+                bucket = builtins.head (builtins.match "s3://([^/]+).*" vmBackup.destination);
+              })
+            ];
 
         storagePorts = {
           vminsert = lib.toInt (toString (spec.vmstorage.vmInsertPort or 8400));
@@ -579,19 +584,8 @@ in
           in
           {
             vmstorage = policy "vmstorage" {
-              egress = [
-                netpol.dnsEgressRule
-              ]
-              ++
-                lib.optionals (backupPort != null)
-                  (netpol.translateIntentRules {
-                    intents.backup.egress = [
-                      {
-                        to = "world";
-                        ports = [ (tcp backupPort) ];
-                      }
-                    ];
-                  }).egressRules;
+              egress = [ netpol.dnsEgressRule ];
+              outside = backupOutside;
               ingress = [
                 (fromComponent "vminsert")
                 (fromComponent "vmselect")

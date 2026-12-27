@@ -97,7 +97,7 @@ let
     inherit lib;
     fail = scope.fail;
   };
-  receiverPorts = import ./alertmanager-receiver-ports.nix {
+  receiversOutside = import ./alertmanager-outside.nix {
     inherit lib;
     fail = scope.fail;
   };
@@ -483,7 +483,6 @@ in
               "app.kubernetes.io/instance" = name;
             };
             peers = netpol.mkSelfRules { selector = amSelector; };
-            ports = if amSettings == null then [ ] else receiverPorts amSettings;
             replicas = config.alertmanager.replicaCount;
           in
           {
@@ -513,7 +512,7 @@ in
                 netpol.apiServerEgressRule
               ]
               ++ lib.optionals (replicas > 1) peers.egress;
-              worldPorts = ports;
+              outside = lib.optionals (amSettings != null) (receiversOutside amSettings);
               ingress = [
                 (netpol.mkCallerIngressRule {
                   callerSelector = alertSelector;

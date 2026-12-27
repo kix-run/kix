@@ -388,18 +388,18 @@ in
     )
     || throw "prometheus storage: ${show withClass}";
 
-  # The receivers in settings decide the world egress ports: the keys each
-  # integration dials, then `global`'s, then its built-in address. Links in
-  # the message (icon_url, client_url, Pushover's url) are not read. The
-  # derivation is checked through its pure function and the policy through
-  # its presence.
-  monitoring-stack-alertmanager-receiver-ports =
+  # The receivers in settings decide what the pods reach outside the cluster:
+  # the keys each integration dials, then `global`'s, then its built-in
+  # address. Links in the message (icon_url, client_url, Pushover's url) are
+  # not read. The derivation is checked through its pure function and the
+  # policy through its presence.
+  monitoring-stack-alertmanager-outside =
     let
-      portsOf = import ../../../packages/stable/victoria-metrics-alert/alertmanager-receiver-ports.nix {
+      outsideOf = import ../../../packages/stable/victoria-metrics-alert/alertmanager-outside.nix {
         inherit lib;
         inherit (import ../../core/error.nix { inherit lib; }) fail;
       };
-      fails = settings: !(builtins.tryEval (builtins.deepSeq (portsOf settings) true)).success;
+      fails = settings: !(builtins.tryEval (builtins.deepSeq (outsideOf settings) true)).success;
       only = name: configs: {
         receivers = [ ({ inherit name; } // configs) ];
       };
@@ -433,16 +433,25 @@ in
       egress = cluster: byName "alertmanager-egress" (manifests cluster);
     in
     (
-      portsOf routed == [
-        25
+      outsideOf routed == [
+        {
+          hosts = [ "smtp.example.com" ];
+          port = 25;
+        }
         443
-        587
-        8080
+        {
+          hosts = [ "mail.example.com" ];
+          port = 587;
+        }
+        {
+          hosts = [ "[fd00::1]" ];
+          port = 8080;
+        }
       ]
-      && portsOf { receivers = [ { name = "null"; } ]; } == [ ]
+      && outsideOf { receivers = [ { name = "null"; } ]; } == [ ]
       # A Slack webhook from a file, beside an icon on another port.
       &&
-        portsOf (
+        outsideOf (
           only "slack" {
             slack_configs = [
               {
@@ -454,7 +463,7 @@ in
         ) == [ 443 ]
       # PagerDuty's documented templated client_url is a link, not an address.
       &&
-        portsOf (
+        outsideOf (
           only "pd" {
             pagerduty_configs = [
               {
@@ -465,14 +474,19 @@ in
           }
         ) == [ 443 ]
       &&
-        portsOf (
+        outsideOf (
           {
             global.pagerduty_url = "https://events.example.com:8443/v2/enqueue";
           }
           // only "pd" { pagerduty_configs = [ { routing_key_file = "/k"; } ]; }
-        ) == [ 8443 ]
+        ) == [
+          {
+            hosts = [ "events.example.com" ];
+            port = 8443;
+          }
+        ]
       &&
-        portsOf (
+        outsideOf (
           only "push" {
             pushover_configs = [
               {
@@ -491,7 +505,7 @@ in
       && fails (only "hook" { webhook_configs = [ { send_resolved = true; } ]; })
       && fails (only "x" { carrier_pigeon_configs = [ { } ]; })
     )
-    || throw "alertmanager receiver ports: ${show (portsOf routed)}";
+    || throw "alertmanager outside: ${show (outsideOf routed)}";
 
   # A credential written inline in settings is refused; its `_file` form is
   # not.

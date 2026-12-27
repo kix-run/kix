@@ -27,12 +27,14 @@ let
   # rules in that direction would isolate the pods in it. Returns null when
   # `scope` has no enforcer or no rules remain.
   #
-  # `worldPorts` lists the TCP ports, as numbers, that the pods reach outside
-  # the cluster. The rule allows any address there. For pods that call a fixed
-  # set of DNS names, put a rule with `to = "hosts"` in `egressIntents`
-  # instead.
+  # `outside` lists what the pods reach outside the cluster over TCP. An entry
+  # is a port, as a number, or `{ hosts; port; }` when the package knows the
+  # host. The rule allows any address on the port. With
+  # `networkPolicy.namedHosts` it allows only `hosts`, unless one of them is
+  # an IP address, which no DNS answer names.
   #
-  # `egressIntents` lists egress rules in the form of `meta.network.intents`.
+  # `egressIntents` lists other egress rules, in the form of
+  # `meta.network.intents`.
   #
   # `caller` is the name errors give the function the package called. A
   # package's own policy builder that passes its arguments on sets it.
@@ -45,21 +47,33 @@ let
       selector ? null,
       ingress ? [ ],
       egress ? [ ],
-      worldPorts ? [ ],
+      outside ? [ ],
       egressIntents ? [ ],
     }@args:
     let
       enforced = scope.networkPolicyEnforced;
       enforcedIngress = if enforced.ingress then ingress else [ ];
       enforcedEgress = if enforced.egress then egress ++ intentRules else [ ];
+      tcp = port: {
+        inherit port;
+        protocol = "TCP";
+      };
+      isAddress = host: builtins.match "[0-9.]+|.*:.*" host != null;
+      reached = lib.partition (
+        entry:
+        builtins.isAttrs entry && scope.networkPolicyNamedHosts && !(builtins.any isAddress entry.hosts)
+      ) outside;
       intents =
-        lib.optional (worldPorts != [ ]) {
+        lib.optional (reached.wrong != [ ]) {
           to = "world";
-          ports = map (port: {
-            inherit port;
-            protocol = "TCP";
-          }) (lib.unique worldPorts);
+          ports = map tcp (lib.unique (map (entry: entry.port or entry) reached.wrong));
         }
+        ++ map (entry: {
+          to = "hosts";
+          # A policy must not wait for what a host's text comes from.
+          hosts = map (host: builtins.unsafeDiscardStringContext (lib.removeSuffix "." host)) entry.hosts;
+          ports = [ (tcp entry.port) ];
+        }) (lib.unique reached.right)
         ++ egressIntents;
       intentRules =
         if intents == [ ] then

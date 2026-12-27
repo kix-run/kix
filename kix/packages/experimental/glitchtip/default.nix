@@ -656,29 +656,29 @@ in
         # `internet` rule leaves out. For one inside the cluster, Kix writes the
         # policy from the address in the pod's variables.
         databaseHost = builtins.unsafeDiscardStringContext pg.host;
-        databasePort =
+        databaseOutside =
           if !kix.endpoints.isClusterHost clusterConfig.clusterDomain databaseHost then
-            lib.toInt (builtins.unsafeDiscardStringContext (toString pg.port))
+            [
+              {
+                hosts = [ databaseHost ];
+                port = lib.toInt (builtins.unsafeDiscardStringContext (toString pg.port));
+              }
+            ]
           else if builtins.hasContext pg.host || !kix.endpoints.egressEnforced scope then
-            null
+            [ ]
           else
             scope.fail {
               dependency = "database";
               message = "deps.database has the address ${pg.host}, a host inside the cluster that no Kix instance provides. This cluster blocks outgoing traffic that no network policy allows, and Kix cannot write a policy for a host it does not run.";
               fix = "Set deps.database to an instance that Kix runs, or give the kix.mkImport an address outside the cluster.";
             };
-        bucketEgress =
-          if onBucket then
-            s3.helpers.egress {
-              inherit scope;
-              inherit (clusterConfig) clusterDomain;
-              dep = s3Bucket;
-            }
-          else
-            {
-              worldPorts = [ ];
-              egressIntents = [ ];
-            };
+        bucketOutside = lib.optionals onBucket (
+          s3.helpers.outside {
+            inherit scope;
+            inherit (clusterConfig) clusterDomain;
+            dep = s3Bucket;
+          }
+        );
         tcp = port: {
           inherit port;
           protocol = "TCP";
@@ -836,8 +836,7 @@ in
           };
 
           outsideEgress = egressPolicy "outside-egress" {
-            worldPorts = lib.optional (databasePort != null) databasePort ++ bucketEgress.worldPorts;
-            inherit (bucketEgress) egressIntents;
+            outside = databaseOutside ++ bucketOutside;
           };
 
           mailEgress = kix.contracts.smtp.helpers.egressPolicy {

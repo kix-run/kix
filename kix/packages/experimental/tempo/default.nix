@@ -510,9 +510,9 @@ in
             settings
         );
 
-        storeWorldPort =
+        storeOutside =
           if !objectStorageOn || inClusterStore then
-            null
+            [ ]
           else
             let
               s3 = mergedConfig.storage.trace.s3;
@@ -541,7 +541,7 @@ in
             else if kix.endpoints.isClusterHost clusterConfig.clusterDomain host then
               # Without egress enforcement the pod reaches the store anyway.
               if !kix.endpoints.egressEnforced scope then
-                null
+                [ ]
               else
                 scope.fail {
                   id = "K0607";
@@ -549,12 +549,22 @@ in
                   message = "settings.storage.trace.s3.endpoint is \"${endpoint}\", a host inside the cluster. This cluster blocks outgoing traffic that no network policy allows, and Tempo's policy only opens stores outside the cluster.";
                   fix = "Remove settings.storage.trace.s3.endpoint and connect the store with deps.endpointService = ref.<namespace>.<instance>. Set objectStorage.endpointScheme = \"https\" if the store uses TLS.";
                 }
-            else if parsed.port != null then
-              parsed.port
-            else if insecure then
-              80
             else
-              443;
+              [
+                (kix.endpoints.outsideBucket {
+                  inherit (parsed) host;
+                  port =
+                    if parsed.port != null then
+                      parsed.port
+                    else if insecure then
+                      80
+                    else
+                      443;
+                  inherit (os) bucket;
+                })
+              ]
+              # IRSA exchanges the pod's token at AWS STS on 443.
+              ++ lib.optional (identity != null) 443;
 
         # Tempo parses flags with Go's flag package (cmd/tempo/main.go
         # upstream).
@@ -757,7 +767,7 @@ in
           |> scope.mkResource;
 
         storeEgress =
-          if storeWorldPort == null then
+          if storeOutside == [ ] then
             null
           else
             kix.operandPolicy {
@@ -765,11 +775,7 @@ in
               name = "${name}-object-storage";
               operandOf = null;
               selector = scope.selectorLabels;
-              worldPorts = [
-                storeWorldPort
-              ]
-              # IRSA exchanges the pod's token at AWS STS on 443.
-              ++ lib.optional (identity != null && storeWorldPort != 443) 443;
+              outside = storeOutside;
             };
 
         root = {

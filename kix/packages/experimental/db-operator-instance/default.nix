@@ -294,7 +294,12 @@ in
               name = "${name}-db-operator-egress";
               operandOf = null;
               selector = dbOperator.out.podSelector;
-              worldPorts = [ portNumber ];
+              outside = [
+                {
+                  hosts = [ server.fqdn ];
+                  port = portNumber;
+                }
+              ];
             }
           else
             null;

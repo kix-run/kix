@@ -153,8 +153,9 @@
 #   file to be read.
 # - Without an `objectStorage` dependency, Velero's pods may open
 #   connections to any address outside the cluster on the store's port (from
-#   `s3Url`, else 443), and on 443 when a snapshot location is set. A second
-#   location on another port needs its own network policy.
+#   `s3Url`, else 443), and on 443 when a snapshot location is set. With
+#   `networkPolicy.namedHosts` they reach only the host of `s3Url`. A second
+#   location on another host or port needs its own network policy.
 # - The namespace gets the `privileged` Pod Security level even with
 #   node-agent off, because `meta` cannot read config.
 #

@@ -183,6 +183,31 @@ in
             default = "both";
             description = "Which policy directions to generate.";
           };
+          namedHosts = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = ''
+              Limit pods to the host of each store, mail server, or other
+              service outside the cluster that their instance names, such as
+              the host of an `s3Bucket` import. By default a policy allows
+              every address on the service's port. A package that does not
+              know the host, or gets an IP address, still opens the port.
+
+              With Cilium, first run
+              `sysctl net.ipv4.conf.all.src_valid_mark net.ipv4.conf.default.src_valid_mark`
+              on every node. It must print `0` twice. WireGuard's `wg-quick`
+              and other VPN clients set these to `1`, and the kernel then
+              drops every DNS lookup of the pods that such a policy selects.
+              These pods look names up through Cilium's DNS proxy, which runs
+              in the Cilium agent, so they get no DNS answer while the agent
+              restarts on their node (about 3 seconds in a test). The rule
+              works by address, so a host that shares its address with a named
+              one is open too.
+
+              A standard `NetworkPolicy` cannot name a host, so on GKE and EKS
+              this option changes nothing.
+            '';
+          };
           enforced = lib.mkOption {
             type = lib.types.attrsOf lib.types.bool;
             readOnly = true;

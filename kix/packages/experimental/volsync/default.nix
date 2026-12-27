@@ -398,7 +398,7 @@ in
                   egress = [
                     netpol.dnsEgressRule
                   ];
-                  worldPorts = [ (if storePort != null then storePort else 443) ];
+                  outside = [ (if storePort != null then storePort else 443) ];
                 };
           in
           builtins.seq checks {
