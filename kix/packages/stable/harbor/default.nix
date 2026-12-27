@@ -122,14 +122,18 @@
 #
 # Outside the cluster, each part may reach only what it needs, in the
 # policy `<name>-<part>-outside`:
-# - core: the world on TCP 443, for OIDC sign-in and proxy-cache pulls.
-# - jobservice: the world on TCP 443, for replication and webhooks.
+# - core: the world on `core.outsidePorts`, TCP 443 by default, for OIDC
+#   sign-in and proxy-cache pulls.
+# - jobservice: the world on `jobservice.outsidePorts`, TCP 443 by default,
+#   for replication and webhooks.
 # - registry: the world on TCP 443 only when `registry.settings` sets
 #   `notifications` or `proxy`. Otherwise only its bucket, below.
 # - portal and exporter: nothing outside the cluster.
-# Other ports (LDAP on 389 or 636, a plain-HTTP replication source or
-# webhook) and closed parts open with a platform intent on the cluster,
-# for example:
+# Add ports to these lists for LDAP (389 or 636) or for a replication source
+# or webhook on another port. Empty both for a registry that calls nothing
+# outside: no single sign-on with a provider outside the cluster, no
+# proxy-cache projects, no replication, and no webhooks. The registry opens
+# with a platform intent on the cluster, for example:
 #
 #     networkPolicy.platformIntents.harbor-registry-to-world = {
 #       namespace = "harbor";
@@ -168,13 +172,9 @@
 #
 # Core sends the audit log in plain syslog over TCP, without TLS. Core
 # checks the endpoint when it starts and exits when it cannot reach it, so
-# under enforced egress open core to it before you set it, for example:
+# under enforced egress open core to it with the same change:
 #
-#     networkPolicy.platformIntents.harbor-core-to-syslog = {
-#       namespace = "harbor";
-#       podSelector."app.kubernetes.io/component" = "core";
-#       egress = [ { to = "world"; ports = [ { port = 514; protocol = "TCP"; } ]; } ];
-#     };
+#     core.outsidePorts = [ 443 514 ];
 #
 # If the endpoint goes away later, a running core writes the audit log to
 # its own output instead. A core that starts while the endpoint is down
@@ -204,11 +204,11 @@
 # Core discovers the provider at the issuer URL, the public URL, and
 # requires the issuer the provider reports to match it, so it cannot use a
 # Keycloak Service address. Derived policy has no edge for that request.
-# Core's world:443 egress above admits it when the public URL resolves to a
-# load balancer outside the cluster. When it resolves to an address the
-# cluster's own data plane answers (a load balancer IP that Cilium or
-# kube-proxy serves inside the cluster), the request reaches the ingress
-# controller from a pod, which its policy does not admit.
+# Core's egress to the world on 443 above admits it when the public URL
+# resolves to a load balancer outside the cluster. When it resolves to an
+# address the cluster's own data plane answers (a load balancer IP that
+# Cilium or kube-proxy serves inside the cluster), the request reaches the
+# ingress controller from a pod, which its policy does not admit.
 #
 # Core and jobservice dial each other, which would be a store-path cycle,
 # so the core and jobservice Services use a literal selector rather than
@@ -482,6 +482,19 @@ let
       description = "Number of ${component} pods. ${reason}";
     };
 
+  outsidePortsOption =
+    component: uses:
+    lib.mkOption {
+      type = lib.types.listOf lib.types.port;
+      default = [ 443 ];
+      example = [ ];
+      description = ''
+        TCP ports ${component} may reach outside the cluster when the cluster
+        enforces egress. It needs them for ${uses}. An empty list closes them
+        all. The port of an outside object store is separate, and Kix adds it.
+      '';
+    };
+
   envOption =
     component: owned:
     kix.options.env
@@ -672,6 +685,7 @@ in
           Kubernetes' `$(VAR)` expansion.
         '';
       };
+      outsidePorts = outsidePortsOption "core" "single sign-on, proxy-cache projects, LDAP, and a syslog server for the audit log";
     };
 
     portal = {
@@ -794,6 +808,7 @@ in
           setting one fails evaluation.
         '';
       };
+      outsidePorts = outsidePortsOption "jobservice" "replication and webhooks";
     };
 
     exporter = {

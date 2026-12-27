@@ -295,8 +295,8 @@ let
   ];
 
   # Each part gets a rule to the world only for what it calls there:
-  # - core: OIDC sign-in and proxy-cache pulls, on 443.
-  # - jobservice: replication and webhooks, on 443.
+  # - core: OIDC sign-in and proxy-cache pulls, on `core.outsidePorts`.
+  # - jobservice: replication and webhooks, on `jobservice.outsidePorts`.
   # - registry: 443 only when registry.settings sets `notifications` or
   #   `proxy`, the two settings that make it call outside. Its storage
   #   accepts no driver but the one the package sets, so no other driver
@@ -308,14 +308,14 @@ let
   # from the edge its `out.url` carries; the helper refuses one with no edge.
   # Redirects to a host inside the cluster are refused: clients outside it
   # cannot reach that host.
-  internetParts = [
-    "core"
-    "jobservice"
-  ]
-  ++ lib.optional (builtins.any (k: (config.registry.settings.${k} or null) != null) [
-    "notifications"
-    "proxy"
-  ]) "registry";
+  outsidePorts = {
+    core = config.core.outsidePorts;
+    jobservice = config.jobservice.outsidePorts;
+    registry = lib.optional (builtins.any (k: (config.registry.settings.${k} or null) != null) [
+      "notifications"
+      "proxy"
+    ]) 443;
+  };
   storePort =
     if !onBucket then
       null
@@ -337,7 +337,7 @@ let
     component:
     let
       ports = lib.unique (
-        lib.optional (builtins.elem component internetParts) 443
+        outsidePorts.${component}
         ++ lib.optional (builtins.elem component storeReaders && storePort != null) storePort
       );
     in
