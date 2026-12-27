@@ -486,9 +486,9 @@ in
     )
     || throw "rabbitmq-cluster placement: a loosened spread, an over-full zone, or an override replica count built";
 
-  # A strategic-merge directive in the StatefulSet override can delete the
-  # spread while the values Kix reads still hold one, so at `node` any `$`
-  # key there is refused. Below `node` it builds.
+  # The CRD has no field for a strategic-merge directive in the StatefulSet
+  # override, so the API server refuses it, and the package does at every
+  # availability level.
   rabbitmq-cluster-override-directives =
     let
       deleting = {
@@ -515,13 +515,18 @@ in
       evalFails (withOverride [ ] { spec.template.spec.topologySpreadConstraints = [ deleting ]; })
       && evalFails (withOverride [ ] { spec.template.spec."$retainKeys" = [ "containers" ]; })
       && !evalFails (withOverride [ ] { spec.template.metadata.annotations.a = "b"; })
-      && !evalFails (
+      && evalFails (
         withOverride [ { cluster.availability.default = "pod"; } ] {
           spec.template.spec.topologySpreadConstraints = [ deleting ];
         }
       )
+      && !evalFails (
+        withOverride [ { cluster.availability.default = "pod"; } ] {
+          spec.template.metadata.annotations.a = "b";
+        }
+      )
     )
-    || throw "rabbitmq-cluster: a strategic-merge directive in the override built at node, or a plain override was refused";
+    || throw "rabbitmq-cluster: a strategic-merge directive in the override built, or a plain override was refused";
 
   # extraSpec cannot set a path an option owns; another path passes.
   rabbitmq-cluster-extra-spec-locks =
