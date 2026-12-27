@@ -1,12 +1,11 @@
-# What an Alertmanager configuration dials to deliver notifications, as the
-# `outside` list of `kix.operandPolicy`, sorted by port and without
-# duplicates.
+# The TCP ports an Alertmanager configuration dials to deliver
+# notifications, sorted and without duplicates.
 #
 # Each integration reads its address from the keys in `integrations`, in
 # that order: the receiver's own keys, then `global`'s. The first key that
-# is set decides the entry: the host and port in a literal URL (443 or 80 by
-# scheme when it has no port), or port 443 for a `_file` key, whose contents
-# Kix cannot read, and for Alertmanager's built-in address.
+# is set decides the port: the port in a literal URL (443 or 80 by scheme
+# when it has none), or 443 for a `_file` key, whose contents Kix cannot
+# read. With none set, the port of Alertmanager's built-in address is used.
 # Other keys ending in `_url` (Slack's `icon_url`, PagerDuty's `client_url`,
 # Pushover's `url`) are links placed in the message and are not read.
 #
@@ -14,7 +13,7 @@
 # on a dialled URL whose port it cannot read, and on a receiver that
 # Alertmanager refuses for want of an address or a smarthost.
 #
-#   import ./alertmanager-outside.nix { inherit lib fail; } settings
+#   import ./alertmanager-receiver-ports.nix { inherit lib fail; } settings
 
 { lib, fail }:
 settings:
@@ -126,36 +125,30 @@ let
     };
   };
 
-  outsideUrl =
+  portOfUrl =
     where: url:
     let
       m = builtins.match "([a-zA-Z][a-zA-Z0-9+.-]*)://([^/?#]*)([/?#].*)?" url;
       scheme = lib.toLower (builtins.elemAt m 0);
       authority = builtins.elemAt m 1;
-      parts = builtins.match "(.*@)?(\\[[^]]*]|[^:]*)(:([0-9]+))?" authority;
-      port = builtins.elemAt parts 3;
+      port = builtins.match ".*:([0-9]+)" authority;
     in
-    if !(builtins.isString url) || m == null || lib.hasInfix "{{" authority || parts == null then
+    if !(builtins.isString url) || m == null || lib.hasInfix "{{" authority then
       fail {
         message = "${where} is ${builtins.toJSON url}, and Kix cannot read the port Alertmanager dials from it.";
         fix = "Write the scheme, host, and port literally (https://host[:port]/path), or use the key's `_file` form where the integration has one, for which the egress policy opens port 443.";
       }
+    else if port != null then
+      lib.toInt (builtins.head port)
+    else if scheme == "http" then
+      80
     else
-      {
-        hosts = [ (builtins.elemAt parts 1) ];
-        port =
-          if port != null then
-            lib.toInt port
-          else if scheme == "http" then
-            80
-          else
-            443;
-      };
+      443;
 
-  outsideSmarthost =
+  portOfSmarthost =
     where: smarthost:
     let
-      m = builtins.match "(.*):([0-9]+)" smarthost;
+      m = builtins.match ".*:([0-9]+)" smarthost;
     in
     if m == null then
       fail {
@@ -163,13 +156,10 @@ let
         fix = "Write it as host:port.";
       }
     else
-      {
-        hosts = [ (builtins.head m) ];
-        port = lib.toInt (builtins.elemAt m 1);
-      };
+      lib.toInt (builtins.head m);
 
-  # Return the entry of the first key set in `attrs`, or null.
-  firstOutside =
+  # Return the port of the first key set in `attrs`, or null.
+  firstPort =
     whereOf: attrs: keys:
     let
       key = lib.findFirst (k: (attrs.${k} or null) != null) null keys;
@@ -179,9 +169,9 @@ let
     else if lib.hasSuffix "_file" key then
       443
     else
-      outsideUrl (whereOf key) attrs.${key};
+      portOfUrl (whereOf key) attrs.${key};
 
-  configOutside =
+  configPorts =
     receiver: type: i: entry:
     let
       where = "settings.receivers \"${receiver.name or "?"}\" ${type}[${toString i}]";
@@ -195,8 +185,8 @@ let
           }.";
         });
       globalKeys = integration.global or [ ];
-      fromEntry = firstOutside (k: "${where}.${k}") entry integration.keys;
-      fromGlobal = firstOutside (k: "settings.global.${k}") global globalKeys;
+      fromEntry = firstPort (k: "${where}.${k}") entry integration.keys;
+      fromGlobal = firstPort (k: "settings.global.${k}") global globalKeys;
       fallback = integration.default or 443;
       sources = lib.concatStringsSep " or " (
         integration.keys ++ map (k: "settings.global.${k}") globalKeys
@@ -212,7 +202,7 @@ let
           fix = "Set one of them to host:port.";
         }
       else
-        [ (outsideSmarthost "${where}.smarthost" smarthost) ]
+        [ (portOfSmarthost "${where}.smarthost" smarthost) ]
     else if fromEntry != null then
       [ fromEntry ]
     else if fromGlobal != null then
@@ -225,19 +215,17 @@ let
         fix = "Set one of them.";
       };
 
-  receiverOutside =
+  receiverConfigPorts =
     receiver:
     lib.concatLists (
       lib.mapAttrsToList (
         type: entries:
         lib.optionals (lib.hasSuffix "_configs" type && builtins.isList entries) (
-          lib.concatLists (lib.imap0 (configOutside receiver type) entries)
+          lib.concatLists (lib.imap0 (configPorts receiver type) entries)
         )
       ) receiver
     );
 in
 lib.unique (
-  lib.sort (a: b: (a.port or a) < (b.port or b)) (
-    lib.concatMap receiverOutside (settings.receivers or [ ])
-  )
+  lib.sort builtins.lessThan (lib.concatMap receiverConfigPorts (settings.receivers or [ ]))
 )

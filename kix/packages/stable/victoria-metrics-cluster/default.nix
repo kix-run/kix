@@ -520,11 +520,19 @@ in
                 fix = "Allow egress from the vmstorage pods in networkPolicy.platformIntents (replace <store pod port> with the container port the store's pods listen on): vmbackup-store = { namespace = \"${scope.namespaceName}\"; podSelector = { ${selectorText}}; egress = [ { to = \"all-pods\"; ports = [ { port = <store pod port>; protocol = \"TCP\"; } ]; } ]; };";
               }
           else
+            let
+              bucket = builtins.match "s3://([^/]+).*" vmBackup.destination;
+            in
             [
-              (kix.endpoints.outsideBucket {
-                inherit (parsed) host port;
-                bucket = builtins.head (builtins.match "s3://([^/]+).*" vmBackup.destination);
-              })
+              (
+                if bucket == null then
+                  parsed.port
+                else
+                  kix.endpoints.outsideBucket {
+                    inherit (parsed) host port;
+                    bucket = builtins.head bucket;
+                  }
+              )
             ];
 
         storagePorts = {

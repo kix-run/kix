@@ -63,7 +63,7 @@
 #
 # Network policy: the egress policy opens DNS, the gossip port between the
 # replicas, and the world on the ports the receivers in `settings` dial
-# (../../stable/victoria-metrics-alert/alertmanager-outside.nix): the
+# (../../stable/victoria-metrics-alert/alertmanager-receiver-ports.nix): the
 # port in each receiver's URL (443 or 80 by scheme
 # when the URL has none, 443 when it comes from a file or from
 # Alertmanager's built-in address), and the port of each email smarthost.
@@ -115,8 +115,8 @@ let
 
   webPort = 9093;
 
-  # What Alertmanager dials to deliver notifications (see the header).
-  receiversOutside = import ../../stable/victoria-metrics-alert/alertmanager-outside.nix {
+  # The ports Alertmanager dials to deliver notifications (see the header).
+  receiverPorts = import ../../stable/victoria-metrics-alert/alertmanager-receiver-ports.nix {
     inherit lib;
     inherit (scope) fail;
   };
@@ -229,7 +229,7 @@ in
       # http_config.proxy_url, or from AlertmanagerConfig resources get no
       # egress. Candidates for evaluation errors while network policy is on.
       # A configuration from the dependency opens no receiver ports.
-      outside = lib.optionals (settings != null) (receiversOutside settings);
+      ports = if settings == null then [ ] else receiverPorts settings;
 
       # The labels the operator puts on this resource's pods.
       podSelector = prometheusOperator.out.operandSelectors.alertmanager name;
@@ -341,7 +341,7 @@ in
       # them. Prometheus and Grafana reach them through the scrape policies
       # and their own derived egress.
       egress =
-        if outside == [ ] && replicas == 1 then
+        if ports == [ ] && replicas == 1 then
           null
         else
           kix.operandPolicy {
@@ -353,7 +353,7 @@ in
               netpol.dnsEgressRule
             ]
             ++ lib.optionals (replicas > 1) peers.egress;
-            inherit outside;
+            outside = ports;
           };
 
       # Gossip between the replicas.

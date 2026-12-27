@@ -342,6 +342,13 @@ in
               ] (scope: peerRules scope // { inherit outside; })
             )).spec.egress
         );
+      warningsOf =
+        namedHosts: outside:
+        builtins.filter (w: w.rule == "library.hostIsAddress")
+          (operandCluster [
+            netpolOn
+            { networkPolicy = { inherit namedHosts; }; }
+          ] (scope: peerRules scope // { inherit outside; })).instances.app.operand._diagnostics.warnings;
       ports = map (port: {
         inherit port;
         protocol = "TCP";
@@ -368,6 +375,23 @@ in
         byPort = rulesOf false reached;
         byHost = rulesOf true reached;
         nothing = rulesOf true [ ];
+        # Only the address, and only while the option asks for hosts.
+        warned =
+          map
+            (
+              namedHosts:
+              map (w: w.rule) (
+                warningsOf namedHosts [
+                  store
+                  address
+                ]
+              )
+            )
+            [
+              true
+              false
+            ];
+        silent = warningsOf true [ store ];
       };
     in
     got == {
@@ -399,6 +423,11 @@ in
         }
       ];
       nothing = [ ];
+      warned = [
+        [ "library.hostIsAddress" ]
+        [ ]
+      ];
+      silent = [ ];
     }
     || throw "kix.operandPolicy outside: ${builtins.toJSON got}";
 

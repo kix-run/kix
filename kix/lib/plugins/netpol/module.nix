@@ -190,22 +190,30 @@ in
               Limit pods to the host of each store, mail server, or other
               service outside the cluster that their instance names, such as
               the host of an `s3Bucket` import. By default a policy allows
-              every address on the service's port. A package that does not
-              know the host, or gets an IP address, still opens the port.
+              every address on the service's port. A store or server that
+              redirects to another host stops working.
 
-              With Cilium, first run
-              `sysctl net.ipv4.conf.all.src_valid_mark net.ipv4.conf.default.src_valid_mark`
-              on every node. It must print `0` twice. WireGuard's `wg-quick`
-              and other VPN clients set these to `1`, and the kernel then
-              drops every DNS lookup of the pods that such a policy selects.
-              These pods look names up through Cilium's DNS proxy, which runs
-              in the Cilium agent, so they get no DNS answer while the agent
-              restarts on their node (about 3 seconds in a test). The rule
-              works by address, so a host that shares its address with a named
-              one is open too.
+              A policy still allows every address on the port where Kix does
+              not know each host the software calls: for an AWS bucket (its
+              client picks the host), a repository address in a Secret, a
+              MongoDB server, and an Alertmanager's receivers. The same goes
+              for a service at an IP address, and the build then warns. A pod
+              whose package opens a port for other calls too keeps that rule,
+              such as GlitchTip and Rocket.Chat on 443, and Harbor's core and
+              jobservice on their `outsidePorts`.
+
+              With Cilium, first run `sysctl net.ipv4.conf.all.src_valid_mark
+              net.ipv4.conf.default.src_valid_mark` on every node. It must
+              print `0` twice. WireGuard's `wg-quick` and other VPN clients
+              set these to `1`, and the kernel then drops every DNS lookup of
+              the pods that such a policy selects. These pods look names up
+              through Cilium's DNS proxy, which runs in the Cilium agent, so
+              they get no DNS answer while the agent restarts on their node
+              (about 3 seconds in a test). The rule works by address, so a
+              host that shares its address with a named one is open too.
 
               A standard `NetworkPolicy` cannot name a host, so on GKE and EKS
-              this option changes nothing.
+              the pods still reach every address on the port.
             '';
           };
           enforced = lib.mkOption {
