@@ -62,14 +62,6 @@ let
     # Lets `kix.expose` refuse a route to a backend that network policy
     # keeps the data plane from reaching. A provider that does not limit its
     # data plane may leave it out.
-    backendNamespaces = {
-      required = false;
-      providerMayOmit = true;
-      shape = "a list of the namespaces whose pods the data plane can reach, or null when network policy does not limit it";
-      test = v: v == null || (builtins.isList v && lib.all isString v);
-    };
-    # Says which pods of those namespaces, for a provider that limits its data
-    # plane to some of them.
     backendPods = {
       required = false;
       providerMayOmit = true;

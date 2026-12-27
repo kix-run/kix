@@ -74,9 +74,8 @@ in
     # `targets` (such as "world" or "all-pods") on `port`, or on any port
     # when `port` is null. An intent applies when it sits in `namespace`
     # (or targets it clusterwide) and its podSelector is a subset of
-    # `selectorLabels`; a rule without ports opens every port. With
-    # `targetNamespace`, a rule that names the pods of another namespace does
-    # not count. A rule's own `podSelector` is not compared.
+    # `selectorLabels`; a rule without ports opens every port. A rule's
+    # own `namespace` and `podSelector` are not compared.
     platformIntentCovers =
       {
         clusterConfig,
@@ -84,7 +83,6 @@ in
         selectorLabels,
         targets,
         port ? null,
-        targetNamespace ? null,
       }:
       let
         selects =
@@ -101,7 +99,6 @@ in
         covers =
           rule:
           builtins.elem (rule.to or null) targets
-          && (targetNamespace == null || (rule.namespace or targetNamespace) == targetNamespace)
           && (
             port == null
             || !(rule ? ports)

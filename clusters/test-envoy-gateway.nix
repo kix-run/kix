@@ -138,7 +138,7 @@ kix.buildCluster {
             httpsRedirect = true;
             httpsRedirectExcept = [ "plain" ];
             # scripts/kind-gateway.sh adds routes in tenant-a.
-            backendNamespaces = [
+            backendPods = [
               "files"
               "plain-files"
               "tenant-a"

@@ -94,11 +94,10 @@
 # outside the cluster and every pod, reach the proxies on their listener
 # ports. The proxies reach every pod in
 # the cluster, because HTTPRoutes name their backends at runtime, which
-# includes the controller's xDS and Wasm ports. With `backendNamespaces`,
+# includes the controller's xDS and Wasm ports. With `backendPods`,
 # they reach only the cluster's DNS, those two ports of the controller, and
-# the pods in the listed namespaces, which an entry can narrow to pods with
-# certain labels and to certain ports. kix.expose admits the proxies to each
-# exposed backend through `out.podSelector`.
+# the pods it lists. kix.expose admits the proxies to each exposed backend
+# through `out.podSelector`.
 #
 # `out` (the gateway contract, kix.contracts.gateway):
 #   out.gatewayRef    the Gateway, the parentRef of every HTTPRoute
@@ -111,11 +110,9 @@
 #   out.public        false when the proxy Service is a ClusterIP, so the
 #                     Gateway cannot be reached from outside the cluster,
 #                     and true otherwise.
-#   out.backendNamespaces, out.backendPods
-#                     the namespaces whose pods the proxies can reach, and
-#                     which pods and ports there, from which kix.expose
-#                     refuses a route the proxies cannot serve. Both are null
-#                     when no policy limits them.
+#   out.backendPods   the pods the proxies can reach, from which kix.expose
+#                     refuses a route the proxies cannot serve, or null when
+#                     no policy limits them.
 #   out.version       the Envoy Gateway version the controller runs.
 #   out.crds.<Kind>   the envoy-gateway-controller instance's CRD handles for Envoy
 #                     Gateway's policy kinds.
@@ -553,7 +550,7 @@ in
       '';
     };
 
-    backendNamespaces = lib.mkOption {
+    backendPods = lib.mkOption {
       type = lib.types.nullOr (
         lib.types.listOf (
           lib.types.coercedTo lib.types.str (namespace: { inherit namespace; }) (
@@ -588,7 +585,7 @@ in
         }
       ];
       description = ''
-        Namespaces whose pods the network policy allows the proxies to reach.
+        Pods the network policy allows the proxies to reach.
         An entry is the name of a namespace, for all its pods, or
         `{ namespace; podSelector; ports; }`, for the pods with those labels
         on those TCP ports. With a list, the proxies reach only those pods,
@@ -1132,11 +1129,11 @@ in
         # The pods the proxies can reach, or null when no policy limits them.
         reachablePods =
           if
-            config.backendNamespaces != null
+            config.backendPods != null
             && scope.networkPolicyEnforcer != null
             && scope.networkPolicyEnforced.egress
           then
-            config.backendNamespaces
+            config.backendPods
           else
             null;
       in
@@ -1224,7 +1221,7 @@ in
             netpol.dnsEgressRule
           ]
           ++ (
-            if config.backendNamespaces == null then
+            if config.backendPods == null then
               (netpol.translateIntentRules {
                 intents.backends.egress = [ { to = "pods"; } ];
               }).egressRules
@@ -1252,7 +1249,7 @@ in
                     protocol = "TCP";
                   }) ports;
                 }
-              ) (lib.unique config.backendNamespaces)
+              ) (lib.unique config.backendPods)
           );
         };
 
@@ -1481,7 +1478,6 @@ in
             # only. Any other type may be reachable from the internet,
             # whatever allow-list the Gateway carries.
             public = proxyServiceType != "ClusterIP";
-            backendNamespaces = lib.mapNullable (map (entry: entry.namespace)) reachablePods;
             backendPods = reachablePods;
             inherit (controller) version crds;
           };

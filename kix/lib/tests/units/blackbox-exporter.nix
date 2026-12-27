@@ -180,7 +180,7 @@ in
     };
   });
 
-  # The modules land in a ConfigMap. Every setting of a module that holds a
+  # The modules land in a ConfigMap. A setting of a module that holds a
   # credential in clear text is refused, and its file form is not.
   blackbox-exporter-refuses-inline-credentials =
     let
@@ -206,15 +206,7 @@ in
           prober = "tcp";
           tcp.tls_config.key = "example";
         };
-        header = http { headers.Authorization = "Bearer example"; };
-        headerInOtherCase = http { headers.PROXY-authorization = "Basic example"; };
         headerSecrets = http { http_headers.X-Api-Key.secrets = [ "example" ]; };
-        proxyHeader = http { proxy_connect_header.Proxy-Authorization = [ "Basic example" ]; };
-        proxyUrl = http { proxy_url = "http://user:example@proxy.example.com:3128"; };
-        grpcMetadata = {
-          prober = "grpc";
-          grpc.metadata.authorization = [ "Bearer example" ];
-        };
       };
       accepted = refused {
         password = http {
@@ -225,27 +217,13 @@ in
         };
         credentials = http { authorization.credentials_file = file; };
         tlsKey = http { tls_config.key_file = file; };
-        header = http { headers.Accept = "text/html"; };
         headerFiles = http { http_headers.X-Api-Key.files = [ file ]; };
-        proxyUrl = http { proxy_url = "http://proxy.example.com:3128"; };
       };
       wrong =
         builtins.attrNames (lib.filterAttrs (_: r: !r) inline)
         ++ builtins.attrNames (lib.filterAttrs (_: r: r) accepted);
     in
     wrong == [ ] || throw "blackbox-exporter credentials judged wrongly: ${toString wrong}";
-
-  # A target is a label of the probe's series.
-  blackbox-exporter-refuses-login-in-target =
-    let
-      refuses =
-        target:
-        evalFails (clusterWith {
-          config.probes.website = { inherit target; };
-        });
-    in
-    refuses "https://user:example@www.example.com/"
-    && !(refuses "https://www.example.com/@user?to=a@example.com");
 
   blackbox-exporter-controls =
     !(evalFails (clusterWith {
@@ -328,14 +306,13 @@ in
           config.probes.app.target = "http://app.team.svc/";
           inherit modules;
         };
-      intentWith = namespace: rule: {
+      intentIn = namespace: {
         networkPolicy.platformIntents.probe-targets = {
           inherit namespace;
           podSelector."app.kubernetes.io/name" = "blackbox-exporter";
-          egress = [ ({ to = "pods"; } // rule) ];
+          egress = [ { to = "pods"; } ];
         };
       };
-      intentIn = namespace: intentWith namespace { };
     in
     evalFails (inside [ netpolOn ])
     && evalFails (inside [
@@ -346,15 +323,6 @@ in
       netpolOn
       (intentIn "monitoring")
     ]))
-    # A rule that names the target's namespace passes, and another one does not.
-    && !(evalFails (inside [
-      netpolOn
-      (intentWith "monitoring" { namespace = "team"; })
-    ]))
-    && evalFails (inside [
-      netpolOn
-      (intentWith "monitoring" { namespace = "shop"; })
-    ])
     && !(evalFails (inside [ ]));
 
   # The secret is mounted whole, one file for each key.

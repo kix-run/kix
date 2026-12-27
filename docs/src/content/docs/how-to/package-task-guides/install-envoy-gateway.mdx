@@ -133,10 +133,10 @@ replica count, or pod settings.
 When `networkPolicy.enable = true`, the package allows incoming traffic to
 the proxy pods on the listener ports, and `kix.expose` allows the proxy pods
 to reach each backend Service they route to. The proxies' own policy lets them
-reach every pod in the cluster. To limit it, set `config.backendNamespaces` to
-the namespaces that hold a backend of this Gateway, or another Service the
-proxies call, such as a telemetry collector. An entry can also name certain pods
-and ports in a namespace, such as
+reach every pod in the cluster. To limit it, list the backends of this Gateway in
+`config.backendPods`, with every other Service the proxies call, such as a
+telemetry collector. An entry is a namespace, for all its pods, or names certain
+pods and ports in one, such as
 `{ namespace = "blog"; podSelector."app.kubernetes.io/instance" = "web"; ports = [ 8080 ]; }`.
 `ports` are the ports of the pods, which can differ from those of their Service.
 `kix.expose` then fails evaluation for an application that no entry covers. Kix

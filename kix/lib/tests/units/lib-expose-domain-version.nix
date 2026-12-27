@@ -1729,12 +1729,12 @@ in
   lib-expose-both-needs-a-reachable-namespace =
     let
       cluster =
-        backendNamespaces: primary:
+        backendPods: primary:
         mkBothCluster {
           ingress = { inherit primary; };
           gatewayConfig = {
             listeners = [ (httpsAll // { port = 8443; }) ];
-            inherit backendNamespaces;
+            inherit backendPods;
           };
         };
       refused =

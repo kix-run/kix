@@ -991,11 +991,11 @@ rec {
       # backends are Services of this instance, in its own namespace.
       _reachCheck =
         let
-          reachable = gateway.out.backendNamespaces or null;
+          reachable = gateway.out.backendPods or null;
           gw = gateway.out.gatewayRef;
           # The pods of this namespace that the proxies reach.
           podsHere = map (p: { inherit (p) podSelector ports; }) (
-            builtins.filter (p: p.namespace == scope.namespaceName) (gateway.out.backendPods or null)
+            builtins.filter (p: p.namespace == scope.namespaceName) reachable
           );
           # Return the pod port of a Service port, as a number when it is one.
           podPortOf =
@@ -1010,58 +1010,52 @@ rec {
           # A pod can have more labels than its Service selects by. An entry
           # with such a label counts as one that does not cover the pod,
           # because the graph does not show it. A named port cannot be
-          # compared with a number, so it counts as covered.
+          # compared with a number, so it counts as covered. So does a Service
+          # without a selector, which names no pods, when any entry is for
+          # this namespace.
           covered =
             b:
             let
+              labels = selectorOf b;
               entries = builtins.filter (
                 entry:
-                lib.all (label: (selectorOf b).${label} or null == entry.podSelector.${label}) (
+                lib.all (label: labels.${label} or null == entry.podSelector.${label}) (
                   builtins.attrNames entry.podSelector
                 )
               ) podsHere;
               admits =
                 port: entry: entry.ports == [ ] || !(builtins.isInt port) || builtins.elem port entry.ports;
             in
-            entries != [ ] && lib.all (port: lib.any (admits port) entries) (map podPortOf (podPortsFor b));
-          # A Service without a selector names no pods to compare.
-          unreachableBackends =
-            if (gateway.out.backendPods or null) == null then
-              [ ]
+            if labels == { } then
+              podsHere != [ ]
             else
-              builtins.filter (b: selectorOf b != { } && !(covered b)) backends;
+              entries != [ ] && lib.all (port: lib.any (admits port) entries) (map podPortOf (podPortsFor b));
+          unreachable = if reachable == null then [ ] else builtins.filter (b: !(covered b)) backends;
         in
-        if reachable != null && !(builtins.elem scope.namespaceName reachable) then
-          scope.fail {
-            message = "This instance is in namespace \"${scope.namespaceName}\", which the proxies of Gateway ${gw.namespace}/${gw.name} cannot reach (its `backendNamespaces` is ${builtins.toJSON reachable}). Every request through the instance's HTTPRoute would fail with status 503.";
-            fix = "Add \"${scope.namespaceName}\" to `backendNamespaces` on the Gateway instance, or route this instance through another Gateway with `deps.gateway = ref.<namespace>.<instance>;`.";
-          }
-        else if unreachableBackends != [ ] then
+        if unreachable == [ ] then
+          null
+        else
           scope.fail (
             map (
               b:
               let
-                labels = selectorOf b;
-                ports = map podPortOf (podPortsFor b);
-                numbers = builtins.filter builtins.isInt ports;
+                numbers = builtins.filter builtins.isInt (map podPortOf (podPortsFor b));
                 entry = {
                   namespace = scope.namespaceName;
-                  podSelector = labels;
                 }
-                // lib.optionalAttrs (numbers != [ ]) { ports = numbers; };
+                // lib.optionalAttrs (selectorOf b != { }) {
+                  podSelector = selectorOf b;
+                }
+                // lib.optionalAttrs (selectorOf b != { } && numbers != [ ]) { ports = numbers; };
               in
               {
-                message = "Kix found no `backendNamespaces` entry of Gateway ${gw.namespace}/${gw.name} that covers Service \"${b.svc.name}\" of this instance, which sends requests to pods labeled ${builtins.toJSON labels} on port ${
-                  lib.concatMapStringsSep ", " toString ports
-                }. The entries for namespace \"${scope.namespaceName}\" are ${builtins.toJSON podsHere}. Requests through the instance's HTTPRoute can fail with status 503.";
+                message = "No `backendPods` entry of Gateway ${gw.namespace}/${gw.name} covers Service \"${b.svc.name}\" of this instance. The entries for namespace \"${scope.namespaceName}\" are ${builtins.toJSON podsHere}. Requests through the instance's HTTPRoute can fail with status 503.";
                 fix = "Add `${
                   lib.generators.toPretty { multiline = false; } entry
-                }` to `backendNamespaces` on the Gateway instance.";
+                }` to `backendPods` on the Gateway instance, or route this instance through another Gateway with `deps.gateway = ref.<namespace>.<instance>;`.";
               }
-            ) unreachableBackends
-          )
-        else
-          null;
+            ) unreachable
+          );
 
       # Return the Service port a `paths` entry routes to.
       pathPort =
