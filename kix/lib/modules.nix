@@ -1077,11 +1077,12 @@ in
             ];
             default = "warning";
             description = ''
-              Caps the built-in severity of every scorecard rule and library
-              warning. Built-in `error` rules are lowered to the default cap
-              (`warning`), so no rule fails the build unless you set
-              `maxDefaultLevel = "error"` or set a rule to `error` in `levels`
-              or `exceptions`. Levels set in `levels` or `exceptions` are not
+              Caps the level of every built-in scorecard rule, library
+              warning, and package warning. Built-in `error` rules are lowered
+              to the default cap (`warning`), so none of them fails the build
+              unless you set `maxDefaultLevel = "error"` or set a rule to
+              `error` in `levels` or `exceptions`. Rules that you define in
+              `rules`, and levels set in `levels` or `exceptions`, are not
               capped. Setting `info` also lowers library warnings to `info`,
               hiding them from `kix build`, `kix plan`, `kix diff`, and
               `kix deploy` while keeping them in `kix check -v`.

@@ -37,7 +37,7 @@ scorecard.rules.organization.requiresOwner = {
 | --- | --- | --- | --- | --- |
 | `description` | `str` | no | `""` | Human-readable summary of what the rule checks. |
 | `level` | `"manifest" \| "package" \| "namespace" \| "cluster"` | yes | none | Scope at which the rule runs. An unknown or missing level fails evaluation. |
-| `severity` | `"info" \| "warning" \| "error"` | no | `scorecard.ruleDefaults.severity`, then `"warning"` | Built-in level of the rule, before `scorecard.maxDefaultLevel`, `scorecard.levels`, and `scorecard.exceptions` apply. |
+| `severity` | `"info" \| "warning" \| "error"` | no | `scorecard.ruleDefaults.severity`, then `"warning"` | The rule's own level, before `scorecard.levels` and `scorecard.exceptions` apply. `scorecard.maxDefaultLevel` caps it for built-in rules only. |
 | `tags` | `listOf str` | no | `[ ]` | Free-form labels copied onto every finding from this rule. |
 | `appliesTo` | `ctx -> bool` | no | `_: true` | Optional filter predicate receiving the level context. When it returns `false`, `check` is skipped. |
 | `acceptable` | `bool` | no | `true` | When `false`, packages cannot [accept](#accepted-findings) findings from this rule. Used by `scorecard.unusedAcceptance`. |
@@ -77,7 +77,6 @@ In a cluster module with `kix` in scope, this rule enforces a maximum `PriorityC
 ```nix
 scorecard = {
   enable = true;
-  maxDefaultLevel = "error";
   rules = kix.rules // {
     organization.priorityCeiling = {
       description = "Pods in namespace apps must not resolve to a PriorityClass above 1000";
@@ -129,7 +128,7 @@ scorecard = {
 };
 ```
 
-Setting `scorecard.rules` replaces the built-in `kix.rules` set, so merge custom rules with `kix.rules // { ... }` to keep the built-in checks. A rule with `severity = "error"` fails the build only when `scorecard.maxDefaultLevel = "error"`, or when `scorecard.levels` or `scorecard.exceptions` sets it to `"error"`. When the cap lowers such a rule everywhere, because neither `scorecard.levels` nor `scorecard.exceptions` sets it, the build warns with `library.ruleLevelCapped`.
+Setting `scorecard.rules` replaces the built-in `kix.rules` set, so merge custom rules with `kix.rules // { ... }` to keep the built-in checks. A rule that you define fails the build when its `severity` is `"error"`. A built-in rule does so only when `scorecard.maxDefaultLevel = "error"`, or when `scorecard.levels` or `scorecard.exceptions` sets it to `"error"`.
 
 Two details in `check` handle how Kubernetes represents PriorityClasses:
 
@@ -373,7 +372,7 @@ Kix resolves each finding's outcome in the following order (first match wins):
 1. **Narrowest matching `scorecard.exceptions` entry.** Targets rank from narrowest to widest: `container`, `object`, `instance`, `namespace`, then `owner` (an entry's specificity is determined by the narrowest target it sets). When entries have the same narrowest target, an exact `rule` name overrides a `*` pattern, so setting `"*"` to `"info"` in `kube-system` while keeping `security.nonRoot` at `"error"` uses two entries with `namespace = "kube-system"`.
 2. **Package `accept` entry**, unless `scorecard.levels."<rule>".honorPackageAcceptances = false`.
 3. **Cluster-wide `scorecard.levels."<rule>"`.**
-4. **Built-in level capped at `scorecard.maxDefaultLevel`** (default `"warning"`). The built-in level comes from the rule's `severity`, falling back to `scorecard.ruleDefaults.severity`, then `"warning"`.
+4. **The rule's own level**: its `severity`, falling back to `scorecard.ruleDefaults.severity`, then `"warning"`. For built-in rules, library warnings, and package warnings, Kix caps this level at `scorecard.maxDefaultLevel` (default `"warning"`). Rules that the cluster defines in `scorecard.rules` are not capped, except one that replaces a built-in rule under the same name.
 
 Explicit levels in `scorecard.levels` and `scorecard.exceptions` apply directly without being capped by `scorecard.maxDefaultLevel`, so `scorecard.levels."reliability.hasLivenessProbe" = "error";` fails the build even under the default `"warning"` cap.
 
@@ -537,7 +536,6 @@ Package warnings use `library.packageWarning` unless the package declares a name
 | `library.k8sVersionOutsideSupported` | Cluster `k8sVersion` outside the range supported by the package's upstream project |
 | `library.k8sVersionOutsideWindow` | Cluster `k8sVersion` outside the Kubernetes versions supported by this version of Kix |
 | `library.packageDeprecated` | Instance uses a deprecated package |
-| `library.ruleLevelCapped` | A cluster's own scorecard rule has `severity = "error"`, but `scorecard.maxDefaultLevel` lowers it |
 | `library.noDnsInstance` | Cluster declares no DNS instance, so Kix does not wait for DNS to be ready before deploying workloads |
 | `library.consumerPodSecurityUnset` | Platform sets no Pod Security level for some namespaces of a consumer in `consumers`, so the consumer chooses it |
 | `library.consumerQuotaAvoidable` | Platform sets a quota for a consumer's `limits.cpu` or `limits.memory` without a `min` and `default` in `limitRange`, so a pod can run without a limit and the quota does not count it |

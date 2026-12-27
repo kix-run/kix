@@ -5,13 +5,15 @@ description: "Raise scorecard.maxDefaultLevel so built-in error rules fail kix c
 
 import Command from '/src/components/Command.astro';
 
-The scorecard runs on every cluster by default, and each rule's built-in level
-is capped at `scorecard.maxDefaultLevel` (`warning` by default): `kix check`
+The scorecard runs on every cluster by default, and the level of each built-in
+rule is capped at `scorecard.maxDefaultLevel` (`warning` by default): `kix check`
 prints findings without stopping the build. Set `scorecard.maxDefaultLevel = "error"`
 so findings from every built-in `error` rule fail the build. To fail the build
 on a single rule instead, set that rule to `"error"` in `scorecard.levels`
 without changing the cap (see
 [Override scorecard severity](/docs/how-to/policy-ci-and-compliance/override-scorecard-severity/)).
+Rules that you define yourself are not capped, so one with `severity = "error"`
+fails the build already.
 
 This guide assumes the cluster is defined with `kix.buildCluster`.
 
@@ -23,7 +25,7 @@ Set the option in the cluster definition:
 scorecard.maxDefaultLevel = "error";
 ```
 
-Rules with `severity = "error"` now produce failed assertions, as do any rules
+Built-in rules with `severity = "error"` now produce failed assertions, as do any rules
 set to `"error"` in `scorecard.levels` or `scorecard.exceptions` (regardless of
 the cap). Kix collects the failed
 assertions and stops the cluster evaluation. Warnings and informational

@@ -999,7 +999,6 @@ in
           availabilityChecks.clusterWarnings cfg.cluster
           ++ map (named "library.hookWarning") clusterHookWarnings
           ++ dnsWarnings
-          ++ cappedRuleWarnings
           ++ lib.optionals (platformSide != null) platformSide.warnings
           ++ kubernetesVersionCheck.warnings
           ++ validate.rbacWarnings crossResourceInputs
@@ -1056,13 +1055,6 @@ in
             message = "cluster '${name}' has no DNS instance, so Kix will not wait for DNS to be ready before deploying workloads.";
             fix = "If the cluster already runs DNS, add a cluster flavor (kix.flavors.<name>) to modules, or import the DNS workload with kix.mkImport (setting kind, apiVersion, roles = [ \"dns\" ], out.name, and out.fqdn). To deploy CoreDNS with Kix, add a packages.experimental.coredns instance.";
           };
-
-      # Report each rule whose author expects it to fail the build.
-      cappedRuleWarnings = map (rule: {
-        rule = "library.ruleLevelCapped";
-        message = "Scorecard rule `${rule}` has `severity = \"error\"`, but `scorecard.maxDefaultLevel` is \"${scorecardConfig.maxDefaultLevel}\", so its findings do not fail the build.";
-        fix = "Set `scorecard.levels.\"${rule}\"` to \"error\" to fail the build on its findings, or lower the rule's `severity` to \"${scorecardConfig.maxDefaultLevel}\".";
-      }) (scorecard.cappedRules scorecardConfig);
 
       # The platform whose interface file supplied `k8sVersion`, or null when
       # the definition writes it or nothing sets it. `kix.interface` sets the
@@ -1136,7 +1128,6 @@ in
         # Read where each role's rules came from while the manifests still
         # carry string context.
         rbacSources = map (r: validate.rbacSourcesOf r.rawManifest) allResources;
-        crdDefinitions = builtins.filter (d: d != null) (map (r: r._crdDefinition or null) allResources);
       };
 
       outPathKey = r: if r ? outPath then pathKey r else "";
