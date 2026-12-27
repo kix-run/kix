@@ -21,7 +21,7 @@ kix.monitor {
   port = "metrics";
   alerts = {
     EnvoyGatewayDown = {
-      expr = "sum by (namespace, service) (up{${sel}}) == 0 or absent(up{${sel}})";
+      expr = kix.targetDownExpr { selector = sel; };
       "for" = "10m";
       severity = "warning";
       summary = "Envoy Gateway controller is down.";

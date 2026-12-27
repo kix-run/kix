@@ -629,7 +629,7 @@ in
         service = "service";
         alerts = {
           KeycloakDown = {
-            expr = "sum by (namespace, service) (up{${sel}}) == 0 or absent(up{${sel}})";
+            expr = kix.targetDownExpr { selector = sel; };
             "for" = "10m";
             severity = "critical";
             summary = "Keycloak is down.";

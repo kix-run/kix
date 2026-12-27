@@ -1086,6 +1086,27 @@ rec {
       ) (settings.levels or { })
     );
 
+  # Return the names of the cluster's own rules that have `severity =
+  # "error"` and that `scorecard.maxDefaultLevel` lowers. A built-in rule is
+  # not listed, and neither is a rule with a level in `scorecard.levels` or
+  # one that an entry of `scorecard.exceptions` sets to `error` somewhere.
+  cappedRules =
+    settings:
+    let
+      cap = settings.maxDefaultLevel or "error";
+      isCapped =
+        r:
+        !(builtins.elem r.name builtInNames)
+        && (r.rule.severity or null) == "error"
+        && (levelSetting ((settings.levels or { }).${r.name} or { })).level == null
+        && !(builtins.any (e: (e.level or null) == "error" && matchPattern e.rule r.name) (
+          settings.exceptions or [ ]
+        ));
+    in
+    lib.optionals (enabled settings && cap != "error") (
+      map (r: r.name) (builtins.filter isCapped (flattenRules (settings.rules or { })))
+    );
+
   # Return what is wrong with `scorecard.levels` and `scorecard.exceptions`,
   # as error records. `settings` is the cluster's `scorecard` option set.
   # `packageWarnings` maps each warning name the cluster's packages declare

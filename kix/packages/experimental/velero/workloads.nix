@@ -685,17 +685,6 @@ in
         name = "${name}-external-store";
         operandOf = null;
         selector = scope.selectorLabels;
-        egress =
-          (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-            intents.store.egress = [
-              {
-                to = "world";
-                ports = map (port: {
-                  inherit port;
-                  protocol = "TCP";
-                }) externalPorts;
-              }
-            ];
-          }).egressRules;
+        worldPorts = externalPorts;
       };
 }
