@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import random
 import re
 import time
 import urllib.error
@@ -41,8 +42,11 @@ _Loader.yaml_implicit_resolvers = {
 }
 
 
-def fetch(url: str, *, timeout: float = 30.0, attempts: int = 3) -> bytes:
-    """GET a public URL. Retries transient failures with a short backoff."""
+def fetch(url: str, *, timeout: float = 30.0, attempts: int = 6) -> bytes:
+    """GET a public URL. Retries transient failures for about a minute, with
+    a wait that doubles. GitHub's file server answers 503 for longer than a
+    few seconds when it is busy. The random part keeps the parallel jobs from
+    asking again at the same moment."""
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     last: Exception | None = None
     for attempt in range(attempts):
@@ -55,7 +59,8 @@ def fetch(url: str, *, timeout: float = 30.0, attempts: int = 3) -> bytes:
             last = error
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             last = error
-        time.sleep(1.5 * (attempt + 1))
+        if attempt + 1 < attempts:
+            time.sleep(2**attempt * random.uniform(1.5, 2.5))
     raise VendorError(f"{url}: {last}")
 
 

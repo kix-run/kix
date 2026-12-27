@@ -863,6 +863,49 @@ let
         };
       };
     };
+    # An application, a provider outside the cluster, the two secrets, and an
+    # Ingress controller, whose route gives the redirect address.
+    oauth2-proxy = {
+      config = {
+        ingress.host = "app.example.org";
+        emailDomains = [ "example.org" ];
+      };
+      instances = {
+        application = {
+          package = packages.echo-server;
+          aliases = [ "upstream" ];
+        };
+        cookie-secret = {
+          package = packages.secret;
+          aliases = [ "cookieSecret" ];
+          config.stringData.cookie-secret = "0123456789abcdef";
+        };
+        oidc = {
+          package = packages.oidc-client;
+          config.realm = "main";
+        };
+        oidcProvider.package = kix.mkImport {
+          out = {
+            issuerUrl = realm: "https://auth.example.org/realms/${realm}";
+            endpoints = realm: {
+              authorizationUrl = "https://auth.example.org/realms/${realm}/auth";
+              tokenUrl = "https://auth.example.org/realms/${realm}/token";
+              userinfoUrl = "https://auth.example.org/realms/${realm}/userinfo";
+            };
+          };
+        };
+        oidc-client-secret = {
+          package = packages.secret;
+          aliases = [ "oidcClient" ];
+          config.stringData = {
+            clientId = "app";
+            clientSecret = "secret";
+          };
+        };
+        ingressNginx.package = kix.mkImport { out.ingressClassName = "nginx"; };
+        prometheus-operator.package = packages.prometheus-operator;
+      };
+    };
     # Backups on, and a Prometheus provider, so the backups, the binary log
     # archive ("zone" only), the exporter, and its ServiceMonitor are built.
     mariadb-cluster.instances = {

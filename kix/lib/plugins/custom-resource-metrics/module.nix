@@ -15,7 +15,9 @@
 #
 # An instance asks for the configuration by publishing
 # `out.customResourceMetrics = { configMapName; configKey; serviceAccountName; }`,
-# as the kube-state-metrics package does. The plugin then writes that
+# as the kube-state-metrics package does. Its optional `entries` lists more
+# kube-state-metrics entries for the same file, each as
+# `{ group; plural; resource; }`. The plugin then writes that
 # ConfigMap in the instance's namespace, and a ClusterRole that lets the
 # ServiceAccount read the kinds it lists. The ConfigMap depends on every
 # instance, so the package cannot build it, and the pod mounts it by name.
@@ -187,6 +189,44 @@ let
       ];
     };
 
+  # Return the metrics of `entry` with the prefix and the labels of the entry
+  # written on each metric, so that they can share an entry with others.
+  standaloneMetrics =
+    entry:
+    let
+      prefix = entry.metricNamePrefix or "kube_customresource";
+    in
+    map (
+      metric:
+      metric
+      // {
+        name = lib.optionalString (prefix != "") "${prefix}_" + metric.name;
+        commonLabels = entry.commonLabels or { } // metric.commonLabels or { };
+        labelsFromPath = entry.labelsFromPath or { } // metric.labelsFromPath or { };
+      }
+    ) entry.metrics;
+
+  # Return the kinds of `own` added to `declared`, with one entry for each
+  # kind and version. kube-state-metrics keeps only the last entry it reads
+  # for a kind and version.
+  withOwn =
+    declared: own:
+    let
+      sameKind = a: b: a.resource.groupVersionKind == b.resource.groupVersionKind;
+      join =
+        a: b:
+        a
+        // {
+          resource = {
+            inherit (a.resource) groupVersionKind;
+            metricNamePrefix = "";
+            metrics = standaloneMetrics a.resource ++ standaloneMetrics b.resource;
+          };
+        };
+    in
+    map (k: builtins.foldl' join k (builtins.filter (sameKind k) own)) declared
+    ++ builtins.filter (o: !(builtins.any (sameKind o) declared)) own;
+
   # kube-state-metrics reads CustomResourceDefinitions to find which of the
   # configured kinds the cluster serves.
   rulesFor =
@@ -202,7 +242,7 @@ let
       };
     in
     [ (readOnly "apiextensions.k8s.io" [ "customresourcedefinitions" ]) ]
-    ++ lib.mapAttrsToList (group: ks: readOnly group (map (k: k.plural) ks)) (
+    ++ lib.mapAttrsToList (group: ks: readOnly group (lib.unique (map (k: k.plural) ks))) (
       builtins.groupBy (k: k.group) kinds
     );
 in
@@ -211,7 +251,10 @@ in
     ctx:
     let
       inherit (ctx.emit) mkResource;
-      kinds = kindsOf ctx.resources;
+      declared = map (k: {
+        inherit (k) group plural;
+        resource = entryOf k;
+      }) (kindsOf ctx.resources);
       labels."app.kubernetes.io/managed-by" = "kix";
 
       objectsFor =
@@ -219,6 +262,7 @@ in
         let
           reader = instance.out.customResourceMetrics;
           name = reader.configMapName;
+          kinds = withOwn declared (reader.entries or [ ]);
           role = mkResource {
             apiVersion = "${rbacGroup}/v1";
             kind = "ClusterRole";
@@ -235,7 +279,7 @@ in
             inherit name labels;
             extra.data.${reader.configKey} = builtins.toJSON {
               kind = "CustomResourceStateMetrics";
-              spec.resources = map entryOf kinds;
+              spec.resources = map (k: k.resource) kinds;
             };
           })
           role

@@ -228,7 +228,9 @@ that set labels could break the selector unchecked. The egress reaches the netpo
 ready condition of each custom resource from its `kix.run/readiness`
 annotation, so the deploy and the metric follow one declaration. An instance
 asks for the configuration by publishing `out.customResourceMetrics`, which
-names the ConfigMap, its key, and the ServiceAccount to grant. The
+names the ConfigMap, its key, and the ServiceAccount to grant. Its `entries`
+hold the user's own metrics, which the plugin joins with its entry of the same
+kind, because kube-state-metrics keeps one entry for each kind and version. The
 kube-state-metrics package cannot build that ConfigMap itself, because its
 content depends on every instance and would change the package's identity with
 each new kind. The pod names it with `kix.untrackedRef`, and the audit rule

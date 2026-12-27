@@ -48,6 +48,11 @@ rec {
       # object's namespace, so the instance can live elsewhere and still name
       # it. null means the instance's own namespace.
       namespace ? null,
+      # What a deploy waits for before it writes the objects that use this
+      # import. null waits until the object is ready, which for a Service
+      # means that a pod behind it takes traffic. "existence" asks only that
+      # the object exists, for one whose outage must not hold back a deploy.
+      waitFor ? null,
       # Roles that this environment-provided service fulfills. A managed
       # instance declaring the same role takes precedence over the import. Each
       # role name also acts as a dependency-resolution alias.
@@ -80,6 +85,7 @@ rec {
         kind
         apiVersion
         namespace
+        waitFor
         crds
         ;
       meta = {
@@ -482,6 +488,29 @@ rec {
               };
           };
 
+      # Return the marker annotation for `waitFor`. The deploy looks for the
+      # object by kind, API version, and name, so without them there is no
+      # wait to shorten.
+      waitForAnnotation =
+        let
+          waitFor = importDef.waitFor or null;
+          named = derived.hints ? kind && derived.hints ? apiVersion && derived.out ? name;
+        in
+        if waitFor == null then
+          { }
+        else if waitFor != "existence" then
+          failHere {
+            message = "`waitFor` on `kix.mkImport` takes only \"existence\", but got ${builtins.toJSON waitFor}.";
+            fix = "Set `waitFor = \"existence\";`, or remove it so that a deploy waits until the object is ready.";
+          }
+        else if !named then
+          failHere {
+            message = "`waitFor` is set on this `kix.mkImport`, which does not name an object, so a deploy waits for nothing.";
+            fix = "Set `from`, or `kind`, `apiVersion`, and `out.name`, to name the object. If the deploy need not look for it, remove `waitFor`.";
+          }
+        else
+          { ${kixKeys.importWaitFor} = waitFor; };
+
       crdHandleArgs = [
         "group"
         "kind"
@@ -675,7 +704,8 @@ rec {
           lib.optionalAttrs ((importDef.namespace or null) != null && importDef.namespace != namespaceName)
             {
               ${kixKeys.importNamespace} = importDef.namespace;
-            };
+            }
+        // waitForAnnotation;
         labels = clusterLabels // {
           "app.kubernetes.io/instance" = instanceName;
           "app.kubernetes.io/managed-by" = "kix";
