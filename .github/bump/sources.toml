@@ -110,6 +110,10 @@ repo = "https://github.com/kubernetes-sigs/aws-load-balancer-controller"
 packages = ["experimental.betterdb"]
 repo = "https://github.com/BetterDB-inc/monitor"
 
+[blackbox-exporter]
+packages = ["experimental.blackbox-exporter"]
+repo = "https://github.com/prometheus/blackbox_exporter"
+
 [caddy]
 packages = ["experimental.caddy"]
 repo = "https://github.com/caddyserver/caddy"
