@@ -774,19 +774,11 @@ in
         };
         guardPy = builtins.readFile ./bucket-guard.py;
 
-        # A bucket outside the cluster gets egress to the world on its port.
+        # A bucket outside the cluster gets egress on its port, to the world or
+        # to its host.
         # A bucket inside it gets the policy Kix derives from the edge its
         # `out.url` carries, such as garage-bucket's. A URL inside the
         # cluster with no edge would get no egress at all, so it is refused.
-        storeWorldPort =
-          if !onBucket then
-            null
-          else
-            kix.contracts.s3Bucket.helpers.worldPort {
-              inherit scope;
-              inherit (clusterConfig) clusterDomain;
-              dep = bucket;
-            };
 
         # Loki parses flags with Go's flag package (pkg/util/cfg/flag.go
         # upstream).
@@ -911,16 +903,22 @@ in
             null;
 
         storeEgress =
-          if storeWorldPort == null then
+          if !onBucket then
             null
           else
-            kix.operandPolicy {
-              inherit scope;
-              name = "${name}-object-storage";
-              operandOf = null;
-              selector = scope.selectorLabels;
-              worldPorts = [ storeWorldPort ];
-            };
+            kix.operandPolicy (
+              {
+                inherit scope;
+                name = "${name}-object-storage";
+                operandOf = null;
+                selector = scope.selectorLabels;
+              }
+              // kix.contracts.s3Bucket.helpers.egress {
+                inherit scope;
+                inherit (clusterConfig) clusterDomain;
+                dep = bucket;
+              }
+            );
 
         serviceAccount = scope.mkResource {
           apiVersion = "v1";

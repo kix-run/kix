@@ -104,8 +104,9 @@
 # Network policy: the package allows TCP 443 to addresses outside the cluster,
 # for usage reports, Rocket.Chat Cloud, push notifications, and link previews.
 # It also allows the ports of a database, a mail server, and a bucket outside
-# the cluster. Other ports (an LDAP server, a webhook on another port) need a
-# policy of their own.
+# the cluster. For a mail server or a bucket on a port other than 443, an
+# import with `out.egress = "host"` allows that host alone. Other ports (an
+# LDAP server, a webhook on another port) need a policy of their own.
 #
 # `out`: the Service's `name`, `fqdn`, and `port` (3000), and `version`, the
 # Rocket.Chat version `image.tag` names.
@@ -366,39 +367,22 @@ in
         bucket = if s3Bucket == null then null else s3Bucket.out;
         bucketEndpoint = if bucket == null then null else kix.endpoints.parseUrl bucket.url;
 
-        # Allow TCP on `ports` to addresses outside the cluster, or return
-        # null when the package's static intent for 443 covers them all.
+        # Allow these rules for addresses outside the cluster, beside the
+        # package's static intent, which opens 443.
         outsideEgress =
-          suffix: ports:
-          let
-            open = lib.unique (builtins.filter (p: p != 443) ports);
-          in
-          if open == [ ] then
-            null
-          else
-            kix.operandPolicy {
+          suffix: rules:
+          kix.operandPolicy (
+            {
               inherit scope;
               name = "${name}-${suffix}";
               operandOf = null;
               selector = self.deployment.out.selector;
-              egress =
-                (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-                  intents.outside.egress = [
-                    {
-                      to = "world";
-                      ports = map (port: {
-                        inherit port;
-                        protocol = "TCP";
-                      }) open;
-                    }
-                  ];
-                }).egressRules;
-            };
-        outsidePorts =
-          endpoints:
-          map (e: e.port) (
-            builtins.filter (e: !kix.endpoints.isClusterHost clusterConfig.clusterDomain e.host) endpoints
+            }
+            // rules
           );
+        # Whether an address is outside the cluster on a port that the static
+        # intent does not open.
+        needsRule = e: !kix.endpoints.isClusterHost clusterConfig.clusterDomain e.host && e.port != 443;
 
         env = kix.mkEnvVars (
           kix.mergeEnv {
@@ -654,12 +638,24 @@ in
 
           # Kix derives egress to a database or a bucket inside the cluster
           # from the addresses in the pod's variables.
-          databaseEgress = outsideEgress "database-egress" (
-            outsidePorts (map (h: kix.endpoints.parseHostPort (builtins.unsafeDiscardStringContext h)) db.hosts)
-          );
-          bucketEgress = outsideEgress "bucket-egress" (
-            outsidePorts (lib.optional (bucket != null) bucketEndpoint)
-          );
+          databaseEgress = outsideEgress "database-egress" {
+            worldPorts = map (e: e.port) (
+              builtins.filter needsRule (
+                map (h: kix.endpoints.parseHostPort (builtins.unsafeDiscardStringContext h)) db.hosts
+              )
+            );
+          };
+          bucketEgress =
+            if bucket != null && needsRule bucketEndpoint then
+              outsideEgress "bucket-egress" (
+                s3.helpers.egress {
+                  inherit scope;
+                  inherit (clusterConfig) clusterDomain;
+                  dep = s3Bucket;
+                }
+              )
+            else
+              null;
 
           root = {
             resource = self.service;

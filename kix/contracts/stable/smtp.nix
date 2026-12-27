@@ -153,21 +153,18 @@ let
             // (
               if smtp.egress == "host" then
                 {
-                  egress =
-                    (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-                      intents.mail.egress = [
+                  egressIntents = [
+                    {
+                      to = "hosts";
+                      hosts = [ smtp.host ];
+                      ports = [
                         {
-                          to = "hosts";
-                          hosts = [ smtp.host ];
-                          ports = [
-                            {
-                              port = smtp.portNumber;
-                              protocol = "TCP";
-                            }
-                          ];
+                          port = smtp.portNumber;
+                          protocol = "TCP";
                         }
                       ];
-                    }).egressRules;
+                    }
+                  ];
                 }
               else
                 { worldPorts = [ smtp.portNumber ]; }

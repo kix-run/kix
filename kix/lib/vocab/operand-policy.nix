@@ -29,7 +29,10 @@ let
   #
   # `worldPorts` lists the TCP ports, as numbers, that the pods reach outside
   # the cluster. The rule allows any address there. For pods that call a fixed
-  # set of DNS names, put a rule with `to = "hosts"` in `egress` instead.
+  # set of DNS names, put a rule with `to = "hosts"` in `egressIntents`
+  # instead.
+  #
+  # `egressIntents` lists egress rules in the form of `meta.network.intents`.
   #
   # `caller` is the name errors give the function the package called. A
   # package's own policy builder that passes its arguments on sets it.
@@ -43,25 +46,27 @@ let
       ingress ? [ ],
       egress ? [ ],
       worldPorts ? [ ],
+      egressIntents ? [ ],
     }@args:
     let
       enforced = scope.networkPolicyEnforced;
       enforcedIngress = if enforced.ingress then ingress else [ ];
-      enforcedEgress = if enforced.egress then egress ++ worldRules else [ ];
-      worldRules =
-        if worldPorts == [ ] then
+      enforcedEgress = if enforced.egress then egress ++ intentRules else [ ];
+      intents =
+        lib.optional (worldPorts != [ ]) {
+          to = "world";
+          ports = map (port: {
+            inherit port;
+            protocol = "TCP";
+          }) (lib.unique worldPorts);
+        }
+        ++ egressIntents;
+      intentRules =
+        if intents == [ ] then
           [ ]
         else
           (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-            intents.world.egress = [
-              {
-                to = "world";
-                ports = map (port: {
-                  inherit port;
-                  protocol = "TCP";
-                }) (lib.unique worldPorts);
-              }
-            ];
+            intents.${name}.egress = intents;
           }).egressRules;
       labels.${kixKeys.policyType} = "operator-managed-workload";
       # The name carries no string context. With it the policy would wait

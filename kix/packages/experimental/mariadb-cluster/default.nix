@@ -720,9 +720,9 @@ in
                 };
           in
           {
-            # The port of a store outside the cluster. Null for one inside,
+            # The rules for a store outside the cluster. None for one inside,
             # whose policies Kix derives from the address in the objects.
-            worldPort = kix.contracts.s3Bucket.helpers.worldPort {
+            egress = kix.contracts.s3Bucket.helpers.egress {
               inherit scope dep;
               inherit (clusterConfig) clusterDomain;
               dependency = arg;
@@ -1178,22 +1178,17 @@ in
         netpol = scope.networkPolicyEnforcer.netpol;
         mariadbPorts = [ (tcp mariadbPort) ];
         operatorPorts = mariadbPorts ++ lib.optional replicated (tcp agentPort);
-        worldRules =
-          ports:
-          (netpol.translateIntentRules {
-            intents.store.egress = [
-              {
-                to = "world";
-                ports = map tcp (lib.unique ports);
-              }
-            ];
-          }).egressRules;
         notNull = builtins.filter (v: v != null);
+        # Return the rules that `kix.operandPolicy` takes for these stores.
+        egressTo = stores: {
+          worldPorts = builtins.concatMap (store: store.egress.worldPorts) stores;
+          egressIntents = lib.unique (builtins.concatMap (store: store.egress.egressIntents) stores);
+        };
         # The replay of binary logs reads the bucket's index from the operator's
         # own pod (internal/controller/mariadb_controller_pitr.go upstream).
-        operatorStorePorts = notNull (lib.optional replayOn restoreStore.worldPort);
-        serverStorePorts = notNull (
-          lib.optional backupOn backupStore.worldPort ++ lib.optional restoreOn restoreStore.worldPort
+        operatorStoreEgress = egressTo (lib.optional replayOn restoreStore);
+        serverStoreEgress = egressTo (
+          lib.optional backupOn backupStore ++ lib.optional restoreOn restoreStore
         );
 
         writeService = if replicated then "${name}-primary" else name;
@@ -1377,8 +1372,8 @@ in
           # The agent asks the API server who calls it, and records the archived
           # logs on the MariaDB. A backup Job records its position on the
           # PhysicalBackup.
-          ++ lib.optional replicated netpol.apiServerEgressRule
-          ++ lib.optionals (serverStorePorts != [ ]) (worldRules serverStorePorts);
+          ++ lib.optional replicated netpol.apiServerEgressRule;
+          inherit (serverStoreEgress) worldPorts egressIntents;
         };
         operandIngress = kix.operandPolicy {
           inherit scope;
@@ -1440,8 +1435,8 @@ in
               sourceNamespace = operatorScope.namespaceName;
               ports = operatorPorts;
             })
-          ]
-          ++ lib.optionals (operatorStorePorts != [ ]) (worldRules operatorStorePorts);
+          ];
+          inherit (operatorStoreEgress) worldPorts egressIntents;
         };
 
         metricsUser =

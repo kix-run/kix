@@ -667,37 +667,33 @@ in
               message = "deps.database has the address ${pg.host}, a host inside the cluster that no Kix instance provides. This cluster blocks outgoing traffic that no network policy allows, and Kix cannot write a policy for a host it does not run.";
               fix = "Set deps.database to an instance that Kix runs, or give the kix.mkImport an address outside the cluster.";
             };
-        bucketPort =
+        bucketEgress =
           if onBucket then
-            s3.helpers.worldPort {
+            s3.helpers.egress {
               inherit scope;
               inherit (clusterConfig) clusterDomain;
               dep = s3Bucket;
             }
           else
-            null;
-        outsidePorts = lib.unique (
-          builtins.filter (port: port != null) [
-            databasePort
-            bucketPort
-          ]
-        );
+            {
+              worldPorts = [ ];
+              egressIntents = [ ];
+            };
         tcp = port: {
           inherit port;
           protocol = "TCP";
         };
         egressPolicy =
-          suffix: rule:
-          kix.operandPolicy {
-            inherit scope;
-            name = "${name}-${suffix}";
-            operandOf = null;
-            selector = self.deployment.out.selector;
-            egress =
-              (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-                intents.${suffix}.egress = [ rule ];
-              }).egressRules;
-          };
+          suffix: rules:
+          kix.operandPolicy (
+            {
+              inherit scope;
+              name = "${name}-${suffix}";
+              operandOf = null;
+              selector = self.deployment.out.selector;
+            }
+            // rules
+          );
       in
       builtins.deepSeq
         [
@@ -831,18 +827,18 @@ in
           service = self.deployment |> kix.service.fromWorkload { inherit name; } |> scope.mkResource;
 
           internetEgress = egressPolicy "internet-egress" {
-            to = "internet";
-            ports = [ (if config.uptimeMonitoring then tcp 1 // { endPort = 65535; } else tcp 443) ];
+            egressIntents = [
+              {
+                to = "internet";
+                ports = [ (if config.uptimeMonitoring then tcp 1 // { endPort = 65535; } else tcp 443) ];
+              }
+            ];
           };
 
-          outsideEgress =
-            if outsidePorts == [ ] then
-              null
-            else
-              egressPolicy "outside-egress" {
-                to = "world";
-                ports = map tcp outsidePorts;
-              };
+          outsideEgress = egressPolicy "outside-egress" {
+            worldPorts = lib.optional (databasePort != null) databasePort ++ bucketEgress.worldPorts;
+            inherit (bucketEgress) egressIntents;
+          };
 
           mailEgress = kix.contracts.smtp.helpers.egressPolicy {
             inherit scope;

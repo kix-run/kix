@@ -893,12 +893,6 @@ in
           )
           |> scope.mkResource;
 
-        storeWorldPort = kix.contracts.s3Bucket.helpers.worldPort {
-          inherit scope;
-          inherit (clusterConfig) clusterDomain;
-          dep = bucket;
-        };
-
         netpol = scope.networkPolicyEnforcer.netpol;
         ringPorts =
           map
@@ -1049,30 +1043,19 @@ in
           ];
         };
 
-        storeEgress =
-          if storeWorldPort == null then
-            null
-          else
-            kix.operandPolicy {
-              inherit scope;
-              name = "${name}-object-storage";
-              operandOf = null;
-              selector = ringMembers;
-              egress =
-                (netpol.translateIntentRules {
-                  intents.store.egress = [
-                    {
-                      to = "world";
-                      ports = [
-                        {
-                          port = storeWorldPort;
-                          protocol = "TCP";
-                        }
-                      ];
-                    }
-                  ];
-                }).egressRules;
-            };
+        storeEgress = kix.operandPolicy (
+          {
+            inherit scope;
+            name = "${name}-object-storage";
+            operandOf = null;
+            selector = ringMembers;
+          }
+          // kix.contracts.s3Bucket.helpers.egress {
+            inherit scope;
+            inherit (clusterConfig) clusterDomain;
+            dep = bucket;
+          }
+        );
 
         distributor =
           lokiWorkload {
