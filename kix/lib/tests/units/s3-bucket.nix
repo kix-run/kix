@@ -145,4 +145,74 @@ in
       && !(builtins.tryEval (portOf enforced "http://s3.store.svc.cluster.local:9000")).success
     )
     || throw "s3Bucket worldPort";
+
+  # `helpers.egress`: the port to any address, or with `out.egress = "host"`
+  # the store's two host names, and nothing for a bucket inside the cluster.
+  # `worldPort` cannot keep to a host and refuses.
+  s3-bucket-egress =
+    let
+      args = more: {
+        scope = scope // {
+          networkPolicyEnforced.egress = true;
+        };
+        clusterDomain = "cluster.local";
+        dep.out =
+          importOut
+          // {
+            url = "https://s3.example.net:7070";
+            bucket = "media";
+          }
+          // more;
+      };
+      egressOf = more: contract.helpers.egress (args more);
+      none = {
+        worldPorts = [ ];
+        egressIntents = [ ];
+      };
+      byPort = {
+        worldPorts = [ 7070 ];
+        egressIntents = [ ];
+      };
+      got = {
+        default = egressOf { };
+        port = egressOf { egress = "port"; };
+        host = egressOf { egress = "host"; };
+        inside = egressOf {
+          egress = "host";
+          url = "http://garage.storage.svc.cluster.local:3900" + builtins.substring 0 0 "${./s3-bucket.nix}";
+        };
+      };
+      want = {
+        default = byPort;
+        port = byPort;
+        host = none // {
+          egressIntents = [
+            {
+              to = "hosts";
+              hosts = [
+                "s3.example.net"
+                "media.s3.example.net"
+              ];
+              ports = [
+                {
+                  port = 7070;
+                  protocol = "TCP";
+                }
+              ];
+            }
+          ];
+        };
+        inside = none;
+      };
+      worldPort = more: (builtins.tryEval (contract.helpers.worldPort (args more))).success;
+    in
+    (
+      got == want
+      && worldPort { egress = "port"; }
+      && !(worldPort { egress = "host"; })
+      && messagesOf (contract.assertions (depOf (importOut // { egress = "host"; }))) == [ ]
+      &&
+        builtins.length (messagesOf (contract.assertions (depOf (importOut // { egress = "hosts"; })))) == 1
+    )
+    || throw "s3Bucket egress: ${builtins.toJSON got}";
 }
