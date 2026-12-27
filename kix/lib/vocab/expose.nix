@@ -665,6 +665,8 @@ rec {
       # builds, and whole HTTPRouteRule entries placed before them, such as
       # a redirect on one exact path. Both need a Gateway: when the call
       # writes an Ingress the build fails, because an Ingress has neither.
+      # The `filters` of the route's option set follow these filters, and
+      # replace those of the same type.
       filters ? [ ],
       extraRules ? [ ],
       # When false, require an explicit `host` in the route's option set
@@ -739,7 +741,7 @@ rec {
           clusterIssuer
           deriveHost
           ;
-        gatewayOnly = methodPaths != [ ] || filters != [ ] || extraRules != [ ];
+        gatewayOnly = methodPaths != [ ] || ruleFilters != [ ] || extraRules != [ ];
       };
 
       effectiveHost = info.rawHost;
@@ -862,6 +864,18 @@ rec {
       effectiveTimeouts =
         if instanceTimeouts == null then timeouts else lib.filterAttrs (_: v: v != null) instanceTimeouts;
 
+      # The filters of every rule that Kix builds: the package's, then the
+      # instance's. Gateway API accepts the other types once in a rule, so
+      # there the instance's filter replaces the package's.
+      instanceFilters = settings.filters or [ ];
+      repeatableFilters = [
+        "ExtensionRef"
+        "RequestMirror"
+      ];
+      replacedFilters = lib.subtractLists repeatableFilters (map (f: f.type or null) instanceFilters);
+      ruleFilters =
+        builtins.filter (f: !(builtins.elem (f.type or null) replacedFilters)) filters ++ instanceFilters;
+
       # Every further hostname must attach to a listener too.
       extraHostListeners =
         if writesHTTPRoute then
@@ -900,7 +914,7 @@ rec {
         if writesBoth then
           "This route cannot use an Ingress and an HTTPRoute at the same time. Remove `${optionPath}.primary`, and wire `deps.gateway` without `deps.ingressNginx`. ${aliasNote}"
         else
-          "Route this instance through a Gateway API package (such as `envoy-gateway` or `traefik`) instead of `ingress-nginx`, or wire `deps.gateway` in place of `deps.ingressNginx`.";
+          "Route this instance through a Gateway API package (such as `envoy-gateway` or `traefik`) instead of `ingress-nginx`, or wire `deps.gateway` in place of `deps.ingressNginx`. ${aliasNote}";
       _methodsCheck =
         if notListMethods != [ ] then
           let
@@ -942,6 +956,18 @@ rec {
       _ingressCheck =
         if _methodsCheck != null then
           _methodsCheck
+        else if builtins.any (f: (f.type or null) == "RequestRedirect") instanceFilters then
+          scope.fail {
+            option = "${optionPath}.filters";
+            message = "`${optionPath}.filters` has a `RequestRedirect` filter, but each rule that gets the filter routes to a Service. Gateway API refuses a rule that has both.";
+            fix = "Remove the `RequestRedirect` filter from `${optionPath}.filters`.";
+          }
+        else if writesIngress && instanceFilters != [ ] then
+          scope.fail {
+            option = "${optionPath}.filters";
+            message = "`${optionPath}.filters` is set, but Kix writes an Ingress for this route, and a Kubernetes Ingress has no filters.";
+            fix = "${gatewayOnlyFix} Otherwise, remove `${optionPath}.filters`.";
+          }
         else if writesIngress && (filters != [ ] || extraRules != [ ]) then
           scope.fail {
             message = "This package configures Gateway API HTTPRoute ${
@@ -958,12 +984,73 @@ rec {
         let
           reachable = gateway.out.backendNamespaces or null;
           gw = gateway.out.gatewayRef;
+          # The pods of this namespace that the proxies reach.
+          podsHere = map (p: { inherit (p) podSelector ports; }) (
+            builtins.filter (p: p.namespace == scope.namespaceName) (gateway.out.backendPods or null)
+          );
+          # Return the pod port of a Service port, as a number when it is one.
+          podPortOf =
+            p:
+            let
+              target = p.targetPort or p.port;
+            in
+            if builtins.isString target && builtins.match "[0-9]+" target != null then
+              lib.toInt target
+            else
+              target;
+          # A pod can have more labels than its Service selects by. An entry
+          # with such a label counts as one that does not cover the pod,
+          # because the graph does not show it. A named port cannot be
+          # compared with a number, so it counts as covered.
+          covered =
+            b:
+            let
+              entries = builtins.filter (
+                entry:
+                lib.all (label: (selectorOf b).${label} or null == entry.podSelector.${label}) (
+                  builtins.attrNames entry.podSelector
+                )
+              ) podsHere;
+              admits =
+                port: entry: entry.ports == [ ] || !(builtins.isInt port) || builtins.elem port entry.ports;
+            in
+            entries != [ ] && lib.all (port: lib.any (admits port) entries) (map podPortOf (podPortsFor b));
+          # A Service without a selector names no pods to compare.
+          unreachableBackends =
+            if (gateway.out.backendPods or null) == null then
+              [ ]
+            else
+              builtins.filter (b: selectorOf b != { } && !(covered b)) backends;
         in
         if reachable != null && !(builtins.elem scope.namespaceName reachable) then
           scope.fail {
             message = "This instance is in namespace \"${scope.namespaceName}\", which the proxies of Gateway ${gw.namespace}/${gw.name} cannot reach (its `backendNamespaces` is ${builtins.toJSON reachable}). Every request through the instance's HTTPRoute would fail with status 503.";
             fix = "Add \"${scope.namespaceName}\" to `backendNamespaces` on the Gateway instance, or route this instance through another Gateway with `deps.gateway = ref.<namespace>.<instance>;`.";
           }
+        else if unreachableBackends != [ ] then
+          scope.fail (
+            map (
+              b:
+              let
+                labels = selectorOf b;
+                ports = map podPortOf (podPortsFor b);
+                numbers = builtins.filter builtins.isInt ports;
+                entry = {
+                  namespace = scope.namespaceName;
+                  podSelector = labels;
+                }
+                // lib.optionalAttrs (numbers != [ ]) { ports = numbers; };
+              in
+              {
+                message = "Kix found no `backendNamespaces` entry of Gateway ${gw.namespace}/${gw.name} that covers Service \"${b.svc.name}\" of this instance, which sends requests to pods labeled ${builtins.toJSON labels} on port ${
+                  lib.concatMapStringsSep ", " toString ports
+                }. The entries for namespace \"${scope.namespaceName}\" are ${builtins.toJSON podsHere}. Requests through the instance's HTTPRoute can fail with status 503.";
+                fix = "Add `${
+                  lib.generators.toPretty { multiline = false; } entry
+                }` to `backendNamespaces` on the Gateway instance.";
+              }
+            ) unreachableBackends
+          )
         else
           null;
 
@@ -1289,9 +1376,9 @@ rec {
               inherit
                 name
                 extraHosts
-                filters
                 extraRules
                 ;
+              filters = ruleFilters;
               host = effectiveHost;
               parentRef = builtins.seq _reachCheck gateway.out.gatewayRef;
               timeouts = if effectiveTimeouts == { } then null else effectiveTimeouts;

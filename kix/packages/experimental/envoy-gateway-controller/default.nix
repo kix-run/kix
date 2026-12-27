@@ -79,10 +79,10 @@
 # (charts/gateway-helm/templates/envoy-proxy-topology-injector-webhook.yaml),
 # so every pod binding in the cluster would call the controller.
 #
-# Network policy: the proxies of every Gateway, in any namespace, and the
-# rate limit pods, which the controller creates in this namespace, reach
-# the controller's xDS (18000), rate limit xDS (18001), and Wasm (18002)
-# ports. The policy for a Gateway's proxies is the envoy-gateway package's.
+# Network policy: the proxies of every Gateway, in any namespace that the
+# controller watches, and the rate limit pods, which the controller creates
+# in this namespace, reach the controller's xDS (18000), rate limit xDS
+# (18001), and Wasm (18002) ports. The policy for a Gateway's proxies is the envoy-gateway package's.
 #
 # `out`:
 #   out.gatewayClassName  the GatewayClass a Gateway names.
@@ -411,7 +411,8 @@ in
         objects, Services, EndpointSlices, ConfigMaps, and Secrets only in
         those namespaces, and its roles shrink to match: the ClusterRole
         keeps the cluster-scoped kinds, and each listed namespace gets a
-        Role with the read rules. List every namespace that holds a
+        Role with the read rules. Its network policy admits Envoy proxies
+        from those namespaces only. List every namespace that holds a
         Gateway of this controller, a route or policy that attaches to one,
         or a Service or Secret one of them names. Objects anywhere else are
         not seen: a route there does not attach, and its status is never
@@ -986,19 +987,24 @@ in
           name = "${name}-controller-from-proxies";
           operandOf = null;
           selector = controllerLabels;
-          ingress = [
-            # A Gateway's proxies run in the Gateway's namespace.
-            (netpol.mkCallerIngressRule {
-              callerSelector = proxyLabels;
-              callerNamespace = null;
-              ports = proxyPorts;
-            })
-            (netpol.mkCallerIngressRule {
-              callerSelector = rateLimitLabels;
-              callerNamespace = ns;
-              ports = [ (tcp ports.rateLimitXds) ];
-            })
-          ];
+          # A Gateway's proxies run in the Gateway's namespace, which the
+          # controller watches. A null `callerNamespace` is any namespace.
+          ingress =
+            map (
+              callerNamespace:
+              netpol.mkCallerIngressRule {
+                callerSelector = proxyLabels;
+                inherit callerNamespace;
+                ports = proxyPorts;
+              }
+            ) (if watched == null then [ null ] else watched)
+            ++ [
+              (netpol.mkCallerIngressRule {
+                callerSelector = rateLimitLabels;
+                callerNamespace = ns;
+                ports = [ (tcp ports.rateLimitXds) ];
+              })
+            ];
         };
 
         # The class's EnvoyProxy, for a Gateway that names none of its own,

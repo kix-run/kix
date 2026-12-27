@@ -919,20 +919,7 @@ in
               name = "${name}-object-storage";
               operandOf = null;
               selector = scope.selectorLabels;
-              egress =
-                (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-                  intents.store.egress = [
-                    {
-                      to = "world";
-                      ports = [
-                        {
-                          port = storeWorldPort;
-                          protocol = "TCP";
-                        }
-                      ];
-                    }
-                  ];
-                }).egressRules;
+              worldPorts = [ storeWorldPort ];
             };
 
         serviceAccount = scope.mkResource {

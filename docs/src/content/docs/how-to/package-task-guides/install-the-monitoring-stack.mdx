@@ -458,6 +458,43 @@ change of `bucketFrom` or `tenants.enabled` against what their claims
 recorded. The new claims are empty, so nothing refuses a change of either
 during the move. Keep both as they were.
 
+## Use an operator installed outside Kix
+
+When something else already runs a Prometheus operator, such as the
+kube-prometheus-stack chart or your platform, do not install a second one.
+Refer to it instead:
+
+```nix title="cluster.nix"
+instances.monitoring.prometheus-operator-ref.package =
+  packages.experimental.prometheus-operator-ref;
+```
+
+It installs nothing. Packages in every namespace find it as `prometheus` and
+create their ServiceMonitor and PrometheusRule objects with it, and a deploy
+waits until the operator's CustomResourceDefinitions are established.
+
+For a VictoriaMetrics operator, set the kinds:
+
+```nix title="cluster.nix"
+instances.monitoring.prometheus-operator-ref = {
+  package = packages.experimental.prometheus-operator-ref;
+  config.kinds = "victoria-metrics";
+};
+```
+
+The same packages then create VMServiceScrape and VMRule objects, with no
+change to the packages.
+
+Check two things that Kix cannot see:
+
+- Which objects the operator selects. A Prometheus that selects by label, as
+  kube-prometheus-stack does by default, ignores a ServiceMonitor without that
+  label.
+- Which pods scrape. With
+  [generated network policy](/docs/how-to/platform-capabilities/enable-generated-network-policy/),
+  allow them with a
+  [platform intent](/docs/how-to/platform-capabilities/declare-platform-intents-for-non-kix-managed-pods/).
+
 ## Check the stack
 
 Evaluate all monitoring resources:

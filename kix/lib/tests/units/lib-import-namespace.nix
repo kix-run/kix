@@ -11,6 +11,7 @@
   netpolOn,
   manifests,
   ofKind,
+  kixKeys,
   ...
 }:
 
@@ -120,6 +121,19 @@ in
     in
     (seen.host == "db.platform.svc.cluster.local" && lib.hasInfix "\"platform\"" seen.rules)
     || throw "the app sees ${builtins.toJSON seen}";
+
+  # An import the deploy does not wait for gives the app the same address and
+  # policy.
+  lib-import-wait-for-keeps-the-address-and-the-policy =
+    let
+      cluster = clusterWith { waitFor = "existence"; };
+      marker = cluster.instances.platform.db.root.rawManifest;
+    in
+    (
+      marker.metadata.annotations.${kixKeys.importWaitFor} == "existence"
+      && seenBy cluster == seenBy (clusterWith { })
+    )
+    || throw "the app sees ${builtins.toJSON (seenBy cluster)}";
 
   # A Helm workload finds the Service through the import's marker.
   lib-import-namespace-of-the-marker-is-the-service-namespace =

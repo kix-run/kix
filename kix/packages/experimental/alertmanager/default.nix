@@ -352,20 +352,8 @@ in
             egress = [
               netpol.dnsEgressRule
             ]
-            ++ lib.optionals (replicas > 1) peers.egress
-            ++
-              lib.optionals (ports != [ ])
-                (netpol.translateIntentRules {
-                  intents.receivers.egress = [
-                    {
-                      to = "world";
-                      ports = map (port: {
-                        inherit port;
-                        protocol = "TCP";
-                      }) ports;
-                    }
-                  ];
-                }).egressRules;
+            ++ lib.optionals (replicas > 1) peers.egress;
+            worldPorts = ports;
           };
 
       # Gossip between the replicas.

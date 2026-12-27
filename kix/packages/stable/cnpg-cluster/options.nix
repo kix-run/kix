@@ -57,6 +57,12 @@
       example = "30s";
       description = "Maximum replay lag before `CNPGReplicationLagHigh` fires, as a Prometheus duration.";
     };
+    maxArchiveAge = lib.mkOption {
+      type = kix.types.promDuration;
+      default = "15m";
+      example = "5m";
+      description = "How long finished WAL segments may wait with none archived before `CNPGWALArchivingStalled` fires, as a Prometheus duration.";
+    };
     maxBackupAge = lib.mkOption {
       type = lib.types.nullOr kix.types.promDuration;
       default = null;
@@ -391,9 +397,10 @@
       `imageCatalogRef`, `resources`, `storage.size`, `storage.storageClass`,
       `affinity.enablePodAntiAffinity`, `monitoring.enablePodMonitor`,
       `bootstrap.initdb.import` (set `import` instead), when `backup` is
-      set, `plugins` and `backup.barmanObjectStore`, and, when `import` is
+      set, `plugins` and `backup.barmanObjectStore`, when `import` is
       set, `externalClusters`, `bootstrap.recovery`, and
-      `bootstrap.pg_basebackup`.
+      `bootstrap.pg_basebackup`, and, with a `superuserPassword`
+      dependency, `enableSuperuserAccess` and `superuserSecret`.
       `topologySpreadConstraints` replaces the spread derived from the
       availability level, and at `node` and `zone` must still keep the
       instances on separate nodes or zones (`[K3077]`). `enablePDB`

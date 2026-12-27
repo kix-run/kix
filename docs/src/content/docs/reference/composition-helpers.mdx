@@ -96,6 +96,7 @@ All resource-backed mount constructors (`kix.mount.pvc`, `kix.mount.configMap`, 
 | `kix.mount.secret` | `sec -> { mountPath, name ? sec.out.name, readOnly ? false, subPath ? null, defaultMode ? null, items ? null }` | Mounts a `Secret` (`secret.secretName = sec.out.name`). |
 | `kix.mount.emptyDir` | `{ name, mountPath, medium ? null, sizeLimit ? null, readOnly ? false, subPath ? null }` | Mounts a scratch `emptyDir` volume named `name`. |
 | `kix.mount.hostPath` | `{ name, mountPath, hostPath, type ? "DirectoryOrCreate", readOnly ? false, subPath ? null }` | Mounts the node path `hostPath` as a volume named `name`. |
+| `kix.mount.image` | `{ name, mountPath, image, subPath ? null }` | Mounts the files of a container image, read-only, as a volume named `name`. `image` is `{ repository; tag; digest?; pullPolicy?; }` or a reference as a string. Needs Kubernetes 1.35, or 1.33 with the `ImageVolume` feature gate, and a container runtime with image volumes, such as containerd 2.1. |
 
 `readOnly = true` sets `readOnly` on the container's `volumeMounts` entry. Set it on each mount record separately: a mount record carries one `readOnly` value, so a container that writes a volume and one that only reads it take two records of the same volume, which `kix.withMountsOn` declares once.
 
@@ -183,13 +184,13 @@ build = [
 | `route` | string or `null` | `null` | Route id for a [second route](#publishing-a-second-route), such as `"admin"`. It must start with a lowercase letter and contain only lowercase letters and digits. When set, the route is named `<instance>-<route>`, reads its settings from `config.<route>.ingress` (the package must declare these options), and builds the parts `<route>Route` and `<route>Exposure`. When `null`, the route is named after the instance, reads `config.ingress`, and builds the parts `route` and `exposure`. In Gateway mode, the part `routeCrd` (or `<route>RouteCrd`) holds the `HTTPRoute` CRD reference (`scope.mkCRDRef` for `gateway.networking.k8s.io/v1` `HTTPRoute`). |
 | `defaultAnnotations` | attrset | `{ }` | Default annotations for the generated `Ingress` or `HTTPRoute`. Keys in the `annotations` of the route's option set override them. |
 | `timeouts` | `{ request?; backendRequest?; }` or `null` | `null` | Optional Gateway API `HTTPRoute` rule timeouts (for example, `{ request = "60s"; }`). Overridden when the instance sets `timeouts` in the route's option set. Ignored in Ingress mode. |
-| `filters` | list of Gateway API `HTTPRouteFilter` | `[ ]` | Gateway API `HTTPRouteFilter` entries (such as `ResponseHeaderModifier`) added to every generated backend rule. Supported only in Gateway mode; fails evaluation when Kix writes an `Ingress`. |
+| `filters` | list of Gateway API `HTTPRouteFilter` | `[ ]` | Gateway API `HTTPRouteFilter` entries (such as `ResponseHeaderModifier`) added to every generated backend rule. The `filters` of the route's option set follow them, and replace those of the same type. Supported only in Gateway mode; fails evaluation when Kix writes an `Ingress`. |
 | `extraRules` | list of Gateway API `HTTPRouteRule` | `[ ]` | Complete `HTTPRouteRule` entries prepended before the generated backend rules (for example, a `RequestRedirect` on an exact path). Supported only in Gateway mode; fails evaluation when Kix writes an `Ingress`. |
 | `deriveHost` | bool | `true` | When `true`, falls back to `"<name>.${clusterConfig.cluster.domain}"` if `host` in the route's option set is `null`. `<name>` is the instance name, or `<instance>-<route>` when `route` is set. When `false`, Kix builds the route only when that `host` is set. |
 
-`kix.expose` reads the route's option set, which `kix.options.ingress` defines. That set is `config.ingress`, or `config.<route>.ingress` when `route` is set. `host`, `extraHosts`, and `annotations` apply in both Gateway and Ingress modes, while `timeouts` applies only in Gateway mode. `primary` lets one instance have [an Ingress and an HTTPRoute](#an-ingress-and-an-httproute-for-one-instance). When the package declares no `ingress` options, a call without `route` uses the defaults.
+`kix.expose` reads the route's option set, which `kix.options.ingress` defines. That set is `config.ingress`, or `config.<route>.ingress` when `route` is set. `host`, `extraHosts`, and `annotations` apply in both Gateway and Ingress modes, while `timeouts` applies only in Gateway mode. `filters` lets one instance add Gateway API filters, such as a header change, to the rules Kix builds; evaluation fails when it is set and Kix writes an `Ingress`. `primary` lets one instance have [an Ingress and an HTTPRoute](#an-ingress-and-an-httproute-for-one-instance). When the package declares no `ingress` options, a call without `route` uses the defaults.
 
-In Gateway mode, `kix.expose` checks during evaluation that at least one Gateway listener accepts each hostname (`host` and every entry in `extraHosts`) from the instance's namespace, and fails evaluation if none does. When a listener sets `allowedRoutes.namespaces.from = "Selector"`, Kix checks selectors that match only the `kubernetes.io/metadata.name` label; selectors on other labels cannot be checked during evaluation and emit a warning. When the Gateway instance limits its proxies to certain namespaces (`backendNamespaces` on `envoy-gateway`), evaluation also fails for an instance in any other namespace.
+In Gateway mode, `kix.expose` checks during evaluation that at least one Gateway listener accepts each hostname (`host` and every entry in `extraHosts`) from the instance's namespace, and fails evaluation if none does. When a listener sets `allowedRoutes.namespaces.from = "Selector"`, Kix checks selectors that match only the `kubernetes.io/metadata.name` label; selectors on other labels cannot be checked during evaluation and emit a warning. When the Gateway instance limits its proxies to certain namespaces or pods (`backendNamespaces` on `envoy-gateway`), evaluation also fails for an instance that the limit leaves out.
 
 ### `self.exposure` metadata
 
@@ -336,6 +337,7 @@ build = [
 | `path` | string | `"/metrics"` | HTTP scrape path. |
 | `scheme` | string | `"http"` | Scrape scheme (`"http"` or `"https"`). |
 | `tlsConfig` | attrset or `null` | `null` | Prometheus endpoint `tlsConfig` block. |
+| `authorization` | attrset or `null` | `null` | Prometheus endpoint `authorization` block, for a metrics path that needs a token. `{ credentials = { name; key; }; }` names a Secret in the application's namespace, and Prometheus sends its value as a bearer token. |
 | `params` | attrset of `listOf str` or `null` | `null` | URL query parameters added to scrape requests. |
 | `honorLabels` | bool or `null` | `null` | Whether Prometheus preserves labels exported by the scraped target. |
 | `extraEndpoints` | list of attrsets | `[ ]` | Additional endpoint definitions appended to `spec.endpoints` on the `ServiceMonitor`. |
@@ -363,6 +365,24 @@ For packages that define `PrometheusRule` alerts without a `ServiceMonitor` (for
 ```
 
 `kix.alerts` accepts `alerts`, `name` (defaults to `scope.instanceName`), `extraLabels`, and `rulesPart` (defaults to `"prometheusRules"`), and is gated by `config.metrics.enabled` (default `true`).
+
+### No target answers (`kix.targetDownExpr`)
+
+`kix.targetDownExpr` returns the PromQL expression for an alert that fires when Prometheus reaches none of an application's targets. `up == 0` alone does not fire once every target is gone, because the series is then absent, so the expression also tests for that.
+
+```nix
+alerts = {
+  FooDown = {
+    expr = kix.targetDownExpr { selector = ''namespace="${ns}",service="${metricsServiceName}"''; };
+    "for" = "5m";
+    severity = "critical";
+    summary = "Foo is down.";
+    description = "Foo ${ns}/${name} has not answered Prometheus for 5 minutes.";
+  };
+};
+```
+
+`by` lists the labels that name the instance, `[ "namespace" "service" ]` by default. When scraping through a `PodMonitor`, or a `VMServiceScrape` that identifies the target by `job`, pass `[ "namespace" "job" ]`. For an alert that fires when some of the targets are down, write the expression yourself.
 
 ### Operator reconcile errors (`kix.reconcileErrorsAlert`)
 
@@ -562,6 +582,7 @@ build = { self, scope, kix, ... }: {
 | `caller` | string | `"kix.operandPolicy"` | Function name shown in error messages. Set this when wrapping `kix.operandPolicy` in a helper on `out` (for example, `caller = "out.mkClonerPolicy"`). |
 | `ingress` | list | `[ ]` | Ingress rules from `scope.networkPolicyEnforcer.netpol` builders (such as `mkCallerIngressRule` or `mkSelfRules`). |
 | `egress` | list | `[ ]` | Egress rules from `scope.networkPolicyEnforcer.netpol` builders (such as `dnsEgressRule`, `mkServiceEgressRule`, or `translateIntentRules`). |
+| `worldPorts` | list of int | `[ ]` | TCP ports the pods reach outside the cluster, such as `[ 443 ]` for an object store. The rule allows any address there, because the policy cannot name a host. Kix adds it after `egress`. |
 
 `kix.operandPolicy` returns `null` when the cluster has no network policy enforcer, when `networkPolicy.namespaces` excludes the instance's namespace, or when `networkPolicy.directions` filters out every rule. Filter out `null` values before adding policies to `root.requires`. Because Kix evaluates `ingress` and `egress` lazily only when an enforcer is present, those lists can reference `scope.networkPolicyEnforcer.netpol` directly without a null check.
 

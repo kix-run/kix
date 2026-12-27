@@ -25,6 +25,7 @@
 # after the deploy `pg-imported` should hold the same:
 #   kubectl -n data exec pg-imported-1 -c postgres -- \
 #     psql -At -d app -c 'select count(*) from import_check'
+# Its superuser signs in with the password of `pg-imported-superuser`.
 #
 # `owner-db` and `events-db` are cnpg-databases on `pg-replicated` with no
 # password dependency. `owner-db` is the database and owner that the
@@ -164,6 +165,7 @@ kix.buildCluster {
               importSource = ref.data.pg-source;
               importPassword = ref.data.pg-app;
               importCa = ref.data.pg-ca;
+              superuserPassword = ref.data.pg-imported-superuser;
             };
             config = {
               instances = 1;
@@ -174,6 +176,14 @@ kix.buildCluster {
                 user = "app";
                 sourceDatabase = "app";
               };
+            };
+          };
+          pg-imported-superuser = {
+            package = packages.secret;
+            # Test values only.
+            config.stringData = {
+              username = "postgres";
+              password = "cnpg-test-superuser";
             };
           };
           pg-replicated = {

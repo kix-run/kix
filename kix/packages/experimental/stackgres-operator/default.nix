@@ -1058,7 +1058,7 @@ in
         path = "/q/metrics";
         alerts = {
           StackGresOperatorDown = {
-            expr = "sum by (namespace, service) (up{${sel}}) == 0 or absent(up{${sel}})";
+            expr = kix.targetDownExpr { selector = sel; };
             "for" = "10m";
             severity = "warning";
             summary = "The StackGres operator is down.";

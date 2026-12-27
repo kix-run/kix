@@ -31,7 +31,7 @@ Every contract in `kix.contracts.*` defines the default dependency alias, the re
 | [`kix.contracts.postgresDatabase`](#postgresql-database-kixcontractspostgresdatabase) | `"database"` | `cnpg-database`, `db-operator-database`, `stackgres-database`, `kix.mkImport` | `betterdb`, `glitchtip`, `harbor`, `immich`, `keycloak`, `metabase`, `n8n`, `plausible`, `vaultwarden` |
 | [`kix.contracts.redis`](#redis-kixcontractsredis) | `"redis"` | `valkey`, `kix.mkImport` | `betterdb`, `harbor`, `immich`, `n8n` |
 | [`kix.contracts.smtp`](#mail-kixcontractssmtp) | `"smtp"` | `kix.mkImport` | `glitchtip`, `grafana`, `immich`, `keycloak`, `plausible`, `rocketchat`, `vaultwarden` |
-| [`kix.contracts.oidc`](#single-sign-on-kixcontractsoidc-and-kixcontractsexperimentaloidcprovider) | `"oidc"` | `oidc-client`, `kix.mkImport` | `grafana`, `harbor`, `immich` |
+| [`kix.contracts.oidc`](#single-sign-on-kixcontractsoidc-and-kixcontractsexperimentaloidcprovider) | `"oidc"` | `oidc-client`, `kix.mkImport` | `grafana`, `harbor`, `immich`, `oauth2-proxy` |
 | [`kix.contracts.experimental.oidcProvider`](#multi-realm-providers-kixcontractsexperimentaloidcprovider-and-packagesexperimentaloidc-client) | `"oidcProvider"` | `keycloak`, `kix.mkImport` | `oidc-client` |
 | [`kix.contracts.gateway`](#gateway-api-kixcontractsgateway) | `"gateway"` | `envoy-gateway`, `traefik`, `kix.mkImport` | `kix.expose` |
 | [`kix.contracts.experimental.otlpEndpoint`](#opentelemetry-kixcontractsexperimentalotlpendpoint) | `"otlp"` | `tempo`, `otel-collector`, `kix.mkImport` | `otel-collector` |
@@ -319,6 +319,7 @@ When the external identity provider has a single issuer URL, declare a `kix.mkIm
 | `podNamespace` | No (required on provider `check`) | `str` or `null` | Namespace of the gateway data-plane pods. Must be set together with `podSelector` (or both must be `null`). |
 | `public` | No (required on provider `check`) | `bool` or `null` | Whether the Gateway may be reachable from outside the cluster: `false` when its `Service` is `ClusterIP`, `true` for other `Service` types, or `null` when unknown. Consumers that refuse public exposure should treat `null` as `true`. |
 | `backendNamespaces` | No | `list` of `str`, or `null` | Namespaces whose pods the gateway data plane can reach. `kix.expose` fails evaluation for an instance in any other namespace. Unset or `null` when network policy does not limit the data plane. |
+| `backendPods` | No | `list` of `{ namespace; podSelector; ports; }`, or `null` | Which pods in those namespaces the data plane can reach, by labels and pod port numbers (`{ }` and `[ ]` mean all). `kix.expose` fails evaluation for a Service that no entry covers. Unset or `null` when the gateway does not limit its data plane to certain pods. |
 
 ### `gateway` helper functions
 

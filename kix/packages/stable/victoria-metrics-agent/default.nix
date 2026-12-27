@@ -329,7 +329,13 @@ in
         {
           alerts = {
             VMAgentDown = {
-              expr = "sum by (namespace, job) (up{${ag}}) == 0 or absent(up{${ag}})";
+              expr = kix.targetDownExpr {
+                by = [
+                  "namespace"
+                  "job"
+                ];
+                selector = ag;
+              };
               "for" = "10m";
               severity = "critical";
               summary = "No vmagent replica is scraping.";

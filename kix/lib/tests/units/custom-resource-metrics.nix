@@ -8,6 +8,7 @@
   eval,
   mkCluster,
   manifests,
+  evalFails,
   ofKind,
   byName,
   ...
@@ -103,6 +104,30 @@ let
       package = kubeStateMetrics;
       inherit config;
     };
+  };
+
+  ownMetrics = kind: {
+    inherit kind;
+    version = "v1";
+    metricNamePrefix = "own";
+    commonLabels.team = "a";
+    labelsFromPath.widget = [
+      "metadata"
+      "name"
+    ];
+    metrics = [
+      {
+        name = "size";
+        help = "Size.";
+        each = {
+          type = "Gauge";
+          gauge.path = [
+            "spec"
+            "size"
+          ];
+        };
+      }
+    ];
   };
 
   cluster = clusterWith [ (withKsm { }) ];
@@ -281,6 +306,75 @@ in
       );
     in
     got == [ own ] || throw "flags: ${show got}";
+
+  # `customResources` adds an entry and the access to read its kind.
+  custom-resource-metrics-own-kind =
+    let
+      ms = manifests (clusterWith [
+        (withKsm { customResources."gadgets.other.example" = ownMetrics "Gadget"; })
+      ]);
+      resources = (builtins.fromJSON (configOf ms).data."config.yaml").spec.resources;
+      gadget = lib.findFirst (e: e.groupVersionKind.kind == "Gadget") null resources;
+      rules = (byName derivedName (ofKind "ClusterRole" ms)).rules;
+    in
+    (
+      builtins.length resources == 3
+      && gadget.groupVersionKind.group == "other.example"
+      && gadget.metricNamePrefix == "own"
+      && map (m: m.name) gadget.metrics == [ "size" ]
+      && builtins.any (r: r.apiGroups == [ "other.example" ] && r.resources == [ "gadgets" ]) rules
+    )
+    || throw "entries: ${show resources}, rules: ${show rules}";
+
+  # A kind that also has a ready condition keeps one entry with both metrics,
+  # and each metric keeps its own prefix and labels.
+  custom-resource-metrics-own-kind-joined =
+    let
+      ms = manifests (clusterWith [
+        (withKsm { customResources."widgets.example.com" = ownMetrics "Widget"; })
+      ]);
+      resources = (builtins.fromJSON (configOf ms).data."config.yaml").spec.resources;
+      widgets = builtins.filter (e: e.groupVersionKind.kind == "Widget") resources;
+      widget = builtins.head widgets;
+      ready = builtins.head widget.metrics;
+      size = lib.last widget.metrics;
+    in
+    (
+      builtins.length widgets == 1
+      && widget.metricNamePrefix == ""
+      && ready.name == "kix_custom_resource_ready"
+      && ready.commonLabels.type == "Ready"
+      &&
+        ready.labelsFromPath.name == [
+          "metadata"
+          "name"
+        ]
+      && ready.each == metricOf "Widget"
+      && size.name == "own_size"
+      && size.commonLabels == { team = "a"; }
+      &&
+        size.labelsFromPath == {
+          widget = [
+            "metadata"
+            "name"
+          ];
+        }
+    )
+    || throw "entries: ${show resources}";
+
+  custom-resource-metrics-own-kind-refused =
+    let
+      refused = config: evalFails (clusterWith [ (withKsm config) ]);
+      own = ownMetrics "Gadget";
+    in
+    (
+      refused { customResources.gadgets = own; }
+      && refused {
+        customResources."gadgets.other.example" = own;
+        extraArgs = [ "--custom-resource-state-config-file=/etc/own.yaml" ];
+      }
+    )
+    || throw "a key without a group, or a file that replaces the entries, was accepted";
 
   # With no kind to list, the file is written with no entry, so that
   # kube-state-metrics drops the kinds it read before.

@@ -115,6 +115,26 @@ Kix never writes the marker to the cluster and never creates or updates the
 Service itself. Keep the Service in the lifecycle of the system
 that already owns it.
 
+## Deploy while the service is down
+
+Before Kix writes an object that uses the import, it waits until at least one
+pod behind the Service is ready. That suits a database an application cannot
+start without. For a service the application can do without for a while, such
+as a message broker, set `waitFor`:
+
+```nix title="cluster.nix"
+package = kix.mkImport {
+  kind = "Service";
+  apiVersion = "v1";
+  waitFor = "existence";
+  out.name = "legacy-api";
+  # ...
+};
+```
+
+Kix then checks only that the Service exists, and still stops the deploy when
+it does not.
+
 ## Import an outside service with a login
 
 Dependency contracts that carry a login put it in `out.credentials`. In a

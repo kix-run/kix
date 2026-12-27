@@ -128,7 +128,8 @@ registry access.
 
 Kix reads the `image` of every container, init container, and ephemeral
 container in Pods and in the pod templates of Deployments, StatefulSets,
-DaemonSets, ReplicaSets, Jobs, and CronJobs. It adds the images a package
+DaemonSets, ReplicaSets, Jobs, and CronJobs, and the image of every image
+volume there. It adds the images a package
 declares in `out.extraImages`, which cover pods an operator creates at run
 time.
 
