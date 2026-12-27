@@ -1,9 +1,10 @@
-# promtool unit tests for the BetterDB alert rules test-betterdb.nix renders
-# for betterdb/betterdb, scraped through its Service. The rules-cluster-betterdb
-# check runs them from the rendered rules, so the rule_files entry is
-# <namespace>/<file> in the cluster's manifests.
+# promtool unit tests for the alert rules test-betterdb.nix renders: those of
+# betterdb/betterdb, scraped through its Service, and of the valkey with
+# Sentinel. The rules-cluster-betterdb check runs them from the rendered rules,
+# so each rule_files entry is <namespace>/<file> in the cluster's manifests.
 rule_files:
   - betterdb/betterdb-alerts-prometheusrule.yaml
+  - betterdb-sentinel/valkey-alerts-prometheusrule.yaml
 evaluation_interval: 1m
 tests:
   # A healthy BetterDB that polls its Valkey fires nothing.
@@ -77,3 +78,38 @@ tests:
               summary: "BetterDB has not polled any connection."
               description: "BetterDB betterdb/betterdb is up, but has not polled any connection for 10 minutes: the Valkey has been unreachable since BetterDB started, or refused its password. Check the pod logs. BetterDB reconnects to an unreachable Valkey on its own; after a refused password, fix the password and restart the pod."
       - { eval_time: 15m, alertname: BetterDBDown, exp_alerts: [] }
+
+  # A replica starts its full copy again and again. The primary counts it as
+  # connected at each scrape, so only the replica's own link tells.
+  - interval: 1m
+    input_series:
+      - series: 'redis_connected_slaves{namespace="betterdb-sentinel",service="valkey-metrics",pod="valkey-0"}'
+        values: '2x20'
+      - series: 'redis_master_link_up{namespace="betterdb-sentinel",service="valkey-metrics",pod="valkey-1"}'
+        values: '1x20'
+      - series: 'redis_master_link_up{namespace="betterdb-sentinel",service="valkey-metrics",pod="valkey-2"}'
+        values: '1 0x19'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ValkeyReplicaOutOfSync
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: ValkeyReplicaOutOfSync
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: betterdb-sentinel, service: valkey-metrics, pod: valkey-2 }
+            exp_annotations:
+              summary: "Valkey betterdb-sentinel/valkey has a replica that does not follow the primary"
+              description: "Replica valkey-2 has not been in sync with the primary for 5 minutes, so it may lack recent writes. Either it cannot reach the primary, or its full copy of the data takes long or keeps starting again. Read its log: `kubectl logs -n betterdb-sentinel valkey-2 -c valkey`."
+      - eval_time: 10m
+        alertname: ValkeyReplicasMissing
+        exp_alerts: []
+
+  # A failover, or a restarted replica, breaks the link for less than 5 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'redis_master_link_up{namespace="betterdb-sentinel",service="valkey-metrics",pod="valkey-2"}'
+        values: '1x3 0x3 1x12'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ValkeyReplicaOutOfSync
+        exp_alerts: []
