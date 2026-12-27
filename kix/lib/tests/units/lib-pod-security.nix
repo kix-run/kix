@@ -327,6 +327,10 @@ in
             name = "data";
             persistentVolumeClaim.claimName = "data";
           }
+          {
+            name = "plugins";
+            image.reference = "docker.io/library/busybox:1.36";
+          }
         ];
       }
     )
