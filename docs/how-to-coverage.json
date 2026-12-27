@@ -718,7 +718,7 @@
         "how-to/package-monitoring/check",
         "how-to/package-monitoring/packages"
       ],
-      "unverifiedNixBlocks": 5,
+      "unverifiedNixBlocks": 7,
       "packages": [
         "experimental/prometheus-operator",
         "experimental/prometheus",
