@@ -201,7 +201,7 @@ in
       type = lib.types.nullOr (lib.types.strMatching "([0-9]+[hms])+");
       default = null;
       example = "5m";
-      description = "How often the proxy asks the provider again whether a visitor may still sign in, and in which groups the visitor is. Null asks only when the session ends. The provider must give a refresh token, which some do only when `oidc.scopes` has `offline_access`. At a provider that replaces the refresh token at each use, leave this null: requests that a page sends at the same time then sign the visitor out.";
+      description = "How often the proxy asks the provider again whether a visitor may still sign in, and in which groups the visitor is. Null asks only when the session ends. The provider must give a refresh token, which some do only when `oidc.scopes` has `offline_access`. It must also accept the same token from several requests at the same time, because a page sends many. Where the provider replaces the token at each use, they sign the visitor out. Leave this null with Dex v2.46.1.";
     };
 
     acceptedRoutes = lib.mkOption {

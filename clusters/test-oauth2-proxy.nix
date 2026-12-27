@@ -7,8 +7,7 @@
 # proxy refuses. whoami is the application: it answers with the headers it
 # received. Traefik holds the route sign-in.app.test over plain HTTP, which the
 # proxy's cookies then follow. A request without a cookie is sent to Dex, and
-# after the sign-in whoami's answer names the user. The proxy asks Dex again
-# every minute.
+# after the sign-in whoami's answer names the user.
 #
 # The provider is inside the cluster here, so platform intents open the way
 # from the proxy to it.
@@ -247,13 +246,11 @@ kix.buildCluster {
                 "example.net"
               ];
               allowedGroups = [ "staff" ];
-              cookieRefresh = "1m";
               oidc.scopes = [
                 "openid"
                 "email"
                 "profile"
                 "groups"
-                "offline_access"
               ];
             };
           };

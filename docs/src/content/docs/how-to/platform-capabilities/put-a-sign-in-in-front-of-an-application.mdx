@@ -85,9 +85,10 @@ two things from the provider:
 - It gives the client a refresh token. Some providers do so only when
   `oidc.scopes` has `offline_access`. Without the token, a visitor signs in again
   each time the provider's ID token expires, often after an hour.
-- It accepts the same refresh token more than once. If it replaces the token at
-  each use, a page that sends several requests at the same time signs the visitor
-  out.
+- It accepts the same refresh token from several requests at the same time,
+  because a page sends many. If it replaces the token at each use, such a page
+  signs the visitor out. Do not set `cookieRefresh` with Dex v2.46.1, which does
+  not meet this condition.
 
 To change the 12 hours, set `env.OAUTH2_PROXY_COOKIE_EXPIRE`, such as `"8h"`. A new
 `cookie-secret` signs everyone out.
