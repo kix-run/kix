@@ -75,6 +75,17 @@ let
       shape = "true when the server is outside the cluster, false when it runs in it";
       test = builtins.isBool;
     };
+    # Off by default, because it needs a setting on every node.
+    egress = {
+      required = false;
+      shape = "\"port\" to let applications reach any address on the server's port, or \"host\" for the server alone";
+      test =
+        v:
+        builtins.elem v [
+          "port"
+          "host"
+        ];
+    };
   };
 
   contract = mkContract {
@@ -120,8 +131,8 @@ let
 
       # Build a network policy that lets the pods `selector` matches reach an
       # external server on its port, or return null for a server in the
-      # cluster. The rule allows any address on that port, because the enforcer
-      # cannot name a host outside the cluster.
+      # cluster. The rule allows any address on that port, or, when the
+      # server's `out` has `egress = "host"`, the addresses of its host name.
       egressPolicy =
         {
           scope,
@@ -132,13 +143,36 @@ let
         if smtp == null || !smtp.external then
           null
         else
-          operandPolicy {
-            inherit scope name selector;
-            # The pods are the caller's own workload, which has a pod
-            # template in the build.
-            operandOf = null;
-            worldPorts = [ smtp.portNumber ];
-          };
+          operandPolicy (
+            {
+              inherit scope name selector;
+              # The pods are the caller's own workload, which has a pod
+              # template in the build.
+              operandOf = null;
+            }
+            // (
+              if smtp.egress == "host" then
+                {
+                  egress =
+                    (scope.networkPolicyEnforcer.netpol.translateIntentRules {
+                      intents.mail.egress = [
+                        {
+                          to = "hosts";
+                          hosts = [ smtp.host ];
+                          ports = [
+                            {
+                              port = smtp.portNumber;
+                              protocol = "TCP";
+                            }
+                          ];
+                        }
+                      ];
+                    }).egressRules;
+                }
+              else
+                { worldPorts = [ smtp.portNumber ]; }
+            )
+          );
 
       # Build the `mail` option set for a package that takes `smtp`.
     };
@@ -171,6 +205,8 @@ let
       let
         out = (contract.requireAs arg scope smtp).out;
         external = out.external or true;
+        egress = out.egress or "port";
+        isIp = builtins.match "[0-9.]+" out.host != null;
       in
       if out.tls == "none" && external then
         scopeFail {
@@ -178,10 +214,21 @@ let
           message = "deps.${arg} has `out.tls = \"none\"`, but a server outside the cluster must use TLS. Kix treats a server as outside the cluster unless its `out` sets `external = false`.";
           fix = "Set `out.tls` to \"starttls\" (usually port 587) or \"implicit\" (usually port 465) on the instance that deps.${arg} points at. If that server runs in this cluster, set `out.external = false` there instead.";
         }
+      else if egress == "host" && (isIp || !external) then
+        scopeFail {
+          dependency = arg;
+          message = "deps.${arg} has `out.egress = \"host\"`, but ${
+            if isIp then
+              "`out.host` is the IP address ${out.host}"
+            else
+              "`out.external = false` says that the server runs in the cluster"
+          }. The network policy finds the address of a server outside the cluster by its DNS name.";
+          fix = "Remove `out.egress` from the instance that deps.${arg} points at${lib.optionalString isIp ", or set `out.host` to the server's DNS name"}.";
+        }
       else
         {
           inherit (out) host tls;
-          inherit external;
+          inherit external egress;
           port = toString out.port;
           portNumber = if builtins.isInt out.port then out.port else lib.toInt out.port;
           from = out.from or null;

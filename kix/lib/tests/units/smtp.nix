@@ -471,6 +471,66 @@ in
     )
     || throw "smtp vaultwarden: ${builtins.toJSON env}";
 
+  # The mail policy opens the server's port to every address, and with
+  # `egress = "host"` only to the server's name. That needs a name, and a
+  # server outside the cluster. The enforcer here is a stub that returns each
+  # rule as it gets it.
+  smtp-egress-by-host =
+    let
+      policyOf =
+        relay:
+        map (r: removeAttrs r [ "stubRule" ])
+          (byName "vaultwarden-mail-egress" (
+            manifests (vaultwardenCluster {
+              inherit relay;
+              netpol = true;
+            })
+          )).spec.egress;
+      byPort = policyOf relayOut;
+      byHost = policyOf (relayOut // { egress = "host"; });
+      ports = [
+        {
+          port = 465;
+          protocol = "TCP";
+        }
+      ];
+    in
+    (
+      byPort == [
+        {
+          to = "world";
+          inherit ports;
+        }
+      ]
+      &&
+        byHost == [
+          {
+            to = "hosts";
+            hosts = [ "smtp.example.org" ];
+            inherit ports;
+          }
+        ]
+      && contract.problems (relayOut // { egress = "name"; }) != [ ]
+      && fails {
+        out = relayOut // {
+          egress = "host";
+          host = "192.0.2.10";
+        };
+      }
+      && fails {
+        out = relayOut // {
+          egress = "host";
+          external = false;
+        };
+      }
+      && !(fails {
+        out = relayOut // {
+          egress = "host";
+        };
+      })
+    )
+    || throw "smtp egress: ${builtins.toJSON { inherit byPort byHost; }}";
+
   # Vaultwarden refuses SMTP settings in env while a server is wired, and
   # accepts them without one.
   smtp-vaultwarden-env-owned =
