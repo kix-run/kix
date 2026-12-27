@@ -48,10 +48,10 @@ rec {
       # object's namespace, so the instance can live elsewhere and still name
       # it. null means the instance's own namespace.
       namespace ? null,
-      # What a deploy waits for before it writes the objects that use this
-      # import. null waits until the object is ready, which for a Service
-      # means that a pod behind it takes traffic. "existence" asks only that
-      # the object exists, for one whose outage must not hold back a deploy.
+      # What a deploy waits for. null waits until the object is ready, which
+      # for a Service means that a pod behind it takes traffic, and the
+      # deploy fails when that takes too long. "existence" asks only that the
+      # object exists, for one whose outage must not fail a deploy.
       waitFor ? null,
       # Roles that this environment-provided service fulfills. A managed
       # instance declaring the same role takes precedence over the import. Each
