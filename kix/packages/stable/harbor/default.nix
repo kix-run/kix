@@ -204,11 +204,11 @@
 # Core discovers the provider at the issuer URL, the public URL, and
 # requires the issuer the provider reports to match it, so it cannot use a
 # Keycloak Service address. Derived policy has no edge for that request.
-# Core's egress to the world on 443 above admits it when the public URL resolves to a
-# load balancer outside the cluster. When it resolves to an address the
-# cluster's own data plane answers (a load balancer IP that Cilium or
-# kube-proxy serves inside the cluster), the request reaches the ingress
-# controller from a pod, which its policy does not admit.
+# Core's egress to the world on 443 above admits it when the public URL
+# resolves to a load balancer outside the cluster. When it resolves to an
+# address the cluster's own data plane answers (a load balancer IP that
+# Cilium or kube-proxy serves inside the cluster), the request reaches the
+# ingress controller from a pod, which its policy does not admit.
 #
 # Core and jobservice dial each other, which would be a store-path cycle,
 # so the core and jobservice Services use a literal selector rather than
