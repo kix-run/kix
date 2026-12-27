@@ -328,13 +328,14 @@ in
           config.probes.app.target = "http://app.team.svc/";
           inherit modules;
         };
-      intentIn = namespace: {
+      intentWith = namespace: rule: {
         networkPolicy.platformIntents.probe-targets = {
           inherit namespace;
           podSelector."app.kubernetes.io/name" = "blackbox-exporter";
-          egress = [ { to = "pods"; } ];
+          egress = [ ({ to = "pods"; } // rule) ];
         };
       };
+      intentIn = namespace: intentWith namespace { };
     in
     evalFails (inside [ netpolOn ])
     && evalFails (inside [
@@ -345,6 +346,15 @@ in
       netpolOn
       (intentIn "monitoring")
     ]))
+    # A rule that names the target's namespace passes, and another one does not.
+    && !(evalFails (inside [
+      netpolOn
+      (intentWith "monitoring" { namespace = "team"; })
+    ]))
+    && evalFails (inside [
+      netpolOn
+      (intentWith "monitoring" { namespace = "shop"; })
+    ])
     && !(evalFails (inside [ ]));
 
   # The secret is mounted whole, one file for each key.

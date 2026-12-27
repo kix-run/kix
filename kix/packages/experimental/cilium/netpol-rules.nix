@@ -386,20 +386,31 @@ let
               # (host, remote-node) and the API server on them.
               else if target == "all-pods" then
                 { toEntities = [ "cluster" ]; }
-              # Pods only: an endpoint selector that matches any namespace.
+              # Pods only: an endpoint selector that matches any namespace, or
+              # the rule's own `namespace` and `podSelector`.
               # Host-network pods and the nodes carry no namespace label, so
               # it leaves out the API server, the kubelet, and NodePorts.
               else if target == "pods" then
                 {
                   toEndpoints = [
-                    {
-                      matchExpressions = [
+                    (
+                      if rule ? namespace then
                         {
-                          key = "k8s:io.kubernetes.pod.namespace";
-                          operator = "Exists";
+                          matchLabels = (rule.podSelector or { }) // {
+                            "k8s:io.kubernetes.pod.namespace" = rule.namespace;
+                          };
                         }
-                      ];
-                    }
+                      else
+                        {
+                          matchExpressions = [
+                            {
+                              key = "k8s:io.kubernetes.pod.namespace";
+                              operator = "Exists";
+                            }
+                          ];
+                        }
+                        // lib.optionalAttrs (rule ? podSelector) { matchLabels = rule.podSelector; }
+                    )
                   ];
                 }
               else

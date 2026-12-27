@@ -597,7 +597,7 @@ Each `networkPolicy.platformIntents.<name>` entry supports:
 | `targetNamespace` | `nullOr str` | Optional `io.kubernetes.pod.namespace` filter on a clusterwide policy's endpoint selector. |
 | `podSelector` | `attrsOf str` | Pod labels selected by the policy. |
 | `ingress` | `listOf attrs` | Ingress rules (`{ from = "world" \| "all-pods" \| "apiserver"; ports?; entities?; }`). |
-| `egress` | `listOf attrs` | Egress rules (`{ to = "world" \| "internet" \| "hosts" \| "pods" \| "all-pods" \| "apiserver" \| "dns" \| "node-local"; ports?; entities?; hosts?; cidr?; }`). `hosts` is required when `to = "hosts"`, and `cidr` when `to = "node-local"`. See [`meta.network`](/docs/reference/package-anatomy/#metanetwork). |
+| `egress` | `listOf attrs` | Egress rules (`{ to = "world" \| "internet" \| "hosts" \| "pods" \| "all-pods" \| "apiserver" \| "dns" \| "node-local"; ports?; entities?; hosts?; cidr?; namespace?; podSelector?; }`). `hosts` is required when `to = "hosts"`, and `cidr` when `to = "node-local"`. `namespace` and `podSelector` limit `to = "pods"` to the pods you name. See [`meta.network`](/docs/reference/package-anatomy/#metanetwork). |
 
 Any other field in an entry, a rule, or a port fails evaluation with `[K2388]`.
 

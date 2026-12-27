@@ -120,8 +120,9 @@ let
 
   # Return the fields a rule may set. `peerField` is `to` or `from`, and
   # `peer` is its value, or null when the rule does not set it. `entities`,
-  # `cidr`, and `hosts` narrow one peer each. An enforcer ignores them beside
-  # another peer, so the rule would allow more than it says.
+  # `cidr`, `hosts`, `namespace`, and `podSelector` narrow one peer each. An
+  # enforcer ignores them beside another peer, so the rule would allow more
+  # than it says.
   ruleFields =
     peerField: peer:
     [
@@ -130,7 +131,11 @@ let
     ]
     ++ lib.optional (peer == null || peer == "world") "entities"
     ++ lib.optional (peerField == "to" && (peer == null || peer == "node-local")) "cidr"
-    ++ lib.optional (peerField == "to" && (peer == null || peer == "hosts")) "hosts";
+    ++ lib.optional (peerField == "to" && (peer == null || peer == "hosts")) "hosts"
+    ++ lib.optionals (peerField == "to" && (peer == null || peer == "pods")) [
+      "namespace"
+      "podSelector"
+    ];
 
   # Return the errors in the `hosts` of a rule with `to = "hosts"`. An
   # address is refused because no DNS answer ever gives it a name, so the
@@ -162,6 +167,36 @@ let
         fix = "Write each host as a DNS name without scheme, port, or path, such as `\"api.example.com\"`, or `\"*.example.com\"` for the names directly below it. For an IP address, build a policy resource of your network plugin.";
       };
 
+  # Return the errors in the `namespace` and `podSelector` of a rule with
+  # `to = "pods"`. An empty selector would allow every pod.
+  podErrors =
+    where: rule:
+    let
+      namespace = rule.namespace or null;
+      labels = rule.podSelector or null;
+    in
+    if (rule.to or null) != "pods" then
+      [ ]
+    else
+      lib.optional (rule ? namespace && !(builtins.isString namespace && namespace != "")) {
+        message = "${where} sets `namespace` to ${builtins.toJSON namespace}, which is not the name of a namespace.";
+        fix = "Set `namespace` to one name, such as `namespace = \"shop\";`, or remove it to allow pods in every namespace.";
+      }
+      ++
+        lib.optional
+          (
+            rule ? podSelector
+            && !(
+              builtins.isAttrs labels
+              && labels != { }
+              && builtins.all builtins.isString (builtins.attrValues labels)
+            )
+          )
+          {
+            message = "${where} sets `podSelector` to ${builtins.toJSON labels}, which is not a set of pod labels.";
+            fix = "Write each label as a name and a value, such as `podSelector.\"app.kubernetes.io/name\" = \"shop\";`, or remove `podSelector` to allow every pod.";
+          };
+
   quoteAll = lib.concatMapStringsSep ", " (n: "`${n}`");
 
   fieldErrors =
@@ -191,6 +226,7 @@ let
     fieldErrors where (ruleFields peerField (rule.${peerField} or null)) rule
     ++ entityErrors where (rule.entities or [ ])
     ++ hostErrors where rule
+    ++ podErrors where rule
     ++ lib.concatLists (lib.imap1 (i: portErrors "${where}, port ${toString i}") (rule.ports or [ ]));
 
   # Return the errors in an intent: in its own fields, in its rules, and in
