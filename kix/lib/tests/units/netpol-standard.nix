@@ -355,6 +355,89 @@ in
     )
     || throw "EKS world: unset ${builtins.toJSON unset}, set ${builtins.toJSON set}, dedicated ${builtins.toJSON dedicated}";
 
+  # A NetworkPolicy cannot name a host, so a `hosts` rule allows what a
+  # `world` rule does and is marked wider. Cilium names the hosts, and gets
+  # the DNS rule it learns their addresses from.
+  netpol-standard-hosts-egress =
+    let
+      ports = [
+        {
+          port = 443;
+          protocol = "TCP";
+        }
+      ];
+      rulesOf =
+        np: rule:
+        (np.translateIntentRules { intents.out.egress = [ (rule // { inherit ports; }) ]; }).egressRules;
+      hosts = {
+        to = "hosts";
+        hosts = [
+          "api.example.com"
+          "*.storage.example.com"
+        ];
+      };
+      gke = rulesFor gkeFacts { };
+      standard = rulesOf gke hosts;
+      world = builtins.head (rulesOf gke { to = "world"; });
+      cilium = rulesOf (
+        (import ../../../packages/experimental/cilium/netpol-rules.nix { inherit lib; }).mkRules
+        [
+          {
+            namespace = "dns";
+            podSelector.app = "resolver";
+          }
+        ]
+      ) hosts;
+    in
+    (
+      standard == [ (world // { _widened = (world._widened or [ ]) ++ [ "hosts-any-address" ]; }) ]
+      &&
+        cilium == [
+          {
+            toFQDNs = [
+              { matchName = "api.example.com"; }
+              { matchPattern = "*.storage.example.com"; }
+            ];
+            toPorts = [
+              {
+                ports = [
+                  {
+                    port = "443";
+                    protocol = "TCP";
+                  }
+                ];
+              }
+            ];
+          }
+          {
+            toEndpoints = [
+              {
+                matchLabels = {
+                  "k8s:io.kubernetes.pod.namespace" = "dns";
+                  app = "resolver";
+                };
+              }
+            ];
+            toPorts = [
+              {
+                ports = [
+                  {
+                    port = "53";
+                    protocol = "UDP";
+                  }
+                  {
+                    port = "53";
+                    protocol = "TCP";
+                  }
+                ];
+                rules.dns = [ { matchPattern = "*"; } ];
+              }
+            ];
+          }
+        ]
+    )
+    || throw "hosts: standard ${builtins.toJSON standard}, cilium ${builtins.toJSON cilium}";
+
   # An `internet` rule names only public addresses. It leaves out the private
   # ranges and the clouds' metadata servers without any cluster setting, and
   # the cluster's own ranges once they are declared, also on EKS, where
@@ -818,6 +901,10 @@ in
             { to = "world"; }
             { to = "internet"; }
             {
+              to = "hosts";
+              hosts = [ "api.example.com" ];
+            }
+            {
               to = "world";
               entities = [ "cluster" ];
             }
@@ -842,7 +929,7 @@ in
       rules = translated.egressRules ++ translated.ingressRules;
       lacking = builtins.filter (r: (r.ports or null) != ports) rules;
     in
-    (builtins.length rules == 11 && lacking == [ ])
+    (builtins.length rules == 12 && lacking == [ ])
     || throw "intent rules without their ports: ${builtins.toJSON lacking}";
 
   # Two intents that ask for the same rule give one rule in the policy.
