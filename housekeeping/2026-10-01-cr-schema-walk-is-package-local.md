@@ -1,9 +1,9 @@
-# 2026-10-01 · `kix/packages/cluster-issuer` · The only build-time check of a custom resource's fields against its CRD schema lives inside one package.
+# 2026-10-01 · `kix/packages/cluster-issuer` · The package has its own walk of a CRD schema, beside the one every custom resource gets.
 
 `cluster-issuer` walks its ClusterIssuer spec against the `openAPIV3Schema`
 of cert-manager's vendored CRD (`certManager.out.clusterIssuerSpecSchema`) and
-refuses unknown and missing required fields at evaluation. Every other
-`scope.mkCR` call, including Certificates built from the same cert-manager
-handles, gets no such check, and a typo reaches the API server. The walk
-belongs in `mkCR` or the CRD handle so every vendored CRD gets it; ROADMAP.md
-"OpenAPI schema validation at build time" is the open item.
+refuses unknown fields, wrong types, and missing required fields. Check 29
+(`kix/lib/eval/validate-schema.nix`) now does the first two for every custom
+resource. The package's walk still reports required fields and names the
+option in its messages. Sharing one walk between the two would remove about
+sixty lines from the package.

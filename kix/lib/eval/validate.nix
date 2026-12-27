@@ -27,6 +27,7 @@ let
   validateCrds = import ./validate-crds.nix { inherit lib; };
   validateKeys = import ./validate-keys.nix { inherit lib; };
   validateRbac = import ./validate-rbac.nix { inherit lib; };
+  inherit (import ./validate-schema.nix { inherit lib; }) schemaFailures;
   kixKeys = kixAnnotations.keys;
   labelSelector = import ../core/label-selector.nix { inherit lib; };
   inherit (import ../core/util.nix { inherit lib; })
@@ -92,6 +93,8 @@ rec {
       # `manifests`. Null treats every role's rules as written in the
       # build.
       rbacSources ? null,
+      # The CRDs that references give as `definition`, as manifests.
+      crdDefinitions ? [ ],
     }:
     let
       resources = manifests;
@@ -1331,6 +1334,14 @@ rec {
           sources = if rbacSources == null then map (_: { }) manifests else rbacSources;
         }).failures;
 
+      # --- 29. Custom resources match their CRD's schema ---
+      # `eval/validate-schema.nix` owns the check.
+
+      customResourceSchemaFailures = schemaFailures {
+        inherit entries;
+        definitions = crdDefinitions;
+      };
+
       # Return the failures of one check, each with the check's name.
       named =
         check:
@@ -1370,7 +1381,8 @@ rec {
         ++ named "noJobTtl" jobTtlFailures
         ++ named "validLabelSelector" selectorProblemFailures
         ++ named "volumeHasSource" sourcelessVolumeFailures
-        ++ named "rbacResourceExists" rbacFailures;
+        ++ named "rbacResourceExists" rbacFailures
+        ++ named "customResourceMatchesSchema" customResourceSchemaFailures;
     in
     allFailures;
 }

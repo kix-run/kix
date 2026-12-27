@@ -25,7 +25,7 @@ let
   stubHelm = {
     fetchHelmChart = _: "smartctl-exporter-chart";
     importChart =
-      { scope, ... }:
+      { scope, values, ... }:
       let
         # The package's root; a ConfigMap, since a stub DaemonSet would
         # need the workload builders.
@@ -34,6 +34,7 @@ let
           kind = "ConfigMap";
           name = serviceName;
           inherit labels;
+          extra.data.values = builtins.toJSON values;
         };
         service = scope.mkResource {
           apiVersion = "v1";
@@ -146,4 +147,58 @@ in
       && (builtins.head monitor.spec.endpoints).port == "http"
     )
     || throw "smartctl-exporter monitor: ${builtins.toJSON monitor}";
+
+  # An entry of `extraInstances` has the package's defaults for `resources`,
+  # `tolerations`, and `hostNetwork`, except those it sets. What the first
+  # DaemonSet sets, such as its `resources`, does not reach it.
+  smartctl-exporter-extra-instances =
+    let
+      values =
+        builtins.fromJSON
+          (byName serviceName (
+            ofKind "ConfigMap" (
+              manifests (
+                stubEval.buildCluster {
+                  name = "test";
+                  modules = [
+                    {
+                      instances.monitoring.smartctl-exporter = {
+                        package = smartctlPackage;
+                        config.values = {
+                          config.devices = [ "/dev/nvme0" ];
+                          resources.limits.memory = "256Mi";
+                          extraInstances = [
+                            {
+                              config.devices = [ "/dev/sda" ];
+                              resources.limits.cpu = "1";
+                              tolerations = [ ];
+                            }
+                          ];
+                        };
+                      };
+                    }
+                  ];
+                }
+              )
+            )
+          )).data.values;
+      extra = builtins.head values.extraInstances;
+    in
+    (
+      extra == {
+        config.devices = [ "/dev/sda" ];
+        resources = lib.recursiveUpdate values.resources {
+          limits = {
+            cpu = "1";
+            memory = "64Mi";
+          };
+        };
+        tolerations = [ ];
+        hostNetwork = false;
+      }
+      && values.config.devices == [ "/dev/nvme0" ]
+      && values.resources.limits.memory == "256Mi"
+      && builtins.length values.tolerations == 1
+    )
+    || throw "smartctl-exporter values: ${builtins.toJSON values}";
 }

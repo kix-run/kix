@@ -123,6 +123,7 @@ let
     (check "singleAutoscaler" "At most one autoscaler targets a workload")
     (check "volumeHasSource" "Every pod volume has a source, such as emptyDir, configMap, or secret")
     (check "rbacResourceExists" "Every resource and subresource in a Role or ClusterRole rule exists in the rule's built-in API group")
+    (check "customResourceMatchesSchema" "Every field of a custom resource exists in the CRD's schema and has an allowed type and value")
   ];
 
   podSecurity = [

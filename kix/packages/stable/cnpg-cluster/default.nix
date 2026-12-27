@@ -80,10 +80,8 @@
 # the Cluster's `spec.serviceAccountTemplate`, through
 # `kix.cloudIdentity.annotationsFor`. Kix does not stamp those pods, so a
 # changed role reaches them only when they restart
-# (`kubectl cnpg restart <cluster>`). With the package's defaults, the
-# operator recreates the primary pod last and does not switch over to a
-# replica first, so the database is unavailable until the new primary pod is
-# ready. The role must trust
+# (`kubectl cnpg restart <cluster>`). The operator restarts the primary last
+# ("Restarts", below). The role must trust
 # `system:serviceaccount:<namespace>:<instance>`. The package writes only
 # `s3://` destinations, so it takes no Google Cloud or Azure identity.
 #
@@ -94,6 +92,18 @@
 #     };
 #     config.backup.destinationPath = "s3://pg-backups/data";
 #   };
+#
+# Restarts: when a change needs new instance pods, or changes a PostgreSQL
+# parameter that needs a restart, the operator updates the replicas first.
+# With two or more instances it then promotes a replica and updates the old
+# primary (`primaryUpdateMethod: switchover`), so clients reconnect once and
+# wait seconds. After a lower value of a parameter that a standby must match,
+# such as `max_connections`, the primary restarts in place instead. With one
+# instance the database is down until PostgreSQL is ready again. With `switchover`, the operator's webhook
+# refuses one update that changes both the image and
+# `postgresql.parameters`: deploy them one after the other, or set
+# `extraSpec.primaryUpdateMethod = "restart"` to restart the primary in
+# place.
 #
 # Extension images: each entry of `extensions` is an image the operator
 # mounts read-only into the instance pods, such as CloudNativePG's
@@ -113,8 +123,8 @@
 # Upgrades: PostgreSQL 18.7 upgrades directly from 18.6 with no dump and
 # restore. Upstream says minor releases never change the storage format and
 # are compatible with earlier and later minor releases of the same major.
-# The operator upgrades the replicas first, then restarts the primary in
-# place, so a one-instance cluster is down while its pod restarts. Going
+# A one-instance cluster is down while its pod restarts ("Restarts",
+# above). Going
 # back is deploying the 18.6 package over this one. Both directions ran on
 # kind with one- and two-instance clusters, keeping the data from before
 # each step. 18.6 has the bugs that 18.7 fixes, so index corruption can
@@ -126,6 +136,11 @@
 #   out.clusterName               The Cluster's name.
 #   out.selector                  Instance pod labels.
 #   out.tls                       true (PostgreSQL always serves TLS).
+#   out.application               `{ database; owner; secretName; }` of the
+#                                 database that the operator creates with the
+#                                 Cluster, which cnpg-database reads. Null when
+#                                 it creates none, as for a monolith import or
+#                                 a replica cluster.
 #   out.extraImages               The operand image and the extension images.
 #   out.extensions                `{ name; version; }` for each extension that
 #                                 `provides` lists, which cnpg-database reads.
@@ -818,6 +833,11 @@ in
           };
           enablePDB = config.instances > 1;
         }
+        // lib.optionalAttrs (config.instances > 1) {
+          # The operator's default restarts the primary in place, and clients
+          # wait until that pod is ready again.
+          primaryUpdateMethod = "switchover";
+        }
         // lib.optionalAttrs (config.image.pullPolicy != null) {
           imagePullPolicy = config.image.pullPolicy;
         }
@@ -973,6 +993,27 @@ in
           topology = clusterConfig.cluster.topology;
           zones = clusterConfig.cluster.capabilities.availabilityZones or null;
         };
+
+        # The application database that the operator creates with the Cluster,
+        # with the operator's defaults (api/v1/cluster_defaults.go and
+        # cluster_funcs.go upstream), or null when it creates none.
+        application =
+          let
+            bootstrap = spec.bootstrap or { };
+            method = bootstrap.recovery or (bootstrap.pg_basebackup or (bootstrap.initdb or { }));
+            isMonolith = (method.import or { }).type or null == "monolith";
+            database = method.database or (if isMonolith then null else "app");
+            replica = spec.replica or { };
+            isReplica = replica.enabled or ((replica.self or name) != (replica.primary or name));
+          in
+          if database == null || isReplica then
+            null
+          else
+            {
+              inherit database;
+              owner = method.owner or database;
+              secretName = (method.secret or { }).name or "${name}-app";
+            };
 
         postgresService = scope.mkServiceRef {
           name = "${name}-rw";
@@ -1140,6 +1181,7 @@ in
             clusterName = self.cluster.out.name;
             selector = instanceSelector;
             tls = true;
+            inherit application;
             extraImages = [ (kix.image.ref config.image) ] ++ map (e: kix.image.ref e.image) config.extensions;
             version = postgresVersion;
             extensions = lib.concatMap (

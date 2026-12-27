@@ -810,7 +810,7 @@
         "how-to/platform-monitoring/check",
         "how-to/platform-monitoring/service-monitor"
       ],
-      "unverifiedNixBlocks": 1
+      "unverifiedNixBlocks": 3
     },
     {
       "page": "platform-capabilities/configure-storage-classes-and-pvcs",

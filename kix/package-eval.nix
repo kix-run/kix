@@ -413,6 +413,18 @@ let
         };
       };
     };
+    # Two probes and a Prometheus provider, so the ServiceMonitor and the
+    # alerts are built.
+    blackbox-exporter = {
+      config.probes = {
+        website.target = "https://www.example.org/";
+        database = {
+          target = "db.example.org:5432";
+          module = "tcp_connect";
+        };
+      };
+      instances.prometheus-operator.package = packages.prometheus-operator;
+    };
     # The HorizontalPodAutoscaler scales on CPU, which needs a metricsApi
     # provider.
     caddy = {

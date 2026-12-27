@@ -375,7 +375,7 @@ together.
 | `hooks.nix` | Hook collection. |
 | `edges.nix` | Edge analysis on facts. |
 | `availability.nix` | The core availability checks, including the per-domain limit, zone fit, and surge. |
-| `validate.nix`, `validate-crds.nix`, `validate-keys.nix`, `validate-rbac.nix` | The numbered cross-resource checks. `validate-rbac.nix` checks the resource names of every role, and warns instead of failing for names that come from upstream. |
+| `validate.nix`, `validate-crds.nix`, `validate-keys.nix`, `validate-rbac.nix`, `validate-schema.nix` | The numbered cross-resource checks. `validate-schema.nix` compares custom resources with the schemas of the CRDs in the build. `validate-rbac.nix` checks the resource names of every role, and warns instead of failing for names that come from upstream. |
 | `pod-security.nix`, `approvals.nix` | Pod Security levels and the controls an instance's approvals cover. |
 | `quota.nix` | The least use of a namespace's quotas. |
 | `options.nix`, `package-options.nix` | The package option contract. |

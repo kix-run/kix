@@ -28,8 +28,8 @@ let
   # `scope` has no enforcer or no rules remain.
   #
   # `worldPorts` lists the TCP ports, as numbers, that the pods reach outside
-  # the cluster. The rule allows any address there, because a network policy
-  # cannot name a host.
+  # the cluster. The rule allows any address there. For pods that call a fixed
+  # set of DNS names, put a rule with `to = "hosts"` in `egress` instead.
   #
   # `caller` is the name errors give the function the package called. A
   # package's own policy builder that passes its arguments on sets it.

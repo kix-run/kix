@@ -87,6 +87,47 @@ Omit `config.metrics.interval` to let Prometheus use its configured default.
 Set `config.metrics.enabled = false` to suppress the ServiceMonitor for one
 instance.
 
+## Probe an address
+
+A scrape shows that a pod runs. A probe shows that an address answers. To watch
+addresses, add the blackbox exporter to the cluster and name them:
+
+```nix title="cluster.nix"
+instances.monitoring.blackbox-exporter = {
+  package = packages.experimental.blackbox-exporter;
+  deps.prometheus = ref.monitoring.prometheus-operator;
+  config.probes = {
+    website.target = "https://www.example.com/health";
+    database = {
+      target = "db.example.com:5432";
+      module = "tcp_connect";
+    };
+  };
+};
+```
+
+An alert fires when an address fails its probe for 5 minutes, when a
+certificate it serves ends within 14 days (`certificateWarnDays`), and when a
+probe gives no result for 15 minutes.
+
+When a CDN answers for a public name, a probe of that name sees the CDN's
+certificate. To see the one your cluster serves, set `target` to the entrance
+itself and `hostname` to the public name:
+
+```nix title="cluster.nix"
+config.probes.website-origin = {
+  target = "https://203.0.113.10/health";
+  hostname = "www.example.com";
+};
+```
+
+With [generated network policy](/docs/how-to/platform-capabilities/enable-generated-network-policy/),
+the exporter may reach the ports its probes name outside the cluster. A target
+inside the cluster also needs a
+[platform intent](/docs/how-to/platform-capabilities/declare-platform-intents-for-non-kix-managed-pods/)
+for the exporter's pods and one for the target's. The build refuses the probe
+until the exporter has its own.
+
 ## Check the result
 
 Evaluate the cluster:

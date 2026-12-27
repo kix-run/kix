@@ -73,6 +73,10 @@
 # visitor's address, set `--reverse-proxy=true` in `extraArgs` together with
 # `--trusted-proxy-ip` for the addresses of those pods.
 #
+# Slow answers: when the application has not begun its answer after 30
+# seconds, the proxy gives up and answers 502. For an application that takes
+# longer, set for example `--upstream-timeout=5m` in `extraArgs`.
+#
 # Sessions are in the visitor's cookie, encrypted with `cookieSecret`. The
 # pods keep nothing, and a new `cookieSecret` signs everyone out.
 #

@@ -4,8 +4,8 @@
 # backups, and Pooler, the webhook check that every postgresql.cnpg.io
 # custom resource waits for, the vendored sources' release, and the alert
 # rules of cnpg-operator and cnpg-cluster and what each is gated on, and
-# cnpg-database's refusal of the removed password options and its two
-# routes for the `password` dependency.
+# cnpg-database's refusal of the removed password options and its
+# sources of the password.
 
 {
   lib,
@@ -521,6 +521,13 @@ in
         database = null;
         clusterConfig.instances = 2;
       });
+      inPlace = clusterSpec (cnpg {
+        database = null;
+        clusterConfig = {
+          instances = 2;
+          extraSpec.primaryUpdateMethod = "restart";
+        };
+      });
     in
     (
       lib.hasPrefix "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:" one.imageName
@@ -529,7 +536,10 @@ in
       && one.affinity.enablePodAntiAffinity == false
       && one.enablePDB == false
       && !(one ? topologySpreadConstraints)
+      && !(one ? primaryUpdateMethod)
       && two.enablePDB == true
+      && two.primaryUpdateMethod == "switchover"
+      && inPlace.primaryUpdateMethod == "restart"
       &&
         (builtins.head two.topologySpreadConstraints).labelSelector.matchLabels == {
           "cnpg.io/cluster" = "postgres";
@@ -938,6 +948,151 @@ in
         roleSecret = if roleSecret == null then null else roleSecret.metadata.annotations;
       }
     }";
+
+  # The owner of the database that the cluster creates at bootstrap needs no
+  # `password` dependency in the cluster's namespace: the credentials are the
+  # Secret that CloudNativePG gives that role, and neither a Secret nor a
+  # DatabaseRole renders. Any other user, and any other namespace, needs one.
+  # With one, the owner is refused while the cluster uses the Secret that the
+  # operator writes, and accepted when both read the role's Secret.
+  cnpg-database-bootstrap-owner =
+    let
+      databaseOf =
+        args:
+        let
+          cluster = cnpg (args // { password = null; });
+          all = ms cluster;
+        in
+        {
+          roles = ofKind "DatabaseRole" all;
+          owner = (byName "data-app-db" (ofKind "Database" all)).spec.owner;
+          credentials = builtins.unsafeDiscardStringContext cluster.instances.data.app-db.raw.root.out.credentials.out.name;
+          secrets = map (m: m.metadata.name) (
+            builtins.filter (m: m.metadata.namespace == "data") (ofKind "Secret" all)
+          );
+        };
+      owner = {
+        database = "app";
+        user = "app";
+      };
+      defaultOwner = databaseOf { database = owner; };
+      namedOwner = databaseOf {
+        clusterConfig.extraSpec.bootstrap.initdb = {
+          database = "orders";
+          owner = "shop";
+          secret.name = "shop-login";
+        };
+        database = {
+          database = "orders";
+          user = "shop";
+        };
+      };
+      elsewhere = cnpg {
+        extra =
+          { ref, ... }:
+          {
+            instances.shop.shop-db = {
+              package = databasePackage;
+              deps.postgres = ref.data.postgres;
+              config = owner;
+            };
+          };
+      };
+      sharedSecret = cnpg {
+        clusterConfig.extraSpec.bootstrap.initdb.secret.name = "data-app-db-role";
+        database = owner;
+      };
+    in
+    (
+      defaultOwner == {
+        roles = [ ];
+        owner = "app";
+        credentials = "postgres-app";
+        secrets = [ ];
+      }
+      &&
+        namedOwner == {
+          roles = [ ];
+          owner = "shop";
+          credentials = "shop-login";
+          secrets = [ ];
+        }
+      && evalFails elsewhere
+      && evalFails (cnpg {
+        database = owner;
+      })
+      && !(evalFails sharedSecret)
+    )
+    || throw "cnpg-database bootstrap owner: ${builtins.toJSON { inherit defaultOwner namedOwner; }}";
+
+  # cnpg-cluster publishes the database that the operator creates with the
+  # Cluster, with the operator's defaults, and null when it creates none.
+  cnpg-cluster-application-database =
+    let
+      applicationOf =
+        extraSpec:
+        (cnpg {
+          database = null;
+          clusterConfig = { inherit extraSpec; };
+        }).instances.data.postgres.raw.root.out.application;
+      found = map applicationOf [
+        { }
+        { bootstrap.initdb.database = "orders"; }
+        {
+          bootstrap.recovery = {
+            source = "old";
+            owner = "shop";
+          };
+        }
+        {
+          bootstrap.pg_basebackup.source = "primary";
+          replica = {
+            enabled = true;
+            source = "primary";
+          };
+        }
+        {
+          bootstrap.pg_basebackup.source = "primary";
+          replica = {
+            primary = "other";
+            source = "other";
+          };
+        }
+      ];
+      monolith =
+        (imported {
+          importConfig = {
+            type = "monolith";
+            databases = [ "*" ];
+            user = "postgres";
+            sslMode = "require";
+          };
+          extraSpec = { };
+        }).instances.data.postgres.raw.root.out.application;
+    in
+    (
+      found == [
+        {
+          database = "app";
+          owner = "app";
+          secretName = "postgres-app";
+        }
+        {
+          database = "orders";
+          owner = "orders";
+          secretName = "postgres-app";
+        }
+        {
+          database = "app";
+          owner = "shop";
+          secretName = "postgres-app";
+        }
+        null
+        null
+      ]
+      && monolith == null
+    )
+    || throw "cnpg-cluster application database: ${builtins.toJSON { inherit found monolith; }}";
 
   # A name listed twice, as when a consumer's deps.database.config.extensions
   # repeats one of the instance's, renders once, with the version from

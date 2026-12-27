@@ -1,9 +1,9 @@
 ---
 title: "Validation checks"
-description: "The 28 always-on checks that verify cross-resource references, selectors, and CRD ordering on every build."
+description: "The 29 always-on checks that verify cross-resource references, selectors, and CRD ordering on every build."
 ---
 
-Whenever you compile or deploy a cluster, Kix runs 28 validation checks across all rendered manifests to catch wiring mistakes that would otherwise fail in Kubernetes. Because these checks guard against broken references (such as a Service pointing to a missing port, a workload mounting a nonexistent ConfigMap, or a custom resource deployed before its CRD), they are always active and cannot be turned off.
+Whenever you compile or deploy a cluster, Kix runs 29 validation checks across all rendered manifests to catch wiring mistakes that would otherwise fail in Kubernetes. Because these checks guard against broken references (such as a Service pointing to a missing port, a workload mounting a nonexistent ConfigMap, or a custom resource deployed before its CRD), they are always active and cannot be turned off.
 
 :::note[Helpful background]
 - [05. Basic graph and deploy loop](/docs/tutorials/05-basic-graph-and-deploy-loop/): see how `kix check` validates a cluster before deployment.
@@ -12,7 +12,7 @@ Whenever you compile or deploy a cluster, Kix runs 28 validation checks across a
 - [Labels and Selectors (Kubernetes docs)](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/): review how Kubernetes connects Services, NetworkPolicies, and PodDisruptionBudgets to pods using label selectors.
 :::
 
-This page is maintained alongside `kix/lib/eval/validate.nix`. The test suites in `kix/lib/tests/validate.nix` (checks 1 through 18, 25, and 27), `kix/lib/tests/units/lib-reference-checks.nix` (checks 18 through 24), `kix/lib/tests/units/keda.nix` (check 26), and `kix/lib/tests/units/rbac.nix` (check 28) contain passing and failing cases for each check.
+This page is maintained alongside `kix/lib/eval/validate.nix`. The test suites in `kix/lib/tests/validate.nix` (checks 1 through 18, 25, and 27), `kix/lib/tests/units/lib-reference-checks.nix` (checks 18 through 24), `kix/lib/tests/units/keda.nix` (check 26), `kix/lib/tests/units/rbac.nix` (check 28), and `kix/lib/tests/units/custom-resource-schema.nix` (check 29) contain passing and failing cases for each check.
 
 ## Checks
 
@@ -48,6 +48,7 @@ Each check has a `validation.*` name. When a check fails, Kix prints that name b
 | 26 | `validation.singleAutoscaler` | At most one `HorizontalPodAutoscaler` or KEDA `ScaledObject` (which creates its own `HorizontalPodAutoscaler` at runtime) targets each workload via `spec.scaleTargetRef` (`[K9704]`). | |
 | 27 | `validation.volumeHasSource` | Every pod volume of a built workload keeps a volume source (such as `emptyDir`, `configMap`, `secret`, or `persistentVolumeClaim`) after manifest normalization, which the Kubernetes API server requires. Normalization removes a source whose fields are all `null`, so write a literal `{ }` for an intentionally empty source or wrap helper output in [`kix.keep`](/docs/reference/resources-and-out/#keep). | |
 | 28 | `validation.rbacResourceExists` | Every resource and subresource in a `Role` or `ClusterRole` rule exists in at least one of the rule's built-in API groups (`[K5209]`), such as `deployments` in `apps` or `pods/log` in the core group (`""`). Kubernetes accepts unknown names without granting permissions. Applies to all roles in the build, whether written with `scope.rbac` or as plain rules. See [Secrets, CRDs, and RBAC](/docs/reference/secrets-crds-and-rbac/#policy-rule-dsl-scoperbac). | Custom API groups; `*` wildcards; the `finalizers` subresource; rules from `scope.rbac.vendored` or Helm charts (reported as `library.upstreamRbacResourceUnknown` warnings instead) |
+| 29 | `validation.customResourceMatchesSchema` | Every field of a custom resource exists in the schema of its `CustomResourceDefinition`, has the type the schema gives, and holds one of the values of an `enum` (`[K4947]`). See [Check 29](#check-29-custom-resources-and-their-schema). | Kinds whose CRD the build only references (`scope.mkCRDRef`, `kix.mkImport`) without a `definition`; objects the schema marks with `x-kubernetes-preserve-unknown-fields` (their listed fields are checked); `metadata` and `status` |
 
 In addition to these cross-resource `validation.*` checks, Kix runs build-time availability placement checks (`[K5726]`, `[K4173]`, `[K7981]`, `[K9194]`, `[K1040]`, `[K3184]`, `[K1335]`, `[K3077]`, `[K4298]`, `[K3658]`, `[K0523]`, `[K6847]`, `[K7504]`, `[K9137]`, and `[K8462]`); see [`replicasPerDomain` and `surge`](/docs/reference/instances-and-composition/#replicasperdomain-and-surge).
 
@@ -80,6 +81,22 @@ Check 22 compares named key reads against:
 - `data` and `binaryData` keys on `ConfigMap` resources in the build.
 
 If a `scope.mkSecretRef` sets `keys = [ ]`, any container that references a specific key by name fails check 22. List the expected keys in `keys` so both check 22 and `kix deploy`'s pre-wave readiness check can verify them. When an operator creates the Secret at runtime, pass the custom resource in `requires` on `scope.mkSecretRef` so `kix deploy` applies that custom resource before waiting for the Secret. See [Example: a Secret an operator writes at runtime](/docs/reference/secrets-crds-and-rbac/#example-a-secret-an-operator-writes-at-runtime).
+
+## Check 29: custom resources and their schema
+
+A `CustomResourceDefinition` carries an OpenAPI schema for each version of its kind. When the build has the CRD, check 29 compares every custom resource of that kind with the schema of the version it names. The build has a CRD that it deploys, and one that a reference gives as [`definition`](/docs/reference/secrets-crds-and-rbac/#scopemkcrdref-arguments). The check reports:
+- a field the schema does not define, such as a misspelt one;
+- a value of the wrong type, such as `"3"` where the schema takes an integer; and
+- a value outside the schema's `enum`.
+
+The Kubernetes API server refuses all three during the server-side apply that `kix deploy` uses, so the check only moves the error to the build. It covers custom resources from packages, cluster definitions, and Helm charts.
+
+```text
+- [K4947] validation.customResourceMatchesSchema: In Certificate apps/web (instance apps/web), the CRD has no field spec.dnsName (certificates.cert-manager.io, version v1).
+  Fix: Did you mean spec.dnsNames? Correct the name, or remove spec.dnsName.
+```
+
+Kix leaves a missing required field to the server-side dry run of `kix plan`, because an operator's mutating webhook can fill the field before the API server checks it. The dry run also checks patterns, number ranges, and CEL rules (`x-kubernetes-validations`). A field set to `null` counts as unset, because Kix drops it from the manifest.
 
 ## How names and selectors resolve
 

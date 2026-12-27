@@ -40,6 +40,12 @@
     summary = "Outbound rules for external traffic (`0.0.0.0/0` and `::/0`) also allow connections to cluster Services, including the Kubernetes API server, on the rule's ports because `cluster.network.serviceCidr` is unset, so Kix could not exclude Service IPs.";
     fix = "Set `cluster.network.serviceCidr` to your cluster's Service CIDR.";
   };
+  hosts-any-address = {
+    fixable = false;
+    detail = "outbound rules for named hosts (`hosts`) allow every address outside the cluster";
+    summary = "Outbound rules for named hosts (`to = \"hosts\"`) allow connections to every address outside the cluster on the rule's ports, because a standard `NetworkPolicy` cannot name a DNS host.";
+    fix = "No `cluster.network` setting narrows this rule. Set `ports` on the rule to limit what it opens.";
+  };
   world-ingress-pods = {
     fixable = false;
     detail = "external ingress (`world`) rules also accept traffic from pods in the cluster";

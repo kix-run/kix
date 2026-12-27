@@ -47,6 +47,18 @@
 # two CiliumClusterwideNetworkPolicies: cluster DNS for every pod, and
 # Cilium's health probes between nodes.
 #
+# Rules for named hosts (`to = "hosts"`) and Cilium's other rules that read
+# DNS or HTTP pass the pods' traffic through a proxy on the node. On each
+# node, `sysctl net.ipv4.conf.all.src_valid_mark
+# net.ipv4.conf.default.src_valid_mark` must print `0` twice. With 1, which
+# `wg-quick` and other VPN clients set, the kernel checks the sender's address
+# in the routing table meant for that proxy, takes the packet for a forged
+# one, and drops it. The pods then get no DNS answer at all. The proxy runs
+# inside the Cilium agent, so these pods get no DNS answer while the agent
+# restarts on their node (about 3 seconds in a test). A rule for a named host
+# works by address, so a host that shares its address with a named one is open
+# too.
+#
 # `out`: `out.crds.CiliumNetworkPolicy` and
 # `out.crds.CiliumClusterwideNetworkPolicy` (build CRs with
 # `scope.mkCR dep.out.crds.<Kind>`), and `out.netpol`, the enforcer

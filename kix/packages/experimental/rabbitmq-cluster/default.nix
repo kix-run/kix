@@ -460,10 +460,10 @@ in
         `override.statefulSet.spec.template.spec.topologySpreadConstraints`
         replaces the spread constraints derived from the availability level;
         at `"node"` and `"zone"`, custom constraints must still keep replicas
-        on separate nodes or zones (`[K3077]`). At `"node"` and `"zone"`,
-        strategic-merge directives (any key starting with `$`, such as `$patch`)
-        anywhere under `override.statefulSet` also fail the build, because they
-        could remove the spread constraints at runtime.
+        on separate nodes or zones (`[K3077]`). A strategic-merge directive
+        (a key starting with `$`, such as `$patch`) anywhere under
+        `override.statefulSet` fails the build, because the CRD has no field
+        for it and the API server refuses the object.
       '';
     };
   };
@@ -538,10 +538,9 @@ in
         } baseSpec config.extraSpec;
 
         # The operator applies `override.statefulSet` as a strategic merge
-        # patch, so a directive such as `$patch: delete` in it can remove
-        # the spread while the values Kix reads still show one. At `node`
-        # and `zone` any `$` key in it is refused. Return the paths of such
-        # keys in `v`, below `path`.
+        # patch, but the CRD declares no directive such as `$patch`, so the
+        # API server refuses the RabbitmqCluster. Return the paths of the keys
+        # in `v` that start with `$`, below `path`.
         directivePaths =
           path: v:
           if builtins.isAttrs v then
@@ -558,19 +557,13 @@ in
           "override"
           "statefulSet"
         ] (config.extraSpec.override.statefulSet or { });
-        directiveProblem =
-          lib.optional (kix.availability.atLeast "node" availability && directives != [ ])
-            {
-              option = "extraSpec";
-              message =
-                "extraSpec sets strategic-merge ${
-                  if builtins.length directives == 1 then "directive" else "directives"
-                } ${
-                  lib.concatMapStringsSep ", " (p: "`${lib.concatStringsSep "." p}`") directives
-                } on RabbitMQ StatefulSet `${name}-server`. "
-                + "At availability \"${availability}\", strategic-merge directives can remove or replace the spread constraints that keep replicas on separate nodes or zones, and Kix cannot verify the resulting StatefulSet.";
-              fix = "Remove `$` directive keys from `extraSpec.override.statefulSet` and declare the desired fields directly, or lower `availability` on this instance to \"pod\".";
-            };
+        directiveProblem = lib.optional (directives != [ ]) {
+          option = "extraSpec";
+          message = "extraSpec sets ${
+            lib.concatMapStringsSep ", " (p: "`${lib.concatStringsSep "." p}`") directives
+          }, and the RabbitmqCluster CRD has no field for a strategic-merge directive, so the API server would refuse the object.";
+          fix = "Remove the keys that start with `$` from `extraSpec.override.statefulSet` and set the fields you want directly.";
+        };
 
         # The spread `extraSpec` leaves, checked as Kix checks the
         # StatefulSets it renders.
