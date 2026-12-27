@@ -127,6 +127,13 @@ let
           toPorts = dnsToPorts;
         };
 
+    # The DNS rule for pods whose policy names hosts. Cilium learns the
+    # addresses of a name from the DNS answers it sees, and it sees them only
+    # where a policy has DNS rules.
+    watchedDnsEgressRule = dnsEgressRule // {
+      toPorts = map (p: p // { rules.dns = [ { matchPattern = "*"; } ]; }) dnsToPorts;
+    };
+
     dnsToPorts = [
       {
         ports = [
@@ -399,7 +406,7 @@ let
                 failWith {
                   package = "cilium";
                   message = "unknown egress intent target '${toString target}'.";
-                  fix = "Set `to` to \"apiserver\", \"world\", \"internet\", \"dns\", \"pods\", \"all-pods\", or \"node-local\".";
+                  fix = "Set `to` to \"apiserver\", \"world\", \"internet\", \"hosts\", \"dns\", \"pods\", \"all-pods\", or \"node-local\".";
                 };
             withPorts =
               r:
@@ -414,6 +421,15 @@ let
           in
           if target == "dns" then
             [ baseRule ] # DNS rule already includes ports
+          else if target == "hosts" then
+            [
+              (withPorts {
+                toFQDNs = map (
+                  h: if lib.hasPrefix "*" h then { matchPattern = h; } else { matchName = h; }
+                ) rule.hosts;
+              })
+              watchedDnsEgressRule
+            ]
           # An address on the pod's own node, such as a cloud metadata
           # server. Cilium matched node-bound link-local addresses with
           # `toCIDR` through 1.16 and gives them the `host` identity from

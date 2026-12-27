@@ -87,7 +87,42 @@ in
     });
   };
 
-  # `entities` narrows only `world`, and `cidr` only `node-local`.
+  # A host is a DNS name, with a wildcard only as its first label.
+  netpol-intent-fields-hosts =
+    let
+      message =
+        hosts:
+        lib.concatMapStringsSep "\n" (e: e.message) (
+          errorsOf (egress {
+            to = "hosts";
+            inherit hosts;
+          })
+        );
+      refusesHost = host: lib.hasInfix "lists ${builtins.toJSON [ host ]} in `hosts`" (message [ host ]);
+    in
+    allPass {
+      names =
+        message [
+          "api.example.com"
+          "*.example.com"
+          "_srv.Example.com"
+        ] == "";
+      none = lib.hasInfix "names no host" (message [ ]);
+      unset =
+        builtins.length (
+          errorsOf (egress {
+            to = "hosts";
+          })
+        ) == 1;
+      url = refusesHost "https://api.example.com";
+      port = refusesHost "api.example.com:443";
+      address = refusesHost "203.0.113.4";
+      everything = refusesHost "*";
+      innerWildcard = refusesHost "api.*.example.com";
+    };
+
+  # `entities` narrows only `world`, `hosts` only `hosts`, and `cidr` only
+  # `node-local`.
   netpol-intent-fields-refuses-ignored = allPass {
     entities = refuses "sets `entities`" (egress {
       to = "all-pods";
@@ -96,6 +131,10 @@ in
     cidr = refuses "sets `cidr`" (egress {
       to = "world";
       cidr = "203.0.113.4/32";
+    });
+    hosts = refuses "sets `hosts`" (egress {
+      to = "world";
+      hosts = [ "api.example.com" ];
     });
     ingressCidr = refuses "sets `cidr`" (ingress {
       from = "world";

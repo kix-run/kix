@@ -600,6 +600,16 @@ let
                     direction = "egress";
                     peers = internet;
                   }
+                # A NetworkPolicy has no field for a DNS name.
+                else if target == "hosts" then
+                  let
+                    outside = world "egress";
+                  in
+                  mkRule {
+                    direction = "egress";
+                    inherit (outside) peers;
+                    widened = outside.widened ++ [ "hosts-any-address" ];
+                  }
                 else if target == "dns" then
                   dnsEgressRule
                 # Pods in every namespace. Cilium's `cluster` entity, which
@@ -628,7 +638,7 @@ let
                 else
                   fail {
                     message = "unknown egress intent target '${toString target}'.";
-                    fix = "Set `to` to \"apiserver\", \"world\", \"internet\", \"dns\", \"pods\", \"all-pods\", or \"node-local\".";
+                    fix = "Set `to` to \"apiserver\", \"world\", \"internet\", \"hosts\", \"dns\", \"pods\", \"all-pods\", or \"node-local\".";
                   };
             in
             if target == "dns" || !(rule ? ports) then base else withPorts base rule.ports;

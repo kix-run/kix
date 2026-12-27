@@ -119,8 +119,8 @@ let
   ];
 
   # Return the fields a rule may set. `peerField` is `to` or `from`, and
-  # `peer` is its value, or null when the rule does not set it. `entities`
-  # and `cidr` narrow one peer each. An enforcer ignores them beside
+  # `peer` is its value, or null when the rule does not set it. `entities`,
+  # `cidr`, and `hosts` narrow one peer each. An enforcer ignores them beside
   # another peer, so the rule would allow more than it says.
   ruleFields =
     peerField: peer:
@@ -129,7 +129,38 @@ let
       "ports"
     ]
     ++ lib.optional (peer == null || peer == "world") "entities"
-    ++ lib.optional (peerField == "to" && (peer == null || peer == "node-local")) "cidr";
+    ++ lib.optional (peerField == "to" && (peer == null || peer == "node-local")) "cidr"
+    ++ lib.optional (peerField == "to" && (peer == null || peer == "hosts")) "hosts";
+
+  # Return the errors in the `hosts` of a rule with `to = "hosts"`. An
+  # address is refused because no DNS answer ever gives it a name, so the
+  # rule would allow nothing.
+  hostErrors =
+    where: rule:
+    let
+      hosts = rule.hosts or [ ];
+      label = "[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?";
+      isName =
+        h:
+        builtins.isString h
+        && builtins.match "([*][.])?${label}([.]${label})*" h != null
+        && builtins.match "[0-9.]+" h == null;
+      invalid = builtins.filter (h: !(isName h)) hosts;
+    in
+    if (rule.to or null) != "hosts" then
+      [ ]
+    else if hosts == [ ] then
+      [
+        {
+          message = "${where} has `to = \"hosts\"` and names no host.";
+          fix = "List DNS names in `hosts`, such as `hosts = [ \"api.example.com\" ];`.";
+        }
+      ]
+    else
+      lib.optional (invalid != [ ]) {
+        message = "${where} lists ${builtins.toJSON invalid} in `hosts`, which takes only DNS names.";
+        fix = "Write each host as a DNS name without scheme, port, or path, such as `\"api.example.com\"`, or `\"*.example.com\"` for the names directly below it. For an IP address, build a policy resource of your network plugin.";
+      };
 
   quoteAll = lib.concatMapStringsSep ", " (n: "`${n}`");
 
@@ -159,6 +190,7 @@ let
     peerField: where: rule:
     fieldErrors where (ruleFields peerField (rule.${peerField} or null)) rule
     ++ entityErrors where (rule.entities or [ ])
+    ++ hostErrors where rule
     ++ lib.concatLists (lib.imap1 (i: portErrors "${where}, port ${toString i}") (rule.ports or [ ]));
 
   # Return the errors in an intent: in its own fields, in its rules, and in
