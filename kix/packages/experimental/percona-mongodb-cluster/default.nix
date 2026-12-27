@@ -638,12 +638,12 @@ in
           else
             parsed;
 
-        # The port of a store outside the cluster. Null for one inside.
-        storeWorldPort =
-          if inClusterStore then
-            null
+        # What the pods reach of a store outside the cluster.
+        storeOutside =
+          if !backupOn || inClusterStore then
+            [ ]
           else if endpointUrl == null then
-            443
+            [ 443 ]
           else if
             kix.endpoints.isClusterHost clusterConfig.clusterDomain endpoint.host
             && kix.endpoints.egressEnforced scope
@@ -654,7 +654,12 @@ in
               fix = "Remove backup.endpointUrl, and set deps.endpointService = ref.<namespace>.<instance> to the instance that runs the store.";
             }
           else
-            endpoint.port;
+            [
+              (kix.endpoints.outsideBucket {
+                inherit (endpoint) host port;
+                bucket = builtins.head location;
+              })
+            ];
 
         location = builtins.match "s3://([^/]+)/?(.*)" bk.destinationPath;
         parentFolder = lib.removeSuffix "/" (builtins.elemAt location 1);
@@ -1119,15 +1124,6 @@ in
         # Read only when the scope has an enforcer (kix.operandPolicy).
         netpol = scope.networkPolicyEnforcer.netpol;
         mongodbPorts = [ (tcp mongodbPort) ];
-        worldStoreRules =
-          (netpol.translateIntentRules {
-            intents.store.egress = [
-              {
-                to = "world";
-                ports = [ (tcp storeWorldPort) ];
-              }
-            ];
-          }).egressRules;
 
         # The store's container ports, which network policy matches.
         storePorts = map (
@@ -1222,8 +1218,8 @@ in
               sourceNamespace = ns;
               ports = mongodbPorts;
             })
-          ]
-          ++ lib.optionals (backupOn && storeWorldPort != null) worldStoreRules;
+          ];
+          outside = storeOutside;
         };
         operandIngress = kix.operandPolicy {
           inherit scope;
@@ -1259,7 +1255,6 @@ in
               ports = mongodbPorts;
             })
           ]
-          ++ lib.optionals (backupOn && storeWorldPort != null) worldStoreRules
           ++ lib.optional inClusterStore (
             netpol.mkServiceEgressRule {
               inherit (storeService.spec) selector;
@@ -1268,6 +1263,7 @@ in
               ports = storePorts;
             }
           );
+          outside = storeOutside;
         };
         # The other end of the operator's rule, in the store's namespace.
         storeIngress =

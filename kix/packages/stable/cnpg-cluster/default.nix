@@ -651,9 +651,9 @@ in
           else
             null;
 
-        storeWorldPort =
+        storeOutside =
           if inClusterStore then
-            null
+            [ ]
           else if objectStoreSpec.configuration ? endpointURL then
             let
               url = objectStoreSpec.configuration.endpointURL;
@@ -668,7 +668,7 @@ in
             else if kix.endpoints.isClusterHost clusterConfig.clusterDomain parsed.host then
               # Without egress enforcement the pods reach the store anyway.
               if !kix.endpoints.egressEnforced scope then
-                null
+                [ ]
               else
                 scope.fail {
                   id = "K0607";
@@ -677,9 +677,14 @@ in
                   fix = "Remove backup.extraSpec.configuration.endpointURL and connect the store with deps.endpointService = ref.<namespace>.<instance>. Set backup.endpointScheme = \"https\" if the store uses TLS.";
                 }
             else
-              parsed.port
+              [
+                (kix.endpoints.outsideBucket {
+                  inherit (parsed) host port;
+                  bucket = builtins.head (builtins.match "s3://([^/]+).*" bk.destinationPath);
+                })
+              ]
           else
-            443;
+            [ 443 ];
 
         restoreOn = config.restore != null;
         restoreSourceName = "restore-source";
@@ -1082,13 +1087,13 @@ in
             null;
 
         backupEgress =
-          if backupOn && storeWorldPort != null then
+          if backupOn && storeOutside != [ ] then
             kix.operandPolicy {
               inherit scope;
               name = "${name}-backup-egress";
               operandOf = self.cluster;
               selector = instanceSelector;
-              worldPorts = [ storeWorldPort ];
+              outside = storeOutside;
             }
           else
             null;

@@ -353,7 +353,7 @@ in
               netpol.dnsEgressRule
             ]
             ++ lib.optionals (replicas > 1) peers.egress;
-            worldPorts = ports;
+            outside = ports;
           };
 
       # Gossip between the replicas.

@@ -720,9 +720,9 @@ in
                 };
           in
           {
-            # The rules for a store outside the cluster. None for one inside,
-            # whose policies Kix derives from the address in the objects.
-            egress = kix.contracts.s3Bucket.helpers.egress {
+            # Empty for a store inside the cluster, whose policies Kix derives
+            # from the address in the objects.
+            outside = kix.contracts.s3Bucket.helpers.outside {
               inherit scope dep;
               inherit (clusterConfig) clusterDomain;
               dependency = arg;
@@ -1179,15 +1179,11 @@ in
         mariadbPorts = [ (tcp mariadbPort) ];
         operatorPorts = mariadbPorts ++ lib.optional replicated (tcp agentPort);
         notNull = builtins.filter (v: v != null);
-        # Return the rules that `kix.operandPolicy` takes for these stores.
-        egressTo = stores: {
-          worldPorts = builtins.concatMap (store: store.egress.worldPorts) stores;
-          egressIntents = lib.unique (builtins.concatMap (store: store.egress.egressIntents) stores);
-        };
+        outsideOf = lib.concatMap (store: store.outside);
         # The replay of binary logs reads the bucket's index from the operator's
         # own pod (internal/controller/mariadb_controller_pitr.go upstream).
-        operatorStoreEgress = egressTo (lib.optional replayOn restoreStore);
-        serverStoreEgress = egressTo (
+        operatorOutside = outsideOf (lib.optional replayOn restoreStore);
+        serverOutside = outsideOf (
           lib.optional backupOn backupStore ++ lib.optional restoreOn restoreStore
         );
 
@@ -1373,7 +1369,7 @@ in
           # logs on the MariaDB. A backup Job records its position on the
           # PhysicalBackup.
           ++ lib.optional replicated netpol.apiServerEgressRule;
-          inherit (serverStoreEgress) worldPorts egressIntents;
+          outside = serverOutside;
         };
         operandIngress = kix.operandPolicy {
           inherit scope;
@@ -1436,7 +1432,7 @@ in
               ports = operatorPorts;
             })
           ];
-          inherit (operatorStoreEgress) worldPorts egressIntents;
+          outside = operatorOutside;
         };
 
         metricsUser =

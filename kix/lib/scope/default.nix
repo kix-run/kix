@@ -99,6 +99,10 @@ rec {
       networkPolicyEnforced =
         if networkPolicyEnforcer == null then null else clusterCtx.config.networkPolicy.enforced;
 
+      # Whether a policy limits pods to the hosts that a package names outside
+      # the cluster. `kix.operandPolicy` reads it.
+      networkPolicyNamedHosts = clusterCtx.config.networkPolicy.namedHosts;
+
       # Return whether a cluster role is "provided", "absent", or "unknown".
       # `findRoleProvider` only inspects package `meta`, so this check stays lazy.
       roleStatus =
@@ -225,6 +229,7 @@ rec {
           mkOptional
           networkPolicyEnforcer
           networkPolicyEnforced
+          networkPolicyNamedHosts
           dnsPeers
           ;
         namespace = namespaceResource;

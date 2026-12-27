@@ -303,10 +303,9 @@ let
   #   can call outside. Anything else goes through a platform intent (see
   #   the package header).
   # - portal and exporter: nothing. They talk only to other Harbor parts.
-  # Every part that reads a bucket outside the cluster also gets the
-  # bucket's port, or its host with `out.egress = "host"` on the bucket. A
-  # bucket inside the cluster gets the policy Kix derives from the edge its
-  # `out.url` carries; the helper refuses one with no edge.
+  # Every part that reads a bucket outside the cluster also reaches that
+  # bucket. A bucket inside the cluster gets the policy Kix derives from the
+  # edge its `out.url` carries; the helper refuses one with no edge.
   # Redirects to a host inside the cluster are refused: clients outside it
   # cannot reach that host.
   outsidePorts = {
@@ -319,10 +318,7 @@ let
   };
   storeEgress =
     if !onBucket then
-      {
-        worldPorts = [ ];
-        egressIntents = [ ];
-      }
+      [ ]
     else if
       redirectOn && kix.endpoints.isClusterHost clusterConfig.clusterDomain bucketEndpoint.host
     then
@@ -332,7 +328,7 @@ let
         fix = "Remove redirect from registry.settings.storage, so that pulls go through Harbor, or, on a kix.mkImport bucket, set out.url to an address of the same store that the clients can reach.";
       }
     else
-      kix.contracts.s3Bucket.helpers.egress {
+      kix.contracts.s3Bucket.helpers.outside {
         inherit scope;
         inherit (clusterConfig) clusterDomain;
         dep = s3Bucket;
@@ -348,8 +344,7 @@ let
       name = "${name}-${component}-outside";
       operandOf = null;
       selector = componentSelector component;
-      worldPorts = outsidePorts.${component} ++ lib.optionals readsStore storeEgress.worldPorts;
-      egressIntents = lib.optionals readsStore storeEgress.egressIntents;
+      outside = outsidePorts.${component} ++ lib.optionals readsStore storeEgress;
     };
 in
 {

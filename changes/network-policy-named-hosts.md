@@ -1,0 +1,5 @@
++++
+kind = "added"
+library = ["networkPolicy.namedHosts"]
++++
+The new cluster option `networkPolicy.namedHosts` limits pods to the host of each store, mail server, or other service outside the cluster that their instance names, such as the host of an `s3Bucket` or `smtp` import, or the endpoint of a `cnpg-cluster` backup. It is off by default, so policies still allow every address on the service's port. AWS buckets, services at an IP address, and receivers of an Alertmanager keep that rule with the option on, and so do pods whose package opens the port for other calls too, such as Harbor's core and jobservice on their `outsidePorts`. A store or server that redirects to another host stops working. With Cilium, first check that `sysctl net.ipv4.conf.all.src_valid_mark net.ipv4.conf.default.src_valid_mark` prints `0` twice on every node, because otherwise these pods lose DNS. A standard `NetworkPolicy` (GKE and EKS) cannot name a host, so there the pods still reach every address on the port.

@@ -373,14 +373,16 @@ in
         destination = "s3://backups/vm";
         customS3Endpoint = "http://minio.example.com:9000";
       };
+      noDestination = worldPorts { customS3Endpoint = "http://minio.example.com:9000"; };
       local = worldPorts { destination = "fs:///backups"; };
       none = worldPorts null;
     in
-    (s3 == [ 443 ] && custom == [ 9000 ] && local == [ ] && none == [ ])
+    (s3 == [ 443 ] && custom == [ 9000 ] && noDestination == [ 9000 ] && local == [ ] && none == [ ])
     || throw "vmstorage backup egress: ${
       show [
         s3
         custom
+        noDestination
         local
         none
       ]

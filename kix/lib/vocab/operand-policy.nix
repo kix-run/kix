@@ -3,7 +3,8 @@
 { lib }:
 
 let
-  inherit (import ../core/error.nix { inherit lib; }) failOf;
+  inherit (import ../core/error.nix { inherit lib; }) failOf ownWarnings;
+  inherit (import ../plugins/netpol/interface.nix { inherit lib; }) isHostName;
   inherit (import ../core/util.nix { inherit lib; }) groupOf;
   kixKeys = (import ../core/annotations.nix).keys;
 
@@ -27,12 +28,14 @@ let
   # rules in that direction would isolate the pods in it. Returns null when
   # `scope` has no enforcer or no rules remain.
   #
-  # `worldPorts` lists the TCP ports, as numbers, that the pods reach outside
-  # the cluster. The rule allows any address there. For pods that call a fixed
-  # set of DNS names, put a rule with `to = "hosts"` in `egressIntents`
-  # instead.
+  # `outside` lists what the pods reach outside the cluster over TCP. An entry
+  # is a port, as a number, or `{ hosts; port; }` when the package knows the
+  # host. The rule allows any address on the port. With
+  # `networkPolicy.namedHosts` it allows only `hosts`, unless one of them is
+  # an IP address, which no DNS answer names. The build then warns.
   #
-  # `egressIntents` lists egress rules in the form of `meta.network.intents`.
+  # `egressIntents` lists other egress rules, in the form of
+  # `meta.network.intents`.
   #
   # `caller` is the name errors give the function the package called. A
   # package's own policy builder that passes its arguments on sets it.
@@ -45,21 +48,42 @@ let
       selector ? null,
       ingress ? [ ],
       egress ? [ ],
-      worldPorts ? [ ],
+      outside ? [ ],
       egressIntents ? [ ],
     }@args:
     let
       enforced = scope.networkPolicyEnforced;
       enforcedIngress = if enforced.ingress then ingress else [ ];
       enforcedEgress = if enforced.egress then egress ++ intentRules else [ ];
+      tcp = port: {
+        inherit port;
+        protocol = "TCP";
+      };
+      # A policy must not wait for what a host's text comes from.
+      hostsOf = entry: map (h: builtins.unsafeDiscardStringContext (lib.removeSuffix "." h)) entry.hosts;
+      hasNames = entry: builtins.all isHostName (hostsOf entry);
+      wantsHosts = entry: builtins.isAttrs entry && scope.networkPolicyNamedHosts;
+      reached = lib.partition (entry: wantsHosts entry && hasNames entry) outside;
+      byAddress = builtins.filter wantsHosts reached.wrong;
+      addressWarning = {
+        rule = "library.hostIsAddress";
+        message = "The service outside the cluster at ${
+          lib.concatMapStringsSep ", " (
+            entry: "${builtins.head (hostsOf entry)} port ${toString entry.port}"
+          ) byAddress
+        } has an IP address and no name, so `networkPolicy.namedHosts` does not limit these pods to it. They reach every address outside the cluster on that port.";
+        fix = "Give the service a DNS name in the instance's settings.";
+      };
       intents =
-        lib.optional (worldPorts != [ ]) {
+        lib.optional (reached.wrong != [ ]) {
           to = "world";
-          ports = map (port: {
-            inherit port;
-            protocol = "TCP";
-          }) (lib.unique worldPorts);
+          ports = map tcp (lib.unique (map (entry: entry.port or entry) reached.wrong));
         }
+        ++ map (entry: {
+          to = "hosts";
+          hosts = hostsOf entry;
+          ports = [ (tcp entry.port) ];
+        }) (lib.unique reached.right)
         ++ egressIntents;
       intentRules =
         if intents == [ ] then
@@ -119,6 +143,9 @@ let
           inherit name labels annotations;
           extraDeps = [ ];
         };
+      }
+      // lib.optionalAttrs (enforced.egress && byAddress != [ ]) {
+        _warnings = ownWarnings [ addressWarning ];
       };
 in
 {

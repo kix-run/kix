@@ -1,7 +1,7 @@
 # Tests for the parts of generated network policy that managed clouds need:
 # the missing-enforcer error where the platform owns the pod network, and the
 # enforcer-neutral arguments of `kix.operandPolicy` (`selector`, `ingress`,
-# `egress`, `worldPorts`), the closed list of entity names, the DNS peers the `dns`
+# `egress`, `outside`), the closed list of entity names, the DNS peers the `dns`
 # role provider publishes, and which namespaces get a default deny.
 
 {
@@ -325,50 +325,111 @@ in
     )
     || throw "kix.operandPolicy selector: without enforcer ${builtins.toJSON off}, with enforcer ${builtins.toJSON on}";
 
-  # `worldPorts` adds one egress rule to any address outside the cluster on
-  # these TCP ports, after the rules in `egress`. An empty list adds none.
-  netpol-clouds-operand-policy-world-ports =
+  # `outside` opens its ports to every address outside the cluster, after the
+  # rules in `egress`. With `networkPolicy.namedHosts` an entry with hosts
+  # opens its port to them alone, unless one is an IP address. The enforcer
+  # here is a stub that returns each rule as it gets it.
+  netpol-clouds-operand-policy-outside =
     let
-      policyWith =
-        more: operandPolicyIn (operandCluster [ netpolOn ] (scope: peerRules scope // more scope));
-      world = policyWith (_: {
-        worldPorts = [
-          443
-          5432
-          443
+      rulesOf =
+        namedHosts: outside:
+        map (r: removeAttrs r [ "stubRule" ]) (
+          lib.drop 1
+            (operandPolicyIn (
+              operandCluster [
+                netpolOn
+                { networkPolicy = { inherit namedHosts; }; }
+              ] (scope: peerRules scope // { inherit outside; })
+            )).spec.egress
+        );
+      warningsOf =
+        namedHosts: outside:
+        builtins.filter (w: w.rule == "library.hostIsAddress")
+          (operandCluster [
+            netpolOn
+            { networkPolicy = { inherit namedHosts; }; }
+          ] (scope: peerRules scope // { inherit outside; })).instances.app.operand._diagnostics.warnings;
+      ports = map (port: {
+        inherit port;
+        protocol = "TCP";
+      });
+      store = {
+        hosts = [
+          "s3.example.net"
+          "media.s3.example.net."
         ];
-      });
-      written = policyWith (scope: {
-        egress =
-          (peerRules scope).egress
-          ++ (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-            intents.store.egress = [
-              {
-                to = "world";
-                ports = [
-                  {
-                    port = 443;
-                    protocol = "TCP";
-                  }
-                  {
-                    port = 5432;
-                    protocol = "TCP";
-                  }
-                ];
-              }
+        port = 9000;
+      };
+      address = {
+        hosts = [ "10.1.2.3" ];
+        port = 5432;
+      };
+      reached = [
+        443
+        store
+        address
+        443
+        store
+      ];
+      got = {
+        byPort = rulesOf false reached;
+        byHost = rulesOf true reached;
+        nothing = rulesOf true [ ];
+        # Only the address, and only while the option asks for hosts.
+        warned =
+          map
+            (
+              namedHosts:
+              map (w: w.rule) (
+                warningsOf namedHosts [
+                  store
+                  address
+                ]
+              )
+            )
+            [
+              true
+              false
             ];
-          }).egressRules;
-      });
-      none = policyWith (_: {
-        worldPorts = [ ];
-      });
+        silent = warningsOf true [ store ];
+      };
     in
-    (
-      world.spec == written.spec
-      && builtins.length world.spec.egress == 2
-      && builtins.length none.spec.egress == 1
-    )
-    || throw "kix.operandPolicy worldPorts: ${builtins.toJSON world.spec}";
+    got == {
+      byPort = [
+        {
+          to = "world";
+          ports = ports [
+            443
+            9000
+            5432
+          ];
+        }
+      ];
+      byHost = [
+        {
+          to = "world";
+          ports = ports [
+            443
+            5432
+          ];
+        }
+        {
+          to = "hosts";
+          hosts = [
+            "s3.example.net"
+            "media.s3.example.net"
+          ];
+          ports = ports [ 9000 ];
+        }
+      ];
+      nothing = [ ];
+      warned = [
+        [ "library.hostIsAddress" ]
+        [ ]
+      ];
+      silent = [ ];
+    }
+    || throw "kix.operandPolicy outside: ${builtins.toJSON got}";
 
   # Rules for a direction the cluster does not enforce are dropped, and a
   # policy left with no rules is null.

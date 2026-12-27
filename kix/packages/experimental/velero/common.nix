@@ -28,12 +28,12 @@ rec {
   # labels, so the location's and the external store's policies reach them.
   dataPathLabels = scope.selectorLabels // componentLabels "data-path";
 
-  # The port of an http or https URL outside the cluster: the explicit
-  # one, else the scheme's, or null for a host inside the cluster. Where
-  # the cluster enforces egress, such a host is refused, because no policy
-  # of this package would reach it.
-  urlPort =
-    clusterDomain: url:
+  # Return what the pods reach of `bucket` at an http or https URL outside
+  # the cluster (`outside` of `kix.operandPolicy`), and an empty list for a
+  # host inside it. Where the cluster enforces egress, such a host is refused,
+  # because no policy of this package would reach it.
+  storeOutside =
+    clusterDomain: bucket: url:
     let
       parsed = kix.endpoints.parseUrl url;
     in
@@ -45,7 +45,7 @@ rec {
       }
     else if kix.endpoints.isClusterHost clusterDomain parsed.host then
       if !kix.endpoints.egressEnforced scope then
-        null
+        [ ]
       else
         scope.fail {
           id = "K0607";
@@ -54,7 +54,12 @@ rec {
           fix = "Remove backupStorageLocation.config.s3Url and connect the store with deps.objectStorage = ref.<namespace>.<instance>.";
         }
     else
-      parsed.port;
+      [
+        (kix.endpoints.outsideBucket {
+          inherit (parsed) host port;
+          inherit bucket;
+        })
+      ];
 
   # Velero decodes the policy file with unknown keys refused, and a refused
   # file fails every backup, so the conditions are a closed set.

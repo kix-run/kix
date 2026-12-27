@@ -50,6 +50,27 @@ in
           port = portAt m 2 null;
         };
 
+    # Return the entry of `outside` (`kix.operandPolicy`) for a bucket on an
+    # S3 store at `host`. A client puts the bucket in the path or before the
+    # host, so the entry names both. For AWS it is the port alone, because
+    # clients replace an AWS host with another one of the bucket's region.
+    outsideBucket =
+      {
+        host,
+        port,
+        bucket,
+      }:
+      if match "(.*[.])?amazonaws[.]com([.]cn)?[.]?" (lib.toLower host) != null then
+        port
+      else
+        {
+          hosts = [
+            host
+            "${bucket}.${host}"
+          ];
+          inherit port;
+        };
+
     # Whether `host` is inside the cluster. After lowercasing and dropping a
     # final dot, it is when it ends in `.svc` or `.<clusterDomain>`, or when
     # it has no dot and is not an IP literal (a Service or pod name the

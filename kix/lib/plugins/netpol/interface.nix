@@ -137,6 +137,16 @@ let
       "podSelector"
     ];
 
+  # Return whether `h` is a DNS name, or `*.` before one, and no IP address.
+  isHostName =
+    h:
+    let
+      label = "[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?";
+    in
+    builtins.isString h
+    && builtins.match "([*][.])?${label}([.]${label})*" h != null
+    && builtins.match "[0-9.]+" h == null;
+
   # Return the errors in the `hosts` of a rule with `to = "hosts"`. An
   # address is refused because no DNS answer ever gives it a name, so the
   # rule would allow nothing.
@@ -144,13 +154,7 @@ let
     where: rule:
     let
       hosts = rule.hosts or [ ];
-      label = "[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?";
-      isName =
-        h:
-        builtins.isString h
-        && builtins.match "([*][.])?${label}([.]${label})*" h != null
-        && builtins.match "[0-9.]+" h == null;
-      invalid = builtins.filter (h: !(isName h)) hosts;
+      invalid = builtins.filter (h: !(isHostName h)) hosts;
     in
     if (rule.to or null) != "hosts" then
       [ ]
@@ -299,5 +303,6 @@ in
     checkNetworkMeta
     checkPlatformIntent
     checkingIntents
+    isHostName
     ;
 }

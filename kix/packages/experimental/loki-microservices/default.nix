@@ -1043,19 +1043,17 @@ in
           ];
         };
 
-        storeEgress = kix.operandPolicy (
-          {
-            inherit scope;
-            name = "${name}-object-storage";
-            operandOf = null;
-            selector = ringMembers;
-          }
-          // kix.contracts.s3Bucket.helpers.egress {
+        storeEgress = kix.operandPolicy {
+          inherit scope;
+          name = "${name}-object-storage";
+          operandOf = null;
+          selector = ringMembers;
+          outside = kix.contracts.s3Bucket.helpers.outside {
             inherit scope;
             inherit (clusterConfig) clusterDomain;
             dep = bucket;
-          }
-        );
+          };
+        };
 
         distributor =
           lokiWorkload {

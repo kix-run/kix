@@ -104,9 +104,8 @@
 # Network policy: the package allows TCP 443 to addresses outside the cluster,
 # for usage reports, Rocket.Chat Cloud, push notifications, and link previews.
 # It also allows the ports of a database, a mail server, and a bucket outside
-# the cluster. For a mail server or a bucket on a port other than 443, an
-# import with `out.egress = "host"` allows that host alone. Other ports (an
-# LDAP server, a webhook on another port) need a policy of their own.
+# the cluster. Other ports (an LDAP server, a webhook on another port) need a
+# policy of their own.
 #
 # `out`: the Service's `name`, `fqdn`, and `port` (3000), and `version`, the
 # Rocket.Chat version `image.tag` names.
@@ -638,8 +637,10 @@ in
 
           # Kix derives egress to a database or a bucket inside the cluster
           # from the addresses in the pod's variables.
+          # The database stays open by port: the driver connects to the names
+          # that the replica set gives, and these can differ from `db.hosts`.
           databaseEgress = outsideEgress "database-egress" {
-            worldPorts = map (e: e.port) (
+            outside = map (e: e.port) (
               builtins.filter needsRule (
                 map (h: kix.endpoints.parseHostPort (builtins.unsafeDiscardStringContext h)) db.hosts
               )
@@ -647,13 +648,13 @@ in
           };
           bucketEgress =
             if bucket != null && needsRule bucketEndpoint then
-              outsideEgress "bucket-egress" (
-                s3.helpers.egress {
+              outsideEgress "bucket-egress" {
+                outside = s3.helpers.outside {
                   inherit scope;
                   inherit (clusterConfig) clusterDomain;
                   dep = s3Bucket;
-                }
-              )
+                };
+              }
             else
               null;
 

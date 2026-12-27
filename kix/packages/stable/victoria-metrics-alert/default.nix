@@ -513,7 +513,7 @@ in
                 netpol.apiServerEgressRule
               ]
               ++ lib.optionals (replicas > 1) peers.egress;
-              worldPorts = ports;
+              outside = ports;
               ingress = [
                 (netpol.mkCallerIngressRule {
                   callerSelector = alertSelector;

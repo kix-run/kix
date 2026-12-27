@@ -582,8 +582,8 @@ build = { self, scope, kix, ... }: {
 | `caller` | string | `"kix.operandPolicy"` | Function name shown in error messages. Set this when wrapping `kix.operandPolicy` in a helper on `out` (for example, `caller = "out.mkClonerPolicy"`). |
 | `ingress` | list | `[ ]` | Ingress rules from `scope.networkPolicyEnforcer.netpol` builders (such as `mkCallerIngressRule` or `mkSelfRules`). |
 | `egress` | list | `[ ]` | Egress rules from `scope.networkPolicyEnforcer.netpol` builders (such as `dnsEgressRule`, `mkServiceEgressRule`, or `translateIntentRules`). |
-| `worldPorts` | list of int | `[ ]` | TCP ports the pods reach outside the cluster, such as `[ 443 ]` for an object store. The rule allows any address there. For a fixed set of DNS names, use `egressIntents` instead. Kix adds it after `egress`. |
-| `egressIntents` | list | `[ ]` | Egress rules in the form of [`meta.network.intents`](/docs/reference/package-anatomy/#metanetwork), such as `{ to = "hosts"; hosts = [ "s3.example.com" ]; ports = [ { port = 443; protocol = "TCP"; } ]; }`. Kix adds them after `worldPorts`. |
+| `outside` | list | `[ ]` | What the pods reach outside the cluster over TCP. An entry is a port (`443`), or `{ hosts; port; }` when the package knows the host, such as `{ hosts = [ "smtp.example.com" ]; port = 587; }`. The rule allows any address on the port. With [`networkPolicy.namedHosts`](/docs/reference/cluster-configuration/#network-policy) it allows only `hosts`, unless one of them is an IP address. Kix adds it after `egress`. |
+| `egressIntents` | list | `[ ]` | Other egress rules, in the form of [`meta.network.intents`](/docs/reference/package-anatomy/#metanetwork), such as `{ to = "internet"; ports = [ { port = 443; } ]; }`. Kix adds them after `outside`. |
 
 `kix.operandPolicy` returns `null` when the cluster has no network policy enforcer, when `networkPolicy.namespaces` excludes the instance's namespace, or when `networkPolicy.directions` filters out every rule. Filter out `null` values before adding policies to `root.requires`. Because Kix evaluates `ingress` and `egress` lazily only when an enforcer is present, those lists can reference `scope.networkPolicyEnforcer.netpol` directly without a null check.
 
@@ -602,6 +602,7 @@ Each entry of a rule's `ports` list opens one pod port. To open a range, add its
 | `kix.endpoints.parseUrl url` | `{ scheme; host; port; }` for an `http://` or `https://` URL, or `null` for anything else. `port` comes from the URL, or is 443 or 80 from the scheme. A bracketed IPv6 host keeps its brackets. A path, query, or fragment after the host is ignored. Another scheme, an empty host, or a port that is not digits gives `null`. |
 | `kix.endpoints.parseHostPort address` | `{ host; port; }` for `host[:port]` without a scheme, the form some S3 clients take, or `null` for anything else. `port` is `null` when the address has none. |
 | `kix.endpoints.isClusterHost clusterDomain host` | Whether `host` is inside the cluster. Kix lowercases the host and drops a final dot. The host is inside when it ends in `.svc` or `.<clusterDomain>`, or when it has no dot and is not an IP address. |
+| `kix.endpoints.outsideBucket { host; port; bucket; }` | The entry for the `outside` list of [`kix.operandPolicy`](#operandpolicy) that lets pods reach a bucket on an S3 store outside the cluster: `{ hosts = [ host "<bucket>.<host>" ]; port; }`, because a client can put the bucket name before the host. For an AWS host it is the port alone, because clients replace that host with another one of the bucket's region. |
 | `kix.endpoints.egressEnforced scope` | Whether the cluster blocks outgoing traffic from the package's pods unless a network policy allows it. That needs a network policy enforcer, with `networkPolicy.directions` covering egress. |
 | `kix.endpoints.platformIntentCovers { clusterConfig; namespace; selectorLabels; targets; port ? null; targetNamespace ? null; }` | Whether a `networkPolicy.platformIntents` entry already opens outgoing traffic from the pods with `selectorLabels` in `namespace`. The entry must allow one of `targets`, such as `"world"` or `"all-pods"`, on `port`, or on any port when `port` is `null`. With `targetNamespace`, a rule that names the pods of another namespace does not count. |
 
@@ -610,14 +611,14 @@ Each entry of a rule's `ports` list opens one pod port. To open a range, add its
 A package opens `world` traffic only to a host outside the cluster. For a host inside it, Kix writes the policy from the dependency the address comes from, as with a URL from another instance's `out` (`builtins.hasContext` is true). An address inside the cluster that comes from no dependency, such as a literal URL in `config` or on a `kix.mkImport`, gets no policy. Where the cluster blocks outgoing traffic, the package refuses it at build time and names the dependency to use instead. Where the cluster does not, nothing blocks the traffic, and the package accepts it. Every refusal's `fix` must be a change that makes the build pass:
 
 ```nix
-storeWorldPort =
+storeOutside =
   let
     parsed = kix.endpoints.parseUrl url;
   in
   if !kix.endpoints.isClusterHost clusterConfig.clusterDomain parsed.host then
-    parsed.port
+    [ (kix.endpoints.outsideBucket { inherit (parsed) host port; inherit (config.backup) bucket; }) ]
   else if builtins.hasContext url || !kix.endpoints.egressEnforced scope then
-    null # Kix writes the policy from the dependency, or nothing blocks the traffic.
+    [ ] # Kix writes the policy from the dependency, or nothing blocks the traffic.
   else
     scope.fail {
       message = "backup.url is \"${url}\", a host inside the cluster. This cluster blocks outgoing traffic that no network policy allows.";
