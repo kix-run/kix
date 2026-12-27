@@ -105,6 +105,25 @@ let
       };
     };
   };
+
+  # Settings that hold a credential (the fields of type `Secret` in
+  # config/http_config.go of prometheus/common v0.74.0), and the header.
+  secretKeys =
+    lib.genAttrs [
+      "bearer_token"
+      "client_certificate_key"
+      "client_secret"
+      "credentials"
+      "key"
+      "password"
+    ] (k: "use `${k}_file`")
+    // {
+      secrets = "use `files`";
+    }
+    // lib.genAttrs [
+      "Authorization"
+      "authorization"
+    ] (_: "use `authorization.credentials_file` or `basic_auth.password_file`");
 in
 {
   meta = {
@@ -184,7 +203,7 @@ in
           };
         };
       };
-      description = "Modules of the exporter's configuration, added to `http_2xx`, `tcp_connect`, and `tcp_tls`. One with the same name replaces the package's. They land in a ConfigMap, so name the file of a credential in place of the credential. The build refuses a setting such as `password`, and does not look for a login in a header or a URL.";
+      description = "Modules of the exporter's configuration, added to `http_2xx`, `tcp_connect`, and `tcp_tls`. One with the same name replaces the package's. They land in a ConfigMap, so name the file of a credential in place of the credential. The build refuses a setting such as `password` and an `Authorization` header. It does not look for a login in a URL or in another header.";
     };
 
     certificateWarnDays = lib.mkOption {
@@ -234,6 +253,7 @@ in
 
         inlineCredentials = import ../../inline-credentials.nix { inherit lib; } {
           option = "modules";
+          inherit secretKeys;
         } config.modules;
         modules =
           if inlineCredentials != [ ] then

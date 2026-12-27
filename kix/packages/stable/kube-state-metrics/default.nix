@@ -133,6 +133,10 @@ in
               example = "v1";
               description = "API version to read, without the group. The CustomResourceDefinition must serve it.";
             };
+            metrics = lib.mkOption {
+              type = lib.types.nonEmptyListOf (lib.types.attrsOf lib.types.anything);
+              description = "The metrics, as kube-state-metrics' custom resource configuration writes them (`name`, `help`, and `each`).";
+            };
           };
         }
       );
@@ -167,7 +171,7 @@ in
           ];
         };
       };
-      description = "More metrics to read from custom resources, keyed by the name of the kind's CustomResourceDefinition (`<plural>.<group>`). Beside `kind` and `version`, an entry takes every setting of a resource in kube-state-metrics' custom resource configuration, such as `metrics`, `metricNamePrefix`, and `labelsFromPath`, as kube-state-metrics writes it. Without a label that tells two objects apart, their series are the same, and Prometheus keeps one of them. Kix lets kube-state-metrics list and watch each kind in every namespace. The kinds need not come from Kix.";
+      description = "More metrics to read from custom resources, keyed by the name of the kind's CustomResourceDefinition (`<plural>.<group>`). An entry takes every other setting of a resource in kube-state-metrics' custom resource configuration too, such as `metricNamePrefix` and `labelsFromPath`, as kube-state-metrics writes it. Without a label that tells two objects apart, their series are the same, and Prometheus keeps one of them. Kix lets kube-state-metrics list and watch each kind in every namespace. The kinds need not come from Kix.";
     };
     metrics = kix.options.monitor;
   };

@@ -15,8 +15,7 @@
 { lib, fail }:
 settings:
 let
-  # Secret keys, wherever they appear, and what to write instead. The shared
-  # search knows those of `http_config`.
+  # Secret keys, wherever they appear, and what to write instead.
   secretKeys = lib.genAttrs [
     # global
     "smtp_auth_password"
@@ -45,6 +44,12 @@ let
     "token_id"
     # Discord, Microsoft Teams, and Mattermost webhook URLs carry a token.
     "webhook_url"
+    # http_config: basic_auth, authorization, oauth2, tls_config
+    "password"
+    "credentials"
+    "client_secret"
+    "bearer_token"
+    "key"
   ] (k: "read it from a file with `${k}_file`");
 
   # Keys that are secrets only inside one integration.

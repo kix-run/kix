@@ -1,43 +1,24 @@
-# Find credentials written inline in the settings of a program that builds on
-# prometheus/common, such as Alertmanager or the blackbox exporter.
+# Find credentials written inline in the settings of a program.
 #
-# `secretKeys` maps each further key that holds a credential, wherever it
-# appears, to what to write instead. `secretKeysIn.<parent>` does so for keys
-# directly under the setting `<parent>`.
+# `secretKeys` maps each key that holds a credential, wherever it appears, to
+# what to write instead. `secretKeysIn.<parent>` does so for keys directly under
+# the setting `<parent>`. A key that holds a set of settings is no credential.
 #
 # Return "<path> (<what to write instead>)" for each one under `settings`,
 # which the option `option` holds.
 #
 #   import ./inline-credentials.nix { inherit lib; } {
 #     option = "modules";
+#     secretKeys.password = "read it from a file with `password_file`";
 #   } settings
 
 { lib }:
-let
-  inFile = k: "read it from a file with `${k}_file`";
-  # The `Secret` fields of config/http_config.go in prometheus/common v0.74.0:
-  # basic_auth, authorization, oauth2, tls_config, and http_headers.
-  httpKeys =
-    lib.genAttrs [
-      "password"
-      "credentials"
-      "client_secret"
-      "client_certificate_key"
-      "bearer_token"
-      "key"
-    ] inFile
-    // {
-      secrets = "read them from files with `files`";
-    };
-in
 {
   option,
-  secretKeys ? { },
+  secretKeys,
   secretKeysIn ? { },
 }:
-settings:
 let
-  keys = httpKeys // secretKeys;
   walk =
     path: parent: v:
     if builtins.isAttrs v then
@@ -46,16 +27,13 @@ let
           k: child:
           let
             here = "${path}.${k}";
-            remedy = secretKeysIn.${parent}.${k} or keys.${k} or null;
+            remedy = secretKeysIn.${parent}.${k} or secretKeys.${k} or null;
           in
           if
             remedy != null
-            && !(builtins.isAttrs child)
-            && !(builtins.elem child [
-              null
-              ""
-              [ ]
-            ])
+            && (builtins.isString child || builtins.isList child)
+            && builtins.length (lib.toList child) > 0
+            && child != ""
           then
             [ "${here} (${remedy})" ]
           else
@@ -67,4 +45,4 @@ let
     else
       [ ];
 in
-walk option "" settings
+walk option ""

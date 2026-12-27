@@ -206,6 +206,11 @@ in
           prober = "tcp";
           tcp.tls_config.key = "example";
         };
+        header = http { headers.Authorization = "Bearer example"; };
+        grpcMetadata = {
+          prober = "grpc";
+          grpc.metadata.authorization = [ "Bearer example" ];
+        };
         headerSecrets = http { http_headers.X-Api-Key.secrets = [ "example" ]; };
       };
       accepted = refused {
