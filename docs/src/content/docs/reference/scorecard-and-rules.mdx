@@ -129,7 +129,7 @@ scorecard = {
 };
 ```
 
-Setting `scorecard.rules` replaces the built-in `kix.rules` set, so merge custom rules with `kix.rules // { ... }` to keep the built-in checks. A rule with `severity = "error"` fails the build only when `scorecard.maxDefaultLevel = "error"`, or when `scorecard.levels` or `scorecard.exceptions` sets it to `"error"`.
+Setting `scorecard.rules` replaces the built-in `kix.rules` set, so merge custom rules with `kix.rules // { ... }` to keep the built-in checks. A rule with `severity = "error"` fails the build only when `scorecard.maxDefaultLevel = "error"`, or when `scorecard.levels` or `scorecard.exceptions` sets it to `"error"`. When the cap lowers such a rule everywhere, because neither `scorecard.levels` nor `scorecard.exceptions` sets it, the build warns with `library.ruleLevelCapped`.
 
 Two details in `check` handle how Kubernetes represents PriorityClasses:
 
@@ -537,6 +537,7 @@ Package warnings use `library.packageWarning` unless the package declares a name
 | `library.k8sVersionOutsideSupported` | Cluster `k8sVersion` outside the range supported by the package's upstream project |
 | `library.k8sVersionOutsideWindow` | Cluster `k8sVersion` outside the Kubernetes versions supported by this version of Kix |
 | `library.packageDeprecated` | Instance uses a deprecated package |
+| `library.ruleLevelCapped` | A cluster's own scorecard rule has `severity = "error"`, but `scorecard.maxDefaultLevel` lowers it |
 | `library.noDnsInstance` | Cluster declares no DNS instance, so Kix does not wait for DNS to be ready before deploying workloads |
 | `library.consumerPodSecurityUnset` | Platform sets no Pod Security level for some namespaces of a consumer in `consumers`, so the consumer chooses it |
 | `library.consumerQuotaAvoidable` | Platform sets a quota for a consumer's `limits.cpu` or `limits.memory` without a `min` and `default` in `limitRange`, so a pod can run without a limit and the quota does not count it |
