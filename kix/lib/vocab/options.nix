@@ -325,6 +325,22 @@ in
       };
       description = "Gateway API HTTPRoute rule `timeouts` for this instance. When set, replaces any default `timeouts` set by the package; `null` keeps the package defaults. Ignored in Ingress mode.";
     };
+    filters = lib.mkOption {
+      type = lib.types.listOf (lib.types.attrsOf lib.types.anything);
+      default = [ ];
+      example = [
+        {
+          type = "ResponseHeaderModifier";
+          responseHeaderModifier.set = [
+            {
+              name = "X-Frame-Options";
+              value = "DENY";
+            }
+          ];
+        }
+      ];
+      description = "Gateway API `HTTPRouteFilter` entries for this instance, such as a header change or an `ExtensionRef` to a filter of the Gateway's implementation. Kix adds them to each HTTPRoute rule that it builds for the application's Services, after the package's own filters. Rules that the package writes in full do not get them. Only `ExtensionRef` and `RequestMirror` can be in a rule more than once, so an entry of another type replaces the package's filter of that type, and can be listed once here. Evaluation fails for a `RequestRedirect`, because these rules route to a Service, and when Kix writes an Ingress, because an Ingress has no filters.";
+    };
   };
 
   monitor = {

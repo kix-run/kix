@@ -219,32 +219,17 @@ fn sanitize(s: &str) -> String {
         .collect()
 }
 
-/// Walk a manifest looking for `spec.template.spec.containers[].image` and
-/// variants, recording each image against the owning-package bom-ref.
+/// Record each image the pods of `manifest` use against the owning-package
+/// bom-ref.
 fn collect_images(
     manifest: &Value,
     owner_bomref: &str,
     out: &mut BTreeMap<String, Vec<(String, String)>>,
 ) {
-    if let Some(spec) = kix::manifest::workload::pod_spec(manifest) {
-        for field in ["containers", "initContainers", "ephemeralContainers"] {
-            let Some(arr) = spec.get(field).and_then(|v| v.as_array()) else {
-                continue;
-            };
-            for c in arr {
-                let Some(image) = c.get("image").and_then(|v| v.as_str()) else {
-                    continue;
-                };
-                let name = c
-                    .get("name")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("<unnamed>")
-                    .to_string();
-                out.entry(image.to_string())
-                    .or_default()
-                    .push((owner_bomref.to_string(), name));
-            }
-        }
+    for (name, image) in kix::manifest::workload::images(manifest) {
+        out.entry(image.to_string())
+            .or_default()
+            .push((owner_bomref.to_string(), name.to_string()));
     }
 }
 

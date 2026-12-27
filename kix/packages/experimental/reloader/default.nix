@@ -582,7 +582,7 @@ in
             description = "Reloader in ${scope.namespaceName} failed to restart a workload in the last 15 minutes ({{ $value | humanize }} failures), so a workload may still run with an old Secret or ConfigMap. Check the reloader pod's log for the workload it names.";
           };
           ReloaderDown = {
-            expr = "sum by (namespace, service) (up{${selector}}) == 0 or absent(up{${selector}})";
+            expr = kix.targetDownExpr { inherit selector; };
             "for" = "10m";
             severity = "warning";
             summary = "no reloader pod in ${scope.namespaceName}/${name} is up; Secret rotations are applied once one is";

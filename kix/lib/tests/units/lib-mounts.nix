@@ -210,6 +210,58 @@ in
     |> withMounts [ tmp ]
   );
 
+  # An image volume is read-only, and takes the image as a set or as text.
+  lib-mounts-image =
+    let
+      w =
+        deployment { containers = [ (container "web") ]; }
+        |> withMounts [
+          (mount.image {
+            name = "model";
+            mountPath = "/model";
+            image = {
+              repository = "example/model";
+              tag = "1.0";
+              digest = "sha256:abc";
+              pullPolicy = "Always";
+            };
+          })
+          (mount.image {
+            name = "rules";
+            mountPath = "/rules";
+            subPath = "default";
+            image = "example/rules:2";
+          })
+        ];
+    in
+    w.spec.template.spec.volumes == [
+      {
+        name = "model";
+        image = {
+          reference = "example/model:1.0@sha256:abc";
+          pullPolicy = "Always";
+        };
+      }
+      {
+        name = "rules";
+        image.reference = "example/rules:2";
+      }
+    ]
+    &&
+      mainMounts "web" w == [
+        {
+          name = "model";
+          mountPath = "/model";
+          readOnly = true;
+        }
+        {
+          name = "rules";
+          mountPath = "/rules";
+          subPath = "default";
+          readOnly = true;
+        }
+      ];
+
   # emptyDir, secret, and the other constructors take readOnly, which
   # appears on the volumeMount only when set.
   lib-mounts-read-only =

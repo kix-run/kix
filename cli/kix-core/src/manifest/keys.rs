@@ -193,6 +193,10 @@ pub const IMPORT_NAME: &str = key!("import-name");
 /// namespace. Absent means the marker's namespace.
 pub const IMPORT_NAMESPACE: &str = key!("import-namespace");
 
+/// What a deploy waits for before it takes an import as ready. `existence`
+/// asks only that the object exists. Absent means the readiness of its kind.
+pub const IMPORT_WAIT_FOR: &str = key!("import-wait-for");
+
 /// Comma-separated keys an imported Secret must carry.
 pub const IMPORT_SECRET_KEYS: &str = key!("import-secret-keys");
 

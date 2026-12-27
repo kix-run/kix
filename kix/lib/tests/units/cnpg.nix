@@ -752,6 +752,58 @@ in
     )
     || throw "cnpg-cluster extraSpec locks: a locked path passed, or the control failed";
 
+  # With a `superuserPassword` dependency the Cluster names that Secret and
+  # waits for it, and extraSpec cannot set the same fields. A Secret without
+  # `username` is refused. Without the dependency the fields stay unset.
+  cnpg-cluster-superuser-password =
+    let
+      withSecret =
+        {
+          keys ? [
+            "username"
+            "password"
+          ],
+          extraSpec ? { },
+        }:
+        cnpg {
+          database = null;
+          clusterConfig = { inherit extraSpec; };
+          extra =
+            { ref, ... }:
+            {
+              instances.data = {
+                postgres.deps.superuserPassword = ref.data.postgres-login;
+                postgres-login = {
+                  package = secretPackage;
+                  config = {
+                    source = ./cnpg.nix;
+                    inherit keys;
+                  };
+                };
+              };
+            };
+        };
+      built = withSecret { };
+      cluster = byName "postgres" (ofKind "Cluster" (ms built));
+      plain = clusterSpec (cnpg {
+        database = null;
+      });
+    in
+    (
+      cluster.spec.enableSuperuserAccess
+      && cluster.spec.superuserSecret.name == "postgres-login"
+      && lib.hasInfix (hashOf built.instances.data.postgres-login.raw.root) (dependsOn cluster)
+      && !(plain ? enableSuperuserAccess)
+      && !(plain ? superuserSecret)
+      && evalFails (withSecret {
+        keys = [ "password" ];
+      })
+      && evalFails (withSecret {
+        extraSpec.enableSuperuserAccess = false;
+      })
+    )
+    || throw "cnpg-cluster superuser password: ${builtins.toJSON { inherit cluster plain; }}";
+
   # The role, its basic-auth password Secret, and the Database live in the
   # cluster's namespace; the role owns the database; the extensions reach
   # the Database.
@@ -2380,6 +2432,7 @@ in
       ];
       backupRules = [
         "CNPGWALArchivingFailing"
+        "CNPGWALArchivingStalled"
         "CNPGBackupMissing"
         "CNPGBackupNeverCompleted"
         "CNPGBackupFailed"

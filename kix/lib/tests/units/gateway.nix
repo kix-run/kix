@@ -208,7 +208,22 @@ in
     && !succeeds (contract.check scope (providerOut // { podNamespace = null; }))
     && !succeeds (contract.check scope (providerOut // { podSelector = { }; }))
     && succeeds (contract.check scope (providerOut // { backendNamespaces = [ "appns" ]; }))
-    && !succeeds (contract.check scope (providerOut // { backendNamespaces = "appns"; }));
+    && !succeeds (contract.check scope (providerOut // { backendNamespaces = "appns"; }))
+    && succeeds (
+      contract.check scope (
+        providerOut
+        // {
+          backendPods = [
+            {
+              namespace = "appns";
+              podSelector.app = "web";
+              ports = [ 8080 ];
+            }
+          ];
+        }
+      )
+    )
+    && !succeeds (contract.check scope (providerOut // { backendPods = [ "appns" ]; }));
 
   # A consumer accepts an import with only gatewayRef and refuses one
   # without it. A present optional field is still checked.
@@ -468,6 +483,112 @@ in
     )
     || throw "expose route options: ${builtins.toJSON route}";
 
+  # An instance's filters follow the package's on the rules Kix builds, and
+  # replace the package's filter of the same type. The package's extra rules
+  # keep their own. Through an Ingress they fail the build.
+  gateway-expose-instance-filters =
+    let
+      headers = value: {
+        type = "ResponseHeaderModifier";
+        responseHeaderModifier.set = [
+          {
+            name = "X-Frame-Options";
+            inherit value;
+          }
+        ];
+      };
+      extension = name: {
+        type = "ExtensionRef";
+        extensionRef = {
+          group = "gateway.envoyproxy.io";
+          kind = "HTTPRouteFilter";
+          inherit name;
+        };
+      };
+      extraRule = {
+        matches = [
+          {
+            path = {
+              type = "Exact";
+              value = "/old";
+            };
+          }
+        ];
+        filters = [
+          {
+            type = "RequestRedirect";
+            requestRedirect.path = {
+              type = "ReplaceFullPath";
+              replaceFullPath = "/";
+            };
+          }
+        ];
+      };
+      clusterWith =
+        routers: exposeArgs: filters:
+        mkCluster [
+          {
+            cluster.domain = "test.local";
+            instances = lib.recursiveUpdate routers {
+              appns.web = {
+                package = {
+                  meta.version = "test";
+                  options.ingress = kixlib.options.ingress;
+                  build = [
+                    (builtins.head backend.build)
+                    (kixlib.expose ({ service = "service"; } // exposeArgs))
+                  ];
+                };
+                config.ingress = {
+                  host = "web.test.local";
+                  inherit filters;
+                };
+              };
+            };
+          }
+        ];
+      viaGateway = clusterWith {
+        gatewayapi.gateway-api.package = import ../../../packages/experimental/gateway-api;
+        gwns.envoy-gateway-controller.package = import ../../../packages/experimental/envoy-gateway-controller;
+        gwns.gw.package = envoyGateway;
+      };
+      viaIngress = clusterWith {
+        ingressns.ingress-nginx.package = import ../../../packages/experimental/ingress-nginx;
+      };
+      rules =
+        (byName "web" (
+          ofKind "HTTPRoute" (
+            manifests (
+              viaGateway
+                {
+                  filters = [
+                    (headers "SAMEORIGIN")
+                    (extension "from-package")
+                  ];
+                  extraRules = [ extraRule ];
+                }
+                [
+                  (extension "from-instance")
+                  (headers "DENY")
+                ]
+            )
+          )
+        )).spec.rules;
+    in
+    (
+      builtins.head rules == extraRule
+      &&
+        (builtins.elemAt rules 1).filters == [
+          (extension "from-package")
+          (extension "from-instance")
+          (headers "DENY")
+        ]
+      && ofKind "Ingress" (manifests (viaIngress { } [ ])) != [ ]
+      && evalFails (viaIngress { } [ (headers "DENY") ])
+      && evalFails (viaGateway { } extraRule.filters)
+    )
+    || throw "expose instance filters: ${builtins.toJSON rules}";
+
   # A `paths` entry's `methods` becomes one HTTPRoute match per method on
   # its path; an entry without it matches every method. An empty list, an
   # unknown method, and `methods` through an Ingress fail the build.
@@ -648,6 +769,38 @@ in
     && succeeds (manifests plainHttp)
     && evalFails (via "web.test.local" "*.example.com" [ ])
     && urlOf (via "web.test.local" "*.test.local" [ "devices" ]) == "https://web.test.local";
+
+  # Where `backendNamespaces` names pods, an application is refused unless one
+  # entry has only labels of its Service's selector, and its pod port, 8080.
+  gateway-expose-needs-reachable-pods =
+    let
+      via =
+        backendNamespaces:
+        exposedVia {
+          package = envoyGateway;
+          config = { inherit backendNamespaces; };
+        } netpolOn;
+      entry = {
+        namespace = "appns";
+        podSelector."app.kubernetes.io/instance" = "web";
+        ports = [ 8080 ];
+      };
+      accepted = entries: succeeds (manifests (via entries));
+    in
+    accepted [ entry ]
+    && accepted [ (removeAttrs entry [ "ports" ]) ]
+    && accepted [ (removeAttrs entry [ "podSelector" ]) ]
+    && accepted [
+      (entry // { ports = [ 9090 ]; })
+      "appns"
+    ]
+    && accepted [
+      (entry // { ports = [ 9090 ]; })
+      entry
+    ]
+    && evalFails (via [ (entry // { ports = [ 80 ]; }) ])
+    && evalFails (via [ (entry // { podSelector.app = "other"; }) ])
+    && evalFails (via [ (entry // { namespace = "other"; }) ]);
 
   # An application in a namespace that `backendNamespaces` leaves out is
   # refused, and one in a listed namespace is not. Without network policy

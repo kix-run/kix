@@ -117,6 +117,9 @@ rec {
     in
     if collisions == [ ] then a // b else fail (error (builtins.concatStringsSep ", " collisions));
 
+  # Return the values with a `_type` in `attrs`, in nested sets down to
+  # `maxDepth`, and in lists at any of those levels. Leave out the keys in
+  # `excludeKeys` at every level.
   collectTypedAttrs =
     {
       excludeKeys ? [ ],
@@ -126,22 +129,19 @@ rec {
     let
       go =
         depth: a:
-        builtins.concatMap (
-          n:
-          let
-            v = a.${n};
-          in
-          if v == null then
-            [ ]
-          else if !(builtins.isAttrs v) then
-            [ ]
-          else if v ? _type then
-            [ v ]
-          else if depth >= maxDepth then
-            [ ]
-          else
-            go (depth + 1) v
-        ) (builtins.attrNames (removeAttrs a excludeKeys));
+        builtins.concatMap (n: visit depth a.${n}) (builtins.attrNames (removeAttrs a excludeKeys));
+      visit =
+        depth: v:
+        if builtins.isList v then
+          builtins.concatMap (visit depth) v
+        else if !(builtins.isAttrs v) then
+          [ ]
+        else if v ? _type then
+          [ v ]
+        else if depth >= maxDepth then
+          [ ]
+        else
+          go (depth + 1) v;
     in
     go 0 attrs;
 
