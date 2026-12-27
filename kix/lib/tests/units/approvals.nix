@@ -196,6 +196,13 @@ in
         capabilities = [ "CHOWN" ];
       } hostNetworkAgent;
       both = failed { hostPID = true; } hostNetworkAgent;
+      # An approval for image volumes, which every level allows, carries the
+      # id of its change record.
+      image = failed {
+        hostNetwork = true;
+        volumeTypes = [ "image" ];
+      } hostNetworkAgent;
+      ids = map (f: f.id or null);
     in
     (
       builtins.length extra == 1
@@ -209,6 +216,9 @@ in
         "hostPID"
       ] both
       && says [ "Set:  instances.web.app.approve = { hostNetwork = true; };" ] both
+      && says [ "volumeTypes image" ] image
+      && ids image == [ "K3522" ]
+      && ids allowed == [ null ]
     )
     || throw "unused: extra ${builtins.toJSON (messages extra)}; allowed ${builtins.toJSON (messages allowed)}; both ${builtins.toJSON (messages both)}";
 

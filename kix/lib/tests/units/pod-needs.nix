@@ -295,6 +295,20 @@ in
       && refused (agentPackage logAgentSpec { needs.privileged = "programs the kernel"; })
       # A capability the pods do not add.
       && refused (agentPackage logAgentSpec { needs.capabilities.SYS_ADMIN = "mounts filesystems"; })
+      # A reason for image volumes, which need no approval at any level.
+      && refused (
+        agentPackage (
+          logAgentSpec
+          // {
+            volumes = logAgentSpec.volumes ++ [
+              {
+                name = "model";
+                image.reference = "registry.example.com/model:1";
+              }
+            ];
+          }
+        ) { needs.volumeTypes.image = "reads the model"; }
+      )
       # An empty reason.
       && refused (agentPackage logAgentSpec { needs.hostPath = ""; })
       # The same package with a correct reason builds.

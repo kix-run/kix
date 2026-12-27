@@ -380,12 +380,16 @@ in
         if stale == [ ] then
           null
         else
-          fail {
-            message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets `needs` for ${builtins.concatStringsSep ", " stale}, but its pod spec does not use ${
-              if builtins.length stale == 1 then "it" else "them"
-            }.";
-            fix = "Remove the unused `needs` entries, or guard them with `lib.optionalAttrs` under the same option condition that enables the pod setting.";
-          };
+          fail (
+            {
+              message = "${builder} for ${args.kind or "?"} '${args.name or "?"}' sets `needs` for ${builtins.concatStringsSep ", " stale}, but its pod spec does not use ${
+                if builtins.length stale == 1 then "it" else "them"
+              }.";
+              fix = "Remove the unused `needs` entries, or guard them with `lib.optionalAttrs` under the same option condition that enables the pod setting.";
+            }
+            # The change record for image volumes, which need no approval.
+            // lib.optionalAttrs ((needs.volumeTypes or { }) ? image) { id = "K3522"; }
+          );
 
       # Refuse `needs.clusterAdmin` on a ClusterRole or ClusterRoleBinding
       # that grants less than cluster-admin, so a stale reason cannot reach
