@@ -748,6 +748,10 @@ in
           kind = "ConfigMap";
           name = "${controllerName'}-config";
           labels = controllerLabels;
+          # A running controller reloads this file as soon as it changes
+          # (internal/envoygateway/config/loader). It is not ready while it may
+          # not list a namespace the file names, so the roles come first.
+          requires = builtins.attrValues self.clusterRole ++ builtins.attrValues self.watchRole;
           data."envoy-gateway.yaml" = builtins.toJSON envoyGatewayConfig;
         };
 
@@ -843,7 +847,8 @@ in
               template = {
                 metadata = {
                   labels = controllerLabels;
-                  # The controller reads its configuration file at start.
+                  # A changed file restarts the controller, which also reloads
+                  # it by itself (see `config`).
                   annotations."checksum/config" = self.config.out.contentHash;
                 };
                 spec = {
