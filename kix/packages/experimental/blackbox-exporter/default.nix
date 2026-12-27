@@ -104,30 +104,51 @@ let
     };
   };
 
-  # Keys of the exporter's configuration that hold a credential in clear text
-  # (config.HTTPClientConfig in prometheus/common). Each has a `_file` form.
+  # Settings that hold a credential in clear text (the fields of type `Secret`
+  # in config/http_config.go of prometheus/common v0.74.0). Each has a
+  # `_file` form.
   credentialKeys = [
     "bearer_token"
+    "client_certificate_key"
     "client_secret"
     "credentials"
     "password"
   ];
 
-  # Return the paths in `value` that set one of `credentialKeys`.
+  # Header names, in lower case, whose value is a login. The exporter takes
+  # headers in `headers`, `proxy_connect_header`, and a gRPC module's
+  # `metadata`. The setting `authorization` is an attribute set.
+  loginHeaders = [
+    "authorization"
+    "proxy-authorization"
+  ];
+
+  # Return true for a URL with a login in it, such as
+  # `http://user:password@proxy.example.com`.
+  hasLogin = v: builtins.isString v && builtins.match "[^/?#]*(//)?[^/?#]*@.*" v != null;
+
+  # Return the paths under `value`, the setting `parent` at `path`, that hold
+  # a credential in clear text.
   credentialsIn =
-    path: value:
-    if builtins.isAttrs value then
-      builtins.concatLists (
-        lib.mapAttrsToList (
-          key: v:
-          if builtins.elem key credentialKeys && builtins.isString v then
-            [ "${path}.${key}" ]
-          else
-            credentialsIn "${path}.${key}" v
-        ) value
-      )
-    else
-      [ ];
+    path: parent: value:
+    builtins.concatLists (
+      lib.mapAttrsToList (
+        key: v:
+        let
+          here = "${path}.${key}";
+        in
+        if builtins.isAttrs v then
+          credentialsIn here key v
+        else
+          lib.optional (
+            builtins.elem key credentialKeys
+            || (parent == "tls_config" && key == "key")
+            || key == "secrets"
+            || builtins.elem (lib.toLower key) loginHeaders
+            || (key == "proxy_url" && hasLogin v)
+          ) here
+      ) value
+    );
 in
 {
   meta = {
@@ -255,18 +276,19 @@ in
           dep = probeCredentials;
         };
 
-        inlineCredentials = credentialsIn "modules" config.modules;
+        inlineCredentials = credentialsIn "modules" "" config.modules;
         modules =
           if inlineCredentials != [ ] then
             scope.fail {
               option = "modules";
               message = "${builtins.concatStringsSep ", " inlineCredentials} would land in a ConfigMap in clear text.";
-              fix = "Wire a secret as `deps.probeCredentials` and name its file under ${credentialsDir} with the `_file` form of the key.";
+              fix = "Wire a secret as `deps.probeCredentials` and name its file under ${credentialsDir}: with the `_file` form of a key, with `files` in place of `secrets`, and for an Authorization header with `authorization.credentials_file` or `basic_auth.password_file`. For a proxy with a login, set `proxy_from_environment` and give `HTTPS_PROXY` in `env` from a secret.";
             }
           else
             defaultModules // config.modules;
 
         unknown = lib.filterAttrs (_: probe: !(modules ? ${probe.module})) config.probes;
+        withLogin = builtins.attrNames (lib.filterAttrs (_: probe: hasLogin probe.target) config.probes);
 
         # Return where the probe `p` goes: whether its host is inside the
         # cluster, and the TCP ports it needs, or null for any port.
@@ -344,6 +366,14 @@ in
                 message = "Probe ${probe} names the module ${p.module}, which does not exist.";
                 fix = "Add it to modules, or use one of ${builtins.concatStringsSep ", " (builtins.attrNames modules)}.";
               }) unknown
+            )
+          else if withLogin != [ ] then
+            scope.fail (
+              map (probe: {
+                option = "probes.${probe}.target";
+                message = "The target of probe ${probe} has a login in it, which would land in the ServiceMonitor and in the `instance` label of its series.";
+                fix = "Take the login out of the URL, wire a secret as `deps.probeCredentials`, and use a module with `http.basic_auth` and `password_file`.";
+              }) withLogin
             )
           else if closed != { } then
             scope.fail (

@@ -180,29 +180,76 @@ in
     };
   });
 
-  blackbox-exporter-refuses-inline-credentials = evalFails (clusterWith {
-    config.modules.health = {
-      prober = "http";
-      http.basic_auth = {
-        username = "probe";
-        password = "example";
+  # The modules land in a ConfigMap. Every setting of a module that holds a
+  # credential in clear text is refused, and its file form is not.
+  blackbox-exporter-refuses-inline-credentials =
+    let
+      refused = lib.mapAttrs (
+        _: module:
+        evalFails (clusterWith {
+          config.modules.health = module;
+        })
+      );
+      http = settings: {
+        prober = "http";
+        http = settings;
       };
-    };
-  });
-
-  # Each setting that would make the build ambiguous has a control that passes.
-  blackbox-exporter-controls =
-    !(evalFails (clusterWith {
-      config = {
-        inherit probes;
-        modules.health = {
-          prober = "http";
-          http.basic_auth = {
-            username = "probe";
-            password_file = "/etc/blackbox_exporter_credentials/password";
-          };
+      file = "/etc/blackbox_exporter_credentials/value";
+      inline = refused {
+        password = http { basic_auth.password = "example"; };
+        credentials = http { authorization.credentials = "example"; };
+        bearerToken = http { bearer_token = "example"; };
+        clientSecret = http { oauth2.client_secret = "example"; };
+        clientKey = http { oauth2.client_certificate_key = "example"; };
+        tlsKey = http { tls_config.key = "example"; };
+        tcpTlsKey = {
+          prober = "tcp";
+          tcp.tls_config.key = "example";
+        };
+        header = http { headers.Authorization = "Bearer example"; };
+        headerInOtherCase = http { headers.PROXY-authorization = "Basic example"; };
+        headerSecrets = http { http_headers.X-Api-Key.secrets = [ "example" ]; };
+        proxyHeader = http { proxy_connect_header.Proxy-Authorization = [ "Basic example" ]; };
+        proxyUrl = http { proxy_url = "http://user:example@proxy.example.com:3128"; };
+        grpcMetadata = {
+          prober = "grpc";
+          grpc.metadata.authorization = [ "Bearer example" ];
         };
       };
+      accepted = refused {
+        password = http {
+          basic_auth = {
+            username = "probe";
+            password_file = file;
+          };
+        };
+        credentials = http { authorization.credentials_file = file; };
+        tlsKey = http { tls_config.key_file = file; };
+        header = http { headers.Accept = "text/html"; };
+        headerFiles = http { http_headers.X-Api-Key.files = [ file ]; };
+        proxyUrl = http { proxy_url = "http://proxy.example.com:3128"; };
+      };
+      wrong =
+        builtins.attrNames (lib.filterAttrs (_: r: !r) inline)
+        ++ builtins.attrNames (lib.filterAttrs (_: r: r) accepted);
+    in
+    wrong == [ ] || throw "blackbox-exporter credentials judged wrongly: ${toString wrong}";
+
+  # A target is a label of the probe's series.
+  blackbox-exporter-refuses-login-in-target =
+    let
+      refuses =
+        target:
+        evalFails (clusterWith {
+          config.probes.website = { inherit target; };
+        });
+    in
+    refuses "https://user:example@www.example.com/"
+    && !(refuses "https://www.example.com/@user?to=a@example.com");
+
+  blackbox-exporter-controls =
+    !(evalFails (clusterWith {
+      config = { inherit probes; };
     }));
 
   # A module needs one of the exporter's probers.
