@@ -35,6 +35,22 @@
 # can change it. One node's exporter down is left to
 # prometheus-default-rules (TargetDown).
 #
+# Nodes with different drives: the exporter scans for drives by itself. To
+# name them, give the first DaemonSet its `config.devices` and `affinity` or
+# `nodeSelector`, and add one entry to `extraInstances` for each other group
+# of nodes. All the DaemonSets are behind the one Service.
+#
+#   config.values = {
+#     config.devices = [ "/dev/nvme0" "/dev/nvme1" ];
+#     nodeSelector."example.com/drives" = "nvme";
+#     extraInstances = [
+#       {
+#         config.devices = [ "/dev/sda" ];
+#         nodeSelector."example.com/drives" = "sata";
+#       }
+#     ];
+#   };
+#
 # Limits: the chart's Service renders whether or not metrics are scraped.
 #
 # Chart:   https://prometheus-community.github.io/helm-charts
@@ -70,15 +86,9 @@ let
   fullname = "${releaseName}-prometheus-smartctl-exporter";
   serviceNameOf = config: config.values.fullnameOverride or fullname;
 
-  defaultValues = {
-    fullnameOverride = fullname;
-    image = {
-      repository = "quay.io/prometheuscommunity/smartctl-exporter";
-      # The chart renders `repository:tag` and has no digest value, so the
-      # digest goes in the tag.
-      tag = "${release}@sha256:cfe22c36d7d2fac48ebf619707305acb65eb0fb670656eb80f356e606d782bc1";
-    };
-
+  # What the chart reads for each DaemonSet by itself. It gives an entry of
+  # `extraInstances` none of the values the first DaemonSet has.
+  daemonSetDefaults = {
     resources = {
       requests = {
         cpu = "10m";
@@ -96,6 +106,18 @@ let
         operator = "Exists";
       }
     ];
+
+    hostNetwork = false;
+  };
+
+  defaultValues = daemonSetDefaults // {
+    fullnameOverride = fullname;
+    image = {
+      repository = "quay.io/prometheuscommunity/smartctl-exporter";
+      # The chart renders `repository:tag` and has no digest value, so the
+      # digest goes in the tag.
+      tag = "${release}@sha256:cfe22c36d7d2fac48ebf619707305acb65eb0fb670656eb80f356e606d782bc1";
+    };
 
     serviceMonitor.enabled = false;
     prometheusRules.enabled = false;
@@ -115,7 +137,7 @@ in
   options.values = lib.mkOption {
     type = lib.types.attrsOf lib.types.anything;
     default = { };
-    description = "Helm values to deep-merge with the chart's package-level values.";
+    description = "Helm values to deep-merge with the chart's package-level values. Each entry of `extraInstances` adds a DaemonSet, for nodes with other drives. It takes the package's `resources`, `tolerations`, and `hostNetwork` where it sets none.";
   };
 
   options.metrics = kix.options.monitor // {
@@ -132,7 +154,9 @@ in
       let
         resources = scope.helm.importChart {
           inherit chart scope releaseName;
-          values = lib.recursiveUpdate defaultValues (config.values or { });
+          values = lib.recursiveUpdate defaultValues config.values // {
+            extraInstances = map (lib.recursiveUpdate daemonSetDefaults) (config.values.extraInstances or [ ]);
+          };
         };
       in
       resources.mkParts {
