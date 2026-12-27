@@ -196,8 +196,9 @@ in
               A policy still allows every address on the port where Kix does
               not know each host the software calls: for an AWS bucket (its
               client picks the host), a repository address in a Secret, a
-              MongoDB server, and an Alertmanager's receivers. The same goes
-              for a service at an IP address, and the build then warns. A pod
+              MongoDB server, an OpenID Connect provider, and an
+              Alertmanager's receivers. The same goes for a service at an IP
+              address, and the build then warns. A pod
               whose package opens a port for other calls too keeps that rule,
               such as GlitchTip and Rocket.Chat on 443, and Harbor's core and
               jobservice on their `outsidePorts`.

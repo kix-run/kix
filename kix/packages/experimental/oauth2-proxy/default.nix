@@ -5,6 +5,21 @@
 # PrometheusRule. A visitor signs in at the OpenID Connect provider, and the
 # proxy then passes the requests on to the application.
 #
+# Who may sign in: whose email domain is in `emailDomains`, who is in a group of
+# `allowedGroups`, or, with both set, who meets both. The build stops when
+# neither is set.
+#
+# For how long: 12 hours (`env.OAUTH2_PROXY_COOKIE_EXPIRE`). Until then the
+# proxy does not ask the provider again, so somebody who is disabled there or
+# taken out of a group keeps access. `cookieRefresh` asks again at an interval.
+#
+# What else reaches the application: nothing stops a request that goes to it
+# another way. The build stops when the application's instance has an Ingress, a
+# route such as an HTTPRoute, or a Service of type LoadBalancer or NodePort,
+# unless `acceptedRoutes` names it. Kix sees only the objects of that instance,
+# so a route to the application from another one passes. With default deny in its
+# namespace only the proxy and the application's other consumers reach it.
+#
 # Dependencies:
 #   upstream (required)      the application: an instance or a Service that
 #                            publishes `out.fqdn` and `out.port`, spoken to
@@ -21,51 +36,38 @@
 #                            takes them.
 #   prometheus (optional)    the scraper whose builders it uses.
 #
-# Minimal instances, beside an application `reports` with no route of its own:
+# Minimal instances, for an application `reports`. At the provider, register the
+# redirect address `https://reports.example.com/oauth2/callback`.
 #
 #   instances.tools = {
+#     # Without this line the application gets a route of its own on a cluster
+#     # with `cluster.domain`, and the build stops.
+#     reports.partsOverlays = [ (_: _: _: { route = null; }) ];
+#     reports-login = {
+#       package = packages.secret;
+#       config.source = ./secrets/reports-login.sops.yaml;
+#       config.keys = [ "clientId" "clientSecret" "cookie-secret" ];
+#     };
+#     reports-provider.package = kix.mkImport {
+#       scope = "namespace";
+#       out = {
+#         issuerUrl = "https://login.example.com";
+#         credentials = ref.tools.reports-login;
+#       };
+#     };
 #     reports-sign-in = {
 #       package = packages.experimental.oauth2-proxy;
-#       deps.upstream = ref.tools.reports;
+#       deps = {
+#         upstream = ref.tools.reports;
+#         oidc = ref.tools.reports-provider;
+#         cookieSecret = ref.tools.reports-login;
+#       };
 #       config = {
 #         ingress.host = "reports.example.com";
 #         emailDomains = [ "example.com" ];
 #       };
 #     };
-#     # Without this line the application gets a route of its own on a cluster
-#     # with `cluster.domain`, and the build stops.
-#     reports.partsOverlays = [ (_: _: _: { route = null; }) ];
-#     reports-cookie = {
-#       package = packages.secret;
-#       aliases = [ "cookieSecret" ];
-#       config.source = ./secrets/reports-cookie.sops.yaml;
-#       config.keys = [ "cookie-secret" ];
-#     };
-#     reports-oidc.package = kix.mkImport {
-#       scope = "namespace";
-#       aliases = [ "oidc" ];
-#       out = {
-#         issuerUrl = "https://login.example.com";
-#         credentials = ref.tools.reports-oidc-client;
-#       };
-#     };
 #   };
-#
-# At the provider, register the redirect address
-# `https://<ingress.host>/oauth2/callback`.
-#
-# What protects the application: the proxy checks every request that comes
-# through it, and nothing stops a request that goes to the application another
-# way. The build stops when the application's instance has an Ingress, a route
-# such as an HTTPRoute, or a Service of type LoadBalancer or NodePort, unless
-# `acceptedRoutes` names it. Kix sees only the objects of that instance, so a
-# route to the application from another one passes. With default deny in its
-# namespace only the proxy and the application's other consumers reach it.
-#
-# Who may sign in: everyone at the provider whose email domain is in
-# `emailDomains`, and, when `allowedGroups` is set, who is in one of those
-# groups too. Paths open to everyone take `extraArgs`, such as
-# `--skip-auth-route=GET=^/health$`.
 #
 # What the application receives: `X-Forwarded-User`, `X-Forwarded-Email`,
 # `X-Forwarded-Preferred-Username`, and `X-Forwarded-Groups` say who the
@@ -73,23 +75,17 @@
 # the visitor sent.
 #
 # Forwarding headers: the proxy ignores `X-Forwarded-*` and `X-Real-IP` from
-# callers, because the package tells it the address of the route. Its log then
-# names the Gateway's or the Ingress controller's pod as the client. To log the
-# visitor's address, set `--reverse-proxy=true` in `extraArgs` together with
-# `--trusted-proxy-ip` for the addresses of those pods.
-#
-# Slow answers: when the application has not begun its answer after 30
-# seconds, the proxy gives up and answers 502. For an application that takes
-# longer, set for example `--upstream-timeout=5m` in `extraArgs`.
+# callers. `env.OAUTH2_PROXY_REVERSE_PROXY` and
+# `env.OAUTH2_PROXY_TRUSTED_PROXY_IPS` change that.
 #
 # Sessions are in the visitor's cookie, encrypted with `cookieSecret`. The
 # pods keep nothing, and a new `cookieSecret` signs everyone out.
 #
 # Availability: one replica at `none`, two from `pod` up.
 #
-# Network policy: the proxy reaches the application and TCP 443 outside the
-# cluster, where the provider is. A provider on another port, or inside the
-# cluster, needs an entry in `networkPolicy.platformIntents`.
+# Network policy: the proxy reaches the application, and the port of the
+# provider's address on every host outside the cluster. A provider inside the
+# cluster needs an entry in `networkPolicy.platformIntents`.
 #
 # Alerts:
 #   OAuth2ProxyDown (critical)          no proxy answers its scrape, so nobody
@@ -100,8 +96,7 @@
 #
 # `out`: the Service's `name`, `fqdn`, and `port`, and `version`.
 #
-# Escape hatches: `extraArgs` takes every flag the package does not set, and
-# `env` every other setting as `OAUTH2_PROXY_<NAME>`.
+# Escape hatch: `env` takes every other setting as `OAUTH2_PROXY_<NAME>`.
 #
 # Limits: one application over HTTP. An application that speaks TLS inside the
 # cluster is untested.
@@ -124,20 +119,8 @@ in
     version = release;
     description = "OAuth2 Proxy: a sign-in in front of an application";
     owner = "platform";
-    network.intents.provider.egress = [
-      {
-        to = "world";
-        ports = [
-          {
-            port = 443;
-            protocol = "TCP";
-          }
-        ];
-      }
-    ];
   };
 
-  # An application with an address of its own can be reached without a sign-in.
   assertions =
     { config, deps, ... }:
     let
@@ -179,6 +162,13 @@ in
     in
     [
       {
+        assertion = config.emailDomains != [ ] || config.allowedGroups != [ ];
+        option = "emailDomains";
+        message = "Neither `emailDomains` nor `allowedGroups` is set, so the proxy does not know who may sign in.";
+        fix = "Set `emailDomains`, `allowedGroups`, or both. `emailDomains = [ \"*\" ];` admits every account the provider lets in.";
+      }
+      # An application with an address of its own can be reached without a sign-in.
+      {
         assertion = open == [ ];
         dependency = "upstream";
         message = "The application can also be reached without this sign-in, through ${lib.concatStringsSep ", " open}.";
@@ -194,16 +184,24 @@ in
     };
 
     emailDomains = lib.mkOption {
-      type = lib.types.nonEmptyListOf (lib.types.strMatching "[^[:space:],@]+");
+      type = lib.types.listOf (lib.types.strMatching "[^[:space:],@]+");
+      default = [ ];
       example = [ "example.com" ];
-      description = "Email domains whose accounts may sign in. `[ \"*\" ]` admits every account the provider lets in, which at a public provider is everyone.";
+      description = "Email domains whose accounts may sign in. The empty list leaves the choice to `allowedGroups`. `[ \"*\" ]` admits every account the provider lets in, which at a public provider is everyone.";
     };
 
     allowedGroups = lib.mkOption {
-      type = lib.types.listOf lib.types.nonEmptyStr;
+      type = lib.types.listOf (lib.types.strMatching "[^,]+");
       default = [ ];
       example = [ "finance" ];
-      description = "Groups whose members may sign in. A visitor needs to be in one of them, and in one of `emailDomains`. The empty list asks for no group. The provider must send the groups in the claim `groups`, or in the one `--oidc-groups-claim` names.";
+      description = "Groups whose members may sign in. With `emailDomains` set too, a visitor needs both. The provider must send the groups in the claim `groups`, or in the one `env.OAUTH2_PROXY_OIDC_GROUPS_CLAIM` names. Some providers send them only when `oidc.scopes` has `groups`.";
+    };
+
+    cookieRefresh = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "([0-9]+[hms])+");
+      default = null;
+      example = "5m";
+      description = "How often the proxy asks the provider again whether a visitor may still sign in, and in which groups the visitor is. Null asks only when the session ends. The provider must give a refresh token, which some do only when `oidc.scopes` has `offline_access`. At a provider that replaces the refresh token at each use, leave this null: requests that a page sends at the same time then sign the visitor out.";
     };
 
     acceptedRoutes = lib.mkOption {
@@ -232,13 +230,8 @@ in
       };
     };
 
-    env = kix.options.env;
-
-    extraArgs = lib.mkOption {
-      type = lib.types.listOf lib.types.str;
-      default = [ ];
-      example = [ "--skip-auth-route=GET=^/health$" ];
-      description = "Flags appended after the package's. The build refuses a flag that an option or a dependency sets.";
+    env = kix.options.env // {
+      description = "More settings of oauth2-proxy, each as `OAUTH2_PROXY_<NAME>`: a string, a `fieldRef` source, or a `secretKeyRef` source. Commas separate the entries of a list, such as `OAUTH2_PROXY_SKIP_AUTH_ROUTES`, whose paths are open to everyone. `OAUTH2_PROXY_UPSTREAM_TIMEOUT` is the time the application has to begin its answer (`30s`). `OAUTH2_PROXY_REDIRECT_URL` replaces the address of the route. Null removes a default. The proxy ignores a name it does not know.";
     };
 
     ingress = kix.options.ingress;
@@ -274,70 +267,54 @@ in
           keys = [ "cookie-secret" ];
         };
 
-        inherit (self.exposure) url;
-        ownedBy = option: "the option `${option}` sets it.";
-
-        # oauth2-proxy parses flags with pflag. A flag wins over the
-        # OAUTH2_PROXY_ variable of the same setting.
-        args = kix.mergeArgs {
-          inherit scope;
-          parser = "gnu";
-          args = [
-            {
-              flags = [
-                "--http-address=0.0.0.0:${toString httpPort}"
-                "--metrics-address=0.0.0.0:${toString metricsPort}"
-              ];
-              reason = "the Service, the probes, and the scrape use these ports.";
-            }
-            {
-              flags = [ "--upstream=${application}" ];
-              reason = "it is the `upstream` dependency's address.";
-            }
-            {
-              flags = [
-                "--provider=oidc"
-                "--oidc-issuer-url=${client.issuerUrl}"
-              ];
-              reason = "the `oidc` dependency names the provider.";
-            }
-            {
-              flags = [ "--redirect-url=${url}/oauth2/callback" ];
-              reason = "it follows the instance's route.";
-            }
-            {
-              flags = [ "--scope=${lib.concatStringsSep " " config.oidc.scopes}" ];
-              reason = ownedBy "oidc.scopes";
-            }
-            {
-              flags = map (domain: "--email-domain=${domain}") config.emailDomains;
-              reason = ownedBy "emailDomains";
-            }
-          ]
-          ++ lib.optional (config.allowedGroups != [ ]) {
-            flags = map (group: "--allowed-group=${group}") config.allowedGroups;
-            reason = ownedBy "allowedGroups";
-          }
-          ++ [
-            # Defaults that `extraArgs` may replace.
-            "--code-challenge-method=S256"
-            # The proxy's own default, `force`, asks the provider for the
-            # visitor's consent at every sign-in.
-            "--approval-prompt=auto"
-            "--skip-provider-button=true"
-            "--silence-ping-logging=true"
-            # A browser keeps no Secure cookie from a plain HTTP address, so
-            # the sign-in would never end there.
-            "--cookie-secure=${lib.boolToString (lib.hasPrefix "https://" url)}"
-          ];
-        } config.extraArgs;
+        redirectUrl =
+          if builtins.isString (config.env.OAUTH2_PROXY_REDIRECT_URL or null) then
+            config.env.OAUTH2_PROXY_REDIRECT_URL
+          else
+            "${self.exposure.url}/oauth2/callback";
 
         env = kix.mkEnvVars (
           kix.mergeEnv {
             inherit scope;
+            defaults = {
+              OAUTH2_PROXY_REDIRECT_URL = redirectUrl;
+              OAUTH2_PROXY_CODE_CHALLENGE_METHOD = "S256";
+              # oauth2-proxy accepts a sign-in without checking its nonce unless
+              # this is false.
+              OAUTH2_PROXY_INSECURE_OIDC_SKIP_NONCE = "false";
+              # The proxy's own default, `force`, asks the provider for the
+              # visitor's consent at every sign-in.
+              OAUTH2_PROXY_APPROVAL_PROMPT = "auto";
+              OAUTH2_PROXY_SKIP_PROVIDER_BUTTON = "true";
+              OAUTH2_PROXY_SILENCE_PING_LOGGING = "true";
+              OAUTH2_PROXY_COOKIE_EXPIRE = "12h";
+              # A browser sends the cookie with a link from another site, and not
+              # with a form or a script there.
+              OAUTH2_PROXY_COOKIE_SAMESITE = "lax";
+              # A browser keeps no Secure cookie from a plain HTTP address, so
+              # the sign-in would never end there.
+              OAUTH2_PROXY_COOKIE_SECURE = lib.boolToString (lib.hasPrefix "https://" redirectUrl);
+              # The proxy needs the provider's tokens in the cookie only to ask
+              # again. With them it can outgrow the header limit of a server.
+              OAUTH2_PROXY_SESSION_COOKIE_MINIMAL = lib.boolToString (config.cookieRefresh == null);
+            };
             owned = [
               {
                 vars = {
+                  OAUTH2_PROXY_HTTP_ADDRESS = "0.0.0.0:${toString httpPort}";
+                  OAUTH2_PROXY_METRICS_ADDRESS = "0.0.0.0:${toString metricsPort}";
+                };
+                reason = "The Service, the probes, and the scrape use these ports.";
+              }
+              {
+                vars.OAUTH2_PROXY_UPSTREAMS = application;
+                from = "the upstream dependency";
+                fix = "Wire another application through deps.upstream.";
+              }
+              {
+                vars = {
+                  OAUTH2_PROXY_PROVIDER = "oidc";
+                  OAUTH2_PROXY_OIDC_ISSUER_URL = client.issuerUrl;
                   OAUTH2_PROXY_CLIENT_ID = client.credentials.out.keyRef "clientId";
                   OAUTH2_PROXY_CLIENT_SECRET = client.credentials.out.keyRef "clientSecret";
                 };
@@ -351,18 +328,29 @@ in
                 from = "the cookieSecret dependency";
                 fix = "Wire another secret through deps.cookieSecret.";
               }
+              (ofOption "oidc.scopes" {
+                OAUTH2_PROXY_SCOPE = lib.concatStringsSep " " config.oidc.scopes;
+              })
+              (ofOption "emailDomains" {
+                # The proxy refuses to start without a domain.
+                OAUTH2_PROXY_EMAIL_DOMAINS =
+                  if config.emailDomains == [ ] then "*" else lib.concatStringsSep "," config.emailDomains;
+              })
+              (ofOption "allowedGroups" {
+                OAUTH2_PROXY_ALLOWED_GROUPS =
+                  if config.allowedGroups == [ ] then null else lib.concatStringsSep "," config.allowedGroups;
+              })
+              (ofOption "cookieRefresh" { OAUTH2_PROXY_COOKIE_REFRESH = config.cookieRefresh; })
             ];
           } config.env
         );
+        ofOption = option: vars: {
+          inherit vars;
+          from = "the ${option} option";
+          fix = "Set ${option} instead.";
+        };
       in
       {
-        serviceAccount = scope.mkResource {
-          apiVersion = "v1";
-          kind = "ServiceAccount";
-          inherit name;
-          extra.automountServiceAccountToken = false;
-        };
-
         deployment = scope.mkDeployment {
           inherit name;
           spec = {
@@ -376,15 +364,11 @@ in
             template = {
               # The proxy reads both secrets at start. A Secret that Kix does
               # not build has no hash.
-              metadata.annotations =
-                lib.optionalAttrs (client.credentials.out ? contentHash) {
-                  "checksum/oidc-client" = client.credentials.out.contentHash;
-                }
-                // lib.optionalAttrs (cookie.out ? contentHash) {
-                  "checksum/cookie-secret" = cookie.out.contentHash;
-                };
+              metadata.annotations = lib.filterAttrs (_: v: v != null) {
+                "checksum/oidc-client" = client.credentials.out.contentHash or null;
+                "checksum/cookie-secret" = cookie.out.contentHash or null;
+              };
               spec = {
-                serviceAccountName = self.serviceAccount.out.name;
                 automountServiceAccountToken = false;
                 # Kubernetes' default. The proxy ends open requests on SIGTERM.
                 terminationGracePeriodSeconds = 30;
@@ -399,7 +383,7 @@ in
                     name = "oauth2-proxy";
                     image = kix.image.ref config.image;
                     imagePullPolicy = config.image.pullPolicy;
-                    inherit args env;
+                    inherit env;
                     ports = [
                       (kix.port "http" httpPort)
                       (kix.port "metrics" metricsPort)
@@ -446,18 +430,29 @@ in
           }
           |> scope.mkResource;
 
+        providerEgress = kix.contracts.oidc.helpers.egressPolicy {
+          inherit scope client;
+          name = "${name}-provider-egress";
+          selector = self.deployment.out.selector;
+        };
+
         root = {
           resource = self.service;
           out.version = kix.image.version config.image;
-          requires = [
-            self.serviceAccount
+          requires = builtins.filter (part: part != null) [
             self.deployment
+            self.providerEgress
           ];
         };
       }
     )
 
-    (kix.expose { service = "service"; })
+    (kix.expose {
+      service = "service";
+      # With `cookieRefresh`, or for a visitor in many groups, the cookie is
+      # larger than the 4k that ingress-nginx takes, which then answers 502.
+      defaultAnnotations."nginx.ingress.kubernetes.io/proxy-buffer-size" = "16k";
+    })
 
     (
       {

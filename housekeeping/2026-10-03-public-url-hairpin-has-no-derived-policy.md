@@ -10,6 +10,8 @@ only `world:443` or `world:80` egress. With kube-proxy, Cilium sees the load
 balancer address and the request passes as `world`. With
 `kubeProxyReplacement`, Cilium translates the address to the controller pod
 before policy, the destination is in the cluster, and default deny drops it.
+`oauth2-proxy` reads the provider's configuration at start, so with a provider in
+the cluster its pod does not start, where Harbor and Immich lose only the sign-in.
 Nothing in `kix.expose` or the exposure record tells a client which pods
 answer a public URL from inside the cluster. See the harbor and immich
 headers.

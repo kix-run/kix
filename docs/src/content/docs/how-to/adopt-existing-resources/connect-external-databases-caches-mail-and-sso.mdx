@@ -83,41 +83,7 @@ If the consuming application does not use OIDC discovery (such as `grafana`), al
 
 ### An application with no sign-in of its own
 
-Put `oauth2-proxy` in front of it. The proxy takes the `oidc` dependency, and
-the application is its `upstream`:
-
-```nix title="cluster.nix"
-instances.tools = {
-  # Leaves the application without a route of its own.
-  reports.partsOverlays = [ (_: _: _: { route = null; }) ];
-  reports-sign-in = {
-    package = packages.experimental.oauth2-proxy;
-    deps.upstream = ref.tools.reports;
-    config = {
-      ingress.host = "reports.example.com";
-      emailDomains = [ "example.com" ];
-    };
-  };
-  reports-cookie = {
-    package = packages.secret;
-    aliases = [ "cookieSecret" ];
-    config = {
-      source = ./secrets/reports-cookie.sops.yaml;
-      keys = [ "cookie-secret" ];
-    };
-  };
-};
-```
-
-At the provider, register `https://reports.example.com/oauth2/callback` as the
-redirect address. `openssl rand -hex 16` makes a value for `cookie-secret`.
-
-A request that reaches the application another way needs no sign-in. The build
-therefore stops when the application's instance has an Ingress, an HTTPRoute, or
-a Service of type `LoadBalancer` or `NodePort`. With `cluster.domain` set, an
-application that uses `kix.expose` gets such a route by itself, and the
-`partsOverlays` line above removes it. When another way in is meant, name it in
-`acceptedRoutes`, such as `[ "Ingress/reports-api" ]`.
+[Put a sign-in in front of it](/docs/how-to/platform-capabilities/put-a-sign-in-in-front-of-an-application/) with `oauth2-proxy`, which takes the same `oidc` dependency.
 
 ## Check the contract wiring
 

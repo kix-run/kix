@@ -15,6 +15,8 @@
   lib,
   mkContract,
   credentialsField,
+  endpoints,
+  operandPolicy,
   ...
 }:
 let
@@ -94,6 +96,29 @@ let
                 });
             }
         );
+
+      # Build a network policy that lets the pods `selector` matches reach the
+      # provider outside the cluster, or return null without a `client` (from
+      # `helpers.client`). It opens the port of the issuer's address on every
+      # host, because a provider can serve its other addresses, such as the one
+      # for tokens, on another host.
+      egressPolicy =
+        {
+          scope,
+          name,
+          selector,
+          client,
+        }:
+        if client == null then
+          null
+        else
+          operandPolicy {
+            inherit scope name selector;
+            # The pods are the caller's own workload, which has a pod
+            # template in the build.
+            operandOf = null;
+            outside = [ ((endpoints.parseUrl client.issuerUrl).port or 443) ];
+          };
     };
 
     # Build the `oidc` option set for a consumer package. Pass `autoLogin =

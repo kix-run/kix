@@ -277,6 +277,7 @@ Two kinds of instance satisfy `oidc`, both placed in the application's namespace
 | Helper | Signature | Behavior |
 | --- | --- | --- |
 | `kix.contracts.oidc.helpers.client` | `{ scope, oidc, arg ? "oidc" } -> attrset or null` | Returns `null` when `oidc` is `null`, or validates `oidc` and returns `{ issuerUrl; endpoints; credentials; }` when bound (reading `.endpoints` fails through `scope.fail` if the provider omits `out.endpoints`). If the package takes the dependency under another name, pass that name as `arg` so errors name it. Passing the removed `options` argument fails with `[K6136]`. |
+| `kix.contracts.oidc.helpers.egressPolicy` | `{ scope, name, selector, client } -> resource or null` | Takes the result of `helpers.client` as `client`. Returns a network policy that lets the pods matching `selector` reach the port of `client.issuerUrl` on any address outside the cluster, or `null` when `client` is `null`. A provider can serve its tokens on another host than its issuer, so the policy names no host. |
 | `kix.contracts.oidc.options` | `{ scopes, autoLogin ? null } -> option attrset` | Declares `scopes` (`listOf str` that must include `"openid"`, defaulting to `scopes`) and, when `autoLogin != null`, `autoLogin` (`bool`, default `false`). |
 | `kix.contracts.oidc.fields.credentials.keys` | `[ "clientId" "clientSecret" ]` | Required key names on `out.credentials`. |
 | `kix.contracts.oidc.helpers.endpointKeys` | `[ "authorizationUrl" "tokenUrl" "userinfoUrl" ]` | Required attribute names when `out.endpoints` is set. |

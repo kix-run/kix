@@ -40,8 +40,7 @@
         "authenticatedSmtpImport",
         "keycloakOidcClient",
         "externalOidcImport"
-      ],
-      "unverifiedNixBlocks": 1
+      ]
     },
     {
       "page": "adopt-existing-resources/handle-server-side-apply-conflicts-safely",
@@ -905,6 +904,14 @@
       "offlineCaptures": [
         "how-to/platform-hostpath/check",
         "how-to/platform-hostpath/deployment"
+      ]
+    },
+    {
+      "page": "platform-capabilities/put-a-sign-in-in-front-of-an-application",
+      "scenario": "platform",
+      "status": "implemented",
+      "snippets": [
+        "signInProxy"
       ]
     },
     {

@@ -474,6 +474,49 @@ kix.buildCluster {
           };
         };
         # endregion:externalOidcImport
+
+        # region:signInProxy
+        instances.tools = {
+          reports = {
+            package = webPackage;
+            # The application gets no route of its own.
+            partsOverlays = [ (_: _: _: { route = null; }) ];
+          };
+
+          reports-login = {
+            package = packages.secret;
+            config = {
+              source = ./dev-secrets/reports-login.sops.yaml;
+              keys = [
+                "clientId"
+                "clientSecret"
+                "cookie-secret"
+              ];
+            };
+          };
+
+          reports-provider.package = kix.mkImport {
+            scope = "namespace";
+            out = {
+              issuerUrl = "https://login.example.com";
+              credentials = ref.tools.reports-login;
+            };
+          };
+
+          reports-sign-in = {
+            package = packages.experimental.oauth2-proxy;
+            deps = {
+              upstream = ref.tools.reports;
+              oidc = ref.tools.reports-provider;
+              cookieSecret = ref.tools.reports-login;
+            };
+            config = {
+              ingress.host = "reports.example.com";
+              emailDomains = [ "example.com" ];
+            };
+          };
+        };
+        # endregion:signInProxy
       }
     )
   ];

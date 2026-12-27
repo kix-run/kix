@@ -1,10 +1,11 @@
-# Tests for the oauth2-proxy package: the flags from its options and
+# Tests for the oauth2-proxy package: the variables from its options and
 # dependencies, the secrets it reads, its alerts, and what it refuses.
 # Loaded by ../default.nix with the other files in this directory.
 
 {
   lib,
   mkCluster,
+  netpolOn,
   manifests,
   ofKind,
   byName,
@@ -28,123 +29,229 @@ let
       scheme ? "https",
       host ? "reports.example.com",
       domain ? null,
+      issuerUrl ? "https://login.example.com",
+      modules ? [ ],
       instances ? { },
       availability ? { },
     }:
-    mkCluster [
-      (
-        { ref, ... }:
-        {
-          cluster = { inherit domain; };
-          instances.edge.ingressNginx.package = eval.mkImport {
-            out = {
-              ingressClassName = "nginx";
-              externalRouter = { inherit scheme; };
-            };
-          };
-          instances.monitoring.prometheus.package = prometheusStub;
-          instances.tools = {
-            reports = {
-              package = serviceRefPackage;
-              config = {
-                selector.app = "reports";
-                ports = [ { port = 3000; } ];
+    mkCluster (
+      modules
+      ++ [
+        (
+          { ref, ... }:
+          {
+            cluster = { inherit domain; };
+            instances.edge.ingressNginx.package = eval.mkImport {
+              out = {
+                ingressClassName = "nginx";
+                externalRouter = { inherit scheme; };
               };
             };
-            sign-in = {
-              package = proxyPackage;
-              deps.upstream = ref.tools.reports;
-              config = {
-                ingress = { inherit host; };
-                emailDomains = [ "example.com" ];
-              }
-              // config;
-            }
-            // availability;
-            cookie = {
-              package = secretPackage;
-              aliases = [ "cookieSecret" ];
-              config.stringData.cookie-secret = "0123456789abcdef";
-            };
-            client = {
-              package = secretPackage;
-              config.stringData = {
-                clientId = "reports";
-                clientSecret = "test value";
-              };
-            };
-            provider = {
-              aliases = [ "oidc" ];
-              package = eval.mkImport {
-                scope = "namespace";
-                out = {
-                  issuerUrl = "https://login.example.com";
-                  credentials = ref.tools.client;
+            instances.monitoring.prometheus.package = prometheusStub;
+            instances.tools = {
+              reports = {
+                package = serviceRefPackage;
+                config = {
+                  selector.app = "reports";
+                  ports = [ { port = 3000; } ];
                 };
               };
-            };
+              sign-in = {
+                package = proxyPackage;
+                deps.upstream = ref.tools.reports;
+                config = {
+                  ingress = { inherit host; };
+                  emailDomains = [ "example.com" ];
+                }
+                // config;
+              }
+              // availability;
+              cookie = {
+                package = secretPackage;
+                aliases = [ "cookieSecret" ];
+                config.stringData.cookie-secret = "0123456789abcdef";
+              };
+              client = {
+                package = secretPackage;
+                config.stringData = {
+                  clientId = "reports";
+                  clientSecret = "test value";
+                };
+              };
+              provider = {
+                aliases = [ "oidc" ];
+                package = eval.mkImport {
+                  scope = "namespace";
+                  out = {
+                    inherit issuerUrl;
+                    credentials = ref.tools.client;
+                  };
+                };
+              };
+            }
+            // instances;
           }
-          // instances;
-        }
-      )
-    ];
+        )
+      ]
+    );
 
   deploymentOf = args: byName "sign-in" (ofKind "Deployment" (manifests (clusterWith args)));
   containerOf = args: builtins.head (deploymentOf args).spec.template.spec.containers;
-  hasFlags = flags: args: lib.all (f: builtins.elem f (containerOf args).args) flags;
+  # The variables of the proxy, without the prefix, by name.
+  envOf =
+    args:
+    lib.listToAttrs (
+      map (
+        e: lib.nameValuePair (lib.removePrefix "OAUTH2_PROXY_" e.name) (e.value or e.valueFrom)
+      ) (containerOf args).env
+    );
+  # Throw unless `args` gives each variable in `expected` its value there,
+  # where null stands for a variable that is not set.
+  hasEnv =
+    expected: args:
+    let
+      env = envOf args;
+      got = lib.mapAttrs (name: _: env.${name} or null) expected;
+    in
+    got == expected || throw "oauth2-proxy variables: ${builtins.toJSON got}";
 in
 {
   # The upstream's address, the provider, and the redirect address come from
   # the dependencies and the route.
-  oauth2-proxy-flags =
-    hasFlags [
-      "--upstream=http://reports.tools.svc.cluster.local:3000/"
-      "--oidc-issuer-url=https://login.example.com"
-      "--redirect-url=https://reports.example.com/oauth2/callback"
-      "--email-domain=example.com"
-      "--scope=openid email profile"
-      "--cookie-secure=true"
-      "--approval-prompt=auto"
-    ] { }
-    # Forwarding headers count only when an instance asks for it.
-    && !(lib.any (lib.hasPrefix "--reverse-proxy") (containerOf { }).args)
-    && !(lib.any (lib.hasPrefix "--allowed-group") (containerOf { }).args)
+  oauth2-proxy-env =
+    hasEnv {
+      UPSTREAMS = "http://reports.tools.svc.cluster.local:3000/";
+      OIDC_ISSUER_URL = "https://login.example.com";
+      REDIRECT_URL = "https://reports.example.com/oauth2/callback";
+      SCOPE = "openid email profile";
+      COOKIE_SECURE = "true";
+      COOKIE_EXPIRE = "12h";
+      COOKIE_SAMESITE = "lax";
+      INSECURE_OIDC_SKIP_NONCE = "false";
+      # Forwarding headers count only when an instance asks for it.
+      REVERSE_PROXY = null;
+    } { }
+    && !((containerOf { }) ? args);
+
+  # Domains, groups, or both decide who may sign in. With groups alone, every
+  # domain passes.
+  oauth2-proxy-who-may-sign-in =
+    hasEnv
+      {
+        EMAIL_DOMAINS = "example.com,example.org";
+        ALLOWED_GROUPS = null;
+      }
+      {
+        config.emailDomains = [
+          "example.com"
+          "example.org"
+        ];
+      }
     &&
-      hasFlags
-        [
-          "--email-domain=*"
-          "--allowed-group=finance"
-          "--allowed-group=audit"
-        ]
+      hasEnv
+        {
+          EMAIL_DOMAINS = "*";
+          ALLOWED_GROUPS = "finance,audit";
+        }
         {
           config = {
-            emailDomains = [ "*" ];
+            emailDomains = [ ];
             allowedGroups = [
               "finance"
               "audit"
             ];
           };
         }
-    || throw "oauth2-proxy flags: ${builtins.toJSON (containerOf { }).args}";
+    && evalFails (clusterWith {
+      config.emailDomains = [ ];
+    })
+    && evalFails (clusterWith {
+      config.emailDomains = [ "@example.com" ];
+    })
+    # The proxy reads a comma as the start of the next group.
+    && evalFails (clusterWith {
+      config.allowedGroups = [ "cn=finance,ou=groups" ];
+    });
 
-  # A browser keeps no Secure cookie from a plain HTTP address.
-  oauth2-proxy-cookie-follows-the-scheme = hasFlags [
-    "--redirect-url=http://reports.example.com/oauth2/callback"
-    "--cookie-secure=false"
-  ] { scheme = "http"; };
+  # The cookie holds the provider's tokens only when the proxy needs them to
+  # ask the provider again.
+  oauth2-proxy-cookie-refresh =
+    hasEnv {
+      COOKIE_REFRESH = null;
+      SESSION_COOKIE_MINIMAL = "true";
+    } { }
+    && hasEnv {
+      COOKIE_REFRESH = "5m";
+      SESSION_COOKIE_MINIMAL = "false";
+    } { config.cookieRefresh = "5m"; }
+    && evalFails (clusterWith {
+      config.cookieRefresh = "5 minutes";
+    });
+
+  # A browser keeps no Secure cookie from a plain HTTP address. An address in
+  # `env` replaces the route's, and needs no route.
+  oauth2-proxy-redirect-address =
+    hasEnv {
+      REDIRECT_URL = "http://reports.example.com/oauth2/callback";
+      COOKIE_SECURE = "false";
+    } { scheme = "http"; }
+    &&
+      hasEnv
+        {
+          REDIRECT_URL = "https://reports.example.net/oauth2/callback";
+          COOKIE_SECURE = "true";
+        }
+        {
+          host = null;
+          config.env.OAUTH2_PROXY_REDIRECT_URL = "https://reports.example.net/oauth2/callback";
+        };
+
+  # The proxy reaches the port in the provider's address, and no other port
+  # outside the cluster.
+  oauth2-proxy-provider-egress =
+    let
+      worldPorts =
+        issuerUrl:
+        lib.concatMap (r: lib.optionals ((r.to or null) == "world") (map (p: p.port) r.ports)) (
+          lib.concatMap (p: p.spec.egress or [ ]) (
+            builtins.filter (p: lib.hasPrefix "sign-in" p.metadata.name) (
+              ofKind "CiliumNetworkPolicy" (
+                manifests (clusterWith {
+                  inherit issuerUrl;
+                  modules = [ netpolOn ];
+                })
+              )
+            )
+          )
+        );
+      got = map worldPorts [
+        "https://login.example.com"
+        "https://login.example.com:8443/realms/main"
+      ];
+    in
+    got == [
+      [ 443 ]
+      [ 8443 ]
+    ]
+    || throw "oauth2-proxy provider ports: ${builtins.toJSON got}";
+
+  # ingress-nginx takes a session cookie of more than 4k.
+  oauth2-proxy-header-buffer =
+    (byName "sign-in" (ofKind "Ingress" (manifests (clusterWith { }))))
+    .metadata.annotations."nginx.ingress.kubernetes.io/proxy-buffer-size" == "16k";
 
   # The client and the cookie secret are read from their Secrets, and a change
   # of either restarts the pods.
   oauth2-proxy-secrets =
     let
-      env = lib.listToAttrs (map (e: lib.nameValuePair e.name e) (containerOf { }).env);
-      keyOf = name: env.${name}.valueFrom.secretKeyRef.key;
+      env = envOf { };
+      keyOf = name: env.${name}.secretKeyRef.key;
       annotations = (deploymentOf { }).spec.template.metadata.annotations;
     in
     (
-      keyOf "OAUTH2_PROXY_CLIENT_ID" == "clientId"
-      && keyOf "OAUTH2_PROXY_CLIENT_SECRET" == "clientSecret"
-      && keyOf "OAUTH2_PROXY_COOKIE_SECRET" == "cookie-secret"
+      keyOf "CLIENT_ID" == "clientId"
+      && keyOf "CLIENT_SECRET" == "clientSecret"
+      && keyOf "COOKIE_SECRET" == "cookie-secret"
       && annotations ? "checksum/oidc-client"
       && annotations ? "checksum/cookie-secret"
     )
@@ -287,21 +394,15 @@ in
     && evalFails (clusterWith {
       host = null;
     })
-    # A flag an option owns, and one the package leaves free.
+    # A variable an option owns, and one the package leaves free.
     && evalFails (clusterWith {
-      config.extraArgs = [ "--email-domain=*" ];
+      config.env.OAUTH2_PROXY_EMAIL_DOMAINS = "*";
     })
     && !(evalFails (clusterWith {
-      config.extraArgs = [ "--skip-auth-route=GET=^/health$" ];
+      config.env.OAUTH2_PROXY_SKIP_AUTH_ROUTES = "GET=^/health$";
     }))
     && evalFails (clusterWith {
       config.env.OAUTH2_PROXY_CLIENT_SECRET = "literal";
-    })
-    && evalFails (clusterWith {
-      config.emailDomains = [ ];
-    })
-    && evalFails (clusterWith {
-      config.emailDomains = [ "@example.com" ];
     })
     # A secret without the key, and an upstream with no address.
     && evalFails (clusterWith {
