@@ -517,7 +517,7 @@ a `who` prefix. Pass a list to report several problems at once
 `dependency`, and `clusterOption` fields. Kix shows these errors from their fields, without a
 stack trace (`docs/src/content/docs/reference/package-anatomy.mdx`,
 "Raising an error with `scope.fail`"). The database packages'
-`_passwordCheck` is the model (cnpg-database).
+`_passwordCheck` is the model (stackgres-database).
 
 Return warnings from `warnings` or `deps.<arg>.warnings` as a message string
 or a record with `message` and the same optional fields. Kix prints each

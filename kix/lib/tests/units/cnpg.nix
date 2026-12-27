@@ -4,8 +4,8 @@
 # backups, and Pooler, the webhook check that every postgresql.cnpg.io
 # custom resource waits for, the vendored sources' release, and the alert
 # rules of cnpg-operator and cnpg-cluster and what each is gated on, and
-# cnpg-database's refusal of the removed password options and its two
-# routes for the `password` dependency.
+# cnpg-database's refusal of the removed password options and its three
+# sources of the password.
 
 {
   lib,
@@ -807,8 +807,7 @@ in
     || throw "cnpg-database resources: ${builtins.toJSON { inherit role database secret; }}";
 
   # The removed `password`, `passwordSource`, and `passwordHash` options
-  # fail the build, and so does a database with no `password` dependency.
-  # A packages.secret with a SOPS source fills both Secrets from that file
+  # fail the build. A packages.secret with a SOPS source fills both Secrets from that file
   # at deploy.
   cnpg-database-password-refused =
     let
@@ -829,9 +828,6 @@ in
           passwordSource = ./cnpg.nix;
           passwordHash = "hash";
         };
-      })
-      && evalFails (cnpg {
-        password = null;
       })
       && fromSops "app-db-credentials"
       && fromSops "data-app-db-role"
@@ -886,6 +882,172 @@ in
         roleSecret = if roleSecret == null then null else roleSecret.metadata.annotations;
       }
     }";
+
+  # Without a `password` dependency, CloudNativePG holds the password: it
+  # generates one for the DatabaseRole, and for the owner of the database made
+  # at bootstrap the credentials are the Secret it wrote then, with no
+  # DatabaseRole. No Secret is rendered. Outside the cluster's namespace the
+  # build fails, and with a `password` dependency it does not.
+  cnpg-database-generated-password =
+    let
+      databaseOf =
+        args:
+        let
+          cluster = cnpg (args // { password = null; });
+          all = ms cluster;
+        in
+        {
+          roles = map (r: r.spec) (ofKind "DatabaseRole" all);
+          owner = (byName "data-app-db" (ofKind "Database" all)).spec.owner;
+          credentials = builtins.unsafeDiscardStringContext cluster.instances.data.app-db.raw.root.out.credentials.out.name;
+          secrets = map (m: m.metadata.name) (
+            builtins.filter (m: m.metadata.namespace == "data") (ofKind "Secret" all)
+          );
+        };
+      generated = databaseOf { };
+      defaultOwner = databaseOf {
+        database = {
+          database = "app";
+          user = "app";
+        };
+      };
+      namedOwner = databaseOf {
+        clusterConfig.extraSpec.bootstrap.initdb = {
+          database = "orders";
+          owner = "shop";
+          secret.name = "shop-login";
+        };
+        database = {
+          database = "orders";
+          user = "shop";
+        };
+      };
+      elsewhere =
+        withPassword:
+        cnpg {
+          extra =
+            { ref, ... }:
+            {
+              instances.shop = {
+                shop-db = {
+                  package = databasePackage;
+                  deps.postgres = ref.data.postgres;
+                };
+              }
+              // lib.optionalAttrs withPassword {
+                shop-db-password = sopsPassword // {
+                  aliases = [ "password" ];
+                };
+              };
+            };
+        };
+    in
+    (
+      generated == {
+        roles = [
+          {
+            cluster.name = "postgres";
+            name = "app-db";
+            login = true;
+            password = {
+              mode = "generate";
+              secret = "data-app-db-password";
+            };
+          }
+        ];
+        owner = "app-db";
+        credentials = "data-app-db-password";
+        secrets = [ ];
+      }
+      &&
+        defaultOwner == {
+          roles = [ ];
+          owner = "app";
+          credentials = "postgres-app";
+          secrets = [ ];
+        }
+      &&
+        namedOwner == {
+          roles = [ ];
+          owner = "shop";
+          credentials = "shop-login";
+          secrets = [ ];
+        }
+      && evalFails (elsewhere false)
+      && !evalFails (elsewhere true)
+    )
+    || throw "cnpg-database generated password: ${
+      builtins.toJSON { inherit generated defaultOwner namedOwner; }
+    }";
+
+  # cnpg-cluster publishes the database that the operator creates with the
+  # Cluster, with the operator's defaults, and null when it creates none.
+  cnpg-cluster-application-database =
+    let
+      applicationOf =
+        extraSpec:
+        (cnpg {
+          database = null;
+          clusterConfig = { inherit extraSpec; };
+        }).instances.data.postgres.raw.root.out.application;
+      found = map applicationOf [
+        { }
+        { bootstrap.initdb.database = "orders"; }
+        {
+          bootstrap.recovery = {
+            source = "old";
+            owner = "shop";
+          };
+        }
+        {
+          bootstrap.pg_basebackup.source = "primary";
+          replica = {
+            enabled = true;
+            source = "primary";
+          };
+        }
+        {
+          bootstrap.pg_basebackup.source = "primary";
+          replica = {
+            primary = "other";
+            source = "other";
+          };
+        }
+      ];
+      monolith =
+        (imported {
+          importConfig = {
+            type = "monolith";
+            databases = [ "*" ];
+            user = "postgres";
+            sslMode = "require";
+          };
+          extraSpec = { };
+        }).instances.data.postgres.raw.root.out.application;
+    in
+    (
+      found == [
+        {
+          database = "app";
+          owner = "app";
+          secretName = "postgres-app";
+        }
+        {
+          database = "orders";
+          owner = "orders";
+          secretName = "postgres-app";
+        }
+        {
+          database = "app";
+          owner = "shop";
+          secretName = "postgres-app";
+        }
+        null
+        null
+      ]
+      && monolith == null
+    )
+    || throw "cnpg-cluster application database: ${builtins.toJSON { inherit found monolith; }}";
 
   # A name listed twice, as when a consumer's deps.database.config.extensions
   # repeats one of the instance's, renders once, with the version from
@@ -1286,9 +1448,6 @@ in
       && says ''database "template1" is reserved by PostgreSQL'' reservedDatabase
       && says ''database "postgres" is reserved by PostgreSQL'' reservedByName
       && fine == [ ]
-      && evalFails (cnpg {
-        password = null;
-      })
       && evalFails (cnpg {
         database.password = "password";
       })

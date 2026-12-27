@@ -119,6 +119,11 @@
 #   out.clusterName               The Cluster's name.
 #   out.selector                  Instance pod labels.
 #   out.tls                       true (PostgreSQL always serves TLS).
+#   out.application               `{ database; owner; secretName; }` of the
+#                                 database that the operator creates with the
+#                                 Cluster, which cnpg-database reads. Null when
+#                                 it creates none, as for a monolith import or
+#                                 a replica cluster.
 #   out.extraImages               The operand image and the extension images.
 #   out.extensions                `{ name; version; }` for each extension that
 #                                 `provides` lists, which cnpg-database reads.
@@ -948,6 +953,27 @@ in
           zones = clusterConfig.cluster.capabilities.availabilityZones or null;
         };
 
+        # The application database that the operator creates with the Cluster,
+        # with the operator's defaults (api/v1/cluster_defaults.go and
+        # cluster_funcs.go upstream), or null when it creates none.
+        application =
+          let
+            bootstrap = spec.bootstrap or { };
+            method = bootstrap.recovery or (bootstrap.pg_basebackup or (bootstrap.initdb or { }));
+            isMonolith = (method.import or { }).type or null == "monolith";
+            database = method.database or (if isMonolith then null else "app");
+            replica = spec.replica or { };
+            isReplica = replica.enabled or ((replica.self or name) != (replica.primary or name));
+          in
+          if database == null || isReplica then
+            null
+          else
+            {
+              inherit database;
+              owner = method.owner or database;
+              secretName = (method.secret or { }).name or "${name}-app";
+            };
+
         postgresService = scope.mkServiceRef {
           name = "${name}-rw";
           selector = instanceSelector;
@@ -1122,6 +1148,7 @@ in
             clusterName = self.cluster.out.name;
             selector = instanceSelector;
             tls = true;
+            inherit application;
             extraImages = [ (kix.image.ref config.image) ] ++ map (e: kix.image.ref e.image) config.extensions;
             version = postgresVersion;
             extensions = lib.concatMap (

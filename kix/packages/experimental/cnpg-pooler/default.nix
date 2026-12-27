@@ -74,6 +74,7 @@
 #   out.name, out.fqdn, out.port  the pooler's Service (port 5432).
 #   out.clusterName               the pooled Cluster's name.
 #   out.extensions                the pooled Cluster's out.extensions.
+#   out.application               the pooled Cluster's out.application.
 #   out.selector                  the pooler pods' labels.
 #   out.tls                       true: PgBouncer serves TLS with the
 #                                 Cluster's server certificate.
@@ -416,6 +417,7 @@ in
           inherit (self.service.out) name fqdn port;
           inherit (cluster) clusterName;
           extensions = cluster.extensions or [ ];
+          application = cluster.application or null;
           selector = poolerSelector;
           tls = true;
           extraImages = [ (kix.image.ref config.image) ];
