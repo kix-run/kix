@@ -134,18 +134,21 @@ let
     else if enforcedIngress == [ ] && enforcedEgress == [ ] then
       null
     else
-      scope.networkPolicyEnforcer.netpol.mkPolicy {
-        mkResource = scope.mkResource;
-        inherit selector;
-        ingress = enforcedIngress;
-        egress = enforcedEgress;
-        extraArgs = {
-          inherit name labels annotations;
-          extraDeps = [ ];
+      let
+        policy = scope.networkPolicyEnforcer.netpol.mkPolicy {
+          mkResource = scope.mkResource;
+          inherit selector;
+          ingress = enforcedIngress;
+          egress = enforcedEgress;
+          extraArgs = {
+            inherit name labels annotations;
+            extraDeps = [ ];
+          };
         };
-      }
+      in
+      policy
       // lib.optionalAttrs (enforced.egress && byAddress != [ ]) {
-        _warnings = ownWarnings [ addressWarning ];
+        _warnings = (policy._warnings or [ ]) ++ ownWarnings [ addressWarning ];
       };
 in
 {

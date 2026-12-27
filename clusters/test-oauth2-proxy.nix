@@ -1,13 +1,13 @@
 # clusters/test-oauth2-proxy.nix: oauth2-proxy in front of an application that
 # has no sign-in, under default deny with Cilium.
 #
-# Dex is the provider, with two users in its configuration, both with the
-# password `password`: admin@example.com, who may sign in, and
-# guest@example.org, whose email domain the proxy refuses. whoami is the application: it
-# answers with the headers it received. Traefik holds the route
-# sign-in.app.test over plain HTTP, which the proxy's cookies then follow.
-# A request without a cookie is sent to Dex, and after the sign-in whoami's
-# answer names the user.
+# Dex is the provider, with four users in its configuration, all with the
+# password `password`. admin@example.com and editor@example.net may sign in.
+# visitor@example.com is in no group, and guest@example.org has a domain that the
+# proxy refuses. whoami is the application: it answers with the headers it
+# received. Traefik holds the route sign-in.app.test over plain HTTP, which the
+# proxy's cookies then follow. A request without a cookie is sent to Dex, and
+# after the sign-in whoami's answer names the user.
 #
 # The provider is inside the cluster here, so platform intents open the way
 # from the proxy to it.
@@ -188,20 +188,34 @@ kix.buildCluster {
             web.http = "0.0.0.0:5556";
             oauth2.skipApprovalScreen = true;
             enablePasswordDB = true;
-            staticPasswords = [
-              {
-                email = "admin@example.com";
-                username = "admin";
-                userID = "08a8684b-db88-4b73-90a9-3cd1661f5466";
-                hash = "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W";
-              }
-              {
-                email = "guest@example.org";
-                username = "guest";
-                userID = "41331323-6f44-45e6-b3b9-2c4b60c02be5";
-                hash = "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W";
-              }
-            ];
+            staticPasswords =
+              map
+                (user: {
+                  hash = "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W";
+                  email = "${user.name}@${user.domain}";
+                  username = user.name;
+                  userID = user.name;
+                  groups = user.groups or [ "staff" ];
+                })
+                [
+                  {
+                    name = "admin";
+                    domain = "example.com";
+                  }
+                  {
+                    name = "editor";
+                    domain = "example.net";
+                  }
+                  {
+                    name = "visitor";
+                    domain = "example.com";
+                    groups = [ ];
+                  }
+                  {
+                    name = "guest";
+                    domain = "example.org";
+                  }
+                ];
             staticClients = [
               {
                 id = "sign-in";
@@ -227,7 +241,17 @@ kix.buildCluster {
             deps.upstream = ref.app.whoami;
             config = {
               ingress.host = "sign-in.app.test";
-              emailDomains = [ "example.com" ];
+              emailDomains = [
+                "example.com"
+                "example.net"
+              ];
+              allowedGroups = [ "staff" ];
+              oidc.scopes = [
+                "openid"
+                "email"
+                "profile"
+                "groups"
+              ];
             };
           };
           # Test values only.

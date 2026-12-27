@@ -1,0 +1,120 @@
+---
+title: "Put a sign-in in front of an application"
+description: "Admit only people from your identity provider to an application that has no sign-in of its own, with oauth2-proxy."
+---
+
+import Command from '/src/components/Command.astro';
+import Snippet from '/src/components/Snippet.astro';
+import signInProxy from '/src/snippets/clusters/test-doc-how-tos/signInProxy.json';
+
+`packages.experimental.oauth2-proxy` stands in front of one application and asks
+each visitor to sign in at your OpenID Connect provider. It admits the email
+domains and groups you name, and nobody else. A sign-in lasts 12 hours. The proxy
+sees only the requests that come through it, so the application must have no
+other address.
+
+This guide needs a cluster with a route for the proxy: an
+[Ingress controller](/docs/how-to/platform-capabilities/expose-a-service-with-ingress/)
+or a [Gateway](/docs/how-to/platform-capabilities/expose-a-service-with-gateway-api/).
+
+## Register the proxy at the provider
+
+Register a confidential client. Its redirect address is the proxy's host with
+the path `/oauth2/callback`:
+
+```text
+https://reports.example.com/oauth2/callback
+```
+
+Note the client ID and the client secret.
+
+## Store the three secret values
+
+The proxy encrypts the visitors' session cookies with a value of 16, 24, or 32
+characters. Make one:
+
+<Command commands={["openssl rand -hex 16"]} />
+
+Put it in a file with the client ID and the client secret:
+
+```yaml title="reports-login.sops.yaml"
+clientId: reports
+clientSecret: replace-with-the-client-secret
+cookie-secret: replace-with-the-value-you-made
+```
+
+Encrypt the file before you commit it, as in
+[Use SOPS-backed secrets](/docs/how-to/platform-capabilities/use-sops-backed-secrets-if-production-ready/).
+
+## Add the instances
+
+In this example, `reports` is the application:
+
+<Snippet {...signInProxy} />
+
+If the cluster sets `cluster.domain`, an application that uses `kix.expose` gets
+a route by itself. The `partsOverlays` line removes it. Without that line, the
+build stops and names the route. It also stops for any other Ingress or route of
+the application's instance, and for a Service of type `LoadBalancer` or
+`NodePort`. If such an address is meant to work without a sign-in, name it in
+`acceptedRoutes`, such as `[ "Ingress/reports-api" ]`.
+
+A pod in the cluster can also reach the application directly.
+[Generated network policy](/docs/how-to/platform-capabilities/enable-generated-network-policy/)
+leaves only the proxy and the application's other consumers.
+
+## Choose who may sign in
+
+| Setting | Admits |
+| --- | --- |
+| `emailDomains = [ "example.com" ]` | Every account with an address at that domain. |
+| `allowedGroups = [ "finance" ]` | Every member of that group. |
+| Both | Members of the group whose address is at the domain. |
+| `emailDomains = [ "*" ]` | Every account at the provider. At a public provider, this is everyone. |
+
+Some providers send groups only when you ask for them. Then set
+`oidc.scopes = [ "openid" "email" "profile" "groups" ]`.
+
+## End access sooner
+
+During the 12 hours, the proxy does not ask the provider again. Somebody whose
+account you disable, or whom you take out of a group, keeps access until the
+sign-in ends. To check every 5 minutes, set `cookieRefresh = "5m"`. This needs
+two things from the provider:
+
+- It gives the client a refresh token. Some providers do so only when
+  `oidc.scopes` has `offline_access`. Without the token, a visitor signs in again
+  each time the provider's ID token expires, often after an hour.
+- It accepts the same refresh token from several requests at the same time,
+  because a page sends many. If it replaces the token at each use, such a page
+  signs the visitor out. With Dex v2.46.1, requests sent at the same time sign the
+  visitor out, so leave `cookieRefresh` null there.
+
+With `cookieRefresh`, the 12 hours start again at each check that succeeds. A
+visitor who keeps using the application then stays signed in until the provider
+refuses.
+
+To change the 12 hours, set `env.OAUTH2_PROXY_COOKIE_EXPIRE`, such as `"8h"`. To
+end all access at once, deploy a new `cookie-secret`: it signs everyone out.
+
+## Check it
+
+After the deploy, open the address in a private window. The provider's sign-in
+page appears. An account that you did not admit gets the answer 403.
+
+The application receives the visitor in the headers `X-Forwarded-User`,
+`X-Forwarded-Email`, `X-Forwarded-Preferred-Username`, and `X-Forwarded-Groups`.
+
+## When it does not work
+
+- **The proxy's pod does not start:** its log names the reason. Either it cannot
+  reach the provider, or the cookie secret has the wrong length. With default
+  deny, the pod can reach a provider outside the cluster. A provider inside the
+  cluster needs a
+  [platform intent](/docs/how-to/platform-capabilities/declare-platform-intents-for-non-kix-managed-pods/).
+- **403 after the sign-in:** the account's domain is not in `emailDomains`, or the
+  provider sent none of `allowedGroups`.
+- **502 after 30 seconds:** the application needs longer to begin its answer. Set
+  `env.OAUTH2_PROXY_UPSTREAM_TIMEOUT`, such as `"5m"`. With ingress-nginx, also
+  raise `nginx.ingress.kubernetes.io/proxy-read-timeout`, in seconds, in
+  `ingress.annotations`. It is 60 by default.

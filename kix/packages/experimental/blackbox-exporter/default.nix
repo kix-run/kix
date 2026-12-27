@@ -119,11 +119,11 @@ let
     ] (k: "use `${k}_file`")
     // {
       secrets = "use `files`";
-    }
-    // lib.genAttrs [
-      "Authorization"
-      "authorization"
-    ] (_: "use `authorization.credentials_file` or `basic_auth.password_file`");
+    };
+  secretKeysIn = lib.mapAttrs (_: hint: lib.genAttrs [ "Authorization" "authorization" ] (_: hint)) {
+    headers = "use `authorization.credentials_file` or `basic_auth.password_file`";
+    metadata = "remove it: gRPC metadata cannot be read from a file";
+  };
 in
 {
   meta = {
@@ -253,7 +253,7 @@ in
 
         inlineCredentials = import ../../inline-credentials.nix { inherit lib; } {
           option = "modules";
-          inherit secretKeys;
+          inherit secretKeys secretKeysIn;
         } config.modules;
         modules =
           if inlineCredentials != [ ] then

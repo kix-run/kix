@@ -388,7 +388,11 @@ in
               fix = "Remove the unused `needs` entries, or guard them with `lib.optionalAttrs` under the same option condition that enables the pod setting.";
             }
             # The change record for image volumes, which need no approval.
-            // lib.optionalAttrs ((needs.volumeTypes or { }) ? image) { id = "K3522"; }
+            # One text for every volume type can be about them too.
+            // lib.optionalAttrs (
+              (needs.volumeTypes or { }) ? image
+              || builtins.isString (needs.volumeTypes or null) && builtins.elem "volumeTypes" unusedControls
+            ) { id = "K3522"; }
           );
 
       # Refuse `needs.clusterAdmin` on a ClusterRole or ClusterRoleBinding
