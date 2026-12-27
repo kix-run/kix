@@ -521,7 +521,7 @@ in
               }
           else
             let
-              bucket = builtins.match "s3://([^/]+).*" vmBackup.destination;
+              bucket = builtins.match "s3://([^/]+).*" (vmBackup.destination or "");
             in
             [
               (
