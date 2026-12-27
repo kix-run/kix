@@ -212,6 +212,58 @@ tests:
             exp_annotations:
               description: "The last WAL archive attempt of pg-1 in PostgreSQL cluster data/pg failed and none has succeeded since. Unarchived WAL stays on the volume until it fills, and point-in-time recovery stops at the last archived segment. Check the plugin-barman-cloud container's log in that pod and the ObjectStore pg-backup."
               summary: "A CloudNativePG instance fails to archive WAL."
+  # Two segments wait, the last attempt succeeded, and none is archived
+  # after 10m. Prometheus sees no increase over 15m from 25m on.
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_collector_pg_wal_archive_status{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187",value="ready"}'
+        values: '2x40'
+      - series: 'cnpg_collector_pg_wal_archive_status{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187",value="done"}'
+        values: '6x40'
+      - series: 'cnpg_pg_replication_in_recovery{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187"}'
+        values: '0x40'
+      - series: 'cnpg_pg_stat_archiver_archived_count{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187"}'
+        values: '0+1x10 10x30'
+      - series: 'cnpg_pg_stat_archiver_last_failed_time{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187"}'
+        values: '-1x40'
+      - series: 'cnpg_pg_stat_archiver_last_archived_time{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187"}'
+        values: '0+60x10 600x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CNPGWALArchivingStalled
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: CNPGWALArchivingFailing
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: CNPGWALArchivingStalled
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "data"
+              job: "data/pg"
+              pod: "pg-1"
+            exp_annotations:
+              description: "2 WAL segments of primary pg-1 in PostgreSQL cluster data/pg wait to be archived, and none has been archived for 15m (metrics.maxArchiveAge). No attempt has failed, so the archiver may hang. A restore reaches only the last archived segment, and the waiting ones fill the volume. Check the plugin-barman-cloud container's log in that pod and the ObjectStore pg-backup."
+              summary: "A CloudNativePG primary has WAL waiting and archives none."
+  # An idle database archives nothing and has no segment waiting. Segments
+  # left on a standby are not the primary's.
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_collector_pg_wal_archive_status{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187",value="ready"}'
+        values: '0x40'
+      - series: 'cnpg_pg_replication_in_recovery{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187"}'
+        values: '0x40'
+      - series: 'cnpg_pg_stat_archiver_archived_count{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187"}'
+        values: '10x40'
+      - series: 'cnpg_collector_pg_wal_archive_status{namespace="data",job="data/pg",pod="pg-2",instance="10.0.0.4:9187",value="ready"}'
+        values: '3x40'
+      - series: 'cnpg_pg_replication_in_recovery{namespace="data",job="data/pg",pod="pg-2",instance="10.0.0.4:9187"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: CNPGWALArchivingStalled
+        exp_alerts: []
   # No backup has completed (the plugin reports 0) for a day after the
   # metrics appeared. The weekly schedule's 338h is longer, so the day applies.
   - interval: 5m
@@ -385,6 +437,10 @@ tests:
         values: '-1x400'
       - series: 'cnpg_pg_stat_archiver_last_archived_time{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187"}'
         values: '0+300x400'
+      - series: 'cnpg_pg_stat_archiver_archived_count{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187"}'
+        values: '0+1x400'
+      - series: 'cnpg_collector_pg_wal_archive_status{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187",value="ready"}'
+        values: '1x400'
       - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187"}'
         values: '0+300x400'
       - series: 'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187"}'
@@ -437,6 +493,9 @@ tests:
         exp_alerts: []
       - eval_time: 27h
         alertname: CNPGWALArchivingFailing
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: CNPGWALArchivingStalled
         exp_alerts: []
       - eval_time: 27h
         alertname: CNPGBackupMissing

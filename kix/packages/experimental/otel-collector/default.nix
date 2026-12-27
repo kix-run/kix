@@ -701,7 +701,7 @@ in
         in
         {
           OtelCollectorDown = {
-            expr = "sum by (namespace, service) (up{${scoped}}) == 0 or absent(up{${scoped}})";
+            expr = kix.targetDownExpr { selector = scoped; };
             "for" = "10m";
             severity = "critical";
             summary = "An OpenTelemetry Collector is down.";
