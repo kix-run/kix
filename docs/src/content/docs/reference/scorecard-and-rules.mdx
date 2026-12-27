@@ -129,7 +129,7 @@ scorecard = {
 };
 ```
 
-Setting `scorecard.rules` replaces the built-in `kix.rules` set, so merge custom rules with `kix.rules // { ... }` to keep the built-in checks. A rule with `severity = "error"` fails the build only when `scorecard.maxDefaultLevel = "error"`, or when `scorecard.levels` or `scorecard.exceptions` sets it to `"error"`. When the cap lowers such a rule and `scorecard.levels` has no level for it, the build warns with `library.ruleLevelCapped`.
+Setting `scorecard.rules` replaces the built-in `kix.rules` set, so merge custom rules with `kix.rules // { ... }` to keep the built-in checks. A rule with `severity = "error"` fails the build only when `scorecard.maxDefaultLevel = "error"`, or when `scorecard.levels` or `scorecard.exceptions` sets it to `"error"`. When the cap lowers such a rule everywhere, because neither `scorecard.levels` nor `scorecard.exceptions` sets it, the build warns with `library.ruleLevelCapped`.
 
 Two details in `check` handle how Kubernetes represents PriorityClasses:
 

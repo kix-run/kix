@@ -3281,6 +3281,19 @@ let
       (
         saysCapped capped
         && !(saysCapped withLevel)
+        && !(saysCapped (mkCluster [
+          baseInstances
+          withProbe
+          {
+            scorecard.exceptions = [
+              {
+                rule = "probe.*";
+                namespace = "elsewhere";
+                level = "error";
+              }
+            ];
+          }
+        ]))
         && !(saysCapped (mkCluster [ baseInstances ]))
         && builtins.length findings == 1
         && (builtins.head findings).severity == "warning"
