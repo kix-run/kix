@@ -873,6 +873,9 @@ rec {
         "RequestMirror"
       ];
       replacedFilters = lib.subtractLists repeatableFilters (map (f: f.type or null) instanceFilters);
+      listedTwice = lib.unique (
+        builtins.filter (t: lib.count (x: x == t) replacedFilters > 1) replacedFilters
+      );
       ruleFilters =
         builtins.filter (f: !(builtins.elem (f.type or null) replacedFilters)) filters ++ instanceFilters;
 
@@ -961,6 +964,12 @@ rec {
             option = "${optionPath}.filters";
             message = "`${optionPath}.filters` has a `RequestRedirect` filter, but each rule that gets the filter routes to a Service. Gateway API refuses a rule that has both.";
             fix = "Remove the `RequestRedirect` filter from `${optionPath}.filters`.";
+          }
+        else if listedTwice != [ ] then
+          scope.fail {
+            option = "${optionPath}.filters";
+            message = "`${optionPath}.filters` has more than one filter of type ${lib.concatStringsSep ", " listedTwice}. Gateway API accepts one of a type in a rule, except for ${lib.concatStringsSep " and " repeatableFilters}.";
+            fix = "Merge the filters of the same type into one entry.";
           }
         else if writesIngress && instanceFilters != [ ] then
           scope.fail {

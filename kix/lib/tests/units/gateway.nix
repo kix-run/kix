@@ -485,7 +485,8 @@ in
 
   # An instance's filters follow the package's on the rules Kix builds, and
   # replace the package's filter of the same type. The package's extra rules
-  # keep their own. Through an Ingress they fail the build.
+  # keep their own. Through an Ingress, and with two of a type that a rule
+  # takes once, they fail the build.
   gateway-expose-instance-filters =
     let
       headers = value: {
@@ -586,6 +587,18 @@ in
       && ofKind "Ingress" (manifests (viaIngress { } [ ])) != [ ]
       && evalFails (viaIngress { } [ (headers "DENY") ])
       && evalFails (viaGateway { } extraRule.filters)
+      && evalFails (
+        viaGateway { } [
+          (headers "DENY")
+          (headers "SAMEORIGIN")
+        ]
+      )
+      && !(evalFails (
+        viaGateway { } [
+          (extension "one")
+          (extension "two")
+        ]
+      ))
     )
     || throw "expose instance filters: ${builtins.toJSON rules}";
 
