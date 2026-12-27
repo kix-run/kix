@@ -305,6 +305,10 @@ tags = '^n8n@(\d+\.\d+\.\d+)$'
 packages = ["experimental.nats"]
 repo = "https://github.com/nats-io/nats-server"
 
+[oauth2-proxy]
+packages = ["experimental.oauth2-proxy"]
+repo = "https://github.com/oauth2-proxy/oauth2-proxy"
+
 [openbao]
 packages = ["experimental.openbao"]
 repo = "https://github.com/openbao/openbao"

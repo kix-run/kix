@@ -483,6 +483,112 @@ in
     )
     || throw "expose route options: ${builtins.toJSON route}";
 
+  # An instance's filters follow the package's on the rules Kix builds, and
+  # replace the package's filter of the same type. The package's extra rules
+  # keep their own. Through an Ingress they fail the build.
+  gateway-expose-instance-filters =
+    let
+      headers = value: {
+        type = "ResponseHeaderModifier";
+        responseHeaderModifier.set = [
+          {
+            name = "X-Frame-Options";
+            inherit value;
+          }
+        ];
+      };
+      extension = name: {
+        type = "ExtensionRef";
+        extensionRef = {
+          group = "gateway.envoyproxy.io";
+          kind = "HTTPRouteFilter";
+          inherit name;
+        };
+      };
+      extraRule = {
+        matches = [
+          {
+            path = {
+              type = "Exact";
+              value = "/old";
+            };
+          }
+        ];
+        filters = [
+          {
+            type = "RequestRedirect";
+            requestRedirect.path = {
+              type = "ReplaceFullPath";
+              replaceFullPath = "/";
+            };
+          }
+        ];
+      };
+      clusterWith =
+        routers: exposeArgs: filters:
+        mkCluster [
+          {
+            cluster.domain = "test.local";
+            instances = lib.recursiveUpdate routers {
+              appns.web = {
+                package = {
+                  meta.version = "test";
+                  options.ingress = kixlib.options.ingress;
+                  build = [
+                    (builtins.head backend.build)
+                    (kixlib.expose ({ service = "service"; } // exposeArgs))
+                  ];
+                };
+                config.ingress = {
+                  host = "web.test.local";
+                  inherit filters;
+                };
+              };
+            };
+          }
+        ];
+      viaGateway = clusterWith {
+        gatewayapi.gateway-api.package = import ../../../packages/experimental/gateway-api;
+        gwns.envoy-gateway-controller.package = import ../../../packages/experimental/envoy-gateway-controller;
+        gwns.gw.package = envoyGateway;
+      };
+      viaIngress = clusterWith {
+        ingressns.ingress-nginx.package = import ../../../packages/experimental/ingress-nginx;
+      };
+      rules =
+        (byName "web" (
+          ofKind "HTTPRoute" (
+            manifests (
+              viaGateway
+                {
+                  filters = [
+                    (headers "SAMEORIGIN")
+                    (extension "from-package")
+                  ];
+                  extraRules = [ extraRule ];
+                }
+                [
+                  (extension "from-instance")
+                  (headers "DENY")
+                ]
+            )
+          )
+        )).spec.rules;
+    in
+    (
+      builtins.head rules == extraRule
+      &&
+        (builtins.elemAt rules 1).filters == [
+          (extension "from-package")
+          (extension "from-instance")
+          (headers "DENY")
+        ]
+      && ofKind "Ingress" (manifests (viaIngress { } [ ])) != [ ]
+      && evalFails (viaIngress { } [ (headers "DENY") ])
+      && evalFails (viaGateway { } extraRule.filters)
+    )
+    || throw "expose instance filters: ${builtins.toJSON rules}";
+
   # A `paths` entry's `methods` becomes one HTTPRoute match per method on
   # its path; an entry without it matches every method. An empty list, an
   # unknown method, and `methods` through an Ingress fail the build.

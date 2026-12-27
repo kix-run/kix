@@ -6,6 +6,7 @@ uv run python -m unittest scripts/vendor_crds/test_vendor_crds.py
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import pathlib
 import tempfile
@@ -106,6 +107,37 @@ class CrdsIn(unittest.TestCase):
     def test_bare_equals_is_a_string(self):
         doc = v.documents_in("enum:\n- '!='\n- =\n- =~\n", "s")
         self.assertEqual(doc, [{"enum": ["!=", "=", "=~"]}])
+
+
+class Fetch(unittest.TestCase):
+    def setUp(self):
+        self.sleep = self.enterContext(mock.patch.object(v.time, "sleep"))
+        self.urlopen = self.enterContext(mock.patch.object(v.urllib.request, "urlopen"))
+
+    @staticmethod
+    def error(code: int) -> v.urllib.error.HTTPError:
+        return v.urllib.error.HTTPError("https://x", code, "", {}, io.BytesIO())
+
+    def test_a_busy_server_is_asked_again_with_a_growing_wait(self):
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.read.return_value = b"body"
+        self.urlopen.side_effect = [self.error(503) for _ in range(5)] + [answer]
+        self.assertEqual(v.fetch("https://x"), b"body")
+        waits = [call.args[0] for call in self.sleep.call_args_list]
+        self.assertEqual(waits, sorted(waits))
+        self.assertGreater(sum(waits), 40)
+
+    def test_it_gives_up_without_a_last_wait(self):
+        self.urlopen.side_effect = [self.error(503) for _ in range(6)]
+        with self.assertRaisesRegex(v.VendorError, "503"):
+            v.fetch("https://x")
+        self.assertEqual(self.sleep.call_count, 5)
+
+    def test_a_missing_file_is_not_asked_for_again(self):
+        self.urlopen.side_effect = self.error(404)
+        with self.assertRaisesRegex(v.VendorError, "404"):
+            v.fetch("https://x")
+        self.sleep.assert_not_called()
 
 
 class FetchCrds(unittest.TestCase):

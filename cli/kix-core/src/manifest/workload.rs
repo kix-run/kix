@@ -21,6 +21,30 @@ pub fn pod_spec(manifest: &Value) -> Option<&Value> {
     }
 }
 
+/// Return the images that the pods of `manifest` use, as `(name, image)`.
+/// `name` is the name of the container or, for an image volume, of the volume.
+pub fn images(manifest: &Value) -> Vec<(&str, &str)> {
+    let Some(spec) = pod_spec(manifest) else {
+        return Vec::new();
+    };
+    let entries = |field: &'static str, image: &'static str| {
+        spec.get(field)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(move |entry| {
+                let name = entry.get("name").and_then(Value::as_str);
+                let image = entry.pointer(image)?.as_str()?;
+                Some((name.unwrap_or("<unnamed>"), image))
+            })
+    };
+    entries("containers", "/image")
+        .chain(entries("initContainers", "/image"))
+        .chain(entries("ephemeralContainers", "/image"))
+        .chain(entries("volumes", "/image/reference"))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -51,5 +75,27 @@ mod tests {
         );
         let other = json!({ "apiVersion": "batch.volcano.sh/v1alpha1", "kind": "Job", "spec": { "template": { "spec": spec } } });
         assert_eq!(pod_spec(&other), None);
+    }
+
+    #[test]
+    fn images_come_from_containers_and_image_volumes() {
+        let manifest = json!({ "apiVersion": "apps/v1", "kind": "Deployment", "spec": { "template": { "spec": {
+            "containers": [{ "name": "web", "image": "example/web:1" }, { "image": "example/other:1" }],
+            "initContainers": [{ "name": "init", "image": "example/init:1" }, { "name": "none" }],
+            "volumes": [
+                { "name": "tmp", "emptyDir": {} },
+                { "name": "model", "image": { "reference": "example/model:1" } },
+            ],
+        } } } });
+        assert_eq!(
+            images(&manifest),
+            [
+                ("web", "example/web:1"),
+                ("<unnamed>", "example/other:1"),
+                ("init", "example/init:1"),
+                ("model", "example/model:1"),
+            ]
+        );
+        assert!(images(&json!({ "apiVersion": "v1", "kind": "Service", "spec": {} })).is_empty());
     }
 }
