@@ -88,6 +88,8 @@ the application is its `upstream`:
 
 ```nix title="cluster.nix"
 instances.tools = {
+  # Leaves the application without a route of its own.
+  reports.partsOverlays = [ (_: _: _: { route = null; }) ];
   reports-sign-in = {
     package = packages.experimental.oauth2-proxy;
     deps.upstream = ref.tools.reports;
@@ -108,8 +110,14 @@ instances.tools = {
 ```
 
 At the provider, register `https://reports.example.com/oauth2/callback` as the
-redirect address. Remove the application's own route, because a request that
-reaches the application another way needs no sign-in.
+redirect address. `openssl rand -hex 16` makes a value for `cookie-secret`.
+
+A request that reaches the application another way needs no sign-in. The build
+therefore stops when the application's instance has an Ingress, an HTTPRoute, or
+a Service of type `LoadBalancer` or `NodePort`. With `cluster.domain` set, an
+application that uses `kix.expose` gets such a route by itself, and the
+`partsOverlays` line above removes it. When another way in is meant, name it in
+`acceptedRoutes`, such as `[ "Ingress/reports-api" ]`.
 
 ## Check the contract wiring
 

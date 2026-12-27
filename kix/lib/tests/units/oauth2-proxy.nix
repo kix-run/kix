@@ -8,6 +8,7 @@
   manifests,
   ofKind,
   byName,
+  containerBase,
   alertRulesOf,
   allSelect,
   prometheusStub,
@@ -26,6 +27,7 @@ let
       config ? { },
       scheme ? "https",
       host ? "reports.example.com",
+      domain ? null,
       instances ? { },
       availability ? { },
     }:
@@ -33,6 +35,7 @@ let
       (
         { ref, ... }:
         {
+          cluster = { inherit domain; };
           instances.edge.ingressNginx.package = eval.mkImport {
             out = {
               ingressClassName = "nginx";
@@ -159,6 +162,87 @@ in
       && allSelect ''job="sign-in",namespace="tools"'' rules
     )
     || throw "oauth2-proxy alerts: ${builtins.toJSON rules}";
+
+  # An application with an address of its own, such as the route that
+  # `kix.expose` derives from `cluster.domain`, is refused, unless the part is
+  # removed or `acceptedRoutes` names it.
+  oauth2-proxy-refuses-another-way-in =
+    let
+      with' =
+        {
+          serviceType ? "ClusterIP",
+          exposed ? true,
+          instance ? { },
+          config ? { },
+        }:
+        clusterWith {
+          inherit config;
+          domain = "example.org";
+          instances.reports = {
+            package =
+              { kix, ... }:
+              {
+                meta.version = "test";
+                options.ingress = kix.options.ingress;
+                build = [
+                  (
+                    { self, scope, ... }:
+                    {
+                      deployment = scope.mkDeployment {
+                        name = "reports";
+                        spec = {
+                          replicas = 1;
+                          selector.matchLabels = scope.selectorLabels;
+                          template.spec.containers = [
+                            (
+                              {
+                                name = "reports";
+                                image = "reports:1";
+                                ports = [ (kix.port "http" 3000) ];
+                              }
+                              // containerBase
+                            )
+                          ];
+                        };
+                      };
+                      service =
+                        self.deployment
+                        |> kix.service.fromWorkload {
+                          name = "reports";
+                          type = serviceType;
+                        }
+                        |> scope.mkResource;
+                      root = self.service;
+                    }
+                  )
+                ]
+                ++ lib.optional exposed (
+                  kix.expose {
+                    service = "service";
+                  }
+                );
+              };
+          }
+          // instance;
+        };
+    in
+    evalFails (with' { })
+    && !(evalFails (with' {
+      instance.partsOverlays = [ (_: _: _: { route = null; }) ];
+    }))
+    && !(evalFails (with' {
+      config.acceptedRoutes = [ "Ingress/reports" ];
+    }))
+    && evalFails (with' {
+      config.acceptedRoutes = [ "Ingress/other" ];
+    })
+    && evalFails (with' {
+      exposed = false;
+      serviceType = "LoadBalancer";
+    })
+    && !(evalFails (with' {
+      exposed = false;
+    }));
 
   # Each refusal has the control beside it that differs in that one setting.
   oauth2-proxy-refusals =
