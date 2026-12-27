@@ -101,7 +101,10 @@ in
       "--email-domain=example.com"
       "--scope=openid email profile"
       "--cookie-secure=true"
+      "--approval-prompt=auto"
     ] { }
+    # Forwarding headers count only when an instance asks for it.
+    && !(lib.any (lib.hasPrefix "--reverse-proxy") (containerOf { }).args)
     && !(lib.any (lib.hasPrefix "--allowed-group") (containerOf { }).args)
     &&
       hasFlags

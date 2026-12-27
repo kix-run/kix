@@ -91,6 +91,12 @@
 # Escape hatches: `extraArgs` takes every flag the package does not set, and
 # `env` every other setting as `OAUTH2_PROXY_<NAME>`.
 #
+# Forwarding headers: the proxy ignores `X-Forwarded-*` and `X-Real-IP` from
+# callers, because the package tells it the address of the route. Its log then
+# names the Gateway's or the Ingress controller's pod as the client. To log the
+# visitor's address, set `--reverse-proxy=true` in `extraArgs` together with
+# `--trusted-proxy-ip` for the addresses of those pods.
+#
 # Limits: one application over HTTP. An application that speaks TLS inside the
 # cluster is untested.
 
@@ -252,8 +258,10 @@ in
           }
           ++ [
             # Defaults that `extraArgs` may replace.
-            "--reverse-proxy=true"
             "--code-challenge-method=S256"
+            # The proxy's own default, `force`, asks the provider for the
+            # visitor's consent at every sign-in.
+            "--approval-prompt=auto"
             "--skip-provider-button=true"
             "--silence-ping-logging=true"
             # A browser keeps no Secure cookie from a plain HTTP address, so
