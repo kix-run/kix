@@ -287,7 +287,8 @@ ready, including those it does not change. It checks a resource that nothing
 else in the run depends on after its last write, so such a resource cannot stop
 a rollback halfway. If one is not ready, the run fails under either `--on-error`
 mode and names the resource, and `--prune` deletes nothing. Fix the resource,
-then deploy again.
+then deploy again. An imported resource counts too, unless its import sets
+[`waitFor = "existence"`](/docs/how-to/adopt-existing-resources/import-an-existing-service-with-kix-mkimport/#deploy-while-the-service-is-down).
 
 Kix skips these checks only when both of these are true:
 
