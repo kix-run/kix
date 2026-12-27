@@ -1,0 +1,79 @@
+# promtool unit tests for the blackbox-exporter alert rules
+# test-blackbox-exporter.nix renders (monitoring/blackbox-exporter, probes
+# apiserver, closed, and echo). The rules-cluster-blackbox-exporter check runs
+# them from the rendered rules, so each rule_files entry is <namespace>/<file>
+# in the cluster's manifests.
+rule_files:
+  - monitoring/blackbox-exporter-alerts-prometheusrule.yaml
+evaluation_interval: 1m
+tests:
+  # `closed` fails and the others answer. The certificate has 20 days left at
+  # the start.
+  - interval: 1m
+    input_series:
+      - series: 'probe_success{job="blackbox-exporter",namespace="monitoring",probe="closed",instance="echo.app.svc:81"}'
+        values: '0x120'
+      - series: 'probe_success{job="blackbox-exporter",namespace="monitoring",probe="echo",instance="http://echo.app.svc/"}'
+        values: '1x120'
+      - series: 'probe_success{job="blackbox-exporter",namespace="monitoring",probe="apiserver",instance="https://kubernetes.default.svc/version"}'
+        values: '1x120'
+      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-exporter",namespace="monitoring",probe="apiserver",instance="https://kubernetes.default.svc/version"}'
+        values: '1728000x120'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: BlackboxProbeFailed
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: BlackboxProbeFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: blackbox-exporter
+              namespace: monitoring
+              probe: closed
+              instance: echo.app.svc:81
+            exp_annotations:
+              summary: A probed address does not answer as it should.
+              description: "The probe closed of echo.app.svc:81 has failed for 5 minutes. The address may not answer, may give an answer its module refuses, or may have a certificate that is not valid. The exporter's page on port 9115 of Service monitoring/blackbox-exporter shows the log of recent probes."
+      - eval_time: 90m
+        alertname: BlackboxCertificateExpiresSoon
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: BlackboxProbeMissing
+        exp_alerts: []
+  # The certificate has 10 days left, and `echo` stops giving results after 10
+  # minutes.
+  - interval: 1m
+    input_series:
+      - series: 'probe_success{job="blackbox-exporter",namespace="monitoring",probe="closed",instance="echo.app.svc:81"}'
+        values: '1x120'
+      - series: 'probe_success{job="blackbox-exporter",namespace="monitoring",probe="echo",instance="http://echo.app.svc/"}'
+        values: '1x10 _x110'
+      - series: 'probe_success{job="blackbox-exporter",namespace="monitoring",probe="apiserver",instance="https://kubernetes.default.svc/version"}'
+        values: '1x120'
+      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-exporter",namespace="monitoring",probe="apiserver",instance="https://kubernetes.default.svc/version"}'
+        values: '867600x120'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: BlackboxProbeMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: blackbox-exporter
+              namespace: monitoring
+              probe: echo
+            exp_annotations:
+              summary: A probe gives no result.
+              description: "The probe echo has given no result for 15 minutes, so no alert says whether its address answers. Check the blackbox exporter monitoring/blackbox-exporter and the scraper that reads its ServiceMonitor."
+      - eval_time: 60m
+        alertname: BlackboxCertificateExpiresSoon
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: blackbox-exporter
+              namespace: monitoring
+              probe: apiserver
+              instance: https://kubernetes.default.svc/version
+            exp_annotations:
+              summary: A probed address serves a certificate that ends soon.
+              description: "A certificate that https://kubernetes.default.svc/version serves (probe apiserver) ends in 10d 0h 0m 0s, less than 14 days from now. Check what renews it."
