@@ -676,7 +676,13 @@ in
     (kix.monitor {
       service = "service";
       alerts.RocketChatDown = {
-        expr = ''sum by (namespace, job) (up{namespace="${ns}",job="${name}"}) == 0 or absent(up{namespace="${ns}",job="${name}"})'';
+        expr = kix.targetDownExpr {
+          by = [
+            "namespace"
+            "job"
+          ];
+          selector = "namespace=\"${ns}\",job=\"${name}\"";
+        };
         "for" = "10m";
         severity = "critical";
         summary = "Rocket.Chat is down.";

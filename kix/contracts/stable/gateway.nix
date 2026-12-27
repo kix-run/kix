@@ -68,6 +68,27 @@ let
       shape = "a list of the namespaces whose pods the data plane can reach, or null when network policy does not limit it";
       test = v: v == null || (builtins.isList v && lib.all isString v);
     };
+    # Says which pods of those namespaces, for a provider that limits its data
+    # plane to some of them.
+    backendPods = {
+      required = false;
+      providerMayOmit = true;
+      shape = "a list of { namespace; podSelector; ports; } naming the pods the data plane can reach, by labels and pod port numbers (empty for all), or null when network policy does not limit it";
+      test =
+        v:
+        v == null
+        || (
+          builtins.isList v
+          && lib.all (
+            p:
+            builtins.isAttrs p
+            && isString (p.namespace or null)
+            && isStringAttrs (p.podSelector or null)
+            && builtins.isList (p.ports or null)
+            && lib.all builtins.isInt p.ports
+          ) v
+        );
+    };
   };
 in
 mkContract {

@@ -31,7 +31,15 @@ let
   volumeFix = "Shorten the retention of the largest topics, or raise brokers.storage.size or controllers.storage.size.";
 
   nodes = config.controllers.replicas + config.brokers.replicas;
-  noAnswer = selector: "sum by (namespace, job) (up{${selector}}) == 0 or absent(up{${selector}})";
+  noAnswer =
+    selector:
+    kix.targetDownExpr {
+      by = [
+        "namespace"
+        "job"
+      ];
+      inherit selector;
+    };
   total = metric: "sum by (namespace, job) (${metric}{${sel}}) > 0";
   activeControllers = "kafka_controller_kafkacontroller_activecontrollercount{${controllers}}";
   lag = config.metrics.maxConsumerLag;
