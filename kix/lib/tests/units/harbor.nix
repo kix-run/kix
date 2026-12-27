@@ -566,7 +566,8 @@ in
     || throw "harbor registry debug listener: ${builtins.toJSON got}";
 
   # Each part may reach the world only on the ports it needs, in its
-  # `-outside` policy: core and jobservice on 443, the registry on 443 only
+  # `-outside` policy: core and jobservice on 443 unless `outsidePorts` says
+  # otherwise, the registry on 443 only
   # with registry.settings, portal and exporter never. Every part that reads
   # a bucket outside the cluster also gets the bucket's port. Redirects to a
   # host inside the cluster are refused.
@@ -596,6 +597,17 @@ in
       };
       withLogLevel = outsideOf { config.registry.settings.log.level = "debug"; };
       withMetrics = outsideOf { config.metrics.enabled = true; };
+      withPorts = outsideOf {
+        config.core.outsidePorts = [
+          443
+          514
+        ];
+        config.jobservice.outsidePorts = [ ];
+      };
+      closed = {
+        core.outsidePorts = [ ];
+        jobservice.outsidePorts = [ ];
+      };
       bucketOn =
         url: config:
         outsideOf {
@@ -609,6 +621,9 @@ in
       redirecting = bucketOn "http://s3.example.net:9000" {
         registry.settings.storage.redirect.disable = false;
       };
+      closedRedirecting = bucketOn "http://s3.example.net:9000" (
+        closed // { registry.settings.storage.redirect.disable = false; }
+      );
     in
     (
       onClaim == {
@@ -624,6 +639,20 @@ in
       && withProxy == withSettings
       && withLogLevel == onClaim
       && withMetrics == onClaim
+      &&
+        withPorts == {
+          core = [
+            443
+            514
+          ];
+        }
+      && outsideOf { config = closed; } == { }
+      &&
+        closedRedirecting == {
+          core = [ 9000 ];
+          jobservice = [ 9000 ];
+          registry = [ 9000 ];
+        }
       &&
         other == {
           core = [ 443 ];
@@ -661,6 +690,8 @@ in
           onClaim
           withSettings
           withMetrics
+          withPorts
+          closedRedirecting
           other
           standard
           redirecting
