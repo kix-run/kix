@@ -148,8 +148,9 @@ in
     )
     || throw "smartctl-exporter monitor: ${builtins.toJSON monitor}";
 
-  # An entry of `extraInstances` has the first DaemonSet's settings, except
-  # those it sets.
+  # An entry of `extraInstances` has the package's defaults for `resources`,
+  # `tolerations`, and `hostNetwork`, except those it sets. What the first
+  # DaemonSet sets, such as its `resources`, does not reach it.
   smartctl-exporter-extra-instances =
     let
       values =
@@ -165,10 +166,11 @@ in
                         package = smartctlPackage;
                         config.values = {
                           config.devices = [ "/dev/nvme0" ];
+                          resources.limits.memory = "256Mi";
                           extraInstances = [
                             {
                               config.devices = [ "/dev/sda" ];
-                              resources.limits.memory = "128Mi";
+                              resources.limits.cpu = "1";
                               tolerations = [ ];
                             }
                           ];
@@ -185,11 +187,17 @@ in
     (
       extra == {
         config.devices = [ "/dev/sda" ];
-        resources = lib.recursiveUpdate values.resources { limits.memory = "128Mi"; };
+        resources = lib.recursiveUpdate values.resources {
+          limits = {
+            cpu = "1";
+            memory = "64Mi";
+          };
+        };
         tolerations = [ ];
         hostNetwork = false;
       }
       && values.config.devices == [ "/dev/nvme0" ]
+      && values.resources.limits.memory == "256Mi"
       && builtins.length values.tolerations == 1
     )
     || throw "smartctl-exporter values: ${builtins.toJSON values}";
