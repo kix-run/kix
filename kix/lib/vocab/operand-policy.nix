@@ -27,6 +27,10 @@ let
   # rules in that direction would isolate the pods in it. Returns null when
   # `scope` has no enforcer or no rules remain.
   #
+  # `worldPorts` lists the TCP ports, as numbers, that the pods reach outside
+  # the cluster. The rule allows any address there. For pods that call a fixed
+  # set of DNS names, put a rule with `to = "hosts"` in `egress` instead.
+  #
   # `caller` is the name errors give the function the package called. A
   # package's own policy builder that passes its arguments on sets it.
   operandPolicy =
@@ -38,11 +42,27 @@ let
       selector ? null,
       ingress ? [ ],
       egress ? [ ],
+      worldPorts ? [ ],
     }@args:
     let
       enforced = scope.networkPolicyEnforced;
       enforcedIngress = if enforced.ingress then ingress else [ ];
-      enforcedEgress = if enforced.egress then egress else [ ];
+      enforcedEgress = if enforced.egress then egress ++ worldRules else [ ];
+      worldRules =
+        if worldPorts == [ ] then
+          [ ]
+        else
+          (scope.networkPolicyEnforcer.netpol.translateIntentRules {
+            intents.world.egress = [
+              {
+                to = "world";
+                ports = map (port: {
+                  inherit port;
+                  protocol = "TCP";
+                }) (lib.unique worldPorts);
+              }
+            ];
+          }).egressRules;
       labels.${kixKeys.policyType} = "operator-managed-workload";
       # The name carries no string context. With it the policy would wait
       # for the operand's resource to be ready, and the operand's pods can

@@ -171,6 +171,50 @@ in
       if evalFails (clusterWith "CronJob" (nameOf 52)) then "fails" else "passes"
     }, 53 ${if evalFails (clusterWith "CronJob" (nameOf 53)) then "fails" else "passes"}";
 
+  # `security.hasImageDigest` reports each container and init container whose
+  # image names no digest, at `info`.
+  image-keyvalues-cronjob-digest-rule =
+    let
+      rule = (import ../../rules/security.nix { inherit lib; }).hasImageDigest;
+      digest = "sha256:${lib.concatStrings (lib.replicate 64 "0")}";
+      findings = rule.check {
+        resource = {
+          kind = "Deployment";
+          spec.template.spec = {
+            containers = [
+              {
+                name = "pinned";
+                image = "example/web:1.0@${digest}";
+              }
+              {
+                name = "digest-only";
+                image = "example/web@${digest}";
+              }
+              {
+                name = "tagged";
+                image = "example/web:1.0";
+              }
+            ];
+            initContainers = [
+              {
+                name = "init";
+                image = "example/init:1.0";
+              }
+            ];
+          };
+        };
+      };
+    in
+    (
+      rule.severity == "info"
+      &&
+        lib.sort (a: b: a < b) (map (f: f.container) findings) == [
+          "init"
+          "tagged"
+        ]
+    )
+    || throw "image digest rule: ${builtins.toJSON findings}";
+
   # Container security rules in `kix/lib/rules/security.nix` inspect a CronJob's
   # pod spec (`spec.jobTemplate.spec.template.spec`), catching violations and
   # passing a compliant CronJob.

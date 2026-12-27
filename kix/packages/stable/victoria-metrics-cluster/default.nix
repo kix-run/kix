@@ -698,7 +698,13 @@ in
         minFree = toString config.metrics.minFreeDiskPercent;
 
         down = component: selector: {
-          expr = "sum by (namespace, job) (up{${selector}}) == 0 or absent(up{${selector}})";
+          expr = kix.targetDownExpr {
+            by = [
+              "namespace"
+              "job"
+            ];
+            inherit selector;
+          };
           "for" = "10m";
           severity = "critical";
           summary = "Every ${component} node of a VictoriaMetrics cluster is down.";

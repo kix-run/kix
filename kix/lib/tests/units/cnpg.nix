@@ -2380,6 +2380,7 @@ in
       ];
       backupRules = [
         "CNPGWALArchivingFailing"
+        "CNPGWALArchivingStalled"
         "CNPGBackupMissing"
         "CNPGBackupNeverCompleted"
         "CNPGBackupFailed"

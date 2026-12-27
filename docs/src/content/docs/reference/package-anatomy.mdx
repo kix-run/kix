@@ -661,12 +661,13 @@ See [Dependency contracts](/docs/reference/dependency-contracts/) for the full f
 2. Each entry is called with its requested arguments and returns an attribute set of named parts.
 3. Kix merges the returned attribute sets across all entries with `mergeCollide`. Any duplicate part name across `build` entries throws an evaluation error.
 
-### Parts, folders, and conditional `null` entries
+### Parts, folders, lists, and conditional `null` entries
 
 Each attribute in a `build` return set is one of the following:
 - **A resource** created by `scope.mkResource`, `scope.mkDeployment`, `scope.mkSecret`, `scope.mkCRD`, or a provider builder. On `scope.mkResource`, `scope.mkClusterResource`, and the workload builders, `spec`, `data`, and `stringData` are direct arguments; put any other top-level manifest field under `extra`, such as `extra.rules` on a `Role` (see [Rules on `extra`](/docs/reference/resources-and-out/#rules-on-extra)).
 - **`null`**, which Kix filters out automatically. Use `if config.metrics.enabled then scope.mkResource { ... } else null` or `scope.mkOptional config.metrics.enabled (scope.mkResource { ... })` for conditional resources.
 - **A nested folder** (up to 3 levels deep) grouping related resources, such as `rbac = { sa = ...; role = ...; binding = ...; };`. Top-level folders are also exposed on the instance's consumer view.
+- **A list** of resources, for objects that need no name in the package, such as `rules = map mkRule config.sites;`. Kix renders and checks each resource in it like any other part. To refer to one of them from another part, put it in a folder instead, where it has a name.
 - **Known folders (`secrets` and `crds`)**:
   - Both `secrets` and `crds` must be attribute sets of resources rather than a single resource directly (assigning a resource directly to `secrets` or `crds` throws an evaluation error), and any entry inside them that is not a Kix resource (`_type = "k8s-resource"`) emits an evaluation warning.
   - Place `scope.mkSecret` / `scope.mkSecretRef` resources under `secrets = { ... };` and `scope.mkCRD` / `scope.mkCRDRef` resources under `crds = { ... };`. CRDs placed in `crds` are exposed to downstream consumers at `dep.crds.<Kind>`.

@@ -765,25 +765,11 @@ in
               name = "${name}-object-storage";
               operandOf = null;
               selector = scope.selectorLabels;
-              egress =
-                (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-                  intents.store.egress = [
-                    {
-                      to = "world";
-                      ports = [
-                        {
-                          port = storeWorldPort;
-                          protocol = "TCP";
-                        }
-                      ]
-                      # IRSA exchanges the pod's token at AWS STS on 443.
-                      ++ lib.optional (identity != null && storeWorldPort != 443) {
-                        port = 443;
-                        protocol = "TCP";
-                      };
-                    }
-                  ];
-                }).egressRules;
+              worldPorts = [
+                storeWorldPort
+              ]
+              # IRSA exchanges the pod's token at AWS STS on 443.
+              ++ lib.optional (identity != null && storeWorldPort != 443) 443;
             };
 
         root = {
