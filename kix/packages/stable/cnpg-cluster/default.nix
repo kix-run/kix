@@ -73,10 +73,8 @@
 # the Cluster's `spec.serviceAccountTemplate`, through
 # `kix.cloudIdentity.annotationsFor`. Kix does not stamp those pods, so a
 # changed role reaches them only when they restart
-# (`kubectl cnpg restart <cluster>`). With the package's defaults, the
-# operator recreates the primary pod last and does not switch over to a
-# replica first, so the database is unavailable until the new primary pod is
-# ready. The role must trust
+# (`kubectl cnpg restart <cluster>`). The operator restarts the primary last
+# ("Restarts", below). The role must trust
 # `system:serviceaccount:<namespace>:<instance>`. The package writes only
 # `s3://` destinations, so it takes no Google Cloud or Azure identity.
 #
@@ -87,6 +85,16 @@
 #     };
 #     config.backup.destinationPath = "s3://pg-backups/data";
 #   };
+#
+# Restarts: when a change needs new instance pods, the operator replaces the
+# replicas first. With two or more instances it then promotes a replica and
+# replaces the old primary (`primaryUpdateMethod: switchover`), so clients
+# reconnect once and wait seconds. With one instance the database is down
+# until its new pod is ready. With `switchover`, the operator's webhook
+# refuses one update that changes both the image and
+# `postgresql.parameters`: deploy them one after the other, or set
+# `extraSpec.primaryUpdateMethod = "restart"` to restart the primary in
+# place.
 #
 # Extension images: each entry of `extensions` is an image the operator
 # mounts read-only into the instance pods, such as CloudNativePG's
@@ -106,8 +114,8 @@
 # Upgrades: PostgreSQL 18.7 upgrades directly from 18.6 with no dump and
 # restore. Upstream says minor releases never change the storage format and
 # are compatible with earlier and later minor releases of the same major.
-# The operator upgrades the replicas first, then restarts the primary in
-# place, so a one-instance cluster is down while its pod restarts. Going
+# A one-instance cluster is down while its pod restarts ("Restarts",
+# above). Going
 # back is deploying the 18.6 package over this one. Both directions ran on
 # kind with one- and two-instance clusters, keeping the data from before
 # each step. 18.6 has the bugs that 18.7 fixes, so index corruption can
@@ -799,6 +807,11 @@ in
             ];
           };
           enablePDB = config.instances > 1;
+        }
+        // lib.optionalAttrs (config.instances > 1) {
+          # The operator's default restarts the primary in place, and clients
+          # wait until that pod is ready again.
+          primaryUpdateMethod = "switchover";
         }
         // lib.optionalAttrs (config.image.pullPolicy != null) {
           imagePullPolicy = config.image.pullPolicy;

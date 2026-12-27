@@ -521,6 +521,13 @@ in
         database = null;
         clusterConfig.instances = 2;
       });
+      inPlace = clusterSpec (cnpg {
+        database = null;
+        clusterConfig = {
+          instances = 2;
+          extraSpec.primaryUpdateMethod = "restart";
+        };
+      });
     in
     (
       lib.hasPrefix "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:" one.imageName
@@ -529,7 +536,10 @@ in
       && one.affinity.enablePodAntiAffinity == false
       && one.enablePDB == false
       && !(one ? topologySpreadConstraints)
+      && !(one ? primaryUpdateMethod)
       && two.enablePDB == true
+      && two.primaryUpdateMethod == "switchover"
+      && inPlace.primaryUpdateMethod == "restart"
       &&
         (builtins.head two.topologySpreadConstraints).labelSelector.matchLabels == {
           "cnpg.io/cluster" = "postgres";
