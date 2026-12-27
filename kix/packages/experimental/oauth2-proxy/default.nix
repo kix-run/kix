@@ -15,8 +15,7 @@
 #                            instance, or a `kix.mkImport`.
 #   cookieSecret (required)  a secret with the key `cookie-secret`, which
 #                            encrypts the session cookies: 16, 24, or 32
-#                            bytes, plain or in base64. `openssl rand -base64
-#                            32` makes one.
+#                            characters. `openssl rand -hex 16` makes one.
 #   gateway, ingressNginx, clusterIssuer
 #                            the route and its certificate, as `kix.expose`
 #                            takes them.
@@ -33,6 +32,9 @@
 #         emailDomains = [ "example.com" ];
 #       };
 #     };
+#     # Without this line the application gets a route of its own on a cluster
+#     # with `cluster.domain`, and the build stops.
+#     reports.partsOverlays = [ (_: _: _: { route = null; }) ];
 #     reports-cookie = {
 #       package = packages.secret;
 #       aliases = [ "cookieSecret" ];
@@ -54,7 +56,10 @@
 #
 # What protects the application: the proxy checks every request that comes
 # through it, and nothing stops a request that goes to the application another
-# way. Give the application no route of its own. With default deny in its
+# way. The build stops when the application's instance has an Ingress, a route
+# such as an HTTPRoute, or a Service of type LoadBalancer or NodePort, unless
+# `acceptedRoutes` names it. Kix sees only the objects of that instance, so a
+# route to the application from another one passes. With default deny in its
 # namespace only the proxy and the application's other consumers reach it.
 #
 # Who may sign in: everyone at the provider whose email domain is in
@@ -132,6 +137,55 @@ in
     ];
   };
 
+  # An application with an address of its own can be reached without a sign-in.
+  assertions =
+    { config, deps, ... }:
+    let
+      upstream = deps.upstream or { };
+      # Return the typed values in `v`, in nested sets and lists.
+      typedIn =
+        v:
+        if builtins.isList v then
+          builtins.concatMap typedIn v
+        else if !(builtins.isAttrs v) then
+          [ ]
+        else if v ? _type then
+          [ v ]
+        else
+          builtins.concatMap typedIn (builtins.attrValues v);
+      resources = builtins.filter (r: r._type == "k8s-resource") (
+        typedIn (
+          removeAttrs (upstream.raw or upstream) [
+            "meta"
+            "root"
+          ]
+        )
+      );
+      isWayIn =
+        m:
+        m.kind == "Ingress"
+        || lib.hasSuffix "Route" m.kind
+        || (
+          m.kind == "Service"
+          && builtins.elem (m.spec.type or null) [
+            "LoadBalancer"
+            "NodePort"
+          ]
+        );
+      waysIn = lib.unique (
+        map (m: "${m.kind}/${m.metadata.name}") (builtins.filter isWayIn (map (r: r.rawManifest) resources))
+      );
+      open = lib.subtractLists config.acceptedRoutes waysIn;
+    in
+    [
+      {
+        assertion = open == [ ];
+        dependency = "upstream";
+        message = "The application can also be reached without this sign-in, through ${lib.concatStringsSep ", " open}.";
+        fix = "Remove it from the application's instance. The route of `kix.expose` goes with `partsOverlays = [ (_: _: _: { route = null; }) ];` there. If it is meant, add it to `acceptedRoutes`.";
+      }
+    ];
+
   options = {
     image = kix.options.image {
       repository = "quay.io/oauth2-proxy/oauth2-proxy";
@@ -150,6 +204,13 @@ in
       default = [ ];
       example = [ "finance" ];
       description = "Groups whose members may sign in. A visitor needs to be in one of them, and in one of `emailDomains`. The empty list asks for no group. The provider must send the groups in the claim `groups`, or in the one `--oidc-groups-claim` names.";
+    };
+
+    acceptedRoutes = lib.mkOption {
+      type = lib.types.listOf lib.types.nonEmptyStr;
+      default = [ ];
+      example = [ "Ingress/reports-api" ];
+      description = "Ways to the application that are meant to work without this sign-in, each as `<Kind>/<name>`. The build stops at an Ingress, a route, or a Service of type LoadBalancer or NodePort of the application's instance that is not in the list.";
     };
 
     oidc = kix.contracts.oidc.options {
