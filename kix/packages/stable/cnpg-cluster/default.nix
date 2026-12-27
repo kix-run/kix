@@ -93,11 +93,13 @@
 #     config.backup.destinationPath = "s3://pg-backups/data";
 #   };
 #
-# Restarts: when a change needs new instance pods, the operator replaces the
-# replicas first. With two or more instances it then promotes a replica and
-# replaces the old primary (`primaryUpdateMethod: switchover`), so clients
-# reconnect once and wait seconds. With one instance the database is down
-# until its new pod is ready. With `switchover`, the operator's webhook
+# Restarts: when a change needs new instance pods, or changes a PostgreSQL
+# parameter that needs a restart, the operator updates the replicas first.
+# With two or more instances it then promotes a replica and updates the old
+# primary (`primaryUpdateMethod: switchover`), so clients reconnect once and
+# wait seconds. After a lower value of a parameter that a standby must match,
+# such as `max_connections`, the primary restarts in place instead. With one
+# instance the database is down until PostgreSQL is ready again. With `switchover`, the operator's webhook
 # refuses one update that changes both the image and
 # `postgresql.parameters`: deploy them one after the other, or set
 # `extraSpec.primaryUpdateMethod = "restart"` to restart the primary in
