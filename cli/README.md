@@ -1738,7 +1738,9 @@ its `objects`, so no reader of `objects` looks for it on the cluster. Without
 the deployed build, the old side of a plan or `kix plan --read-only` takes the
 deployed markers from `Tenancy::imports_of` through
 `owned_view::imports_as_deployed`: an unchanged marker as the new build has
-it, a changed one as its revision recorded it. A changed marker of a format 2
+it, a changed one as its revision recorded it. The revision wins over a live
+object that an older Kix applied for the marker, because no deploy updates
+that object. A changed marker of a format 2
 revision, which recorded no manifest, is listed in `unrecorded`, and
 `plan::diff_sent` shows it as changed with one difference at `$` whose old
 side reads `plan::OLD_NOT_RECORDED` (`ManifestIndex::not_recorded` does the

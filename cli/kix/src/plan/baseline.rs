@@ -1118,7 +1118,8 @@ async fn of_live(
         &tenancy,
         active.identity_hash.as_deref(),
     );
-    let imports = owned_view::imports_as_deployed(&tenancy.imports_of(active), &built, &manifests);
+    let imports =
+        owned_view::imports_as_deployed(&tenancy.imports_of(active), &built, &mut manifests);
     manifests.extend(imports.manifests);
     Ok(LiveRead {
         manifests,

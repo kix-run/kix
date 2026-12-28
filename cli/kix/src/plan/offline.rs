@@ -986,6 +986,56 @@ mod tests {
         );
     }
 
+    /// The object an older Kix applied for an import marker holds content
+    /// from before the deployed build, which changed the marker. Without the
+    /// deployed build, a plan of a build that leaves the marker alone does
+    /// not show the marker as changed.
+    #[tokio::test]
+    async fn a_plan_does_not_read_an_import_from_the_object_an_older_kix_applied() {
+        let deployed = build(&[config_map("web", "1"), dns_marker("kube-dns")], "a-cur");
+        let graph = deployed.graph().clone();
+        let mut leftover = applied(dns_marker("an-older-name"));
+        let import_name = format!("f:{}", keys::IMPORT_NAME);
+        leftover["metadata"]["managedFields"][0]["fieldsV1"] =
+            json!({ "f:metadata": { "f:annotations": { (import_name): {} } } });
+        let mut live: Vec<Value> = live_of(&graph)
+            .into_iter()
+            .filter(|m| !lifecycle::is_marker(m))
+            .collect();
+        // The last deploy kept the object and lists it.
+        let kept = {
+            use crate::cluster::revision::{Revision, RevisionObject, RevisionSpec, Slot};
+            let hash = crate::manifest::hash::object_hash(&leftover);
+            let object = RevisionObject::of_id(&hash, &ResourceId::from_value(&leftover));
+            Revision::new(RevisionSpec::new("a", Slot::KeptOrphans, vec![object]))
+        };
+        live.push(leftover);
+        let api = cluster(&graph, None, &live, &[], &[]).await;
+        Revisions::new(&api.client()).create(&kept).await.unwrap();
+        let mut map = RevisionMap::of(&RevisionSet::of("a", &graph));
+        map.kept_orphans = Some(kept.name.clone());
+        let record = graph.resources[&graph.activation_path].manifest["metadata"]["name"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        api.patch_object(RECORD_KIND, &record, |o| {
+            o["status"]["revisions"] = map.to_value();
+        });
+        let new = build(&[config_map("web", "2"), dns_marker("kube-dns")], "a-new");
+        let client = api.client();
+        let baseline = crate::plan::baseline::Baseline::of_cluster(&client, &new, &|_| {})
+            .await
+            .unwrap();
+        let checked = Planner::new(crate::plan::fixtures::flags(&[]), &|_| {})
+            .plan(new.graph(), "a", &baseline, Some(&client))
+            .await
+            .map_err(|e| e.to_string())
+            .unwrap();
+        let diff = checked.pkg_diff();
+        let changed: Vec<&str> = diff.changed.iter().map(|c| c.key.as_str()).collect();
+        assert!(!changed.contains(&"app/dns"), "{changed:?}");
+    }
+
     /// Without the deployed build, an import marker whose content changed
     /// and whose revision recorded no manifest shows as changed with the
     /// old content not recorded, and never as added.
