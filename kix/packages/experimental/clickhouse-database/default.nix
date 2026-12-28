@@ -28,9 +28,9 @@
 #      consumer's `schema` files, when there are any.
 #   4. `bootstrapJob`, in the server's namespace, logged in as the server's
 #      administrator from `clickhouse.out.credentials`. It waits until every
-#      replica lists all the others, creates the database and the user, sets the password, grants the privileges, and
-#      then runs the schema files in name order. Every statement is
-#      idempotent. The Job carries `kix.run/rerun: on-change`, so the deploy
+#      replica lists all the others, creates the database and the user, sets
+#      the password, grants the privileges, and then runs the schema files in
+#      name order. Every statement is idempotent. The Job carries `kix.run/rerun: on-change`, so the deploy
 #      runs it again when its own content changes. Its pod template carries
 #      the content hashes of what it reads, so a new SOPS file, a changed
 #      option or schema file, or a changed server runs it again. That is
