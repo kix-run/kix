@@ -44,7 +44,8 @@
 #     package leaves it unset, so a drain waits for as long as a budget
 #     blocks it.
 #   - Repair of broken nodes (feature gate NodeRepair on the karpenter
-#     instance, off by default) also ends a drain after a time.
+#     instance, off by default) also ends a drain after a time. A budget
+#     limits repair only when its `reasons` include `Unhealthy`.
 # A workload with one replica and no budget moves with a short interruption
 # whenever its node goes.
 #

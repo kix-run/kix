@@ -4,6 +4,10 @@
 # from role.yaml, and `admin` from aggregate-clusterrole.yaml, all in
 # charts/karpenter/templates.
 #
+# The NodeRepair feature gate needs `patch` on nodes/status, which the
+# template adds only with the gate on. It is always granted here, because the
+# controller may already patch and delete every node.
+#
 # The PodDeletionCostManagement feature gate also needs `patch` on pods,
 # which the template adds only with the gate on. It is left out here.
 { rbac }:
@@ -57,11 +61,19 @@ in
       "replicasets"
       "statefulsets"
     ])
+    (read "batch" [ "jobs" ])
     (read "autoscaling.k8s.io" [ "verticalpodautoscalers" ])
+    # Shows whether the VerticalPodAutoscaler definition is installed.
+    (allow [ "get" ] (
+      rbac.restrictTo [
+        "verticalpodautoscalers.autoscaling.k8s.io"
+      ] (group "apiextensions.k8s.io" [ "customresourcedefinitions" ]).customresourcedefinitions
+    ))
     (read "policy" [ "poddisruptionbudgets" ])
     (read "resource.k8s.io" [
       "deviceclasses"
       "resourceclaims"
+      "resourceclaimtemplates"
       "resourceslices"
     ])
     (write [ "create" "delete" "update" "patch" ] "karpenter.sh" [
@@ -86,6 +98,7 @@ in
       "ec2nodeclasses"
       "ec2nodeclasses/status"
     ])
+    (write [ "patch" ] "" [ "nodes/status" ])
   ];
 
   # Kubernetes cannot limit `create` to one name.

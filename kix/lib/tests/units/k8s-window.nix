@@ -229,6 +229,16 @@ let
         "1.37"
       ];
     };
+    "experimental/karpenter" = {
+      warns = [
+        "1.31"
+        "1.38"
+      ];
+      accepts = [
+        "1.32"
+        "1.37"
+      ];
+    };
     "experimental/kubevirt" = {
       warns = [
         "1.34"

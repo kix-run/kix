@@ -10,8 +10,8 @@
 #   launched an instance and the instance has joined as a node.
 #
 # test-karpenter-upgrade.aws.yaml runs what AWS would provide, in namespace
-# `aws`: Moto with a subnet, a security group, an image, a node role, an EKS
-# cluster, and a queue, a controller that adds a Node for each launched
+# `aws`: Moto with subnets, a security group, a node role, an EKS cluster, and
+# a queue, a controller that adds a Node for each launched
 # NodeClaim, and KWOK, which reports those nodes and their pods as running.
 # Moto keeps its state in memory, so do not restart its pod during a test. It
 # checks no IAM policy, and Karpenter's dry runs of EC2 calls are turned off
@@ -74,17 +74,19 @@ let
         };
     };
 
-  # The image that Moto holds. An `alias` would need SSM parameters under
-  # /aws, which Moto does not let a client write.
+  # An Amazon Linux image that every Moto server starts with.
   nodeClass = {
     amiFamily = "AL2023";
-    amiSelectorTerms = [ { name = "karpenter-test"; } ];
+    amiSelectorTerms = [ { id = "ami-760aaa0f"; } ];
   };
 in
 kix.buildCluster {
   name = "karpenter-upgrade";
   modules = [
     kix.flavors.kind
+    # Kix accepts an IAM role only on a cluster with this webhook. The
+    # webhook itself is not installed: `env` below sets what it would.
+    kix.modules.experimental.irsa-webhook
 
     (
       { ref, ... }:
@@ -104,10 +106,17 @@ kix.buildCluster {
             interruptionQueue = "karpenter-test";
             env = {
               AWS_ENDPOINT_URL = "http://moto.aws:5000";
-              # Moto accepts any key.
+              # Moto accepts any key, and the AWS SDK uses keys before a role.
               AWS_ACCESS_KEY_ID = "test";
               AWS_SECRET_ACCESS_KEY = "test";
+              # A deploy fails without the variables of the webhook. Do not
+              # name a real token: the SDK ignores `AWS_ENDPOINT_URL` when it
+              # exchanges one, and would send it to AWS.
+              AWS_ROLE_ARN = "arn:aws:iam::123456789012:role/karpenter-controller";
+              AWS_WEB_IDENTITY_TOKEN_FILE = "/dev/null";
               DISABLE_DRY_RUN = "true";
+              # Moto has no prices, so Karpenter uses the ones built into it.
+              ISOLATED_VPC = "true";
               FEATURE_GATES = "NodeRepair=true";
             };
           };

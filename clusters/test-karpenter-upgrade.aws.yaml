@@ -80,12 +80,6 @@ data:
         GroupName=CLUSTER, Description=CLUSTER, VpcId=vpc
     )["GroupId"]
     ec2.create_tags(Resources=subnets + [group], Tags=TAGS)
-    ec2.register_image(
-        Name=CLUSTER,
-        Architecture="x86_64",
-        RootDeviceName="/dev/xvda",
-        VirtualizationType="hvm",
-    )
     iam.create_role(RoleName="karpenter-node", AssumeRolePolicyDocument="{}")
     eks.create_cluster(
         name=CLUSTER,
@@ -95,12 +89,15 @@ data:
     )
     sqs.create_queue(QueueName=CLUSTER)
   # Add a Node for each launched NodeClaim, as the kubelet of a real instance
-  # would.
+  # would. Moto ignores the security group of a launch template, so set it
+  # first. Otherwise Karpenter replaces every node as drifted.
   joiner.py: |
     import time
 
+    import boto3
     import requests
 
+    ec2 = boto3.client("ec2")
     SA = "/var/run/secrets/kubernetes.io/serviceaccount"
     API = "https://kubernetes.default.svc"
     http = requests.Session()
@@ -124,6 +121,13 @@ data:
             ):
                 continue
             name = meta["name"]
+            groups = ec2.describe_security_groups(
+                Filters=[{"Name": "group-name", "Values": ["karpenter-test"]}]
+            )["SecurityGroups"]
+            ec2.modify_instance_attribute(
+                InstanceId=status["providerID"].rsplit("/", 1)[-1],
+                Groups=[group["GroupId"] for group in groups],
+            )
             node = {
                 "apiVersion": "v1",
                 "kind": "Node",
@@ -150,7 +154,7 @@ data:
     while True:
         try:
             join()
-        except requests.RequestException as error:
+        except Exception as error:
             print(error, flush=True)
         time.sleep(2)
 ---
@@ -206,6 +210,11 @@ spec:
         - name: joiner
           image: docker.io/motoserver/moto:5.2.7@sha256:9d6a02f85c40484818cece7a5f54cb27ca4a5eabcfe395c8da1462dcd4997219
           command: ["python", "/scripts/joiner.py"]
+          env:
+            - { name: AWS_ENDPOINT_URL, value: "http://moto:5000" }
+            - { name: AWS_DEFAULT_REGION, value: eu-central-1 }
+            - { name: AWS_ACCESS_KEY_ID, value: test }
+            - { name: AWS_SECRET_ACCESS_KEY, value: test }
           volumeMounts:
             - { name: scripts, mountPath: /scripts }
       volumes:
