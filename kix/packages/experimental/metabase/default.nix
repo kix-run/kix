@@ -77,7 +77,13 @@
 # 0.66.1 migrates the application database. One of its migrations copies
 # each table's visibility into a new column and drops the old one. It
 # started on the database 0.65.9 left and kept a PostgreSQL data source, a
-# hidden table, saved questions, and a dashboard. Metabase 0.63.19 refuses a
+# hidden table, saved questions, and a dashboard. Metabase 0.66.3 adds a
+# column for the dimension lists that users edit on metrics. It started on
+# the database 0.66.1 left and kept a PostgreSQL data source, a hidden
+# table, saved questions, a dashboard, the SMTP settings, and a metric's
+# edited dimensions. A plain deploy of 0.66.1 then went back to it and ran
+# the questions saved on both versions, but the metric whose dimensions were
+# edited on 0.66.3 showed its default dimensions. Metabase 0.63.19 refuses a
 # database that 0.65 migrated ("Downgrade detected") and never becomes
 # ready. To go back to an older major version, scale the Deployment to
 # zero, run the newer image once with the single argument `migrate down`
@@ -119,7 +125,7 @@
 }:
 
 let
-  release = "0.66.1";
+  release = "0.66.3";
   name = scope.instanceName;
 
   # The first start creates Metabase's schema. A pod killed during a
@@ -149,7 +155,7 @@ in
     image = kix.options.image {
       repository = "docker.io/metabase/metabase";
       tag = "v${release}";
-      digest = "sha256:15960a1cb1fcc196f40b00e1c7bab464cc0c49eea77956bd3f92efac761e3a8b";
+      digest = "sha256:cc45c3508f7d15b4cddcb5e23350d696ab58241a43fcecd9f19beb32465fcb2a";
     };
     # A memory limit also sizes the heap (see JAVA_OPTS).
     resources = kix.options.resources {
@@ -276,7 +282,7 @@ in
             inherit name;
             # Metabase compares the major version of its database with its
             # own, which is the second number of the tag, such as 66 in
-            # v0.66.1.
+            # v0.66.3.
             dataVersion = kix.image.minorVersion config.image;
             spec = {
               replicas = kix.availability.pick availability {
