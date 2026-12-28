@@ -101,9 +101,12 @@
 # `out.iamPolicies` before and after, and update the role in AWS before the
 # deploy. A new release can change how nodes are launched, which makes
 # Karpenter replace existing nodes within each pool's disruption budgets.
-# 1.16.0 keeps the nodes 1.15 started. Upstream supports going back to 1.15.
-# With the 1.15 definitions installed, the API server drops the fields that
-# 1.16 added from every NodePool and EC2NodeClass that is written.
+# 1.16.0 keeps the nodes that 1.15 started, and 1.15 keeps the nodes that
+# 1.16 started. To go back, remove what only 1.16 accepts (`amiDriftAction`,
+# gp3a and io2a volumes, an expression in `volumeSize`), then deploy the
+# previous Kix version. Upstream keeps the 1.16 definitions when it goes back.
+# Kix puts back the 1.15 ones, and the API server then drops the 1.16 fields
+# from every NodePool and EC2NodeClass that is written.
 #
 # root = the Deployment.
 
