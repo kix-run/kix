@@ -265,6 +265,8 @@
       # kix/contracts/experimental/clickhouse.nix; this is the rendering regression
       # test. Kix's own dependency bookkeeping is stripped first because it
       # records upstream hashes that legitimately differ between providers.
+      # So are the server's own hash and the list of its replicas, which the
+      # bootstrap Job reads.
       clickhouseSwap = lib.genAttrs systems (system: {
         clickhouse-swap =
           let
@@ -277,7 +279,9 @@
               for f in "$1"/app/*.yaml "$1"/db/*bootstrap*.yaml; do
                 sed -E \
                   -e 's/(clickhouse-)?ch\.db\.svc\.cluster\.local/CLICKHOUSE_HOST/g' \
-                  -e '/kix\.run\/(depends-on|identity-hash|closure-hash)/d' \
+                  -e '/kix\.run\/(depends-on|inverse-deps|identity-hash|closure-hash|rerun-hash)/d' \
+                  -e '/checksum\/server:/d; s/annotations: \{\}/annotations:/' \
+                  -e '/name: CH_REPLICA_HOSTS$/{n;d}' \
                   "$f" > "$2/$(basename "$f")"
               done
             }

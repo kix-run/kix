@@ -3,8 +3,10 @@ name: Library tests
 # Runs the kix/lib evaluation test suite (kix/lib/tests), the flake check
 # `kix-lib-tests`. The suite is plain Nix and needs no Helm rendering, so it
 # runs with `nix build` rather than through the kix render loop that
-# package-checks.yml uses for the cluster checks. It also runs the unit tests of
-# the scripts that packages ship (test_*.py beside a package).
+# package-checks.yml uses for the cluster checks. It also builds the swap
+# checks, which compare what a consumer renders on two providers of one
+# contract, and runs the unit tests of the scripts that packages ship
+# (test_*.py beside a package).
 
 on:
   pull_request:
@@ -12,6 +14,8 @@ on:
       - 'kix/**'
       # Read by kix/lib/tests/units/cli-fixture.nix.
       - 'clusters/test-cli-fixture.nix'
+      # The clusters of the swap checks.
+      - 'clusters/test-*-swap/**'
       - 'flake.nix'
       - 'flake.lock'
       - '.github/workflows/lib-tests.yml'
@@ -21,6 +25,8 @@ on:
       - 'kix/**'
       # Read by kix/lib/tests/units/cli-fixture.nix.
       - 'clusters/test-cli-fixture.nix'
+      # The clusters of the swap checks.
+      - 'clusters/test-*-swap/**'
       - 'flake.nix'
       - 'flake.lock'
       - '.github/workflows/lib-tests.yml'
@@ -53,6 +59,14 @@ jobs:
 
       - name: kix/lib tests
         run: nix build ".#checks.x86_64-linux.kix-lib-tests" --no-link --print-build-logs
+
+      - name: Swap checks
+        run: |
+          nix build --no-link --print-build-logs \
+            ".#checks.x86_64-linux.clickhouse-swap" \
+            ".#checks.x86_64-linux.gateway-swap" \
+            ".#checks.x86_64-linux.loki-swap" \
+            ".#checks.x86_64-linux.postgres-swap"
 
       - name: Package script tests
         run: |
