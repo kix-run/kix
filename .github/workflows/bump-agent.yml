@@ -157,6 +157,8 @@ jobs:
       # No Nix cache: this job runs code that came from upstream or from an
       # agent, and a cache it saved would be restored by other workflows.
       - uses: ./.github/actions/setup-nix
+        with:
+          github-token: 'false'
 
       # The agent deploys with the Kix of this commit, which takes about nine
       # minutes to compile. Its derivation names every source it is built
@@ -549,6 +551,8 @@ jobs:
       # No Nix cache: this job runs code that came from upstream or from an
       # agent, and a cache it saved would be restored by other workflows.
       - uses: ./.github/actions/setup-nix
+        with:
+          github-token: 'false'
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
