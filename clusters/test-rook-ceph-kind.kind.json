@@ -13,18 +13,48 @@
         "role": "worker",
         "kubeadmConfigPatches": [
           "kind: JoinConfiguration\nnodeRegistration:\n  name: node-a\n"
+        ],
+        "extraMounts": [
+          {
+            "hostPath": "/dev",
+            "containerPath": "/dev"
+          },
+          {
+            "hostPath": "/run/udev",
+            "containerPath": "/run/udev"
+          }
         ]
       },
       {
         "role": "worker",
         "kubeadmConfigPatches": [
           "kind: JoinConfiguration\nnodeRegistration:\n  name: node-b\n"
+        ],
+        "extraMounts": [
+          {
+            "hostPath": "/dev",
+            "containerPath": "/dev"
+          },
+          {
+            "hostPath": "/run/udev",
+            "containerPath": "/run/udev"
+          }
         ]
       },
       {
         "role": "worker",
         "kubeadmConfigPatches": [
           "kind: JoinConfiguration\nnodeRegistration:\n  name: node-c\n"
+        ],
+        "extraMounts": [
+          {
+            "hostPath": "/dev",
+            "containerPath": "/dev"
+          },
+          {
+            "hostPath": "/run/udev",
+            "containerPath": "/run/udev"
+          }
         ]
       }
     ]

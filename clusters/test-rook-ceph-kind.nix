@@ -81,8 +81,8 @@ kix.buildCluster {
             config = {
               release = "20.2";
               storage = {
-                nodes = lib.genAttrs [ "node-a" "node-b" "node-c" ] (_: {
-                  devices = [ "/dev/disk/by-id/virtio-ceph-disk" ];
+                nodes = lib.genAttrs [ "node-a" "node-b" "node-c" ] (node: {
+                  devices = [ "/dev/disk/by-id/ceph-${node}" ];
                 });
                 resources = small "200m" "2Gi" "3Gi";
               };

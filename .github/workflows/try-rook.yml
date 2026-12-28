@@ -28,12 +28,25 @@ jobs:
           df -h / /mnt; free -g; uname -r
       - name: Cluster and disks
         run: scripts/kind-for-test.sh rook-ceph-kind --name try --kubeconfig "$KUBECONFIG"
+      - name: Find this commit's Kix
+        id: kix
+        run: echo "key=try-$(basename "$(nix path-info --derivation .#kix)" .drv)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: ${{ runner.temp }}/kix-store
+          key: ${{ steps.kix.outputs.key }}
       - name: Build Kix
-        run: nix build --no-link .#kix
+        run: |
+          store="file://$RUNNER_TEMP/kix-store"
+          kix=$(nix eval --raw .#kix.outPath)
+          [ "${{ steps.cache.outputs.cache-hit }}" != true ] || nix copy --no-check-sigs --from "$store" "$kix" || true
+          nix build --no-link .#kix
+          [ "${{ steps.cache.outputs.cache-hit }}" = true ] || nix copy --to "$store?compression=zstd" "$kix"
       - name: Deploy
         env:
           SOPS_AGE_KEY_FILE: clusters/dev-secrets/age-key.txt
-        run: nix run .#kix -- deploy rook-ceph-kind --context kind-try -y --timeout 30m
+        run: nix run .#kix -- deploy rook-ceph-kind --context kind-try -y --timeout 20m
       - name: Look
         if: always()
         run: |
@@ -41,6 +54,8 @@ jobs:
           kubectl get cephcluster,cephblockpool,cephfilesystem,cephobjectstore -A || true
           kubectl get pods -A -o wide || true
           kubectl get events -A --field-selector type=Warning --sort-by=.lastTimestamp | tail -40 || true
-          for p in $(kubectl -n ceph get pods -l app=rook-ceph-osd-prepare -o name); do kubectl -n ceph logs "$p" --all-containers --tail=40 || true; done
+          for p in $(kubectl -n ceph get pods -l app=rook-ceph-osd-prepare -o name); do kubectl -n ceph logs "$p" --all-containers --tail=120 || true; done
           kubectl -n rook-ceph logs deploy/rook-ceph-operator --tail=60 || true
+          kubectl -n rook-ceph logs -l app=rook-ceph.rbd.csi.ceph.com-nodeplugin --all-containers --tail=40 || true
+          lsblk; ls -l /dev/disk/by-id
           df -h /; free -g; docker stats --no-stream || true
