@@ -43,6 +43,7 @@ use serde_json::Value;
 use crate::manifest::kinds::{self, GroupKind};
 
 use super::baseline::Baseline;
+use super::data_versions::Before;
 use super::decide::{self, Label, Ledger};
 use super::document::{DriftChange, LeftAlone, Objects, PlanFlags, WriteChange, WriteReason};
 use super::objects;
@@ -1926,6 +1927,26 @@ impl<'a> Planner<'a> {
 
         pkg_diff.replaces =
             super::document::Replaced::of_changes(plan.nodes().iter().map(|n| &n.action));
+        // The live object names the version that was last applied, also when
+        // the deploy that applied it failed later. `decide` has refused the
+        // plan if this account may not read an object of the build.
+        match read {
+            Some((_, live)) => {
+                pkg_diff.set_data_version_changes(new_manifests, |id| match live.get(id) {
+                    Live::Present(obj) if obj.metadata.deletion_timestamp.is_none() => {
+                        let annotations = obj.metadata.annotations.as_ref();
+                        Before::of(annotations.and_then(|a| keys::get_meta(a, keys::DATA_VERSION)))
+                    }
+                    Live::Present(_) | Live::Absent | Live::Unserved | Live::Unread => {
+                        Before::NoObject
+                    }
+                })
+            }
+            None => pkg_diff.set_data_version_changes(
+                new_manifests,
+                Before::in_manifests(&baseline.active_manifests),
+            ),
+        }
         // A deploy with `--only` adopts only the objects it writes, and
         // takes only their data back to an older version.
         let written: HashSet<ResourceId> = plan

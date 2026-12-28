@@ -27,7 +27,7 @@ use kix::manifest::diff::DiffConfig;
 use kix::manifest::diff::display::format_diffs;
 use kix::manifest::lifecycle::{KeptWhenRemoved, NeverPruned};
 use kix::manifest::types::ResourceId;
-use kix::plan::document::{Plan, PlanFlags, Replaced};
+use kix::plan::document::{DataVersionChange, Plan, PlanFlags, Replaced};
 use kix::plan::file;
 use kix::plan::{
     CLUSTER_LEVEL_KEY, CheckedPlan, PackageChangeDiff, PackageDiff, PackageInfo, without_secrets,
@@ -208,6 +208,17 @@ pub fn render_package_diff_markdown(diff: &PackageDiff) -> String {
     );
     for r in &diff.replaces {
         let _ = writeln!(out, "- ↻ {}", replace_line(r));
+    }
+    for s in data_version_sections(&diff.data_version_changes) {
+        let _ = writeln!(out);
+        let _ = writeln!(out, "#### :warning: {} ({})", s.title, s.lines.len());
+        let _ = writeln!(out);
+        for line in &s.lines {
+            let _ = writeln!(out, "- {line}");
+        }
+        let _ = writeln!(out);
+        let _ = writeln!(out, "{}", s.note);
+        let _ = writeln!(out);
     }
     if totals.any() {
         let kept = if totals.kept > 0 {
@@ -654,8 +665,8 @@ pub fn print_checked(checked: &CheckedPlan, fate: &str, verbose: bool) {
 }
 
 /// Join the parts [`print_checked`] prints: the package plan of `diff`, its
-/// summary, the Jobs that run again (`reruns`), the replaces, and the
-/// orphans.
+/// summary, the Jobs that run again (`reruns`), the replaces, the data that
+/// may move to another version, and the orphans.
 fn render_checked(
     diff: &PackageDiff,
     reapplied: usize,
@@ -664,10 +675,11 @@ fn render_checked(
     verbose: bool,
 ) -> String {
     format!(
-        "{}{}\n{reruns}{}{orphans}",
+        "{}{}\n{reruns}{}{}{orphans}",
         render_package_plan(diff, verbose),
         render_plan_summary(diff, reapplied),
         render_replaces(&diff.replaces, true),
+        render_data_version_changes(&diff.data_version_changes),
     )
 }
 
@@ -837,6 +849,74 @@ pub fn render_replaces(replaces: &[Replaced], checked: bool) -> String {
     }
     if checked && !replaces.is_empty() {
         let _ = writeln!(out, "    {}", output::dim(TEMPORARY_NAME_NOTE));
+    }
+    out
+}
+
+/// What a reader has to know about data that moves to a newer version.
+const DATA_UPGRADE_NOTE: &str = "After the new version has run, the old version may not be able to use this data. Kix does not back up data. If you may need to go back, take a backup first.";
+
+/// What a reader has to know about a build that names no data version for an
+/// object that has one.
+const UNNAMED_VERSION_NOTE: &str = "If this build runs an older version, that version may refuse this data, fail to start on it, or damage it. Kix does not back up data and cannot undo this.";
+
+/// A list of objects whose data may move to another version, with its title
+/// and what the reader has to know.
+struct DataVersionSection {
+    title: &'static str,
+    lines: Vec<String>,
+    note: &'static str,
+}
+
+/// Return the sections that `changes` fill: the objects that reach a newer
+/// version, then the ones whose build names none.
+fn data_version_sections(changes: &[DataVersionChange]) -> Vec<DataVersionSection> {
+    let mut newer = Vec::new();
+    let mut unnamed = Vec::new();
+    for c in changes {
+        let versions = match (&c.from, &c.to) {
+            (Some(from), Some(to)) => format!("{from} -> {to}"),
+            (None, Some(to)) => format!("{to} (earlier version not recorded)"),
+            (from, None) => format!(
+                "{} -> (no version in this build)",
+                from.as_deref().unwrap_or_default()
+            ),
+        };
+        let line = format!("{}: {} {versions}", c.instance, c.resource);
+        let line = output::printable(&line);
+        if c.to.is_some() {
+            newer.push(line);
+        } else {
+            unnamed.push(line);
+        }
+    }
+    let mut out = vec![
+        DataVersionSection {
+            title: "Stored data may move to a newer version",
+            lines: newer,
+            note: DATA_UPGRADE_NOTE,
+        },
+        DataVersionSection {
+            title: "Stored data may go back to an older version",
+            lines: unnamed,
+            note: UNNAMED_VERSION_NOTE,
+        },
+    ];
+    out.retain(|s| !s.lines.is_empty());
+    out
+}
+
+/// Render the sections that list the objects whose data may move to another
+/// version. Empty when there are none.
+pub fn render_data_version_changes(changes: &[DataVersionChange]) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    for s in data_version_sections(changes) {
+        let _ = writeln!(out, "{} ({}):", output::yellow(s.title), s.lines.len());
+        for line in &s.lines {
+            let _ = writeln!(out, "    {line}");
+        }
+        let _ = writeln!(out, "  {}", s.note);
     }
     out
 }
@@ -1458,6 +1538,7 @@ mod never_pruned_tests {
             labels: Default::default(),
             shown: Default::default(),
             replaces: Vec::new(),
+            data_version_changes: Vec::new(),
         }
     }
 
@@ -1565,6 +1646,43 @@ mod never_pruned_tests {
             text.contains("↻ StatefulSet/db@app will be deleted"),
             "{text}"
         );
+    }
+
+    /// The plan a deploy prints before it asks to go on, and the Markdown,
+    /// name each object whose data may move to another version, and the
+    /// versions that are known.
+    #[test]
+    fn the_plan_before_the_prompt_lists_data_that_may_move() {
+        let change = |from: Option<&str>, to: Option<&str>| DataVersionChange {
+            resource: "Deployment/store@app".into(),
+            instance: "app/db".into(),
+            from: from.map(Into::into),
+            to: to.map(Into::into),
+        };
+        let mut with = diff(0, true);
+        with.data_version_changes = vec![
+            change(None, Some("2.16.0")),
+            change(Some("2.15.5"), Some("2.16.0")),
+            change(Some("2.16.0"), None),
+        ];
+        let text = render_checked(&with, 0, "", "", false);
+        let section = "Stored data may move to a newer version (2):
+    app/db: Deployment/store@app 2.16.0 (earlier version not recorded)
+    app/db: Deployment/store@app 2.15.5 -> 2.16.0
+  After the new version has run, the old version may not be able to use this data. Kix does not back up data. If you may need to go back, take a backup first.
+Stored data may go back to an older version (1):
+    app/db: Deployment/store@app 2.16.0 -> (no version in this build)
+  If this build runs an older version, that version may refuse this data, fail to start on it, or damage it. Kix does not back up data and cannot undo this.
+";
+        assert!(text.contains(section), "{text}");
+        let markdown = render_package_diff_markdown(&with);
+        assert!(
+            markdown.contains(
+                "#### :warning: Stored data may move to a newer version (2)\n\n- app/db: Deployment/store@app 2.16.0 (earlier"
+            ),
+            "{markdown}"
+        );
+        assert_eq!(render_data_version_changes(&[]), "");
     }
 
     /// A plan lists each replace, and a plan that a dry run checked says

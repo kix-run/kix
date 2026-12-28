@@ -249,6 +249,7 @@ fn diff_graphs_as(
         labels: HashMap::new(),
         shown,
         replaces: Vec::new(),
+        data_version_changes: Vec::new(),
     }
 }
 

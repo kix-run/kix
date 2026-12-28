@@ -83,6 +83,13 @@ pub struct Plan {
     /// older one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replaces: Vec<Replaced>,
+    /// Objects whose stored data the deploy may move to another version of
+    /// their software, which may not be able to go back. The deploy does not
+    /// stop on them. `migrations` lists an object known to go back to an
+    /// older version, which does stop a deploy. Left out when there are
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub data_version_changes: Vec<DataVersionChange>,
     /// Objects of the build that are on the cluster although no Kix cluster
     /// deploys them, such as a Namespace made by hand. The deploy applies
     /// the build to each and takes it over. `kix deploy --plan` refuses to
@@ -774,6 +781,23 @@ impl Replaced {
     }
 }
 
+/// An object that the build gives a newer data version (`dataVersion` in its
+/// package) than it has now, or a changed object with a data version on only
+/// one side. `from` and `to` are never both `null`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+pub struct DataVersionChange {
+    pub resource: String,
+    /// The `namespace/instance` of the package instance that owns the
+    /// object, or the object's namespace and name when none does.
+    pub instance: String,
+    /// The data version of the object before the deploy. `null` when the
+    /// object has none, because the build that made it did not set one.
+    pub from: Option<String>,
+    /// The data version the build gives the object. `null` when the build
+    /// names none, so it may run older software than `from`.
+    pub to: Option<String>,
+}
+
 /// An object of the build that is on the cluster and that no Kix cluster
 /// deploys: no deployment record of any Kix cluster on the Kubernetes
 /// cluster names it, and this Kix cluster's field manager has not applied
@@ -1362,6 +1386,7 @@ impl Plan {
             objects_digest: None,
             objects: None,
             replaces: packages.replaces.clone(),
+            data_version_changes: packages.data_version_changes.clone(),
             adopts: Checked::not_checked(reason),
             migrations: Checked::found(migrations.iter().map(Migration::from).collect()),
             conflicts: Checked::not_checked(reason),
