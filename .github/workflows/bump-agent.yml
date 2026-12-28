@@ -74,6 +74,10 @@ on:
         description: Time limit for the agent, in minutes
         required: false
         default: '60'
+      try:
+        description: Which try this is for the version. It is part of the name of each log
+        required: false
+        default: '1'
 
 permissions:
   contents: read
@@ -93,6 +97,7 @@ env:
   MODEL: ${{ inputs.model }}
   EXTRA: ${{ inputs.extra }}
   MINUTES: ${{ inputs.minutes }}
+  TRY: ${{ inputs.try }}
   REVIEW_MINUTES: '20'
   BRANCH: bump/${{ inputs.package }}-${{ inputs.target }}
   # A jq function that prints a cost in US dollars to the cent, such as
@@ -113,6 +118,8 @@ jobs:
       base: ${{ steps.base.outputs.sha }}
       outcome: ${{ steps.collect.outputs.outcome }}
       model: ${{ steps.model.outputs.model }}
+      maker-log: ${{ steps.maker-log.outputs.artifact-url }}
+      reviewer-log: ${{ steps.reviewer-log.outputs.artifact-url }}
     env:
       ANTHROPIC_FEDERATION_RULE_ID: fdrl_012Fr9FtgpmcQ7UAF2EqNAHE
       ANTHROPIC_ORGANIZATION_ID: 084c7f85-8473-42ae-a166-c8f6dfcd5570
@@ -125,6 +132,7 @@ jobs:
       - name: Check the inputs
         run: |
           fail() { echo "::error::$1"; exit 1; }
+          [[ "$TRY" =~ ^[1-9]$ ]] || fail "try '$TRY' is not a number from 1 to 9"
           [[ "$PACKAGE" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || fail "package '$PACKAGE' is not a lowercase name"
           read -ra newer <<<"$NEWER"
           for v in "$PINNED" "$TARGET" "${newer[@]}"; do
@@ -255,7 +263,7 @@ jobs:
           fi
           export PKG_DIRS CHECK_MORE EXTRA NEWER_NOTE
           # The agent may leave the checkout at another commit, so keep a copy.
-          cp .github/bump/api_refusal.py "$RUNNER_TEMP/"
+          cp .github/bump/api_refusal.py .github/bump/agent_log.py "$RUNNER_TEMP/"
           for file in brief review; do
             brief=$(<".github/bump/$file.md")
             for v in PKG_DIRS PKG_DIR1 OLD TARGET TAG GIT_URL EXTRA NEWER_NOTE BRANCH BASE CLUSTER KUBECONFIG REPORT OUTCOME NAME MINUTES REVIEW_MINUTES CHECK_MORE; do
@@ -298,6 +306,7 @@ jobs:
           ( while sleep 120; do fetch || true; done ) &
           refresher=$!
           set +e
+          date +%s > "$RUNNER_TEMP/maker.start"
           timeout --kill-after=60 "${MINUTES}m" \
             claude -p --model "$MODEL" --dangerously-skip-permissions \
               --output-format stream-json --verbose \
@@ -305,6 +314,12 @@ jobs:
           status=$?
           echo "Claude Code exited with $status"
           tail -n1 "$RUNNER_TEMP/transcript.jsonl" | jq -r "$DOLLARS"'"cost: \(.total_cost_usd | dollars), turns: \(.num_turns // "unknown")"' || true
+          if [ "$status" = 124 ] || [ "$status" = 137 ]; then
+            echo "out of time" > "$RUNNER_TEMP/maker.outcome"
+          elif [ -f "$RUNNER_TEMP/outcome" ]; then
+            # The second agent can replace the outcome.
+            cp "$RUNNER_TEMP/outcome" "$RUNNER_TEMP/maker.outcome"
+          fi
           # The first agent's report has a line that starts "Risk:" and
           # says "routine" or "risky". An upgrade that does not
           # say "routine" gets the second agent, which corrects the change
@@ -316,6 +331,7 @@ jobs:
             && ! grep -qiE '^Risk: *routine' "$RUNNER_TEMP/report.md"; then
             echo "The update is risky. Starting the second review."
             fetch
+            date +%s > "$RUNNER_TEMP/reviewer.start"
             timeout --kill-after=60 "${REVIEW_MINUTES}m" \
               claude -p --model opus --dangerously-skip-permissions \
                 --output-format stream-json --verbose \
@@ -341,31 +357,17 @@ jobs:
         if: always() && steps.base.outputs.sha
         env:
           BASE: ${{ steps.base.outputs.sha }}
+          JOB_STATUS: ${{ job.status }}
         run: |
           out="$RUNNER_TEMP/out"
           mkdir -p "$out"
           git format-patch -q "$BASE..HEAD" -o "$out/patches"
           echo "$(git rev-list --count "$BASE..HEAD") commit(s)"
-          cp "$RUNNER_TEMP/brief.md" "$out/"
-          for f in transcript.jsonl review.md review-transcript.jsonl; do
-            [ -f "$RUNNER_TEMP/$f" ] && cp "$RUNNER_TEMP/$f" "$out/"
-          done
           if [ -f "$RUNNER_TEMP/report.md" ]; then
             cp "$RUNNER_TEMP/report.md" "$out/report.md"
           else
             echo "The agent wrote no report." > "$out/report.md"
           fi
-          tail -n1 "$RUNNER_TEMP/transcript.jsonl" 2>/dev/null \
-            | jq '{cost: .total_cost_usd, turns: .num_turns, result: .subtype}' > "$out/usage.json" || echo '{}' > "$out/usage.json"
-          {
-            cat "$out/report.md"
-            echo
-            jq -r "$DOLLARS"'"Agent cost: \(.cost | dollars) (\(.turns // "unknown") turns)."' "$out/usage.json"
-            if [ -f "$RUNNER_TEMP/review-transcript.jsonl" ]; then
-              tail -n1 "$RUNNER_TEMP/review-transcript.jsonl" \
-                | jq -r "$DOLLARS"'"Second review cost: \(.total_cost_usd | dollars) (\(.num_turns // "unknown") turns)."' || true
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
           outcome=$(tr -d '[:space:]' < "$RUNNER_TEMP/outcome" 2>/dev/null || true)
           # The agent can write its outcome and then be refused before it
           # finishes, so a refusal replaces what it wrote.
@@ -386,9 +388,80 @@ jobs:
             echo "outcome=$outcome"
             echo "refusal=$refusal"
           } >> "$GITHUB_OUTPUT"
+          # One row for each agent, then the report.
+          {
+            echo "| Agent | Outcome | Turns | Minutes | Cost | Model |"
+            echo "|---|---|---|---|---|---|"
+            for role in maker reviewer; do
+              [ -f "$RUNNER_TEMP/$role.start" ] || continue
+              case "$role" in
+                maker)
+                  log=transcript.jsonl
+                  result=$(tr -cd 'a-z -' < "$RUNNER_TEMP/maker.outcome" 2>/dev/null || echo "$outcome")
+                  if [ -n "$refusal" ]; then
+                    result=api-refused
+                  elif [ "$JOB_STATUS" = cancelled ]; then
+                    result=cancelled
+                  fi
+                  ;;
+                reviewer) log=review-transcript.jsonl result="$outcome" ;;
+              esac
+              python3 "$RUNNER_TEMP/agent_log.py" row "$role" "$result" \
+                "$RUNNER_TEMP/$role.start" "$RUNNER_TEMP/$log"
+            done
+            echo
+            cat "$out/report.md"
+          } > "$RUNNER_TEMP/summary.md" || true
 
+      # The repository is public, so anyone with a GitHub account can
+      # download an artifact. A log with a credential in it is not uploaded.
+      # The commits and the report become a pull request, so a credential
+      # there stops the run.
+      - name: Look for credentials in the logs and the report
+        id: logs
+        if: always() && steps.collect.outcome != 'skipped'
+        run: |
+          mkdir -p "$RUNNER_TEMP/log-maker" "$RUNNER_TEMP/log-reviewer"
+          cd "$RUNNER_TEMP"
+          cp brief.md transcript.jsonl log-maker/ || true
+          if [ -f review-transcript.jsonl ]; then cp review.md review-transcript.jsonl log-reviewer/; fi
+          for role in maker reviewer; do
+            [ -n "$(ls "log-$role")" ] || continue
+            if found=$(python3 agent_log.py check "log-$role"); then
+              echo "$role=true" >> "$GITHUB_OUTPUT"
+            else
+              text="The log of the $role is not uploaded, because it may hold a credential: ${found//$'\n'/, }."
+              echo "::error title=Agent log withheld::$text"
+              printf '%s\n\n' "$text" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          if ! python3 agent_log.py check out summary.md; then
+            echo "::error title=Agent work withheld::The agent's commits or report may hold a credential, so this run opens no pull request."
+            exit 1
+          fi
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the maker's log
+        id: maker-log
+        if: always() && steps.logs.outputs.maker == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: log-${{ inputs.package }}-${{ inputs.target }}-maker-try${{ inputs.try }}
+          path: ${{ runner.temp }}/log-maker
+          retention-days: 90
+
+      - name: Upload the second reviewer's log
+        id: reviewer-log
+        if: always() && steps.logs.outputs.reviewer == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: log-${{ inputs.package }}-${{ inputs.target }}-reviewer-try${{ inputs.try }}
+          path: ${{ runner.temp }}/log-reviewer
+          retention-days: 90
+
+      # The commits, the report, and the outcome, for the next two jobs.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && steps.logs.outcome == 'success'
         with:
           name: bump-agent
           path: ${{ runner.temp }}/out
@@ -514,6 +587,8 @@ jobs:
       # The images that come from a new place, as a JSON list of Markdown
       # lines. The verify job sets it only for the outcome "upgraded".
       SOURCES: ${{ needs.verify.outputs.sources }}
+      MAKER_LOG: ${{ needs.agent.outputs.maker-log }}
+      REVIEWER_LOG: ${{ needs.agent.outputs.reviewer-log }}
     steps:
       - name: Get a token for the bump app
         id: app
@@ -582,6 +657,9 @@ jobs:
           fi
           sources=$(jq -r '.[] | "- \(.)"' <<<"$SOURCES" | quiet)
           made="An agent ($MODEL) ran in [this workflow run]($RUN_URL)."
+          logs=""
+          [ -z "$MAKER_LOG" ] || logs="[the agent]($MAKER_LOG)"
+          [ -z "$REVIEWER_LOG" ] || logs+="${logs:+ and }[the second reviewer]($REVIEWER_LOG)"
           hold=true
           case "$OUTCOME" in
             upgraded)
@@ -637,6 +715,10 @@ jobs:
             echo "## How this was made"
             echo
             echo "$made"
+            if [ -n "$logs" ]; then
+              echo
+              echo "Full logs, kept for 90 days: $logs."
+            fi
             echo
             echo "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
           } > "$RUNNER_TEMP/body.md"
@@ -696,9 +778,9 @@ jobs:
           workflow=$(basename "${WORKFLOW_REF%@*}")
           jq -n --arg package "$PACKAGE" --arg dirs "$DIRS" --arg pinned "$PINNED" \
               --arg target "$TARGET" --arg tag "$TAG" --arg git "$GIT_URL" --arg extra "$EXTRA" \
-              --arg newer "$NEWER" \
+              --arg newer "$NEWER" --arg try "$((TRY + 1))" \
             '{ref: "main", inputs: {package: $package, dirs: $dirs, pinned: $pinned, target: $target,
-              tag: $tag, git: $git, newer: $newer, extra: $extra, model: "opus", minutes: "120"}}' \
+              tag: $tag, git: $git, newer: $newer, extra: $extra, model: "opus", minutes: "120", try: $try}}' \
             | curl -sS --fail-with-body -X POST -H "Authorization: Bearer $GH_TOKEN" \
                 -H "Accept: application/vnd.github+json" \
                 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/dispatches" --data-binary @-
