@@ -51,8 +51,10 @@ done
 sudo udevadm control --reload
 sudo iscsiadm -m discovery -t sendtargets -p 127.0.0.1
 sudo iscsiadm -m node -T "$target" -p 127.0.0.1 --login
-sudo udevadm settle
-for node in "${nodes[@]}"; do ls -l "/dev/disk/by-id/ceph-$node"; done
+# The login returns before the kernel has made the disks.
+for node in "${nodes[@]}"; do
+  sudo udevadm wait --timeout=60 --settle "/dev/disk/by-id/ceph-$node"
+done
 # kind makes /sys read-only in its nodes. The kernel attaches a block volume
 # when the CSI driver on the node writes to /sys/bus/rbd.
 for container in $(docker ps -q --filter label=io.x-k8s.kind.role=worker); do
