@@ -66,13 +66,28 @@ def only_bot_commits(number: int) -> bool:
 
 
 def checks_state(sha: str) -> str:
-    """Return "passed", "running" or "failed" for the checks on a commit."""
-    runs = api("GET", f"commits/{sha}/check-runs?per_page=100")["check_runs"]
-    if not CORE_CHECKS <= {r["name"] for r in runs}:
+    """Return "passed", "running" or "failed" for the checks on a commit.
+
+    Only the newest run of each workflow counts. GitHub keeps the checks of
+    the earlier ones, such as a run that a change of the description
+    cancelled.
+    """
+    checks = api("GET", f"commits/{sha}/check-runs?per_page=100")["check_runs"]
+    newest: dict[int, dict] = {}
+    replaced = set()
+    for run in api("GET", f"actions/runs?head_sha={sha}&per_page=100")["workflow_runs"]:
+        other = newest.get(run["workflow_id"])
+        if other is None or run["id"] > other["id"]:
+            newest[run["workflow_id"]] = run
+            run, other = other, run
+        if run:
+            replaced.add(run["check_suite_id"])
+    checks = [c for c in checks if c["check_suite"]["id"] not in replaced]
+    if not CORE_CHECKS <= {c["name"] for c in checks}:
         return "running"
-    if any(r["status"] != "completed" for r in runs):
+    if any(c["status"] != "completed" for c in checks):
         return "running"
-    if any(r["conclusion"] not in PASSED for r in runs):
+    if any(c["conclusion"] not in PASSED for c in checks):
         return "failed"
     return "passed"
 
