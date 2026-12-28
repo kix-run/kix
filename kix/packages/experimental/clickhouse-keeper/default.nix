@@ -225,6 +225,14 @@ in
                       image = kix.image.ref config.image;
                       imagePullPolicy = config.image.pullPolicy;
                       inherit (config) resources;
+                      # A scrape finds only a port the container declares.
+                      # The operator adds Keeper's own ports to this list.
+                      ports = [
+                        {
+                          name = "metrics";
+                          containerPort = metricsPort;
+                        }
+                      ];
                     }
                   ];
                 }
@@ -366,9 +374,8 @@ in
                   podMetricsEndpoints = [
                     (
                       {
-                        # The operator's pod template declares no port for
-                        # the endpoint, and the scrape egress rule needs a
-                        # number.
+                        # Kix does not see the operator's pods, so the scrape
+                        # egress rule needs the number.
                         portNumber = metricsPort;
                         path = "/metrics";
                       }

@@ -482,6 +482,40 @@ in
     )
     || throw "clickhouse-cluster alerts: one ${builtins.toJSON (builtins.attrNames one)}, two ${builtins.toJSON (builtins.attrNames two)}";
 
+  # A scrape by port number finds only a port the container declares, and the
+  # operator declares ClickHouse's and Keeper's own ports only. The servers
+  # declare none once their metrics endpoint is removed.
+  clickhouse-metrics-ports-declared =
+    let
+      declared =
+        kind: ms:
+        map (p: p.containerPort) (
+          (builtins.head (builtins.head (builtins.head (ofKind kind ms)).spec.templates.podTemplates)
+          .spec.containers).ports or [ ]
+        );
+      scraped =
+        name: ms: map (e: e.portNumber) (byName name (ofKind "PodMonitor" ms)).spec.podMetricsEndpoints;
+      on = manifests (replicated {
+        modules = [ withPrometheus ];
+      });
+      off = manifests (replicated {
+        clusterConfig.serverConfig.prometheus = null;
+      });
+      found = {
+        keeper = declared "ClickHouseKeeperInstallation" on;
+        servers = declared "ClickHouseInstallation" on;
+        serversOff = declared "ClickHouseInstallation" off;
+      };
+    in
+    (
+      found == {
+        keeper = scraped "keeper" on;
+        servers = scraped "ch" on;
+        serversOff = [ ];
+      }
+    )
+    || throw "clickhouse metrics ports: the containers declare ${builtins.toJSON found}";
+
   # The contract requires `replicas` as a string of digits from 1: missing,
   # an integer, and "0" each give one problem; "2" gives none.
   clickhouse-contract-replicas =
