@@ -31,6 +31,7 @@ When the package cannot run on kind at all, test the software itself, such as in
 - **Does it work?** Your test decides.
 - **Is it complete?** Go through upstream's breaking and notable changes one by one. The package must handle each one that applies to what it deploys.
 - **Do users learn what they need?** The change records name each thing a user must do, in the right order, and each step works. A user who must act, or who cannot go back by deploying the previous version, has a `silent` record, with `touches-data = true` when stored data changes.
+- **Is every claim of a test true?** Where a change record, a comment, or a page says that something was tested with the new version, run that test yourself. If it fails, or if you cannot run it, the claim is a finding.
 - **Is anything in it that does not belong there?** Every changed file serves this update.
 
 Check a doubt before you report it. Wording you would have chosen differently is not a finding.

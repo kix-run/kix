@@ -134,25 +134,23 @@ packages = ["experimental.cdi"]
 repo = "https://github.com/kubevirt/containerized-data-importer"
 
 # ceph-cluster has one version for each release series that Rook supports, and
-# the user picks the series. Add a table when Rook supports a new one.
+# the user picks the series. Add a table when Rook supports a new one, and its
+# test cluster, clusters/test-<name of the table>.nix.
 [ceph-squid]
 packages = ["experimental.ceph-cluster"]
 repo = "https://github.com/ceph/ceph"
-kind-limit = "all of it. Ceph takes over disks, so its test cluster needs virtual machines"
 track = "minor"
 pinned = { file = "kix/packages/experimental/ceph-cluster/releases.nix", match = 'tag = "v(19\.2\.\d+)"' }
 
 [ceph-tentacle]
 packages = ["experimental.ceph-cluster"]
 repo = "https://github.com/ceph/ceph"
-kind-limit = "all of it. Ceph takes over disks, so its test cluster needs virtual machines"
 track = "minor"
 pinned = { file = "kix/packages/experimental/ceph-cluster/releases.nix", match = 'tag = "v(20\.2\.\d+)"' }
 
 [ceph-umbrella]
 packages = ["experimental.ceph-cluster"]
 repo = "https://github.com/ceph/ceph"
-kind-limit = "all of it. Ceph takes over disks, so its test cluster needs virtual machines"
 track = "minor"
 pinned = { file = "kix/packages/experimental/ceph-cluster/releases.nix", match = 'tag = "v(21\.2\.\d+)"' }
 
@@ -398,10 +396,10 @@ repo = "https://github.com/RocketChat/Rocket.Chat"
 
 [rook-ceph]
 packages = ["experimental.rook-ceph-operator"]
-# ceph-cluster names the Rook release whose fields and roles it writes.
+# ceph-cluster names the Rook release whose fields and roles it writes. The
+# test cluster is clusters/test-ceph-tentacle.nix.
 also = ["experimental.ceph-cluster", "experimental.ceph-block-pool", "experimental.ceph-filesystem", "experimental.ceph-object-bucket", "experimental.ceph-object-store"]
 repo = "https://github.com/rook/rook"
-kind-limit = "all of it. Ceph takes over disks, so its test cluster needs virtual machines"
 # Rook supports an upgrade from one minor version to the next only.
 through = "minor"
 

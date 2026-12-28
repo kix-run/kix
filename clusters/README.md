@@ -69,9 +69,11 @@ Nix never reads it, so it does not change what the cluster builds.
 `scripts/kind-for-test.sh <key>` creates the kind cluster it describes and
 prints the deploy command. Its header lists the fields.
 
-`test-rook-ceph.nix` has no `.kind.json`, because it must not run on kind: Ceph
-takes over disks, and a kind node shares the `/dev` of the machine it runs on.
-Its header describes the virtual machines it needs.
+The three `test-ceph-*.nix` clusters run on kind only on a GitHub-hosted
+runner. Ceph takes over disks, and a kind node shares the `/dev` of the machine
+it runs on. `scripts/kind-ceph-disks.sh` adds an empty disk for each node, and
+refuses to run on any other machine. `test-rook-ceph.nix` has no `.kind.json`,
+because it runs on virtual machines, which its header describes.
 
 Supporting files in this directory:
 
@@ -81,6 +83,8 @@ Supporting files in this directory:
   and test clusters. `dev-secrets/age-key.txt` is a public test key. Never
   reuse it outside tests.
 - `pins.json`: committed image pins for the `pins` cluster (`test-pins.nix`).
+- `ceph-test-cluster.nix` and `ceph-on-kind.nix`: the cluster that the Ceph test
+  clusters share.
 - `s3-test-store.nix` and the `consumer.nix` files: shared helper packages and
   modules imported by test clusters.
 
