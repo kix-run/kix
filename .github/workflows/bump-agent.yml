@@ -118,6 +118,7 @@ jobs:
       base: ${{ steps.base.outputs.sha }}
       outcome: ${{ steps.collect.outputs.outcome }}
       model: ${{ steps.model.outputs.model }}
+      cost: ${{ steps.collect.outputs.cost }}
       maker-log: ${{ steps.maker-log.outputs.artifact-url }}
       reviewer-log: ${{ steps.reviewer-log.outputs.artifact-url }}
     env:
@@ -441,7 +442,13 @@ jobs:
             echo "outcome=$outcome"
             echo "refusal=$refusal"
           } >> "$GITHUB_OUTPUT"
-          # One row for each agent, then the report.
+          logs=()
+          for log in transcript.jsonl review-transcript.jsonl; do
+            [ ! -f "$RUNNER_TEMP/$log" ] || logs+=("$RUNNER_TEMP/$log")
+          done
+          cost=$(python3 "$RUNNER_TEMP/agent_log.py" total "${logs[@]}" || true)
+          echo "cost=$cost" >> "$GITHUB_OUTPUT"
+          # One row for each agent, the sum, then the report.
           {
             echo "| Agent | Outcome | Turns | Minutes | Cost | Model |"
             echo "|---|---|---|---|---|---|"
@@ -462,6 +469,7 @@ jobs:
               python3 "$RUNNER_TEMP/agent_log.py" row "$role" "$result" \
                 "$RUNNER_TEMP/$role.start" "$RUNNER_TEMP/$log"
             done
+            echo "| together | | | | $cost | |"
             echo
             cat "$out/report.md"
           } > "$RUNNER_TEMP/summary.md" || true
@@ -640,6 +648,7 @@ jobs:
       # The images that come from a new place, as a JSON list of Markdown
       # lines. The verify job sets it only for the outcome "upgraded".
       SOURCES: ${{ needs.verify.outputs.sources }}
+      COST: ${{ needs.agent.outputs.cost }}
       MAKER_LOG: ${{ needs.agent.outputs.maker-log }}
       REVIEWER_LOG: ${{ needs.agent.outputs.reviewer-log }}
     steps:
@@ -768,6 +777,8 @@ jobs:
             echo "## How this was made"
             echo
             echo "$made"
+            echo
+            echo "The agents cost ${COST:-an unknown amount} in this run."
             if [ -n "$logs" ]; then
               echo
               echo "Full logs, kept for 90 days: $logs."

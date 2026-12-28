@@ -53,6 +53,13 @@ class RowTest(unittest.TestCase):
             "| maker | cancelled | 2 | 10 | unknown | claude-opus-5-6 |",
         )
 
+    def test_the_total_of_two_agents(self):
+        maker = '{"type": "system"}\n{"type": "result", "total_cost_usd": 5.569}\n'
+        reviewer = '{"type": "result", "total_cost_usd": 1.357}\n'
+        self.assertEqual(agent_log.total([maker, reviewer]), "$6.93")
+        self.assertEqual(agent_log.total([maker, '{"type": "sys']), "$5.57 or more")
+        self.assertEqual(agent_log.total([""]), "$0.00 or more")
+
     def test_an_empty_log(self):
         self.assertEqual(
             agent_log.row("maker", "invalid", 0, 0, ""),
