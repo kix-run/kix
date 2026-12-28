@@ -32,6 +32,11 @@ SPEND_LIMIT = re.compile(
     r"You have reached your specified (workspace )?API usage limits"
 )
 
+# Claude Code signs in by exchanging the job's GitHub identity token. When
+# that fails, it leaves `api_error_status` empty and names the status only in
+# the message.
+SIGN_IN = "API Error: Token exchange failed"
+
 
 def refusal(transcript):
     """Return the API's message, or None when the API did not refuse the agent."""
@@ -45,11 +50,13 @@ def refusal(transcript):
         return None
     if not last.get("is_error") or last.get("terminal_reason") != "api_error":
         return None
+    # The message goes into a step output, which ends at a line break.
+    message = " ".join(str(last.get("result") or "").split())
+    if message.startswith(SIGN_IN):
+        return message.removeprefix("API Error: ")[:500]
     status = last.get("api_error_status")
     if not isinstance(status, int):
         return None
-    # The message goes into a step output, which ends at a line break.
-    message = " ".join(str(last.get("result") or "").split())
     message = message.removeprefix(f"API Error: {status} ")
     if (
         status in REFUSED

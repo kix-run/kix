@@ -1,6 +1,6 @@
 name: Bump agent
 # bump-detect.yml reads the package and version from the run name.
-run-name: Bump ${{ inputs.package }} to ${{ inputs.target }}
+run-name: Bump ${{ inputs.package }} to ${{ inputs.target }}${{ inputs.try != '1' && format(' (try {0})', inputs.try) || '' }}
 
 # Update the version one package pins, with an AI agent doing the package
 # change, and open a pull request when the change passes the checks.
@@ -24,13 +24,13 @@ run-name: Bump ${{ inputs.package }} to ${{ inputs.target }}
 #   risky. It checks what the first one tells users against upstream's text
 #   and corrects it, so that a risky update needs no person either.
 #
-#   escalate when a run with Haiku or Sonnet fails, starts the workflow
-#            again with Opus.
+#   retry    when a run fails, starts the workflow again with Opus, until
+#            the third try has failed.
 #
 # When the Claude API refuses to serve the agent, such as at the monthly
 # spend limit, the outcome is `api-refused`. Nothing was learned about the
-# package, so Opus does not try it, and bump-detect.yml may start the same
-# update again.
+# package, so it does not count as a try, and bump-detect.yml starts the
+# same update again.
 #
 # Every job runs on a fresh GitHub-hosted VM, which is thrown away after the
 # job. The agent job shares one thing with later runs, the Kix it builds
@@ -119,6 +119,7 @@ jobs:
       outcome: ${{ steps.collect.outputs.outcome }}
       model: ${{ steps.model.outputs.model }}
       cost: ${{ steps.collect.outputs.cost }}
+      first-commits: ${{ steps.agents.outputs.first-commits }}
       maker-log: ${{ steps.maker-log.outputs.artifact-url }}
       reviewer-log: ${{ steps.reviewer-log.outputs.artifact-url }}
     env:
@@ -323,7 +324,9 @@ jobs:
           echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
 
       - name: Run the agent
+        id: agents
         env:
+          BASE: ${{ steps.base.outputs.sha }}
           # Claude Code refuses to skip its permission prompts as root unless
           # told it is in a sandbox, and some runners run jobs as root. The
           # VM is thrown away after the job and holds no secrets.
@@ -387,6 +390,7 @@ jobs:
             && [ "$(tr -d '[:space:]' < "$RUNNER_TEMP/outcome" 2>/dev/null)" = upgraded ] \
             && ! grep -qiE '^Risk: *routine' "$RUNNER_TEMP/report.md"; then
             echo "The update is risky. Starting the second review."
+            first=$(git rev-parse HEAD)
             fetch
             date +%s > "$RUNNER_TEMP/reviewer.start"
             timeout --kill-after=60 "${REVIEW_MINUTES}m" \
@@ -407,6 +411,15 @@ jobs:
             fi
           fi
           kill "$refresher"
+          if [ -n "${first:-}" ]; then
+            # The verify job checks the commits after these. When the second
+            # agent rewrote the first one's, all of them count as its own.
+            commits=0
+            if git merge-base --is-ancestor "$first" HEAD; then
+              commits=$(git rev-list --count "$BASE..$first")
+            fi
+            echo "first-commits=$commits" >> "$GITHUB_OUTPUT"
+          fi
           exit "$status"
 
       - name: Collect the commits and the report
@@ -558,6 +571,7 @@ jobs:
         accept-flake-config = true
     outputs:
       sources: ${{ steps.images.outputs.sources }}
+      beyond-text: ${{ steps.second.outputs.beyond-text }}
     steps:
       - name: Checkout the base commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -579,7 +593,7 @@ jobs:
 
       - name: Apply the agent's commits
         run: |
-          cp .github/bump/check-paths.sh "$RUNNER_TEMP/check-paths.sh"
+          cp .github/bump/check-paths.sh .github/bump/second_review.py "$RUNNER_TEMP/"
           shopt -s nullglob
           patches=("$RUNNER_TEMP"/in/patches/*.patch)
           if [ "${#patches[@]}" -eq 0 ]; then
@@ -595,6 +609,20 @@ jobs:
         run: |
           read -ra dirs <<<"$DIRS"
           "$RUNNER_TEMP/check-paths.sh" "$BASE" "${dirs[@]}"
+
+      # Nobody reads the second agent's commits after it, so they may only
+      # correct text.
+      - name: Check what the second agent changed
+        id: second
+        if: env.OUTCOME == 'upgraded' && needs.agent.outputs.first-commits != ''
+        env:
+          FIRST_COMMITS: ${{ needs.agent.outputs.first-commits }}
+        run: |
+          read -ra dirs <<<"$DIRS"
+          first=$(git rev-list --reverse "$BASE..HEAD" | head -n "$FIRST_COMMITS" | tail -n 1)
+          beyond=$(python3 "$RUNNER_TEMP/second_review.py" "$BASE" "${first:-$BASE}" "${dirs[@]}")
+          echo "$beyond"
+          echo "beyond-text=$beyond" >> "$GITHUB_OUTPUT"
 
       # Only an upgrade must be complete. Any other outcome goes to a person
       # with whatever work the agent committed.
@@ -660,6 +688,9 @@ jobs:
       # The images that come from a new place, as a JSON list of Markdown
       # lines. The verify job sets it only for the outcome "upgraded".
       SOURCES: ${{ needs.verify.outputs.sources }}
+      # The files in which the second agent changed more than text, as a
+      # JSON list. Empty when no second agent ran.
+      BEYOND_TEXT: ${{ needs.verify.outputs.beyond-text }}
       COST: ${{ needs.agent.outputs.cost }}
       MAKER_LOG: ${{ needs.agent.outputs.maker-log }}
       REVIEWER_LOG: ${{ needs.agent.outputs.reviewer-log }}
@@ -730,6 +761,7 @@ jobs:
             exit 1
           fi
           sources=$(jq -r '.[] | "- \(.)"' <<<"$SOURCES" | quiet)
+          beyond=$(jq -r '.[] | "- `\(.)`"' <<<"${BEYOND_TEXT:-[]}" | quiet)
           made="An agent ($MODEL) ran in [this workflow run]($RUN_URL)."
           logs=""
           [ -z "$MAKER_LOG" ] || logs="[the agent]($MAKER_LOG)"
@@ -740,8 +772,15 @@ jobs:
               title="Update $PACKAGE to $TARGET"
               intro="This pull request updates \`$PACKAGE\` from \`$PINNED\` to \`$TARGET\` (upstream tag \`$TAG\`)."
               made+=" The workflow then re-ran \`scripts/check-bump.sh\`, which passed, and confirmed that only files allowed in a version bump changed."
+              todo=""
               if [ -n "$sources" ]; then
-                todo="Verify the image repositories below. This pull request is on hold with \`$LABEL\` because it adds or changes where an image comes from:"$'\n\n'"$sources"$'\n\n'"Because the agent reads upstream text (such as release notes and issues) that could carry untrusted instructions, confirm that each image repository belongs to the upstream project. If it does, remove the \`$LABEL\` label so the next daily combined pull request includes this update. If one is wrong, close this pull request."
+                todo="Verify the image repositories below. This pull request adds or changes where an image comes from:"$'\n\n'"$sources"$'\n\n'"Because the agent reads upstream text (such as release notes and issues) that could carry untrusted instructions, confirm that each image repository belongs to the upstream project. If one is wrong, close this pull request."$'\n\n'
+              fi
+              if [ -n "$beyond" ]; then
+                todo+="Read the changes to the files below. The second agent may only correct the text of change records and comments, and it changed more than that:"$'\n\n'"$beyond"$'\n\n'
+              fi
+              if [ -n "$todo" ]; then
+                todo+="This pull request is on hold with \`$LABEL\`. When everything is right, remove the label, and the next combined pull request includes this update."
               else
                 hold=false
                 todo="Nothing, unless you want to hold this update back. Once the checks on this pull request pass, the daily combined pull request includes it and closes this pull request when merged. Any open questions or untested steps appear under \"For the reviewer\" below. To hold this update back, add the \`$LABEL\` label or push a commit to this branch."
@@ -826,17 +865,15 @@ jobs:
             fi
           fi
 
-  escalate:
+  retry:
     needs: [agent, verify, publish]
-    # A failed or stalled run with a smaller model gets one more try with
-    # Opus. A run that ended with an outcome other than "upgraded" is not a
-    # failure, and a failure while publishing is not the agent's. A run that
-    # failed before it chose a model has no model output and is not retried,
-    # since the retry would fail the same way. The same holds for a run the
-    # Claude API refused to serve.
+    # A run that ended with an outcome other than "upgraded" is not a
+    # failure, and a failure while publishing is not the agent's. A run the
+    # Claude API refused to serve is started again by bump-detect.yml.
+    # detect.py has the number of tries too, as TRIES.
     if: >-
-      always()
-      && (needs.agent.outputs.model == 'haiku' || needs.agent.outputs.model == 'sonnet')
+      !cancelled()
+      && fromJSON(inputs.try) < 3
       && needs.agent.outputs.outcome != 'api-refused'
       && (needs.agent.result == 'failure'
           || needs.agent.outputs.outcome == 'invalid'

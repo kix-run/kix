@@ -198,8 +198,10 @@ A minor such as `kix self install 0.8` never matches one.
 
 #### Nightly builds
 
-`.github/workflows/nightly.yml` publishes a nightly build of main every day
-at 03:17 UTC, and whenever someone starts it by hand
+`.github/workflows/nightly.yml` publishes a nightly build of main every day.
+`.github/workflows/bump-chain.yml` starts it once the day's package updates
+have merged. A run at a fixed time, 09:00 UTC, publishes one on a day when
+that did not happen yet, and someone can start one by hand
 (`gh workflow run nightly.yml`). `scripts/nightly.py decide` publishes
 nothing, and says why in the log, when main has not changed since the last
 nightly, the last nightly is still being built, `changes/` holds no

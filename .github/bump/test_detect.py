@@ -4,9 +4,13 @@ Run from the repository root:
     python3 -m unittest discover -s .github/bump -p 'test_*.py'
 """
 
+import http.client
+import io
 import json
 import subprocess
 import unittest
+import urllib.error
+from unittest import mock
 
 import detect
 import readiness
@@ -295,9 +299,9 @@ class OnePerFolderTest(unittest.TestCase):
             }
         }
         runs = {
-            ("clickhouse", "2"): [("in_progress", 7)],
+            ("clickhouse", "2"): [("in_progress", 7, 1)],
             # A name that is no longer in sources.toml.
-            ("gone", "1"): [("queued", 8)],
+            ("gone", "1"): [("queued", 8, 1)],
         }
         busy = detect.running_folders(sources, runs)
         self.assertEqual(
@@ -314,8 +318,30 @@ class OnePerFolderTest(unittest.TestCase):
 
     def test_a_finished_bump_holds_no_folder(self):
         sources = {"a": {"packages": ["a"]}}
-        runs = {("a", "1"): [("success", 1), ("failure", 2)]}
+        runs = {("a", "1"): [("success", 1, 1), ("failure", 2, 1)]}
         self.assertEqual(detect.running_folders(sources, runs), {})
+
+
+class ApiTest(unittest.TestCase):
+    def ask(self, *answers, data=None):
+        with mock.patch("urllib.request.urlopen", side_effect=answers) as urlopen:
+            try:
+                return detect.api("x", data), urlopen.call_count
+            except (OSError, http.client.HTTPException) as e:
+                return type(e), urlopen.call_count
+
+    def test_a_read_that_breaks_off_is_repeated(self):
+        cut = http.client.IncompleteRead(b"", 10)
+        self.assertEqual(self.ask(cut, io.BytesIO(b"[1]")), ([1], 2))
+        self.assertEqual(self.ask(cut, cut, cut), (http.client.IncompleteRead, 3))
+
+    def test_a_refused_request_is_not_repeated(self):
+        refused = urllib.error.HTTPError("x", 404, "", None, None)
+        self.assertEqual(self.ask(refused), (urllib.error.HTTPError, 1))
+
+    def test_a_request_that_starts_something_is_sent_once(self):
+        cut = http.client.IncompleteRead(b"", 10)
+        self.assertEqual(self.ask(cut, data={}), (http.client.IncompleteRead, 1))
 
 
 if __name__ == "__main__":

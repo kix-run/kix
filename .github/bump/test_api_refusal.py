@@ -87,6 +87,13 @@ class RefusalTest(unittest.TestCase):
     def test_an_error_without_a_status_is_no_refusal(self):
         self.assertIsNone(refusal(api_error(None, "API Error: Connection error.")))
 
+    def test_a_failed_sign_in_has_no_status_and_is_a_refusal(self):
+        message = (
+            "Token exchange failed with status 401 (request-id req_1):"
+            ' {"error":{"type":"authentication_error"}}'
+        )
+        self.assertEqual(refusal(api_error(None, f"API Error: {message}")), message)
+
     def test_the_message_is_one_line(self):
         self.assertEqual(
             refusal(api_error(529, "API Error: 529 Over\nloaded\r\n::error::x")),
@@ -94,32 +101,49 @@ class RefusalTest(unittest.TestCase):
         )
 
 
-class StartAgainTest(unittest.TestCase):
-    def why(self, *runs, refused=()):
-        return detect.held_by_runs(list(runs), refused=lambda run: run in refused)
+class NextTryTest(unittest.TestCase):
+    def next(self, *runs, refused=()):
+        return detect.next_try(list(runs), refused=lambda run: run in refused)
 
-    def test_a_refused_run_can_start_again(self):
-        self.assertIsNone(self.why(("failure", 1), refused={1}))
+    def test_no_run_or_a_success_starts_at_the_first_try(self):
+        self.assertEqual(self.next(), (1, None))
+        self.assertEqual(self.next(("success", 1, 1)), (1, None))
 
-    def test_a_failed_run_waits_for_a_person(self):
-        self.assertIn("failed", self.why(("failure", 1)))
-        self.assertIn("failed", self.why(("timed_out", 1)))
+    def test_a_refused_run_does_not_count(self):
+        self.assertEqual(self.next(("failure", 1, 1), refused={1}), (1, None))
+        self.assertEqual(self.next(("failure", 2, 3), refused={2}), (3, None))
 
-    def test_a_success_or_no_run_holds_nothing_back(self):
-        self.assertIsNone(self.why(("success", 1)))
-        self.assertIsNone(self.why())
+    def test_a_failed_run_is_followed_by_the_next_try(self):
+        self.assertEqual(self.next(("failure", 1, 1)), (2, None))
+        runs = ("timed_out", 2, 2), ("failure", 1, 1)
+        self.assertEqual(self.next(*runs), (3, None))
+
+    def test_the_last_try_is_the_end_for_this_version(self):
+        number, why = self.next(("failure", 3, 3), ("failure", 2, 2))
+        self.assertIsNone(number)
+        self.assertIn("next release", why)
 
     def test_the_newest_failed_run_decides(self):
-        self.assertIsNone(self.why(("failure", 2), ("failure", 1), refused={2}))
-        self.assertIn("failed", self.why(("failure", 2), ("failure", 1), refused={1}))
+        runs = ("failure", 2, 2), ("failure", 1, 1)
+        self.assertEqual(self.next(*runs, refused={2}), (2, None))
+        self.assertEqual(self.next(*runs, refused={1}), (3, None))
 
     def test_a_cancelled_run_does_not_hide_a_failed_one(self):
-        self.assertIn("failed", self.why(("cancelled", 2), ("failure", 1)))
+        self.assertEqual(self.next(("cancelled", 2, 2), ("failure", 1, 1)), (2, None))
 
-    def test_a_running_one_holds_a_refused_one_back(self):
-        self.assertIn(
-            "running", self.why(("in_progress", 2), ("failure", 1), refused={1})
-        )
+    def test_a_running_run_holds_the_next_one_back(self):
+        number, why = self.next(("queued", 2, 2), ("failure", 1, 1))
+        self.assertIsNone(number)
+        self.assertIn("running", why)
+
+    def test_the_title_of_a_run_gives_its_target_and_try(self):
+        def read(title):
+            m = detect.TITLE.match(title)
+            return m and (m[1], m[2], m[3])
+
+        self.assertEqual(read("Bump n8n to 3.7.6"), ("n8n", "3.7.6", None))
+        self.assertEqual(read("Bump n8n to 3.7.6 (try 2)"), ("n8n", "3.7.6", "2"))
+        self.assertIsNone(read("Bump detect"))
 
 
 class RefusedStepTest(unittest.TestCase):
@@ -146,6 +170,10 @@ class RefusedStepTest(unittest.TestCase):
     def test_the_workflow_has_the_step(self):
         workflow = Path(__file__).parents[1] / "workflows" / detect.WORKFLOW
         self.assertIn(f"      - name: {detect.REFUSED_STEP}\n", workflow.read_text())
+
+    def test_the_workflow_counts_the_same_tries(self):
+        workflow = Path(__file__).parents[1] / "workflows" / detect.WORKFLOW
+        self.assertIn(f"fromJSON(inputs.try) < {detect.TRIES}\n", workflow.read_text())
 
 
 if __name__ == "__main__":

@@ -66,13 +66,28 @@ def only_bot_commits(number: int) -> bool:
 
 
 def checks_state(sha: str) -> str:
-    """Return "passed", "running" or "failed" for the checks on a commit."""
-    runs = api("GET", f"commits/{sha}/check-runs?per_page=100")["check_runs"]
-    if not CORE_CHECKS <= {r["name"] for r in runs}:
+    """Return "passed", "running" or "failed" for the checks on a commit.
+
+    Only the newest run of each workflow counts. GitHub keeps the checks of
+    the earlier ones, such as a run that a change of the description
+    cancelled.
+    """
+    checks = api("GET", f"commits/{sha}/check-runs?per_page=100")["check_runs"]
+    newest: dict[int, dict] = {}
+    replaced = set()
+    for run in api("GET", f"actions/runs?head_sha={sha}&per_page=100")["workflow_runs"]:
+        other = newest.get(run["workflow_id"])
+        if other is None or run["id"] > other["id"]:
+            newest[run["workflow_id"]] = run
+            run, other = other, run
+        if run:
+            replaced.add(run["check_suite_id"])
+    checks = [c for c in checks if c["check_suite"]["id"] not in replaced]
+    if not CORE_CHECKS <= {c["name"] for c in checks}:
         return "running"
-    if any(r["status"] != "completed" for r in runs):
+    if any(c["status"] != "completed" for c in checks):
         return "running"
-    if any(r["conclusion"] not in PASSED for r in runs):
+    if any(c["conclusion"] not in PASSED for c in checks):
         return "failed"
     return "passed"
 
@@ -95,6 +110,17 @@ def batch_pr(prs: list[dict]) -> dict | None:
     return next((pr for pr in prs if pr["head"]["ref"] == BATCH), None)
 
 
+def is_candidate(pr: dict) -> bool:
+    """Return whether an open pull request is one update that no one holds back."""
+    return not (
+        pr["head"]["ref"] == BATCH
+        or pr["draft"]
+        or any(label["name"] == LABEL for label in pr["labels"])
+        or not DIRS.search(pr["body"] or "")
+        or not TARGET.search(pr["body"] or "")
+    )
+
+
 def included(pr: dict) -> list[int]:
     m = PRS.search(pr["body"] or "")
     return [int(n) for n in m.group(1).split()] if m else []
@@ -104,23 +130,19 @@ def list_batch(push: bool) -> dict:
     """Return the bumps to build into the combined pull request.
 
     After a push to main, only an open combined pull request is built
-    again. A new one starts on the schedule or by hand, so that the bumps
-    the weekly check starts together go into one.
+    again. bump-chain.yml or a person starts a new one, so that the bumps
+    of one day go into one.
     """
     prs = bot_prs()
     batch = batch_pr(prs)
     main = api("GET", "commits/main")["sha"]
     ready = []
     for pr in prs:
-        if pr["head"]["ref"] == BATCH or pr["draft"]:
-            continue
-        if any(label["name"] == LABEL for label in pr["labels"]):
+        if not is_candidate(pr):
             continue
         number = pr["number"]
-        dirs = DIRS.search(pr["body"] or "")
-        target = TARGET.search(pr["body"] or "")
-        if not dirs or not target:
-            continue
+        dirs = DIRS.search(pr["body"])
+        target = TARGET.search(pr["body"])
         if checks_state(pr["head"]["sha"]) != "passed":
             print(f"#{number}: checks have not passed", file=sys.stderr)
             continue

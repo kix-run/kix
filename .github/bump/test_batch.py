@@ -13,14 +13,22 @@ os.environ.setdefault("GITHUB_REPOSITORY", "kix-run/kix")
 import batch  # noqa: E402 - batch reads the environment when it is imported
 
 
-def run(name, conclusion="success", status="completed"):
-    return {"name": name, "status": status, "conclusion": conclusion}
+def run(name, conclusion="success", status="completed", suite=1):
+    check = {"name": name, "status": status, "conclusion": conclusion}
+    return check | {"check_suite": {"id": suite}}
+
+
+def workflow(number, suite, workflow_id=7):
+    return {"id": number, "check_suite_id": suite, "workflow_id": workflow_id}
 
 
 class ChecksStateTest(unittest.TestCase):
-    def state(self, runs):
+    def state(self, runs, workflows=()):
         original = batch.api
-        batch.api = lambda method, path, body=None: {"check_runs": runs}
+        batch.api = lambda method, path, body=None: {
+            "check_runs": runs,
+            "workflow_runs": list(workflows),
+        }
         self.addCleanup(setattr, batch, "api", original)
         return batch.checks_state("abc")
 
@@ -47,6 +55,24 @@ class ChecksStateTest(unittest.TestCase):
         runs = [run(n) for n in ("changelog", "change-kind", "lib-tests")]
         runs.append(run("captures", conclusion="skipped"))
         self.assertEqual(self.state(runs), "passed")
+
+    def test_only_the_newest_run_of_a_workflow_counts(self):
+        runs = [run(n) for n in ("change-kind", "lib-tests")]
+        cancelled = run("changelog", conclusion="cancelled", suite=2)
+        passed = run("changelog", suite=3)
+        old, new = workflow(10, 2), workflow(11, 3)
+        for workflows in ([old, new], [new, old]):
+            self.assertEqual(
+                self.state([*runs, cancelled, passed], workflows), "passed"
+            )
+        # The newest run is the one that was cancelled.
+        old, new = workflow(10, 3), workflow(11, 2)
+        self.assertEqual(self.state([*runs, cancelled, passed], [old, new]), "failed")
+        # Another workflow has a check of the same name.
+        other = workflow(11, 3, workflow_id=8)
+        self.assertEqual(
+            self.state([*runs, cancelled, passed], [workflow(10, 2), other]), "failed"
+        )
 
 
 if __name__ == "__main__":
