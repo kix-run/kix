@@ -20,6 +20,10 @@ another. A run that stopped because the Claude API refused to serve it, such
 as at the monthly spend limit, says nothing about the package, so the script
 starts that target again.
 
+Two entries can cover the same package folder, such as the release lines of
+Ceph. Their bumps would change the same files, so the script starts one of
+them, and the next run starts another once that bump is merged or closed.
+
 `--pinned` prints the version the named entry pins and does nothing else.
 
 It needs GITHUB_TOKEN and GITHUB_REPOSITORY, and git, nix, and crane on PATH.
@@ -299,6 +303,42 @@ def held_by_runs(runs, refused=api_refused):
     return "a bump run for this version failed, so a person must start the next one"
 
 
+def folders(entry):
+    """Return the package folders that a bump of this entry may change."""
+    return [folder(p) for p in entry["packages"] + entry.get("also", [])]
+
+
+def running_folders(sources, runs):
+    """Return a map from each folder that a running bump may change to its name."""
+    return {
+        d: name
+        for (name, _), states in runs.items()
+        if name in sources and any(state in RUNNING for state, _ in states)
+        for d in folders(sources[name])
+    }
+
+
+def one_per_folder(behind, busy):
+    """Split the bumps into those that may start now and those that must wait.
+
+    `busy` maps a folder to the bump that is changing it. A bump that may
+    start takes its folders, so a later one in the list that shares a folder
+    waits.
+    """
+    busy = dict(busy)
+    free, held = [], []
+    for r in behind:
+        other = next((busy[d] for d in r["dirs"] if d in busy), None)
+        if other:
+            held.append(
+                r | {"why": f"the bump of {other} changes the same package folder"}
+            )
+        else:
+            busy.update(dict.fromkeys(r["dirs"], r["name"]))
+            free.append(r)
+    return free, held
+
+
 def main():
     args = sys.argv[1:]
     sources = tomllib.loads((Path(__file__).parent / "sources.toml").read_text())
@@ -377,7 +417,7 @@ def main():
         r["target"], r["tag"] = r["found"]
         if not r["checked"]:
             unchecked.append(r["name"])
-        dirs = [folder(p) for p in r["entry"]["packages"] + r["entry"].get("also", [])]
+        dirs = folders(r["entry"])
         if (r["name"], r["target"]) in targets:
             r["why"] = "an issue or pull request from the bump app names this version"
         elif open_dirs & set(dirs):
@@ -395,6 +435,8 @@ def main():
 
     order = {"patch": 0, "minor": 1, "major": 2}
     behind.sort(key=lambda r: (order[r["step"]], r["name"]))
+    behind, held = one_per_folder(behind, running_folders(sources, runs))
+    waiting += held
     started = []
     for r in behind[:dispatch]:
         api(

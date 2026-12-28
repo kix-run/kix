@@ -258,5 +258,65 @@ class PickTest(unittest.TestCase):
             self.pick(newer, images, {"app:v1.9.0"}, broken={"app:v2.0.0"})
 
 
+class OnePerFolderTest(unittest.TestCase):
+    def bump(self, name, *dirs):
+        return {"name": name, "dirs": list(dirs)}
+
+    def names(self, bumps):
+        return [b["name"] for b in bumps]
+
+    def test_the_first_of_two_bumps_of_one_folder_starts(self):
+        bumps = [
+            self.bump("ceph-squid", "ceph-cluster"),
+            self.bump("ceph-tentacle", "ceph-cluster"),
+            self.bump("metabase", "metabase"),
+        ]
+        free, held = detect.one_per_folder(bumps, {})
+        self.assertEqual(self.names(free), ["ceph-squid", "metabase"])
+        self.assertEqual(self.names(held), ["ceph-tentacle"])
+        self.assertIn("ceph-squid", held[0]["why"])
+
+    def test_one_shared_folder_of_several_is_enough_to_wait(self):
+        bumps = [
+            self.bump("clickhouse", "clickhouse", "clickhouse-cluster"),
+            self.bump(
+                "clickhouse-operator", "clickhouse-operator", "clickhouse-cluster"
+            ),
+        ]
+        free, held = detect.one_per_folder(bumps, {})
+        self.assertEqual(self.names(free), ["clickhouse"])
+        self.assertEqual(self.names(held), ["clickhouse-operator"])
+
+    def test_a_running_bump_holds_every_folder_it_may_change(self):
+        sources = {
+            "clickhouse": {
+                "packages": ["experimental.clickhouse"],
+                "also": ["experimental.clickhouse-database"],
+            }
+        }
+        runs = {
+            ("clickhouse", "2"): [("in_progress", 7)],
+            # A name that is no longer in sources.toml.
+            ("gone", "1"): [("queued", 8)],
+        }
+        busy = detect.running_folders(sources, runs)
+        self.assertEqual(
+            busy,
+            {
+                "kix/packages/experimental/clickhouse": "clickhouse",
+                "kix/packages/experimental/clickhouse-database": "clickhouse",
+            },
+        )
+        free, held = detect.one_per_folder(
+            [self.bump("other", "kix/packages/experimental/clickhouse-database")], busy
+        )
+        self.assertEqual((free, self.names(held)), ([], ["other"]))
+
+    def test_a_finished_bump_holds_no_folder(self):
+        sources = {"a": {"packages": ["a"]}}
+        runs = {("a", "1"): [("success", 1), ("failure", 2)]}
+        self.assertEqual(detect.running_folders(sources, runs), {})
+
+
 if __name__ == "__main__":
     unittest.main()
