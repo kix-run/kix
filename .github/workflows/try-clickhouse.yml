@@ -1,0 +1,70 @@
+name: Try ClickHouse on kind
+on:
+  push:
+    branches: [try-clickhouse]
+permissions:
+  contents: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [after]
+        n: [1, 2]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      NIX_CONFIG: |
+        extra-experimental-features = nix-command flakes pipe-operators
+        accept-flake-config = true
+      KUBECONFIG: ${{ github.workspace }}/../kc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+      - name: The package as it is on main
+        if: matrix.package == 'before'
+        run: git checkout HEAD~3 -- kix/packages/experimental/clickhouse-database kix/packages/experimental/clickhouse-cluster && git diff --cached --stat
+      - uses: ./.github/actions/setup-nix
+        with:
+          github-token: 'false'
+      - name: Tools
+        run: |
+          for tool in kind kubectl kubernetes-helm; do
+            echo "$(nix build --no-link --print-out-paths --inputs-from . "nixpkgs#$tool")/bin" >> "$GITHUB_PATH"
+          done
+          df -h / /mnt; free -g; uname -r
+      - name: Cluster and disks
+        run: scripts/kind-for-test.sh clickhouse --name try --kubeconfig "$KUBECONFIG"
+      - name: Find this commit's Kix
+        id: kix
+        run: echo "key=try-$(basename "$(nix path-info --derivation .#kix)" .drv)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: ${{ runner.temp }}/kix-store
+          key: ${{ steps.kix.outputs.key }}
+      - name: Build Kix
+        run: |
+          store="file://$RUNNER_TEMP/kix-store"
+          kix=$(nix eval --raw .#kix.outPath)
+          [ "${{ steps.cache.outputs.cache-hit }}" != true ] || nix copy --no-check-sigs --from "$store" "$kix" || true
+          nix build --no-link .#kix
+          [ "${{ steps.cache.outputs.cache-hit }}" = true ] || nix copy --to "$store?compression=zstd" "$kix"
+      - name: Deploy
+        env:
+          SOPS_AGE_KEY_FILE: clusters/dev-secrets/age-key.txt
+        run: nix run .#kix -- deploy clickhouse --context kind-try -y --timeout 30m
+      - name: Look at the one server
+        if: always()
+        run: |
+          password=$(kubectl -n analytics get secret clickhouse-credentials -o json | jq -r '.data.password | @base64d')
+          pod=$(kubectl -n analytics get pods -o name | grep -v bootstrap | grep clickhouse | head -1)
+          sql() { kubectl -n analytics exec "$pod" -- clickhouse-client --password "$password" -q "$1" 2>&1 | head -c 600; }
+          echo "RESULT ${{ matrix.n }} pod $pod listed: $(sql "SELECT cluster, host_name, getMacro('cluster') FROM system.clusters" | tr '\n' ' ')"
+          sql "SELECT database, table, total_replicas FROM system.replicas" | sed 's/^/RESULT table /'; echo
+          kubectl get jobs -A -o json | jq -r '.items[]|"RESULT job \(.metadata.namespace)/\(.metadata.name) succeeded=\(.status.succeeded) failed=\(.status.failed)"'
+          for n in analytics analytics-ha; do
+            for j in $(kubectl -n $n get jobs -o name | grep bootstrap); do echo "RESULT $n $j"; kubectl -n $n logs "$j" | grep -iE "waiting|lists|ensuring|running" | sed 's/^/JOB /'; done
+          done
