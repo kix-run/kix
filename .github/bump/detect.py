@@ -15,10 +15,10 @@ meanwhile. The script writes a summary in Markdown to stdout. With
 
 It skips a target that the bump workflow already handled: an issue or pull
 request from the bump app names it, a run for it is still going, or TRIES
-runs for it failed. The next upstream release is a new target and starts
-again at the first try. A run that stopped because the Claude API refused to
-serve it, such as at the monthly spend limit, says nothing about the
-package, so it does not count as a try.
+runs for it failed, or an agent decided against it. The next upstream
+release is a new target and starts again at the first try. A run that
+stopped because the Claude API refused to serve it, such as at the monthly
+spend limit, says nothing about the package, so it does not count as a try.
 
 Two entries can cover the same package folder, such as the release lines of
 Ceph. Their bumps would change the same files, so the script starts one of
@@ -51,6 +51,8 @@ BOT = "kix-run-bump[bot]"
 WORKFLOW = "bump-agent.yml"
 # The step of WORKFLOW that fails when the Claude API refused to serve the run.
 REFUSED_STEP = "Stop because the Claude API refused the run"
+# The step that fails when an agent decided against the version.
+STAYS_STEP = "Keep the current version"
 RUNNING = {"queued", "in_progress", "waiting", "pending", "requested"}
 FAILED = {"failure", "timed_out", "startup_failure"}
 # How often an update to one version may fail. bump-agent.yml counts the tries
@@ -316,16 +318,20 @@ def not_yet(entry, merged, today):
     )
 
 
-def api_refused(run_id):
-    """Return whether a failed run stopped because the Claude API refused to serve it."""
-    return any(
-        step["name"] == REFUSED_STEP and step["conclusion"] == "failure"
+def reason(run_id):
+    """Return "refused", "stays", or None for any other reason a run failed."""
+    failed = {
+        step["name"]
         for job in pages(f"repos/{REPO}/actions/runs/{run_id}/jobs")
         for step in job.get("steps") or []
-    )
+        if step["conclusion"] == "failure"
+    }
+    if REFUSED_STEP in failed:
+        return "refused"
+    return "stays" if STAYS_STEP in failed else None
 
 
-def next_try(runs, refused=api_refused):
+def next_try(runs, reason=reason):
     """Return (the number of the next try, None), or (None, why there is none).
 
     `runs` lists (state, run id, try), newest first. The newest failed run
@@ -337,8 +343,11 @@ def next_try(runs, refused=api_refused):
     if failed is None:
         return 1, None
     run_id, number = failed
-    if refused(run_id):
+    why = reason(run_id)
+    if why == "refused":
         return number, None
+    if why == "stays":
+        return None, "an agent decided against this version"
     if number >= TRIES:
         return None, (
             f"{TRIES} bump runs for this version failed, so the next release "

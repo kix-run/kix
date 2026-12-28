@@ -83,13 +83,13 @@ def run(title, conclusion, **more):
 
 
 class ProblemsTest(unittest.TestCase):
-    def found(self, detects=(), agents=(), nightlies=(), refused=False, **state):
+    def found(self, detects=(), agents=(), nightlies=(), reason=None, **state):
         return chain.problems(
             chain.State(now=NOON, **state),
             detects,
             agents,
             nightlies,
-            refused=lambda _: refused,
+            reason=lambda _: reason,
         )
 
     def test_a_good_day_has_none(self):
@@ -97,15 +97,23 @@ class ProblemsTest(unittest.TestCase):
         self.assertEqual(self.found([run("Bump detect", "success")], good, good), [])
 
     def test_a_refusal_is_listed_at_once(self):
-        [line] = self.found(agents=[run("Bump n8n to 3.7.6", "failure")], refused=True)
+        [line] = self.found(
+            agents=[run("Bump n8n to 3.7.6", "failure")], reason="refused"
+        )
         self.assertIn("refused", line)
+
+    def test_a_version_an_agent_decided_against_is_listed(self):
+        [line] = self.found(
+            agents=[run("Bump n8n to 3.7.6", "failure")], reason="stays"
+        )
+        self.assertIn("decided against", line)
 
     def test_a_failure_is_listed_after_the_last_try(self):
         self.assertEqual(self.found(agents=[run("Bump n8n to 3.7.6", "failure")]), [])
         last = run("Bump n8n to 3.7.6 (try 3)", "failure")
         [line] = self.found(agents=[last])
         self.assertIn("3 tries", line)
-        old = last | {"created_at": ago(days=8).isoformat()}
+        old = last | {"created_at": ago(days=31).isoformat()}
         self.assertEqual(self.found(agents=[old]), [])
 
     def test_only_the_newest_run_of_a_package_counts(self):
@@ -123,6 +131,24 @@ class ProblemsTest(unittest.TestCase):
         bad = [run("Bump detect", "failure")]
         found = self.found(bad, nightlies=bad, combined="stopped", failed_batches=2)
         self.assertEqual(len(found), 4)
+
+
+class DroppedTest(unittest.TestCase):
+    def lines(self, agents=(), closed=NOON, label=chain.batch.FAILED):
+        pr = {
+            "number": 5,
+            "body": "<!-- bump-target: n8n 3.7.6 -->",
+            "labels": [{"name": label}],
+            "closed_at": closed.isoformat(),
+        }
+        return len(chain.dropped(chain.State(now=NOON), [pr], agents))
+
+    def test_until_a_newer_version_is_tried(self):
+        self.assertEqual(self.lines(), 1)
+        self.assertEqual(self.lines([run("Bump n8n to 3.7.6", "success")]), 1)
+        self.assertEqual(self.lines([run("Bump n8n to 3.7.7", "success")]), 0)
+        self.assertEqual(self.lines(closed=ago(days=31)), 0)
+        self.assertEqual(self.lines(label="other"), 0)
 
 
 class ReportTest(unittest.TestCase):

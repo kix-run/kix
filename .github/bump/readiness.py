@@ -16,11 +16,11 @@ finished. With `--base`, each image is compared with the image the same
 option held at that commit. Without it, each image needs linux/amd64 only.
 Both callers read the images from the packages themselves.
 
-With `--sources`, it also writes to that file, as a JSON list, one line of
-Markdown for each image that comes from another place than at the base
-commit. The agent that writes a bump reads release notes anyone can write,
-so the bump workflow holds such a bump until a person has checked the new
-source. A moved image does not change the exit status.
+With `--sources`, it also writes to that file, as a JSON list, each image
+that comes from another place than at the base commit: its `repository`, and
+one `line` of Markdown about it. The agent that writes a bump reads release
+notes anyone can write, so `judge.py` looks for such an image in upstream's
+own files. A moved image does not change the exit status.
 
 It needs `crane` on the PATH, and `nix` and `git` when run as a script.
 
@@ -127,8 +127,8 @@ def reference(image: dict) -> str:
     return f"{image['repository']}:{image['tag']}"
 
 
-def source_changes(name: str, images: list, before: list) -> list[str]:
-    """Return one line for each image of a package that comes from a new place.
+def source_changes(name: str, images: list, before: list) -> list[dict]:
+    """Return each image of a package that comes from a new place.
 
     `images` and `before` are the package's default images now and at the
     base commit. An image comes from a new place when its option names
@@ -136,17 +136,18 @@ def source_changes(name: str, images: list, before: list) -> list[str]:
     did not exist at the base commit.
     """
     old = {i["path"]: i["repository"] for i in before if i["repository"]}
-    lines = []
+    moved = []
     for i in images:
         repository, was = i["repository"], old.get(i["path"])
         if not repository or repository == was:
             continue
         option = f"`{name}.{i['path']}`"
         if was:
-            lines.append(f"{option} moved from `{was}` to `{repository}`")
+            line = f"{option} moved from `{was}` to `{repository}`"
         else:
-            lines.append(f"{option} is new and comes from `{repository}`")
-    return lines
+            line = f"{option} is new and comes from `{repository}`"
+        moved.append({"repository": repository, "line": line})
+    return moved
 
 
 def default_images(tree: str) -> dict:
@@ -216,8 +217,8 @@ def main() -> int:
                 fail = 1
             else:
                 print(f"ok     {label}")
-    for line in moved:
-        print(f"moved  {line}")
+    for image in moved:
+        print(f"moved  {image['line']}")
     if sources:
         Path(sources).write_text(json.dumps(moved))
     return fail

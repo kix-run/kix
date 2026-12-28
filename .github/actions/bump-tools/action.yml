@@ -1,0 +1,43 @@
+name: Set up a machine for a bump agent
+description: >-
+  Start Docker, and put Claude Code, kind, kubectl, and Helm on the PATH. It
+  needs Nix, and a checkout of the repository.
+
+runs:
+  using: composite
+  steps:
+    - name: Start Docker
+      shell: bash
+      run: |
+        docker info --format '{{.ServerVersion}} {{.Architecture}}' 2>/dev/null \
+          || { sudo systemctl start docker.service && docker info --format '{{.ServerVersion}} {{.Architecture}}'; }
+
+    - name: Install Claude Code, kind, kubectl, and Helm
+      # Claude Code comes from nixpkgs, which needs the unfree variable.
+      # nixpkgs master gets each Claude Code release within a day or so,
+      # while the nixpkgs-unstable channel waits for a full Hydra
+      # evaluation and runs further behind. The federated sign-in was
+      # tested with 2.1.326, so refuse anything older.
+      #
+      # Neither fetch calls the GitHub API. A `github:` reference without
+      # a locked commit asks the API which commit a branch is on, and
+      # without a token GitHub allows 60 of those an hour for each address,
+      # which a wave of bump runs uses up. The tools come from the nixpkgs
+      # that flake.lock pins, and Claude Code from the master archive.
+      env:
+        NIXPKGS_ALLOW_UNFREE: '1'
+        MIN_VERSION: 2.1.326
+        MASTER: https://github.com/NixOS/nixpkgs/archive/refs/heads/master.tar.gz
+      shell: bash
+      run: |
+        for tool in kind kubectl kubernetes-helm; do
+          echo "$(nix build --no-link --print-out-paths --inputs-from . "nixpkgs#$tool")/bin" >> "$GITHUB_PATH"
+        done
+        out=$(nix build --impure --no-link --print-out-paths "$MASTER#claude-code")
+        echo "$out/bin" >> "$GITHUB_PATH"
+        version=$("$out/bin/claude" --version | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+')
+        echo "Claude Code $version"
+        if [ "$(printf '%s\n' "$MIN_VERSION" "$version" | sort -V | head -1)" != "$MIN_VERSION" ]; then
+          echo "::error::Claude Code $version is older than $MIN_VERSION"
+          exit 1
+        fi

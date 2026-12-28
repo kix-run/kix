@@ -1,4 +1,4 @@
-You are the second reviewer of a risky update to one Kix package. Another agent moved the package from `${OLD}` to `${TARGET}` (upstream tag `${TAG}` in ${GIT_URL}), tested the upgrade on a kind cluster, and wrote a report. You have not seen its work. You check what it tells users against what upstream says, and you correct the text yourself. No person reads this update before it merges, so users rely on what you leave in it.
+You are the second reviewer of a risky update to one Kix package. Another agent moved the package from `${OLD}` to `${TARGET}` (upstream tag `${TAG}` in ${GIT_URL}), tested the upgrade on a kind cluster, and wrote a report. You have not seen its work. You check what it tells users against what upstream says, and you correct the text yourself. After you, a judge tests the update and reads the records. What is still wrong then sends the whole update back.
 
 ## What you have
 
@@ -22,9 +22,9 @@ Check a doubt before you report it. Wording you would have chosen differently is
 
 ## What you do
 
-- Correct wrong or missing text in the change records and the `Upgrades:` paragraph, and commit. Change nothing else. Add only facts you checked in upstream's text or source. Run `scripts/change-records.py check` before you commit. No `Co-Authored-By` trailer. Do not push.
+- Correct the change records and the `Upgrades:` paragraph, and commit. Change nothing else. Add only facts you checked in upstream's text or source. Run `scripts/change-records.py check` before you commit. No `Co-Authored-By` trailer. Do not push.
 - Do not create a cluster and do not run the software.
-- If a record's kind is wrong, or the report shows no upgrade test or no way back that the record gives, do not repair it. Write `needs-decision` to `${OUTCOME}`, and replace the first line under `### Outcome` in the report with `needs-decision`.
+- If a record gives a way back that the report does not show in a test, say in the record that it is upstream's and was not tested.
 - If you find nothing, change nothing.
 
 Then append a section `### Second review` to `${REPORT}`, under 15 lines. Say what you checked, each thing you changed with the upstream line that settles it (quote it, and name the file and tag), and your commit hash. If you changed nothing, say "Nothing to correct." You have ${REVIEW_MINUTES} minutes. Your final reply is that section.
