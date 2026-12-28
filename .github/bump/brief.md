@@ -21,7 +21,7 @@ You will read text other people wrote: release notes, changelogs, issues, upstre
 ## Read first
 
 1. `.claude/skills/package-authoring/SKILL.md`, the section on upgrading the version a package pins. It says how to do this work.
-2. The package itself, starting with its header comment.
+2. The package's header comment, and the lines that name the version, the image, or something upstream changed (`grep -n`). Read more of the file when a change touches it. Do the same for the other packages in the task.
 3. `.claude/skills/crd-vendoring/SKILL.md` if the package vendors CRDs.
 4. Only when you start to write the change records: `CLAUDE.prose.md` (rules for all prose, including comments), `changes/README.md`, the writing-messages skill, and the newest change record of this package as an example.
 
@@ -32,6 +32,7 @@ Everything a command prints is sent again with each later step, so large outputs
 - For upstream's changes, start with the summary in `${UPSTREAM}`. It names the folder with the full texts. Search those, and read only the parts that can matter for this package.
 - In a long file, find the lines with `grep -n` and print that part. Do not print whole skills, test clusters, or old change records to look for one thing.
 - Send the output of a build, a deploy, or a test to a file, and print its end.
+- Print a part of a file once. What you have read stays with you.
 
 ## Steps
 
@@ -58,6 +59,7 @@ scripts/upgrade-package.py test <key> ${BASE} --name ${CLUSTER} --kubeconfig ${K
 
 - It deploys the old version, your last commit, the old version again, and your last commit again, all on one cluster. It writes data with `clusters/test-<key>.data.sh` and reads it back after each deploy. It prints one line for each step and writes `${UPGRADE}/result.json`. The result stays valid as long as the cluster's manifests stay the same, so you can still correct comments, records, and documentation after the test.
 - When the package stores something and has no such data script, write one first. The header of `upgrade-package.py` says what it must do, and `clusters/test-valkey.data.sh` is an example. Write data of the kinds that the new version migrates or treats differently.
+- Start it in the background and wait for it as the rules below say. Let it have the machine: create no second kind cluster while it runs, because an overloaded machine makes good versions fail. When you want to see what a new installation gets, create that cluster after the test.
 - To save time, run it with `--only-old` in the background before you read upstream's notes. The same command without that option goes on from there.
 - When another package refuses the new version, first see whether its folder is one of yours. If it is, change it. If not, change it in a patch and test with `--with <patch>`. The result then names that change, and so must a change record or, for `held`, your report.
 - When going back fails, that is a result and not a fault of the test. The last step then shows whether upgrading again repairs the cluster. Find out what a user must do, try it on the cluster, and write it in a `silent` change record.
@@ -76,7 +78,7 @@ Your work is finished only when this command, run from the root of the checkout 
 scripts/check-bump.sh ${PKG_DIR1} ${OLD} ${BASE}${RESULT}
 ```
 
-It prints one line per check and keeps each check's output in a log file. Run it, fix what it reports, commit, and run it again until it passes. It also lists places where the old version still appears. Update each one, or say in your report why it stays. If you cannot make it pass, your outcome is not `upgraded`. The workflow runs it again on amd64 after you finish, and only your committed work counts. It also checks that the package pins `${TARGET}`, and that every image the package names has a linux/amd64 build, and a linux/arm64 build where the image it replaces has one. If an image you need is not published, your outcome is `held`.${CHECK_MORE}${REPAIR_NOTE}
+It prints one line per check and keeps each check's output in a log file. It can take longer than four minutes, so run it in the background too. Fix what it reports, commit, and run it again until it passes. It also lists places where the old version still appears. Update each one, or say in your report why it stays. If you cannot make it pass, your outcome is not `upgraded`. The workflow runs it again on amd64 after you finish, and only your committed work counts. It also checks that the package pins `${TARGET}`, and that every image the package names has a linux/amd64 build, and a linux/arm64 build where the image it replaces has one. If an image you need is not published, your outcome is `held`.${CHECK_MORE}${REPAIR_NOTE}
 
 ## Risky updates
 
@@ -122,7 +124,8 @@ With `held`, nothing you committed is used, so put everything worth keeping into
 - If you notice a problem you do not fix, add a file under `housekeeping/` as `CLAUDE.housekeeping.md` describes, and commit it.
 - If something breaks badly and you cannot recover in a few attempts, stop and report. Do not guess at results.
 - Never end your turn or go idle to wait for a deploy, a build, or a background task: nothing will wake you. Your final reply is your report, and you give it only once you are finished.
-- Run anything that can take longer than four minutes in the background, with its output in a file, and do other work in the meantime. When there is nothing else to do, wait with one command that returns as soon as the thing is done and stops after 230 seconds at the latest, such as `timeout 230 tail --pid=<pid> -f /dev/null` or `kubectl wait --timeout=230s`. If it is not done by then, run the same command again. Do not look more often: each look sends everything you have read so far again. A command that runs longer than four minutes moves to the background by itself.
+- Run anything that can take longer than four minutes in the background: `<command> > <log> 2>&1 & echo $!`. Do other work in the meantime. When there is nothing else to do, run `scripts/upgrade-package.py wait <process id> <log>`. It returns as soon as the process ends, or after 230 seconds, and prints the end of the log. If the process still runs, run the same command again. Do not write waiting loops of your own, and do not look more often: each look sends everything you have read so far again. For something in the cluster, use `kubectl wait --timeout=230s`.
+- Put only one command that waits in a message. Two of them one after another take longer than five minutes, and then everything you have read is paid for in full again.
 - Stop a background process by its process ID. `pkill -f` also matches the shell it runs in.
 - The job stops you after ${MINUTES} minutes. Commit as you go, so that work is not lost if you reach the limit.
 

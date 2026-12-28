@@ -93,6 +93,20 @@ class Passed(unittest.TestCase):
         self.assertNotIn("CVE-2026-10002", other)
 
 
+class Wait(unittest.TestCase):
+    def test_it_returns_when_the_process_ends_and_prints_the_end_of_its_log(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "log"
+            command = f"echo first; sleep 1; echo last > {log}"
+            process = subprocess.Popen(["sh", "-c", command], stdout=log.open("w"))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                up.wait(Namespace(process=process.pid, log=log))
+            process.wait()
+        self.assertIn("has ended", out.getvalue())
+        self.assertIn("last", out.getvalue())
+
+
 class Risk(unittest.TestCase):
     def risk(self, old, new, text="{ }"):
         with tempfile.TemporaryDirectory() as folder:

@@ -55,6 +55,13 @@ and when the result shows something that no change record tells users. It
 prints each new sentence that speaks of a test or of going back, for the
 reader to compare.
 
+    upgrade-package.py wait <process id> <log file>
+
+`wait` returns when the process has ended, or after 230 seconds, and prints
+the end of its log. An agent that waits longer in one command pays for its
+whole context again, because the model's cache lasts five minutes. One that
+looks more often pays for each look.
+
 Exit status: 0 when all is well, 1 when a test or a check failed, 2 on a
 usage error, 3 when the cluster has its own test script.
 """
@@ -919,6 +926,20 @@ def read(args):
     return 1 if failed else 0
 
 
+def wait(args):
+    deadline = time.time() + 230
+    while True:
+        state = run("ps", "-o", "stat=", "-p", str(args.process), check=False).stdout
+        if not state.strip() or state.startswith("Z"):
+            print(f"Process {args.process} has ended.")
+            break
+        if time.time() > deadline:
+            print(f"Process {args.process} still runs. Run the same command again.")
+            break
+        time.sleep(2)
+    print(tail(Path(args.log).read_text(errors="replace"), 12))
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -948,11 +969,19 @@ def main():
     p = commands.add_parser("check")
     for name in ("base", "result"):
         p.add_argument(name)
+    p = commands.add_parser("wait")
+    p.add_argument("process", type=int)
+    p.add_argument("log")
     args = parser.parse_args()
     if args.command == "read":
         return read(args)
     if args.command != "test":
-        commands = {"risk": risk, "cannot-test": cannot_test, "check": check}
+        commands = {
+            "risk": risk,
+            "cannot-test": cannot_test,
+            "check": check,
+            "wait": wait,
+        }
         return commands[args.command](args)
     test = Test(args)
     try:

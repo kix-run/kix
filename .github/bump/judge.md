@@ -65,7 +65,7 @@ Do not change files of the update, and do not commit. Nothing you change is kept
 ## How to work
 
 - Never end your turn to wait for a deploy or a build: nothing will wake you.
-- Run anything that can take longer than four minutes in the background, with its output in a file. To wait, use one command that returns as soon as the thing is done and stops after 230 seconds at the latest, such as `timeout 230 tail --pid=<pid> -f /dev/null`, and repeat it if needed. Do not look more often: each look sends everything you have read so far again.
+- Run anything that can take longer than four minutes in the background: `<command> > <log> 2>&1 & echo $!`. To wait, run `scripts/upgrade-package.py wait <process id> <log>`. It returns as soon as the process ends, or after 230 seconds, and prints the end of the log. Run it again if needed, with no other waiting command in the same message. Do not look more often: each look sends everything you have read so far again.
 - Stop a background process by its process ID. `pkill -f` also matches the shell it runs in.
 - You have ${MINUTES} minutes. Write `${VERDICT}` before they end.
 
