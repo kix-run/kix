@@ -1,0 +1,5 @@
++++
+kind = "silent"
+packages = ["experimental/ceph-cluster", "experimental/ceph-object-store"]
++++
+With `release = "20.2"`, `ceph-cluster` now runs Ceph 20.2.6, whose object gateway refuses two things that 20.2.4 accepted. An upload with an empty `x-amz-server-side-encryption` header fails with the status 400. If one of your S3 clients sends the header without a value, remove the header or set it to `AES256` or `aws:kms`. The command `radosgw-admin bilog trim` without `--end-marker` stops with an error, because it can delete log entries that other zones have not copied yet. If a script of yours runs it, add `--end-marker`, or add `--yes-i-really-mean-it` to delete all entries. The gateway also reads the CORS rules of a bucket differently. It now uses the first rule that allows the origin, the method, and the headers of a request, and 20.2.4 looked only at the first rule for the origin. If a bucket has several rules for one origin, check that the later rules allow only what you want, because they now take effect.

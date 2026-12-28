@@ -7,8 +7,8 @@
     digest = "sha256:7ee84bfe74b0c3b13645338c71c21e08d4e1dd487e60200ddc9bfe230d2d765b";
   };
   "20.2" = {
-    tag = "v20.2.4";
-    digest = "sha256:6bb1c8a42fbc0bf87938946990b65174466997bc11c31eb5a323225a779fd8f9";
+    tag = "v20.2.6";
+    digest = "sha256:63c595a2a5f2734e809a4581fe797e0415e1c868888bc78fcd4c80ac2cc1909b";
   };
   "21.2" = {
     tag = "v21.2.1";
