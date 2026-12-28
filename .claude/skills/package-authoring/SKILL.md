@@ -500,7 +500,7 @@ matches compose" where compose says 65535). A behaviour observed only on a
 deploy says where it was observed. Operators add
    `Replicas:` and `Moving to another release:` (cnpg-operator:49, 99).
    A version that existing installs cannot take with a plain deploy adds
-   `Upgrades:`, saying what an operator does first (clickhouse-cluster:28).
+   `Upgrades:`, saying what an operator does first (clickhouse-cluster:31).
 
 ### Errors
 
@@ -762,7 +762,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | Ceilings: package-wide, per builder | tempo:318; valkey:596, `harbor/registry.nix`:248, `harbor/jobservice.nix`:337 |
 | `kix.expose`, `exposure.urlOrNull` | metabase:214, 409 |
 | Metrics toggle that does not restart the workload | metabase:191-196, 258-268; keycloak header 30-35 |
-| `kix.monitor` with alerts | openbao:418-425; clickhouse:669-672 and `alerts.nix` |
+| `kix.monitor` with alerts | openbao:418-425; clickhouse:672-675 and `alerts.nix` |
 | `kix.alerts` over a PodMonitor | `cnpg-cluster/alerts.nix`:57 |
 | `kix.targetDownExpr` for the alert that no target answers | coredns, `CoreDNSDown`; `envoy-gateway/alerts.nix` (`job` labels) |
 | `kix.reconcileErrorsAlert` for an operator | cnpg-operator:936; victoria-metrics-operator:354 (`job` labels) |
@@ -777,7 +777,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | Literal credentials refused in `env` | plausible:363-386 |
 | Config-derived egress (a port read from config) through `kix.operandPolicy`, setting `operandOf` to the resource that creates the pods (or `null` when a pod template in the build matches `selector`) | cnpg-cluster:466-482, 751-769 |
 | A step after the migrations on one replica of a dependency: an init container running a sibling script from a ConfigMap, with a checksum annotation | plausible:581-634, 670-671, 710, 763-772; `plausible/replicate.py` |
-| One alias, two implementations, a contract file | `kix/contracts/experimental/clickhouse.nix`; clickhouse:116, clickhouse-cluster:98 |
+| One alias, two implementations, a contract file | `kix/contracts/experimental/clickhouse.nix`; clickhouse:119, clickhouse-cluster:107 |
 | Credentials dependency accepting either a Secret or a cloud identity (`kix.cloudIdentity.use` and `credentials.bind`) | external-dns:176-183, 632-639; `providers.nix` (`cloud`) |
 | Cloud identity when one package owns the ServiceAccount and another chooses the cloud (`kix.cloudIdentity.useIdentity`, `ambientProblem`, `out.identityCloud`, `out.ambientCloud`) | `cert-manager/common.nix`:44-58, `cert-manager/controller.nix`:18, 256, cert-manager:405 (`useIdentity`, `out.identityCloud`); cluster-issuer:141-192, 362-383 (`ambientProblem` per solver without credential fields), 394-402 (`use` with `cloud = null` and `identityGoesTo`); `kix/lib/tests/units/cloud-identity.nix` (`holderPackage`, `callerPackage`, `storagePackage`, `databasePackage`); publishing `out.ambientCloud` from an upstream spec field: stackgres-object-storage:139-159, 347-369, 470; `useIdentity` and `annotationsFor` for an operator-created ServiceAccount, locked in `extraSpec`: stackgres-cluster:234-239, 321-353, 412-428 |
 | IAM policies a cloud role needs: vendored from upstream in `iam/` (crd-vendoring skill), filled in with the instance's names, and published as `out.iamPolicies` | `karpenter/iam.nix`, `aws-load-balancer-controller/iam.nix` |

@@ -242,8 +242,8 @@ in
 
     image = kix.options.image {
       repository = "docker.io/clickhouse/clickhouse-server";
-      tag = "26.8.72.6";
-      digest = "sha256:6275ea735c8f48351064f4eb0e043f1ab7a7ce5b13fec2c6bdecc8b500391820";
+      tag = "26.8.78.4";
+      digest = "sha256:4abf69786999f661e72d661aef0b4366d8b5c6742dd192f2a7db9e287507483e";
     };
   };
 
