@@ -27,6 +27,10 @@
 #             the pinned minor version, then to the newest patch of the
 #             next one. Each move is a bump of its own.
 #   skip      Optional. Versions not to move to, each with the reason.
+#   every-days  Optional. The fewest days between two bumps, counted from the
+#             day the last one merged. When its turn comes, the package goes
+#             to the newest release. For an upstream that releases almost
+#             every day, with the reason in a comment.
 #   also      Optional. More package names whose folders the bump may
 #             change: a package that sets no `meta.version` but pins the
 #             same image, such as a Job that runs the server's client, and
@@ -158,6 +162,9 @@ packages = ["experimental.clickhouse", "experimental.clickhouse-cluster", "exper
 also = ["experimental.clickhouse-database"]
 repo = "https://github.com/ClickHouse/ClickHouse"
 tags = '^v(\d+\.\d+\.\d+\.\d+)-lts$'
+# ClickHouse publishes a release of this line almost every day. Each one
+# restarts the user's databases, so take one a week.
+every-days = 7
 
 [clickhouse-operator]
 packages = ["experimental.clickhouse-operator"]

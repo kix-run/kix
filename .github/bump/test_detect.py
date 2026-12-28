@@ -4,6 +4,7 @@ Run from the repository root:
     python3 -m unittest discover -s .github/bump -p 'test_*.py'
 """
 
+import datetime
 import http.client
 import io
 import json
@@ -315,6 +316,60 @@ class OnePerFolderTest(unittest.TestCase):
             [self.bump("other", "kix/packages/experimental/clickhouse-database")], busy
         )
         self.assertEqual((free, self.names(held)), ([], ["other"]))
+
+    def test_a_package_with_a_release_every_day_does_not_hold_up_another(self):
+        bumps = [
+            self.bump("clickhouse", "a", "b") | {"step": "patch"},
+            self.bump("clickhouse-operator", "b", "c") | {"step": "minor"},
+        ]
+        runs = {
+            ("clickhouse", "26.8.78.4"): [("success", 90, 1)],
+            ("clickhouse", "26.8.77.10"): [("success", 80, 1)],
+            ("clickhouse-operator", "0.28.0"): [("success", 70, 1)],
+        }
+        free, _ = detect.one_per_folder(detect.in_turn(bumps, runs), {})
+        self.assertEqual(self.names(free), ["clickhouse-operator"])
+        runs["clickhouse-operator", "0.28.1"] = [("failure", 95, 1)]
+        free, _ = detect.one_per_folder(detect.in_turn(bumps, runs), {})
+        self.assertEqual(self.names(free), ["clickhouse"])
+
+    def test_without_an_earlier_bump_the_smallest_step_goes_first(self):
+        steps = {"a": "major", "b": "minor", "c": "patch", "d": "patch"}
+        bumps = [self.bump(n, n) | {"step": s} for n, s in steps.items()]
+        self.assertEqual(self.names(detect.in_turn(bumps, {})), ["c", "d", "b", "a"])
+
+    def test_a_package_with_every_days_waits_for_its_turn(self):
+        merged = datetime.date(2026, 12, 28)
+        entry = {"every-days": 7}
+        why = detect.not_yet(entry, merged, datetime.date(2027, 1, 3))
+        self.assertIn("at most every 7 days, last on 2026-12-28", why)
+        self.assertIn("its turn is on 2027-01-04", why)
+        self.assertIsNone(detect.not_yet(entry, merged, datetime.date(2027, 1, 4)))
+        self.assertIsNone(detect.not_yet({}, merged, merged))
+        self.assertIsNone(detect.not_yet(entry, None, merged))
+
+    def test_the_day_of_a_merge_comes_from_the_closed_pull_request(self):
+        def item(state, target, closed_at):
+            return {
+                "state": state,
+                "closed_at": closed_at,
+                "body": f"<!-- bump-target: clickhouse {target} -->",
+            }
+
+        items = [
+            item("open", "3", None),
+            item("closed", "2", "2026-12-28T11:57:03Z"),
+            item("closed", "1", "2026-12-20T11:57:03Z"),
+        ]
+        with mock.patch.object(detect, "pages", side_effect=[items, []]):
+            _, _, closed, _ = detect.handled()
+        self.assertEqual(
+            closed,
+            {
+                ("clickhouse", "2"): datetime.date(2026, 12, 28),
+                ("clickhouse", "1"): datetime.date(2026, 12, 20),
+            },
+        )
 
     def test_a_finished_bump_holds_no_folder(self):
         sources = {"a": {"packages": ["a"]}}
