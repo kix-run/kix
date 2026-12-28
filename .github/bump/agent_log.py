@@ -2,12 +2,16 @@
 """Describe one agent's log, and refuse to publish a file that holds a credential.
 
 Usage: agent_log.py row <role> <outcome> <start-file> <transcript>
+       agent_log.py total <transcript>...
        agent_log.py check <file-or-folder>...
 
 `row` prints one line of a Markdown table: the role, the outcome, the turns,
 the minutes, the cost, and the model. It works on the log of an agent that
 was stopped too, which has no final result, and then says that the cost is
 unknown. `<start-file>` holds the time the agent started, in seconds.
+
+`total` prints what the agents cost together, such as `$6.93`. A log that
+names no cost adds "or more", because Claude Code writes the cost last.
 
 `check` looks for the credentials that exist on the machine the agent runs
 on. Anyone with a GitHub account can download an artifact of a public
@@ -102,8 +106,24 @@ def row(role, outcome, start, end, transcript):
     return "| " + " | ".join(cells) + " |"
 
 
+def total(transcripts):
+    """Return the cost of all agents together."""
+    costs = []
+    for transcript in transcripts:
+        try:
+            last = json.loads(transcript.strip().splitlines()[-1])
+            costs.append(float(last["total_cost_usd"]))
+        except (IndexError, KeyError, TypeError, ValueError):
+            costs.append(None)
+    known = sum(c for c in costs if c is not None)
+    return f"${known:.2f}" + (" or more" if None in costs else "")
+
+
 def main():
     args = sys.argv[1:]
+    if args[:1] == ["total"] and len(args) > 1:
+        print(total(Path(a).read_text(errors="replace") for a in args[1:]))
+        return 0
     if args[:1] == ["check"] and len(args) > 1:
         return check([Path(a) for a in args[1:]])
     if args[:1] == ["row"] and len(args) == 5:

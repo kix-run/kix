@@ -118,6 +118,7 @@ jobs:
       base: ${{ steps.base.outputs.sha }}
       outcome: ${{ steps.collect.outputs.outcome }}
       model: ${{ steps.model.outputs.model }}
+      cost: ${{ steps.collect.outputs.cost }}
       maker-log: ${{ steps.maker-log.outputs.artifact-url }}
       reviewer-log: ${{ steps.reviewer-log.outputs.artifact-url }}
     env:
@@ -326,6 +327,15 @@ jobs:
           # told it is in a sandbox, and some runners run jobs as root. The
           # VM is thrown away after the job and holds no secrets.
           IS_SANDBOX: '1'
+          # The Claude API keeps an agent's context cached for five minutes
+          # after its last request. After a longer wait, the whole context is
+          # written to the cache again, which costs about as much as 25 more
+          # requests. A command that takes longer than four minutes goes on
+          # in the background, and the agent looks at it again in time.
+          # Claude Code stops a command after 10 minutes in the background,
+          # unless the default timeout is longer.
+          CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS: '240000'
+          BASH_DEFAULT_TIMEOUT_MS: '3600000'
         run: |
           # Each GitHub identity token lasts about five minutes, and the
           # Claude API accepts each one only once, because it refuses a
@@ -434,7 +444,13 @@ jobs:
             echo "outcome=$outcome"
             echo "refusal=$refusal"
           } >> "$GITHUB_OUTPUT"
-          # One row for each agent, then the report.
+          logs=()
+          for log in transcript.jsonl review-transcript.jsonl; do
+            [ ! -f "$RUNNER_TEMP/$log" ] || logs+=("$RUNNER_TEMP/$log")
+          done
+          cost=$(python3 "$RUNNER_TEMP/agent_log.py" total "${logs[@]}" || true)
+          echo "cost=$cost" >> "$GITHUB_OUTPUT"
+          # One row for each agent, the sum, then the report.
           {
             echo "| Agent | Outcome | Turns | Minutes | Cost | Model |"
             echo "|---|---|---|---|---|---|"
@@ -455,6 +471,7 @@ jobs:
               python3 "$RUNNER_TEMP/agent_log.py" row "$role" "$result" \
                 "$RUNNER_TEMP/$role.start" "$RUNNER_TEMP/$log"
             done
+            echo "| together | | | | $cost | |"
             echo
             cat "$out/report.md"
           } > "$RUNNER_TEMP/summary.md" || true
@@ -635,6 +652,7 @@ jobs:
       # The images that come from a new place, as a JSON list of Markdown
       # lines. The verify job sets it only for the outcome "upgraded".
       SOURCES: ${{ needs.verify.outputs.sources }}
+      COST: ${{ needs.agent.outputs.cost }}
       MAKER_LOG: ${{ needs.agent.outputs.maker-log }}
       REVIEWER_LOG: ${{ needs.agent.outputs.reviewer-log }}
     steps:
@@ -763,6 +781,8 @@ jobs:
             echo "## How this was made"
             echo
             echo "$made"
+            echo
+            echo "The agents cost ${COST:-an unknown amount} in this run."
             if [ -n "$logs" ]; then
               echo
               echo "Full logs, kept for 90 days: $logs."
