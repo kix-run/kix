@@ -7,6 +7,7 @@ Run from the repository root:
 import json
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import detect
 from api_refusal import refusal
@@ -102,8 +103,11 @@ class RefusalTest(unittest.TestCase):
 
 
 class NextTryTest(unittest.TestCase):
-    def next(self, *runs, refused=()):
-        return detect.next_try(list(runs), refused=lambda run: run in refused)
+    def next(self, *runs, refused=(), stays=()):
+        def reason(run):
+            return "refused" if run in refused else "stays" if run in stays else None
+
+        return detect.next_try(list(runs), reason=reason)
 
     def test_no_run_or_a_success_starts_at_the_first_try(self):
         self.assertEqual(self.next(), (1, None))
@@ -122,6 +126,11 @@ class NextTryTest(unittest.TestCase):
         number, why = self.next(("failure", 3, 3), ("failure", 2, 2))
         self.assertIsNone(number)
         self.assertIn("next release", why)
+
+    def test_a_version_an_agent_decided_against_gets_no_other_try(self):
+        number, why = self.next(("failure", 1, 1), stays={1})
+        self.assertIsNone(number)
+        self.assertIn("decided against", why)
 
     def test_the_newest_failed_run_decides(self):
         runs = ("failure", 2, 2), ("failure", 1, 1)
@@ -146,30 +155,25 @@ class NextTryTest(unittest.TestCase):
         self.assertIsNone(read("Bump detect"))
 
 
-class RefusedStepTest(unittest.TestCase):
-    def refused(self, *steps):
-        jobs = [{"steps": [{"name": n, "conclusion": c} for n, c in steps]}, {}]
-        original = detect.pages
-        detect.pages = lambda path: iter(jobs)
-        self.addCleanup(setattr, detect, "pages", original)
-        return detect.api_refused(1)
+class ReasonTest(unittest.TestCase):
+    def reason(self, *steps):
+        jobs = [{"steps": [{"name": n, "conclusion": c}]} for n, c in steps]
+        with mock.patch.object(detect, "pages", return_value=iter([*jobs, {}])):
+            return detect.reason(1)
 
-    def test_the_step_failed(self):
-        self.assertTrue(
-            self.refused(("Run the agent", "failure"), (detect.REFUSED_STEP, "failure"))
+    def test_the_step_that_failed_gives_the_reason(self):
+        agent = ("Run the agent", "failure")
+        self.assertIsNone(self.reason(agent))
+        self.assertIsNone(self.reason(agent, (detect.REFUSED_STEP, "skipped")))
+        self.assertEqual(
+            self.reason(agent, (detect.REFUSED_STEP, "failure")), "refused"
         )
+        self.assertEqual(self.reason((detect.STAYS_STEP, "failure")), "stays")
 
-    def test_the_step_was_skipped(self):
-        self.assertFalse(
-            self.refused(("Run the agent", "failure"), (detect.REFUSED_STEP, "skipped"))
-        )
-
-    def test_a_run_from_before_the_step_existed(self):
-        self.assertFalse(self.refused(("Run the agent", "failure")))
-
-    def test_the_workflow_has_the_step(self):
+    def test_the_workflow_has_the_steps(self):
         workflow = Path(__file__).parents[1] / "workflows" / detect.WORKFLOW
-        self.assertIn(f"      - name: {detect.REFUSED_STEP}\n", workflow.read_text())
+        for step in (detect.REFUSED_STEP, detect.STAYS_STEP):
+            self.assertIn(f"      - name: {step}\n", workflow.read_text())
 
     def test_the_workflow_counts_the_same_tries(self):
         workflow = Path(__file__).parents[1] / "workflows" / detect.WORKFLOW

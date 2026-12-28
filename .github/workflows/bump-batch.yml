@@ -145,7 +145,7 @@ jobs:
     timeout-minutes: 15
     env:
       PLAN: ${{ needs.list.outputs.plan }}
-      LABEL: 'bump:needs-person'
+      LABEL: 'bump:hold'
     steps:
       - name: Get a token for the bump app
         id: app
@@ -166,22 +166,17 @@ jobs:
           name: bump-batch
           path: ${{ runner.temp }}/in
 
-      - name: Hold conflicting bumps for review
+      # The first bump of the list conflicts with main itself, so it cannot
+      # merge. A later one may conflict only with an earlier one, and gets
+      # its turn in the next combined pull request.
+      - name: Close a bump that conflicts with main
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
-          api() {
-            curl -sS --fail-with-body -X POST -H "Authorization: Bearer $GH_TOKEN" \
-              -H "Accept: application/vnd.github+json" \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$1" --data-binary @- > /dev/null
-          }
-          hold() {
-            jq -n --arg label "$LABEL" '{labels: [$label]}' | api "issues/$1/labels"
-            jq -n --arg body "$2" '{body: $body}' | api "issues/$1/comments"
-          }
-          while read -r number; do
-            hold "$number" "This pull request is on hold with \`$LABEL\` because it conflicts with \`main\` or with an earlier update in the combined pull request (outside \`cli/kix-cli/tests/snapshots\`). Run the \`Bump agent\` workflow again for this package, or resolve the conflict on this branch and merge this pull request yourself."
-          done < <(jq -r '.[].number' "$RUNNER_TEMP/in/conflicts.json")
+          first=$(jq -r '.prs[0].number' <<<"$PLAN")
+          if jq -e --argjson n "$first" 'any(.[]; .number == $n)' "$RUNNER_TEMP/in/conflicts.json" > /dev/null; then
+            python3 .github/bump/batch.py drop "$first" "This conflicts with main."
+          fi
 
       - name: Move the branch and write the pull request
         env:

@@ -133,7 +133,7 @@ class SourceChangesTest(unittest.TestCase):
             default_image("plugins.aws.image", "docker.io/other/velero-plugin-for-aws"),
         ]
         self.assertEqual(
-            readiness.source_changes("velero", after, before),
+            [i["line"] for i in readiness.source_changes("velero", after, before)],
             [
                 "`velero.image` moved from `docker.io/velero/velero`"
                 " to `ghcr.io/velero/velero`",
@@ -152,7 +152,12 @@ class SourceChangesTest(unittest.TestCase):
             readiness.source_changes(
                 "pkg", after, [default_image("image", "docker.io/a/b")]
             ),
-            ["`pkg.helper.image` is new and comes from `quay.io/c/d`"],
+            [
+                {
+                    "repository": "quay.io/c/d",
+                    "line": "`pkg.helper.image` is new and comes from `quay.io/c/d`",
+                }
+            ],
         )
 
     def test_an_option_with_no_default_image_is_no_change(self):

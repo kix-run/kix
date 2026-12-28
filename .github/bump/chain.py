@@ -22,7 +22,8 @@ closes it when nothing on the list is true any more.
 An agent or a check that takes too long holds the others back for LONGEST
 at most. What it was working on goes into the next batch.
 
-It needs GH_TOKEN and GITHUB_REPOSITORY.
+It needs GH_TOKEN and GITHUB_REPOSITORY, and APP_TOKEN, a token of the bump
+app, to run the checks of an update again on a newer main.
 """
 
 import datetime
@@ -42,7 +43,7 @@ ISSUE = "Package updates need attention"
 ASSIGNEES = [a for a in os.environ.get("ASSIGNEES", "").split(",") if a]
 # A version that failed every try stays on the list for this long. The next
 # upstream release starts again without anyone's help.
-REMEMBER = datetime.timedelta(days=7)
+REMEMBER = datetime.timedelta(days=30)
 
 
 @dataclass
@@ -58,8 +59,8 @@ class State:
     # The open update pull requests, by the state of their checks.
     checking: list[int] = field(default_factory=list)
     ready: list[int] = field(default_factory=list)
-    # The combined pull request: None, "waiting", or "stopped" when its
-    # checks failed or a person holds it.
+    # The combined pull request: None, "waiting", or "stopped" when someone
+    # holds it.
     combined: str | None = None
     combined_since: datetime.datetime | None = None
     combined_has: list[int] = field(default_factory=list)
@@ -100,7 +101,7 @@ def next_step(s):
     return "nightly", "no update is left to wait for"
 
 
-def problems(s, detects, agents, nightlies, refused=detect.api_refused):
+def problems(s, detects, agents, nightlies, reason=detect.reason):
     """Return what went wrong, one line of Markdown for each problem.
 
     Each argument after `s` lists workflow runs, newest first. Only the
@@ -125,11 +126,18 @@ def problems(s, detects, agents, nightlies, refused=detect.api_refused):
         if not ended_badly(run) or s.now - when(run["created_at"]) > REMEMBER:
             continue
         name = f"`{m[1]}` was not updated to {m[2]}"
-        if refused(run["id"]):
+        why = reason(run["id"])
+        if why == "refused":
             out.append(
                 f"{name}, because the Claude API refused to serve the agent. "
                 f"[The run]({run['html_url']}) has the API's message. The next daily "
                 "check starts this update again."
+            )
+        elif why == "stays":
+            out.append(
+                f"{name}, because an agent decided against that version. "
+                f"[The run]({run['html_url']}) says why. The next upstream release "
+                "starts a new update."
             )
         elif int(m[3] or 1) >= detect.TRIES:
             out.append(
@@ -138,8 +146,8 @@ def problems(s, detects, agents, nightlies, refused=detect.api_refused):
             )
     if s.combined == "stopped":
         out.append(
-            "The combined pull request on the branch `bump/batch` did not merge. "
-            "Its last comment says why."
+            f"The combined pull request does not merge while it has the label "
+            f"`{batch.LABEL}`."
         )
     if s.failed_batches >= BATCH_TRIES:
         out.append(
@@ -149,6 +157,27 @@ def problems(s, detects, agents, nightlies, refused=detect.api_refused):
     if nightlies and ended_badly(nightlies[0]):
         out.append(
             f"The last nightly was not published. [Its run]({nightlies[0]['html_url']}) says why."
+        )
+    return out
+
+
+def dropped(s, closed, agents):
+    """Return a line for each update that was closed because it cannot merge."""
+    newest = {}
+    for run in agents:
+        if m := detect.TITLE.match(run["display_title"]):
+            newest.setdefault(m[1], m[2])
+    out = []
+    for pr in closed:
+        m = batch.TARGET.search(pr["body"] or "")
+        if not m or not any(x["name"] == batch.FAILED for x in pr["labels"]):
+            continue
+        if newest.get(m[1], m[2]) != m[2] or s.now - when(pr["closed_at"]) > REMEMBER:
+            continue
+        out.append(
+            f"`{m[1]}` was not updated to {m[2]}, because its checks failed. "
+            f"The last comment on #{pr['number']} says where. The next upstream "
+            "release starts a new update."
         )
     return out
 
@@ -186,6 +215,55 @@ def report(found):
             batch.api("POST", f"issues/{issue['number']}/comments", {"body": text})
 
 
+def take_apart(failed, now):
+    """Act on the pull requests whose checks failed.
+
+    Nothing is closed while main's own checks fail or still run, because
+    then the failure may not be the update's. Return whether anything
+    changed, and a line of Markdown for each check that fails on main.
+    """
+    changed, broken = False, {}
+    query = "actions/runs?branch=main&event=push&per_page=100"
+    pushes = batch.api("GET", query)["workflow_runs"] if failed else []
+    for pr in failed:
+        number = pr["number"]
+        checks, _ = batch.newest_runs(pr["head"]["sha"])
+        combined = pr["head"]["ref"] == batch.BATCH
+        on_main = batch.main_checks(pushes, checks)
+        if on_main and batch.ended_badly(on_main):
+            broken[on_main["workflow_id"]] = (
+                f"Main's own checks fail: [{on_main['name']}]({on_main['html_url']}). "
+                "Until they pass, no update is closed because of a failed check."
+            )
+            print(f"#{number}: stays open, because main's own checks fail")
+            continue
+        # A combined pull request is built again by each push to main.
+        started = min(r["created_at"] for r in checks if batch.ended_badly(r))
+        then = batch.main_checks(pushes, checks, before=started)
+        if not combined and then and batch.ended_badly(then):
+            if on_main is None:
+                batch.check_afresh(number)
+                changed = True
+            print(f"#{number}: was tested on a broken main, and is tested again")
+            continue
+        # Updates that failed together get their next runs one by one.
+        tries = 2 if combined and len(batch.included(pr)) > 1 else 3
+        if doing := batch.rerun_failed(checks, now, tries):
+            print(f"#{number}: {doing}")
+            changed = True
+        elif on_main:
+            print(f"#{number}: waits, because main's own checks still run")
+        elif combined:
+            batch.split(pr)
+            print(f"#{number}: closed, and its updates go one by one")
+            changed = True
+        else:
+            batch.drop(number, "A check failed each time it ran.", afresh=True)
+            print(f"#{number}: closed")
+            changed = True
+    return changed, list(broken.values())
+
+
 def when(text):
     return datetime.datetime.fromisoformat(text) if text else None
 
@@ -196,7 +274,10 @@ def runs(workflow, query=""):
 
 
 def read():
-    """Read the state from GitHub. Return it, and what went wrong."""
+    """Read the state from GitHub.
+
+    Return it, what went wrong, and the pull requests whose checks failed.
+    """
     s = State(now=datetime.datetime.now(datetime.UTC))
     detects = [r for r in runs("bump-detect.yml") if r["display_title"] != LIST_ONLY]
     if detects:
@@ -213,19 +294,24 @@ def read():
         for r in batches
     )
 
+    failed = []
     prs = batch.bot_prs()
     if combined := batch.batch_pr(prs):
         held = any(label["name"] == batch.LABEL for label in combined["labels"])
         s.combined = "stopped" if held else "waiting"
         s.combined_since = when(combined["created_at"])
         s.combined_has = batch.included(combined)
+        if not held and batch.checks_state(combined["head"]["sha"]) == "failed":
+            failed.append(combined)
     for pr in prs:
         if not batch.is_candidate(pr):
             continue
         state = batch.checks_state(pr["head"]["sha"])
         if state == "running":
             s.checking.append(pr["number"])
-        elif state == "passed" and batch.only_bot_commits(pr["number"]):
+        elif state == "failed":
+            failed.append(pr)
+        elif batch.only_bot_commits(pr["number"]):
             s.ready.append(pr["number"])
 
     closed = batch.api(
@@ -245,7 +331,8 @@ def read():
         s.publishing = nightlies[0]["status"] in detect.RUNNING
     builds = runs("cli-tests.yml", "&branch=nightly")
     s.publishing = s.publishing or any(r["status"] in detect.RUNNING for r in builds)
-    return s, problems(s, detects, agents, builds)
+    found = problems(s, detects, agents, builds) + dropped(s, closed, agents)
+    return s, found, failed
 
 
 def main():
@@ -253,7 +340,12 @@ def main():
     if sys.argv[1:] and not dry_run:
         print(__doc__, file=sys.stderr)
         return 2
-    state, found = read()
+    state, found, failed = read()
+    if failed and not dry_run:
+        changed, broken = take_apart(failed, state.now)
+        if changed:
+            state, found, _ = read()
+        found += broken
     step, why = next_step(state)
     print(f"{step}: {why}")
     for line in found:

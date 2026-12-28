@@ -31,6 +31,10 @@
 #             day the last one merged. When its turn comes, the package goes
 #             to the newest release. For an upstream that releases almost
 #             every day, with the reason in a comment.
+#   kind-limit  Optional. What stops the package's test on a kind cluster,
+#             such as an account it needs. The judge then compares upstream's
+#             source for the parts that did not run, and the pull request
+#             names them.
 #   also      Optional. More package names whose folders the bump may
 #             change: a package that sets no `meta.version` but pins the
 #             same image, such as a Job that runs the server's client, and
@@ -111,6 +115,7 @@ repo = "https://github.com/actions/runner"
 [aws-load-balancer-controller]
 packages = ["experimental.aws-load-balancer-controller"]
 repo = "https://github.com/kubernetes-sigs/aws-load-balancer-controller"
+kind-limit = "the controller needs an AWS account"
 
 [betterdb]
 packages = ["experimental.betterdb"]
@@ -133,18 +138,21 @@ repo = "https://github.com/kubevirt/containerized-data-importer"
 [ceph-squid]
 packages = ["experimental.ceph-cluster"]
 repo = "https://github.com/ceph/ceph"
+kind-limit = "all of it. Ceph takes over disks, so its test cluster needs virtual machines"
 track = "minor"
 pinned = { file = "kix/packages/experimental/ceph-cluster/releases.nix", match = 'tag = "v(19\.2\.\d+)"' }
 
 [ceph-tentacle]
 packages = ["experimental.ceph-cluster"]
 repo = "https://github.com/ceph/ceph"
+kind-limit = "all of it. Ceph takes over disks, so its test cluster needs virtual machines"
 track = "minor"
 pinned = { file = "kix/packages/experimental/ceph-cluster/releases.nix", match = 'tag = "v(20\.2\.\d+)"' }
 
 [ceph-umbrella]
 packages = ["experimental.ceph-cluster"]
 repo = "https://github.com/ceph/ceph"
+kind-limit = "all of it. Ceph takes over disks, so its test cluster needs virtual machines"
 track = "minor"
 pinned = { file = "kix/packages/experimental/ceph-cluster/releases.nix", match = 'tag = "v(21\.2\.\d+)"' }
 
@@ -393,6 +401,7 @@ packages = ["experimental.rook-ceph-operator"]
 # ceph-cluster names the Rook release whose fields and roles it writes.
 also = ["experimental.ceph-cluster", "experimental.ceph-block-pool", "experimental.ceph-filesystem", "experimental.ceph-object-bucket", "experimental.ceph-object-store"]
 repo = "https://github.com/rook/rook"
+kind-limit = "all of it. Ceph takes over disks, so its test cluster needs virtual machines"
 # Rook supports an upgrade from one minor version to the next only.
 through = "minor"
 
@@ -433,6 +442,7 @@ also = ["experimental.kafka-cluster", "experimental.kafka-topic", "experimental.
 [tailscale]
 packages = ["experimental.tailscale"]
 repo = "https://github.com/tailscale/tailscale"
+kind-limit = "the operator stops at the sign-in, because the test has no Tailscale account"
 
 [tempo]
 packages = ["experimental.tempo"]

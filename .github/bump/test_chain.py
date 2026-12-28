@@ -7,6 +7,7 @@ Run from the repository root:
 import datetime
 import os
 import unittest
+from unittest import mock
 
 os.environ.setdefault("GH_TOKEN", "unused")
 os.environ.setdefault("GITHUB_REPOSITORY", "kix-run/kix")
@@ -83,13 +84,13 @@ def run(title, conclusion, **more):
 
 
 class ProblemsTest(unittest.TestCase):
-    def found(self, detects=(), agents=(), nightlies=(), refused=False, **state):
+    def found(self, detects=(), agents=(), nightlies=(), reason=None, **state):
         return chain.problems(
             chain.State(now=NOON, **state),
             detects,
             agents,
             nightlies,
-            refused=lambda _: refused,
+            reason=lambda _: reason,
         )
 
     def test_a_good_day_has_none(self):
@@ -97,15 +98,23 @@ class ProblemsTest(unittest.TestCase):
         self.assertEqual(self.found([run("Bump detect", "success")], good, good), [])
 
     def test_a_refusal_is_listed_at_once(self):
-        [line] = self.found(agents=[run("Bump n8n to 3.7.6", "failure")], refused=True)
+        [line] = self.found(
+            agents=[run("Bump n8n to 3.7.6", "failure")], reason="refused"
+        )
         self.assertIn("refused", line)
+
+    def test_a_version_an_agent_decided_against_is_listed(self):
+        [line] = self.found(
+            agents=[run("Bump n8n to 3.7.6", "failure")], reason="stays"
+        )
+        self.assertIn("decided against", line)
 
     def test_a_failure_is_listed_after_the_last_try(self):
         self.assertEqual(self.found(agents=[run("Bump n8n to 3.7.6", "failure")]), [])
         last = run("Bump n8n to 3.7.6 (try 3)", "failure")
         [line] = self.found(agents=[last])
         self.assertIn("3 tries", line)
-        old = last | {"created_at": ago(days=8).isoformat()}
+        old = last | {"created_at": ago(days=31).isoformat()}
         self.assertEqual(self.found(agents=[old]), [])
 
     def test_only_the_newest_run_of_a_package_counts(self):
@@ -123,6 +132,90 @@ class ProblemsTest(unittest.TestCase):
         bad = [run("Bump detect", "failure")]
         found = self.found(bad, nightlies=bad, combined="stopped", failed_batches=2)
         self.assertEqual(len(found), 4)
+
+
+class DroppedTest(unittest.TestCase):
+    def lines(self, agents=(), closed=NOON, label=chain.batch.FAILED):
+        pr = {
+            "number": 5,
+            "body": "<!-- bump-target: n8n 3.7.6 -->",
+            "labels": [{"name": label}],
+            "closed_at": closed.isoformat(),
+        }
+        return len(chain.dropped(chain.State(now=NOON), [pr], agents))
+
+    def test_until_a_newer_version_is_tried(self):
+        self.assertEqual(self.lines(), 1)
+        self.assertEqual(self.lines([run("Bump n8n to 3.7.6", "success")]), 1)
+        self.assertEqual(self.lines([run("Bump n8n to 3.7.7", "success")]), 0)
+        self.assertEqual(self.lines(closed=ago(days=31)), 0)
+        self.assertEqual(self.lines(label="other"), 0)
+
+
+class TakeApartTest(unittest.TestCase):
+    """The update #3 failed all its checks. Only main's own checks differ."""
+
+    def setUp(self):
+        self.done, self.pushes = [], []
+
+        def record(name):
+            return lambda number, *_, **__: self.done.append((name, number))
+
+        for name in ("drop", "check_afresh"):
+            patch = mock.patch.object(chain.batch, name, record(name))
+            patch.start()
+            self.addCleanup(patch.stop)
+
+        def api(method, path, body=None):
+            head = "head_sha" in path
+            return {"workflow_runs": [self.update] if head else self.pushes}
+
+        patch = mock.patch.object(chain.batch, "api", api)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.update = self.run_("failure", ago(hours=5), run_attempt=3)
+
+    def run_(self, conclusion, created, **more):
+        return {
+            "id": int(created.timestamp()),
+            "workflow_id": 7,
+            "name": "Library tests",
+            "html_url": "url",
+            "check_suite_id": 1,
+            "status": "completed" if conclusion else "in_progress",
+            "conclusion": conclusion,
+            "run_attempt": 1,
+            "created_at": created.isoformat(),
+            "updated_at": created.isoformat(),
+        } | more
+
+    def take(self, *pushes):
+        self.done.clear()
+        self.pushes = list(pushes)
+        pr = {"number": 3, "body": "", "head": {"sha": "abc", "ref": "bump/a-1"}}
+        changed, broken = chain.take_apart([pr], NOON)
+        return changed, len(broken), self.done
+
+    def test_an_update_that_fails_on_a_good_main_is_closed(self):
+        good = self.run_("success", ago(hours=6))
+        self.assertEqual(self.take(good), (True, 0, [("drop", 3)]))
+
+    def test_nothing_is_closed_while_main_fails(self):
+        good, bad = (self.run_(c, ago(hours=6)) for c in ("success", "failure"))
+        self.assertEqual(self.take(bad), (False, 1, []))
+        self.assertEqual(self.take(self.run_("failure", ago(hours=1)), good)[2], [])
+
+    def test_nothing_is_closed_while_mains_checks_run(self):
+        good = self.run_("success", ago(hours=6))
+        running = self.run_(None, ago(minutes=5))
+        self.assertEqual(self.take(running, good), (False, 0, []))
+
+    def test_an_update_tested_on_a_broken_main_is_tested_afresh(self):
+        good = self.run_("success", ago(hours=1))
+        running = self.run_(None, ago(hours=1))
+        bad = self.run_("failure", ago(hours=6))
+        self.assertEqual(self.take(good, bad), (True, 0, [("check_afresh", 3)]))
+        self.assertEqual(self.take(running, bad), (False, 0, []))
 
 
 class ReportTest(unittest.TestCase):

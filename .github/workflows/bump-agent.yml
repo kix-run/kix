@@ -12,25 +12,31 @@ run-name: Bump ${{ inputs.package }} to ${{ inputs.target }}${{ inputs.try != '1
 #            secret and cannot push. It reaches the Claude API through
 #            workload identity federation, which accepts only runs on main.
 #   verify   applies the agent's commits and runs the checks. It also
-#            lists the images the bump moves to another repository or
-#            registry. It runs code the agent wrote, so it holds no secret
-#            either.
+#            decides whether the update needs the judge, and refuses an
+#            image from a new place that upstream's own files do not name.
+#            It runs code the agent wrote, so it holds no secret either.
+#   judge    runs a second kind of agent, which did not make the update. It
+#            tests the update itself, and its verdict decides. It has the
+#            agent job's limits, and nothing it changes is kept. A script
+#            outside the agent checks the verdict against the records of the
+#            judge's test cluster.
 #   publish  holds the GitHub App key. It runs nothing from the agent's
-#            commits: it checks which files they touch, pushes them, and
-#            opens the pull request. The app has no permission to change
-#            workflow files.
+#            commits: it checks which files they touch, and that they are
+#            the ones the judge read, pushes them, and opens the pull
+#            request. The app has no permission to change workflow files.
+#   retry    starts the workflow again, with Opus, when a try failed. A try
+#            that the judge sent back continues from its commits and the
+#            judge's findings.
+#   stays    ends the run when the package keeps its version: the agent or
+#            the judge decided so, or the third try failed. bump-chain.yml
+#            lists the package in an issue until a newer version is out.
 #
-#   The agent job runs a second agent after the first when the update is
-#   risky. It checks what the first one tells users against upstream's text
-#   and corrects it, so that a risky update needs no person either.
+# The agent job runs another agent after the first when the update is risky.
+# It corrects what the first one tells users against upstream's text.
 #
-#   retry    when a run fails, starts the workflow again with Opus, until
-#            the third try has failed.
-#
-# When the Claude API refuses to serve the agent, such as at the monthly
-# spend limit, the outcome is `api-refused`. Nothing was learned about the
-# package, so it does not count as a try, and bump-detect.yml starts the
-# same update again.
+# When the Claude API refuses to serve an agent, such as at the monthly
+# spend limit, nothing was learned about the package. It does not count as a
+# try, and bump-detect.yml starts the same update again.
 #
 # Every job runs on a fresh GitHub-hosted VM, which is thrown away after the
 # job. The agent job shares one thing with later runs, the Kix it builds
@@ -78,6 +84,10 @@ on:
         description: Which try this is for the version. It is part of the name of each log
         required: false
         default: '1'
+      repair:
+        description: Run ID of the try that the judge sent back (optional)
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -98,13 +108,14 @@ env:
   EXTRA: ${{ inputs.extra }}
   MINUTES: ${{ inputs.minutes }}
   TRY: ${{ inputs.try }}
+  REPAIR: ${{ inputs.repair }}
   REVIEW_MINUTES: '20'
+  JUDGE_MINUTES: '75'
+  ANTHROPIC_FEDERATION_RULE_ID: fdrl_012Fr9FtgpmcQ7UAF2EqNAHE
+  ANTHROPIC_ORGANIZATION_ID: 084c7f85-8473-42ae-a166-c8f6dfcd5570
+  ANTHROPIC_SERVICE_ACCOUNT_ID: svac_012BzeTv2wUtTweaAMpJPq8e
+  ANTHROPIC_WORKSPACE_ID: wrkspc_01KQt9F2CcKaetf64vS2fP2S
   BRANCH: bump/${{ inputs.package }}-${{ inputs.target }}
-  # A jq function that prints a cost in US dollars to the cent, such as
-  # `$1.90`, or `unknown` when Claude Code reported none.
-  DOLLARS: >-
-    def dollars: if type == "number" then (. * 100 | round) as $c
-    | "$\($c / 100 | floor).\($c % 100 + 100 | tostring | .[1:])" else "unknown" end;
 
 jobs:
   agent:
@@ -112,6 +123,8 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 150
     permissions:
+      # To read the work of the try that the judge sent back.
+      actions: read
       contents: read
       id-token: write
     outputs:
@@ -119,14 +132,9 @@ jobs:
       outcome: ${{ steps.collect.outputs.outcome }}
       model: ${{ steps.model.outputs.model }}
       cost: ${{ steps.collect.outputs.cost }}
-      first-commits: ${{ steps.agents.outputs.first-commits }}
       maker-log: ${{ steps.maker-log.outputs.artifact-url }}
       reviewer-log: ${{ steps.reviewer-log.outputs.artifact-url }}
     env:
-      ANTHROPIC_FEDERATION_RULE_ID: fdrl_012Fr9FtgpmcQ7UAF2EqNAHE
-      ANTHROPIC_ORGANIZATION_ID: 084c7f85-8473-42ae-a166-c8f6dfcd5570
-      ANTHROPIC_SERVICE_ACCOUNT_ID: svac_012BzeTv2wUtTweaAMpJPq8e
-      ANTHROPIC_WORKSPACE_ID: wrkspc_01KQt9F2CcKaetf64vS2fP2S
       NIX_CONFIG: |
         extra-experimental-features = nix-command flakes pipe-operators
         accept-flake-config = true
@@ -134,6 +142,7 @@ jobs:
       - name: Check the inputs
         run: |
           fail() { echo "::error::$1"; exit 1; }
+          [[ "$REPAIR" =~ ^[0-9]*$ ]] || fail "repair '$REPAIR' is not a run ID"
           [[ "$TRY" =~ ^[1-9]$ ]] || fail "try '$TRY' is not a number from 1 to 9"
           [[ "$PACKAGE" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || fail "package '$PACKAGE' is not a lowercase name"
           read -ra newer <<<"$NEWER"
@@ -212,6 +221,25 @@ jobs:
           git switch -c "$BRANCH"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+      - name: Get the work of the last try
+        if: inputs.repair != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '{bump-agent,judge-findings}'
+          path: ${{ runner.temp }}/last
+          run-id: ${{ inputs.repair }}
+          github-token: ${{ github.token }}
+
+      # When main has changed the same lines since, the agent starts from
+      # main and has only the findings.
+      - name: Continue from it
+        if: inputs.repair != ''
+        run: |
+          patches=("$RUNNER_TEMP"/last/bump-agent/patches/*.patch)
+          git am --keep-cr "${patches[@]}" || git am --abort
+          mv "$RUNNER_TEMP/last/judge-findings/findings.md" "$RUNNER_TEMP/findings.md"
+          rm -r "$RUNNER_TEMP/last"
+
       # Haiku handles a plain image bump well and stalls on hard ones, so a
       # bump that looks hard gets Opus from the start. The signals: the
       # package vendors CRDs, keeps data, or jumps a major version or more
@@ -250,39 +278,7 @@ jobs:
           fi
           choose haiku "no sign of a hard bump"
 
-      - name: Start Docker
-        run: |
-          docker info --format '{{.ServerVersion}} {{.Architecture}}' 2>/dev/null \
-            || { sudo systemctl start docker.service && docker info --format '{{.ServerVersion}} {{.Architecture}}'; }
-
-      - name: Install Claude Code, kind, kubectl, and Helm
-        # Claude Code comes from nixpkgs, which needs the unfree variable.
-        # nixpkgs master gets each Claude Code release within a day or so,
-        # while the nixpkgs-unstable channel waits for a full Hydra
-        # evaluation and runs further behind. The federated sign-in was
-        # tested with 2.1.326, so refuse anything older.
-        #
-        # Neither fetch calls the GitHub API. A `github:` reference without
-        # a locked commit asks the API which commit a branch is on, and
-        # without a token GitHub allows 60 of those an hour for each address,
-        # which a wave of bump runs uses up. The tools come from the nixpkgs
-        # that flake.lock pins, and Claude Code from the master archive.
-        env:
-          NIXPKGS_ALLOW_UNFREE: '1'
-          MIN_VERSION: 2.1.326
-          MASTER: https://github.com/NixOS/nixpkgs/archive/refs/heads/master.tar.gz
-        run: |
-          for tool in kind kubectl kubernetes-helm; do
-            echo "$(nix build --no-link --print-out-paths --inputs-from . "nixpkgs#$tool")/bin" >> "$GITHUB_PATH"
-          done
-          out=$(nix build --impure --no-link --print-out-paths "$MASTER#claude-code")
-          echo "$out/bin" >> "$GITHUB_PATH"
-          version=$("$out/bin/claude" --version | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+')
-          echo "Claude Code $version"
-          if [ "$(printf '%s\n' "$MIN_VERSION" "$version" | sort -V | head -1)" != "$MIN_VERSION" ]; then
-            echo "::error::Claude Code $version is older than $MIN_VERSION"
-            exit 1
-          fi
+      - uses: ./.github/actions/bump-tools
 
       - name: Write the brief
         env:
@@ -303,77 +299,33 @@ jobs:
             CHECK_MORE+=$'\n\nRun these one at a time, never in parallel. Each run builds the library and runs the test suites, and several at once overload the machine your kind cluster runs on.'
           fi
           [ -n "$EXTRA" ] || EXTRA="No extra instructions for this package."
+          LIMIT=$(python3 .github/bump/judge.py limit "$PACKAGE")
+          export LIMIT="${LIMIT:-nothing known}"
           NEWER_NOTE="No newer release is waiting on its images."
           if [ -n "$NEWER" ]; then
             NEWER_NOTE="Upstream has also released ${NEWER// /, }. Those are not the target, because the registry does not have all of their images yet. Do not move to them."
           fi
-          export PKG_DIRS CHECK_MORE EXTRA NEWER_NOTE
+          REPAIR_NOTE=""
+          if [ -n "$REPAIR" ]; then
+            REPAIR_NOTE=$'\n\n'"## Repair an earlier try"$'\n\n'"Another agent already made this update, and a judge tested it and sent it back. The judge's findings are in \`$RUNNER_TEMP/findings.md\`. The earlier commits are \`$BASE..HEAD\`. When that range is empty, they no longer fit on main, and you start again. Repair the cause of each finding, and look for the same fault elsewhere in the update. Then do all steps below, because the judge reads and tests the whole update again. Say in your report what you did about each finding. If a finding is wrong, say why, with upstream's text."
+          fi
+          export PKG_DIRS CHECK_MORE EXTRA NEWER_NOTE REPAIR_NOTE
           # The agent may leave the checkout at another commit, so keep a copy.
-          cp .github/bump/api_refusal.py .github/bump/agent_log.py "$RUNNER_TEMP/"
+          cp .github/bump/api_refusal.py .github/bump/agent_log.py .github/bump/run-agent.sh "$RUNNER_TEMP/"
+          export NAME PINNED TARGET TAG GIT_URL BRANCH BASE MINUTES REVIEW_MINUTES
           for file in brief review; do
-            brief=$(<".github/bump/$file.md")
-            for v in PKG_DIRS PKG_DIR1 OLD TARGET TAG GIT_URL EXTRA NEWER_NOTE BRANCH BASE CLUSTER KUBECONFIG REPORT OUTCOME NAME MINUTES REVIEW_MINUTES CHECK_MORE; do
-              brief=${brief//"\${$v}"/${!v}}
-            done
-            printf '%s\n' "$brief" > "$RUNNER_TEMP/$file.md"
-            # shellcheck disable=SC2016
-            if grep -n '\${[A-Z_0-9]*}' "$RUNNER_TEMP/$file.md"; then
-              echo "::error::$file.md has a placeholder with no value"; exit 1
-            fi
+            python3 .github/bump/fill_brief.py ".github/bump/$file.md" > "$RUNNER_TEMP/$file.md"
           done
-          echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
 
       - name: Run the agent
         id: agents
         env:
           BASE: ${{ steps.base.outputs.sha }}
-          # Claude Code refuses to skip its permission prompts as root unless
-          # told it is in a sandbox, and some runners run jobs as root. The
-          # VM is thrown away after the job and holds no secrets.
-          IS_SANDBOX: '1'
-          # The Claude API keeps an agent's context cached for five minutes
-          # after its last request. After a longer wait, the whole context is
-          # written to the cache again, which costs about as much as 25 more
-          # requests. A command that takes longer than four minutes goes on
-          # in the background, and the agent looks at it again in time.
-          # Claude Code stops a command after 10 minutes in the background,
-          # unless the default timeout is longer.
-          CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS: '240000'
-          BASH_DEFAULT_TIMEOUT_MS: '3600000'
         run: |
-          # Each GitHub identity token lasts about five minutes, and the
-          # Claude API accepts each one only once, because it refuses a
-          # repeated `jti` as a replay. Claude Code rereads this file whenever
-          # it exchanges it for a new Claude API token, so keep a fresh one in
-          # it for the whole run, and fetch a new one before each Claude Code
-          # process starts.
-          export ANTHROPIC_IDENTITY_TOKEN_FILE="$RUNNER_TEMP/gha-jwt"
-          # Write the file only when the request returned a token, so that a
-          # failed request leaves the previous token in place.
-          fetch() {
-            local token
-            token=$(set -o pipefail
-              curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-                "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com" \
-                | jq -er .value) || return 1
-            printf '%s' "$token" > "$ANTHROPIC_IDENTITY_TOKEN_FILE.new" \
-              && mv "$ANTHROPIC_IDENTITY_TOKEN_FILE.new" "$ANTHROPIC_IDENTITY_TOKEN_FILE"
-          }
-          fetch
-          ( while sleep 120; do fetch || true; done ) &
-          refresher=$!
-          # Only the loop above needs the variables that request a token, so
-          # the agents start without them.
-          agent=(env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL claude)
           set +e
           date +%s > "$RUNNER_TEMP/maker.start"
-          timeout --kill-after=60 "${MINUTES}m" \
-            "${agent[@]}" -p --model "$MODEL" --dangerously-skip-permissions \
-              --output-format stream-json --verbose \
-              < "$RUNNER_TEMP/brief.md" > "$RUNNER_TEMP/transcript.jsonl"
+          "$RUNNER_TEMP/run-agent.sh" "$MODEL" "$MINUTES" "$RUNNER_TEMP/brief.md" "$RUNNER_TEMP/transcript.jsonl"
           status=$?
-          echo "Claude Code exited with $status"
-          tail -n1 "$RUNNER_TEMP/transcript.jsonl" | jq -r "$DOLLARS"'"cost: \(.total_cost_usd | dollars), turns: \(.num_turns // "unknown")"' || true
           if [ "$status" = 124 ] || [ "$status" = 137 ]; then
             echo "out of time" > "$RUNNER_TEMP/maker.outcome"
           elif [ -f "$RUNNER_TEMP/outcome" ]; then
@@ -383,42 +335,19 @@ jobs:
           # The first agent's report has a line that starts "Risk:" and
           # says "routine" or "risky". An upgrade that does not
           # say "routine" gets the second agent, which corrects the change
-          # records against upstream's text. It always runs Opus. If it
-          # does not finish, nobody has checked what the update tells
-          # users, so the update goes to a person.
+          # records against upstream's text. It always runs Opus. The judge
+          # reads the records of such an update too, so the update goes on
+          # when the second agent does not finish.
           if [ "$status" = 0 ] \
             && [ "$(tr -d '[:space:]' < "$RUNNER_TEMP/outcome" 2>/dev/null)" = upgraded ] \
             && ! grep -qiE '^Risk: *routine' "$RUNNER_TEMP/report.md"; then
             echo "The update is risky. Starting the second review."
-            first=$(git rev-parse HEAD)
-            fetch
             date +%s > "$RUNNER_TEMP/reviewer.start"
-            timeout --kill-after=60 "${REVIEW_MINUTES}m" \
-              "${agent[@]}" -p --model opus --dangerously-skip-permissions \
-                --output-format stream-json --verbose \
-                < "$RUNNER_TEMP/review.md" > "$RUNNER_TEMP/review-transcript.jsonl"
+            "$RUNNER_TEMP/run-agent.sh" opus "$REVIEW_MINUTES" "$RUNNER_TEMP/review.md" "$RUNNER_TEMP/review-transcript.jsonl"
             review=$?
-            echo "The second review exited with $review"
-            tail -n1 "$RUNNER_TEMP/review-transcript.jsonl" | jq -r "$DOLLARS"'"cost: \(.total_cost_usd | dollars), turns: \(.num_turns // "unknown")"' || true
             if [ "$review" != 0 ]; then
-              echo needs-decision > "$RUNNER_TEMP/outcome"
-              why="exit status $review"
-              refusal=$(python3 "$RUNNER_TEMP/api_refusal.py" "$RUNNER_TEMP/review-transcript.jsonl")
-              [ -z "$refusal" ] || why="the Claude API refused to serve it: $refusal"
-              # The backticks are literal text.
-              # shellcheck disable=SC2016
-              printf '\n### Second review\n\nThe second review of this risky update did not finish (%s). Nobody has checked the change records against upstream, so the outcome is `needs-decision` and not `upgraded`. Run the workflow again, or check the records by hand.\n' "$why" >> "$RUNNER_TEMP/report.md"
+              printf '\n### Second review\n\nThe second review did not finish (exit status %s).\n' "$review" >> "$RUNNER_TEMP/report.md"
             fi
-          fi
-          kill "$refresher"
-          if [ -n "${first:-}" ]; then
-            # The verify job checks the commits after these. When the second
-            # agent rewrote the first one's, all of them count as its own.
-            commits=0
-            if git merge-base --is-ancestor "$first" HEAD; then
-              commits=$(git rev-list --count "$BASE..$first")
-            fi
-            echo "first-commits=$commits" >> "$GITHUB_OUTPUT"
           fi
           exit "$status"
 
@@ -446,7 +375,7 @@ jobs:
             outcome=api-refused
           else
             case "$outcome" in
-              upgraded|held|needs-decision|not-ready|blocked-on-kix) ;;
+              upgraded|held) ;;
               *)
                 echo "::error::the agent gave no valid outcome (got '$outcome')"
                 outcome=invalid
@@ -560,7 +489,7 @@ jobs:
 
   verify:
     needs: agent
-    if: needs.agent.outputs.outcome != 'invalid'
+    if: needs.agent.outputs.outcome == 'upgraded'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -571,7 +500,8 @@ jobs:
         accept-flake-config = true
     outputs:
       sources: ${{ steps.images.outputs.sources }}
-      beyond-text: ${{ steps.second.outputs.beyond-text }}
+      reasons: ${{ steps.reasons.outputs.reasons }}
+      commit: ${{ steps.apply.outputs.commit }}
     steps:
       - name: Checkout the base commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -591,43 +521,27 @@ jobs:
           name: bump-agent
           path: ${{ runner.temp }}/in
 
+      # Each job that applies the commits gets the same commit, because the
+      # dates come from the patches. The later jobs refuse any other.
       - name: Apply the agent's commits
+        id: apply
         run: |
-          cp .github/bump/check-paths.sh .github/bump/second_review.py "$RUNNER_TEMP/"
+          cp .github/bump/check-paths.sh "$RUNNER_TEMP/"
           shopt -s nullglob
           patches=("$RUNNER_TEMP"/in/patches/*.patch)
-          if [ "${#patches[@]}" -eq 0 ]; then
-            [ "$OUTCOME" != upgraded ] || { echo "::error::the agent says it upgraded but made no commits"; exit 1; }
-            exit 0
-          fi
+          [ "${#patches[@]}" -gt 0 ] || { echo "::error::the agent says it upgraded but made no commits"; exit 1; }
           git config user.name "kix-bump agent"
           git config user.email "kix-bump@users.noreply.github.com"
           git switch -c "$BRANCH"
-          git am --keep-cr "${patches[@]}"
+          git am --keep-cr --committer-date-is-author-date "${patches[@]}"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Check which files changed
         run: |
           read -ra dirs <<<"$DIRS"
           "$RUNNER_TEMP/check-paths.sh" "$BASE" "${dirs[@]}"
 
-      # Nobody reads the second agent's commits after it, so they may only
-      # correct text.
-      - name: Check what the second agent changed
-        id: second
-        if: env.OUTCOME == 'upgraded' && needs.agent.outputs.first-commits != ''
-        env:
-          FIRST_COMMITS: ${{ needs.agent.outputs.first-commits }}
-        run: |
-          read -ra dirs <<<"$DIRS"
-          first=$(git rev-list --reverse "$BASE..HEAD" | head -n "$FIRST_COMMITS" | tail -n 1)
-          beyond=$(python3 "$RUNNER_TEMP/second_review.py" "$BASE" "${first:-$BASE}" "${dirs[@]}")
-          echo "$beyond"
-          echo "beyond-text=$beyond" >> "$GITHUB_OUTPUT"
-
-      # Only an upgrade must be complete. Any other outcome goes to a person
-      # with whatever work the agent committed.
       - name: Check the bump is complete
-        if: env.OUTCOME == 'upgraded'
         run: |
           fail=0
           read -ra dirs <<<"$DIRS"
@@ -647,7 +561,6 @@ jobs:
       # its marker are named for it. A branch that pins another version
       # would be recorded as this one.
       - name: Check the package pins the target
-        if: env.OUTCOME == 'upgraded'
         run: |
           system=$(nix eval --impure --raw --expr builtins.currentSystem)
           nix eval --json ".#legacyPackages.$system.kixPackages" > "$RUNNER_TEMP/packages.json"
@@ -662,11 +575,9 @@ jobs:
       # agent started, now on every image the package pins: linux/amd64,
       # and each other platform the image at the base commit has. The same
       # comparison with the base commit lists the images that now come from
-      # another repository or registry, and the publish job holds such a
-      # bump for a person.
+      # another repository or registry.
       - name: Check every default image can be pulled
         id: images
-        if: env.OUTCOME == 'upgraded'
         run: |
           read -ra dirs <<<"$DIRS"
           nix shell --inputs-from . nixpkgs#crane nixpkgs#python3 nixpkgs#git -c \
@@ -677,20 +588,214 @@ jobs:
           sources=$(jq -c . "$RUNNER_TEMP/sources.json")
           echo "sources=$sources" >> "$GITHUB_OUTPUT"
 
-  publish:
+      # The agents read text that anyone can write. An image from a new
+      # place is refused here, whatever they say about it, unless upstream's
+      # own files at the released tag name it.
+      - name: Look for new images in upstream's files
+        if: steps.images.outputs.sources != '[]'
+        run: python3 .github/bump/judge.py named "$GIT_URL" "$TAG" "$RUNNER_TEMP/sources.json"
+
+      - name: Decide whether the update needs the judge
+        id: reasons
+        run: |
+          read -ra dirs <<<"$DIRS"
+          reasons=$(python3 .github/bump/judge.py why "$PINNED" "$TARGET" "$BASE" \
+            "$RUNNER_TEMP/in/report.md" "$RUNNER_TEMP/sources.json" "${dirs[@]}")
+          echo "$reasons"
+          echo "reasons=$reasons" >> "$GITHUB_OUTPUT"
+
+  judge:
     needs: [agent, verify]
+    if: needs.verify.outputs.reasons != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      BASE: ${{ needs.agent.outputs.base }}
+      NIX_CONFIG: |
+        extra-experimental-features = nix-command flakes pipe-operators
+        accept-flake-config = true
+    outputs:
+      log: ${{ steps.log.outputs.artifact-url }}
+      cost: ${{ steps.collect.outputs.cost }}
+    steps:
+      - name: Checkout the base commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.agent.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-nix
+        with:
+          github-token: 'false'
+
+      - uses: ./.github/actions/bump-tools
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bump-agent
+          path: ${{ runner.temp }}/in
+
+      # The judge sees the commits and not the report.
+      - name: Apply the agent's commits, and build Kix
+        run: |
+          cp .github/bump/{judge.md,fill_brief.py,run-agent.sh,agent_log.py,api_refusal.py} "$RUNNER_TEMP/"
+          limit=$(python3 .github/bump/judge.py limit "$PACKAGE")
+          echo "LIMIT=${limit:-nothing known}" >> "$GITHUB_ENV"
+          nix build --no-link .#kix
+          git config user.name "kix-bump agent"
+          git config user.email "kix-bump@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git am --keep-cr --committer-date-is-author-date "$RUNNER_TEMP"/in/patches/*.patch
+          rm -r "$RUNNER_TEMP/in"
+          nix build --no-link .#kix
+
+      - name: Run the judge
+        env:
+          REASONS: ${{ needs.verify.outputs.reasons }}
+        run: |
+          read -ra dirs <<<"$DIRS"
+          # shellcheck disable=SC2016
+          PKG_DIRS=$(printf '`%s` ' "${dirs[@]}")
+          WHY=$(jq -r 'join(", and ")' <<<"$REASONS")
+          export PKG_DIRS WHY OLD="$PINNED" MINUTES="$JUDGE_MINUTES" CLUSTER="judge-$PACKAGE" \
+            KUBECONFIG="$RUNNER_TEMP/kubeconfig" VERDICT="$RUNNER_TEMP/verdict.json"
+          python3 "$RUNNER_TEMP/fill_brief.py" "$RUNNER_TEMP/judge.md" > "$RUNNER_TEMP/judge-brief.md"
+          date +%s > "$RUNNER_TEMP/judge.start"
+          # Without a verdict, the next job sends the update back.
+          "$RUNNER_TEMP/run-agent.sh" opus "$MINUTES" "$RUNNER_TEMP/judge-brief.md" "$RUNNER_TEMP/transcript.jsonl" || true
+
+      - name: Collect the verdict and the records of the test cluster
+        id: collect
+        run: |
+          mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/log"
+          cd "$RUNNER_TEMP"
+          cp verdict.json out/ || true
+          # Only the fields that the next job reads.
+          kubectl --kubeconfig kubeconfig get activations.kix.run -A -o json \
+            | jq '{items: [.items[] | {status: {phase: .status.phase, receipt: {
+                deployedAt: .status.receipt.deployedAt, source: .status.receipt.source}}}]}' \
+            > out/activations.json || echo '{}' > out/activations.json
+          cost=$(python3 agent_log.py total transcript.jsonl || true)
+          echo "cost=$cost" >> "$GITHUB_OUTPUT"
+          {
+            echo "| Agent | Outcome | Turns | Minutes | Cost | Model |"
+            echo "|---|---|---|---|---|---|"
+            python3 agent_log.py row judge "$(jq -r '.verdict' out/verdict.json | tr -cd '[:lower:]')" judge.start transcript.jsonl
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          python3 agent_log.py check out || { echo "::error::the verdict may hold a credential"; exit 1; }
+          if python3 agent_log.py check transcript.jsonl; then
+            cp judge-brief.md transcript.jsonl log/
+            echo "log=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error title=Judge's log withheld::It may hold a credential."
+          fi
+
+      - name: Upload the judge's log
+        id: log
+        if: steps.collect.outputs.log == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: log-${{ inputs.package }}-${{ inputs.target }}-judge-try${{ inputs.try }}
+          path: ${{ runner.temp }}/log
+          retention-days: 90
+
+      # detect.py finds this step by its name, as in the agent job.
+      - name: Stop because the Claude API refused the run
+        run: |
+          refusal=$(python3 "$RUNNER_TEMP/api_refusal.py" "$RUNNER_TEMP/transcript.jsonl")
+          [ -n "$refusal" ] || exit 0
+          echo "::error title=The Claude API refused the run::The Claude API refused to serve the judge, so $PACKAGE was not updated to $TARGET. The API's message: ${refusal//%/%25} Bump detect can start this update again on its next run."
+          exit 1
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: judge
+          path: ${{ runner.temp }}/out
+          retention-days: 14
+
+  # Decide on a machine that no agent used.
+  verdict:
+    needs: [agent, verify, judge]
+    if: >-
+      !cancelled() && needs.verify.result == 'success'
+      && (needs.judge.result == 'success' || needs.verify.outputs.reasons == '[]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE: ${{ needs.agent.outputs.base }}
+      REASONS: ${{ needs.verify.outputs.reasons }}
+      COMMIT: ${{ needs.verify.outputs.commit }}
+    outputs:
+      verdict: ${{ steps.verdict.outputs.verdict }}
+      judged: ${{ steps.verdict.outputs.judged }}
+    steps:
+      - name: Checkout the base commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.agent.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '{bump-agent,judge}'
+          path: ${{ runner.temp }}/in
+
+      - name: Check the verdict against the records
+        id: verdict
+        run: |
+          git config user.name "kix-bump agent"
+          git config user.email "kix-bump@users.noreply.github.com"
+          git am --keep-cr --committer-date-is-author-date "$RUNNER_TEMP"/in/bump-agent/patches/*.patch
+          if [ "$(git rev-parse HEAD)" != "$COMMIT" ]; then
+            echo "::error::these are not the commits that the verify job checked"
+            exit 1
+          fi
+          if [ "$REASONS" = '[]' ]; then
+            echo "This update is routine, so it needs no judge."
+            echo "verdict=good" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          read -ra dirs <<<"$DIRS"
+          judged=$(python3 .github/bump/judge.py check "$RUNNER_TEMP/in/judge" "$PACKAGE" "$PINNED" "$TARGET" "$BASE" "${dirs[@]}")
+          verdict=$(jq -r .verdict <<<"$judged")
+          {
+            echo "judged=$judged"
+            echo "verdict=$verdict"
+          } >> "$GITHUB_OUTPUT"
+          jq -r '
+            def list(title; items): if items == [] then empty else "\n\(title)\n", (items[] | "- \(.)") end;
+            "The judge\u0027s verdict: \(.verdict)", list("Findings:"; .findings),
+            list("Tested:"; .tested), list("Not tested:"; .not_tested)' <<<"$judged" \
+            | tee "$RUNNER_TEMP/findings.md" >> "$GITHUB_STEP_SUMMARY"
+          [ "$verdict" = good ]
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && steps.verdict.outputs.verdict == 'repair'
+        with:
+          name: judge-findings
+          path: ${{ runner.temp }}/findings.md
+          retention-days: 14
+
+  publish:
+    needs: [agent, verify, judge, verdict]
+    if: ${{ !cancelled() && needs.verdict.outputs.verdict == 'good' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       BASE: ${{ needs.agent.outputs.base }}
-      OUTCOME: ${{ needs.agent.outputs.outcome }}
       MODEL: ${{ needs.agent.outputs.model }}
-      # The images that come from a new place, as a JSON list of Markdown
-      # lines. The verify job sets it only for the outcome "upgraded".
+      # The images that come from a new place, as a JSON list.
       SOURCES: ${{ needs.verify.outputs.sources }}
-      # The files in which the second agent changed more than text, as a
-      # JSON list. Empty when no second agent ran.
-      BEYOND_TEXT: ${{ needs.verify.outputs.beyond-text }}
+      # What the judge says, as JSON. Empty for a routine update.
+      JUDGED: ${{ needs.verdict.outputs.judged }}
+      COMMIT: ${{ needs.verify.outputs.commit }}
+      JUDGE_COST: ${{ needs.judge.outputs.cost }}
+      JUDGE_LOG: ${{ needs.judge.outputs.log }}
       COST: ${{ needs.agent.outputs.cost }}
       MAKER_LOG: ${{ needs.agent.outputs.maker-log }}
       REVIEWER_LOG: ${{ needs.agent.outputs.reviewer-log }}
@@ -720,106 +825,65 @@ jobs:
           git config user.name "kix-bump agent"
           git config user.email "kix-bump@users.noreply.github.com"
           git switch -c "$BRANCH"
-          shopt -s nullglob
-          patches=("$RUNNER_TEMP"/in/patches/*.patch)
-          [ "${#patches[@]}" -eq 0 ] || git am --keep-cr "${patches[@]}"
+          git am --keep-cr --committer-date-is-author-date "$RUNNER_TEMP"/in/patches/*.patch
+          if [ "$(git rev-parse HEAD)" != "$COMMIT" ]; then
+            echo "::error::these are not the commits that the verify job checked"
+            exit 1
+          fi
           read -ra dirs <<<"$DIRS"
           "$RUNNER_TEMP/check-paths.sh" "$BASE" "${dirs[@]}"
 
-      # An upgrade opens a normal pull request, which the combined pull
-      # request picks up. An upgrade that moves an image to another
-      # repository or registry gets the label bump:needs-person, so it waits
-      # until a person has checked the new source. Any other outcome needs a
-      # person too: a draft pull request when the agent committed work, so it
-      # is not lost, or an issue when it did not. Both carry the label.
-      #
-      # The description opens with what the reader must do, because that is
-      # what they open it to find out.
-      - name: Hand the result over
+      # The combined pull request picks this one up once its checks pass.
+      - name: Open the pull request
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          LABEL: 'bump:needs-person'
         run: |
           api() {
             curl -sS --fail-with-body -X "$1" -H "Authorization: Bearer $GH_TOKEN" \
               -H "Accept: application/vnd.github+json" \
               "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$2" --data-binary @-
           }
-          commits=$(git rev-list --count "$BASE..HEAD")
           # The report and the image names are text the agent's commits
           # control. Break each @ so that no name in them notifies anyone on
           # GitHub.
           quiet() { sed 's/@/@\xe2\x80\x8b/g'; }
           report=$(quiet < "$RUNNER_TEMP/in/report.md" | head -c 50000)
-          # An upgrade with no list of image sources must not open as an
-          # update that nobody has to check.
-          if [ "$OUTCOME" != upgraded ]; then
-            SOURCES='[]'
-          elif ! jq -e 'type == "array"' <<<"$SOURCES" > /dev/null; then
-            echo "::error::the verify job gave no list of image sources"
-            exit 1
-          fi
-          sources=$(jq -r '.[] | "- \(.)"' <<<"$SOURCES" | quiet)
-          beyond=$(jq -r '.[] | "- `\(.)`"' <<<"${BEYOND_TEXT:-[]}" | quiet)
-          made="An agent ($MODEL) ran in [this workflow run]($RUN_URL)."
+          sources=$(jq -r '.[] | "- \(.line)"' <<<"$SOURCES" | quiet)
+          tested=$(jq -r '.tested[] | "- \(.)"' <<<"${JUDGED:-"{}"}" 2>/dev/null | quiet || true)
+          not_tested=$(jq -r '.not_tested[] | "- \(.)"' <<<"${JUDGED:-"{}"}" 2>/dev/null | quiet || true)
           logs=""
           [ -z "$MAKER_LOG" ] || logs="[the agent]($MAKER_LOG)"
-          [ -z "$REVIEWER_LOG" ] || logs+="${logs:+ and }[the second reviewer]($REVIEWER_LOG)"
-          hold=true
-          case "$OUTCOME" in
-            upgraded)
-              title="Update $PACKAGE to $TARGET"
-              intro="This pull request updates \`$PACKAGE\` from \`$PINNED\` to \`$TARGET\` (upstream tag \`$TAG\`)."
-              made+=" The workflow then re-ran \`scripts/check-bump.sh\`, which passed, and confirmed that only files allowed in a version bump changed."
-              todo=""
-              if [ -n "$sources" ]; then
-                todo="Verify the image repositories below. This pull request adds or changes where an image comes from:"$'\n\n'"$sources"$'\n\n'"Because the agent reads upstream text (such as release notes and issues) that could carry untrusted instructions, confirm that each image repository belongs to the upstream project. If one is wrong, close this pull request."$'\n\n'
-              fi
-              if [ -n "$beyond" ]; then
-                todo+="Read the changes to the files below. The second agent may only correct the text of change records and comments, and it changed more than that:"$'\n\n'"$beyond"$'\n\n'
-              fi
-              if [ -n "$todo" ]; then
-                todo+="This pull request is on hold with \`$LABEL\`. When everything is right, remove the label, and the next combined pull request includes this update."
-              else
-                hold=false
-                todo="Nothing, unless you want to hold this update back. Once the checks on this pull request pass, the daily combined pull request includes it and closes this pull request when merged. Any open questions or untested steps appear under \"For the reviewer\" below. To hold this update back, add the \`$LABEL\` label or push a commit to this branch."
-              fi
-              ;;
-            held)
-              title="Held: $PACKAGE stays below $TARGET"
-              intro="\`$PACKAGE\` stays at \`$PINNED\`. The agent chose not to upgrade it to \`$TARGET\` (upstream tag \`$TAG\`)."
-              todo="Review the reason in the agent's report below. If you agree, close this issue or pull request. If you want to upgrade anyway, run the \`Bump agent\` workflow again for \`$PACKAGE\` with instructions in \`extra\`."
-              ;;
-            needs-decision)
-              title="Decide: $PACKAGE $TARGET"
-              intro="\`$PACKAGE\` is at \`$PINNED\`. Upgrading to \`$TARGET\` (upstream tag \`$TAG\`) requires a decision from a maintainer."
-              todo="Choose one of the options under \"Outcome\" in the agent's report below, which lists the trade-offs of each option and a recommendation."
-              ;;
-            not-ready)
-              title="Not ready: $PACKAGE $TARGET"
-              intro="\`$PACKAGE\` is at \`$PINNED\`. It cannot upgrade to \`$TARGET\` (upstream tag \`$TAG\`) yet because upstream has not published everything this release needs."
-              todo="See the agent's report below for what is missing, then run the \`Bump agent\` workflow again for \`$PACKAGE\` once upstream publishes it. Update the pre-bump check (\`.github/bump/readiness.py\`), which did not catch what was missing for this package."
-              ;;
-            blocked-on-kix)
-              title="Blocked on Kix: $PACKAGE $TARGET"
-              intro="\`$PACKAGE\` is at \`$PINNED\`. It cannot upgrade to \`$TARGET\` (upstream tag \`$TAG\`) until Kix changes."
-              todo="Make the Kix change described in the agent's report below and in its housekeeping entry, then run the \`Bump agent\` workflow again for \`$PACKAGE\`."
-              ;;
-          esac
+          [ -z "$REVIEWER_LOG" ] || logs+="${logs:+, }[the second agent]($REVIEWER_LOG)"
+          [ -z "$JUDGE_LOG" ] || logs+="${logs:+, }[the judge]($JUDGE_LOG)"
           {
             # batch.py and bump-detect.yml read both lines.
             echo "<!-- bump-dirs: $DIRS -->"
             echo "<!-- bump-target: $PACKAGE $TARGET -->"
-            echo "$intro"
+            echo "<!-- bump-tree: $(git rev-parse 'HEAD^{tree}') -->"
+            echo "This pull request updates \`$PACKAGE\` from \`$PINNED\` to \`$TARGET\` (upstream tag \`$TAG\`). It merges by itself in the next combined pull request, once its checks pass. To hold it back, add the label \`bump:hold\`."
             if [ -n "$NEWER" ]; then
               echo
               echo "Upstream has also released ${NEWER// /, }. The registry does not have all of their images yet, so a later bump takes them."
             fi
-            echo
-            echo "## What you need to do"
-            echo
-            echo "$todo"
+            if [ -n "$sources" ]; then
+              echo
+              echo "Images from a new place, each named in upstream's files at \`$TAG\`:"
+              echo
+              echo "$sources"
+            fi
+            if [ -n "$JUDGED" ]; then
+              echo
+              echo "## The judge's test"
+              echo
+              echo "An agent that did not make this update tested it and found it good."
+              echo
+              echo "$tested"
+              echo
+              echo "Not tested:"
+              echo
+              echo "${not_tested:-- Nothing was left out.}"
+            fi
             echo
             echo "## The agent's report"
             echo
@@ -827,9 +891,11 @@ jobs:
             echo
             echo "## How this was made"
             echo
-            echo "$made"
+            echo "An agent ($MODEL) made the update in [this workflow run]($RUN_URL). The workflow then ran \`scripts/check-bump.sh\` again and checked that only files a version bump may touch have changed."
             echo
-            echo "The agents cost ${COST:-an unknown amount} in this run."
+            cost="It cost ${COST:-an unknown amount}"
+            [ -z "$JUDGED" ] || cost+=", and the judge ${JUDGE_COST:-an unknown amount}"
+            echo "$cost."
             if [ -n "$logs" ]; then
               echo
               echo "Full logs, kept for 90 days: $logs."
@@ -838,46 +904,29 @@ jobs:
             echo "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
           } > "$RUNNER_TEMP/body.md"
 
-          if [ "$commits" -gt 0 ]; then
-            # Create the commits through the API, so GitHub signs them.
-            python3 "$RUNNER_TEMP/push-signed.py" "$GITHUB_REPOSITORY" "$BRANCH" "$BASE"
-            draft=false
-            [ "$OUTCOME" = upgraded ] || draft=true
-            number=$(jq -n --arg title "$title" --arg head "$BRANCH" --argjson draft "$draft" \
-                --rawfile body "$RUNNER_TEMP/body.md" \
-                '{title: $title, head: $head, base: "main", body: $body, draft: $draft}' \
-              | api POST pulls | jq -r '.number')
-          elif [ "$OUTCOME" = upgraded ]; then
-            echo "::error::the agent says it upgraded but made no commits"
-            exit 1
-          else
-            number=$(jq -n --arg title "$title" --rawfile body "$RUNNER_TEMP/body.md" \
-                '{title: $title, body: $body}' | api POST issues | jq -r '.number')
-          fi
-          echo "Opened $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/issues/$number"
-          if [ "$hold" = true ]; then
-            # The label is all that keeps a held bump out of the combined
-            # pull request, so a bump that cannot be labelled is closed.
-            if ! jq -n --arg label "$LABEL" '{labels: [$label]}' | api POST "issues/$number/labels" > /dev/null; then
-              echo '{"state": "closed"}' | api PATCH "issues/$number" > /dev/null || true
-              echo "::error::could not label #$number with $LABEL, so it was closed"
-              exit 1
-            fi
-          fi
+          # Create the commits through the API, so GitHub signs them.
+          python3 "$RUNNER_TEMP/push-signed.py" "$GITHUB_REPOSITORY" "$BRANCH" "$BASE"
+          number=$(jq -n --arg title "Update $PACKAGE to $TARGET" --arg head "$BRANCH" \
+              --rawfile body "$RUNNER_TEMP/body.md" \
+              '{title: $title, head: $head, base: "main", body: $body}' \
+            | api POST pulls | jq -r '.number')
+          echo "Opened $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$number"
 
   retry:
-    needs: [agent, verify, publish]
-    # A run that ended with an outcome other than "upgraded" is not a
-    # failure, and a failure while publishing is not the agent's. A run the
-    # Claude API refused to serve is started again by bump-detect.yml.
-    # detect.py has the number of tries too, as TRIES.
+    needs: [agent, verify, judge, verdict]
+    # A failure while publishing is not the agent's. A run the Claude API
+    # refused to serve is started again by bump-detect.yml. An agent on a
+    # smaller model that gives up is followed by Opus. detect.py has the
+    # number of tries too, as TRIES.
     if: >-
       !cancelled()
       && fromJSON(inputs.try) < 3
       && needs.agent.outputs.outcome != 'api-refused'
       && (needs.agent.result == 'failure'
           || needs.agent.outputs.outcome == 'invalid'
-          || needs.verify.result == 'failure')
+          || (needs.agent.outputs.outcome == 'held' && needs.agent.outputs.model != 'opus')
+          || needs.verify.result == 'failure'
+          || needs.verdict.outputs.verdict == 'repair')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -887,14 +936,30 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
+          REPAIR_RUN: ${{ needs.verdict.outputs.verdict == 'repair' && github.run_id || '' }}
         run: |
           workflow=$(basename "${WORKFLOW_REF%@*}")
           jq -n --arg package "$PACKAGE" --arg dirs "$DIRS" --arg pinned "$PINNED" \
               --arg target "$TARGET" --arg tag "$TAG" --arg git "$GIT_URL" --arg extra "$EXTRA" \
-              --arg newer "$NEWER" --arg try "$((TRY + 1))" \
+              --arg newer "$NEWER" --arg try "$((TRY + 1))" --arg repair "$REPAIR_RUN" \
             '{ref: "main", inputs: {package: $package, dirs: $dirs, pinned: $pinned, target: $target,
-              tag: $tag, git: $git, newer: $newer, extra: $extra, model: "opus", minutes: "120", try: $try}}' \
+              tag: $tag, git: $git, newer: $newer, extra: $extra, model: "opus", minutes: "120", try: $try, repair: $repair}}' \
             | curl -sS --fail-with-body -X POST -H "Authorization: Bearer $GH_TOKEN" \
                 -H "Accept: application/vnd.github+json" \
                 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/dispatches" --data-binary @-
           echo "Started the workflow again for $PACKAGE $TARGET with Opus."
+
+  stays:
+    needs: [agent, judge, verdict]
+    if: >-
+      !cancelled()
+      && ((needs.agent.outputs.outcome == 'held' && needs.agent.outputs.model == 'opus')
+          || needs.verdict.outputs.verdict == 'keep')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # detect.py finds this step by its name, and starts no other try.
+      - name: Keep the current version
+        run: |
+          echo "::error title=$PACKAGE stays at $PINNED::An agent decided against $TARGET. This run's summary says why. The next upstream release starts a new update."
+          exit 1
