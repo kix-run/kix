@@ -55,8 +55,19 @@ sudo iscsiadm -m node -T "$target" -p 127.0.0.1 --login
 for node in "${nodes[@]}"; do
   sudo udevadm wait --timeout=60 --settle "/dev/disk/by-id/ceph-$node"
 done
-# kind makes /sys read-only in its nodes. The kernel attaches a block volume
-# when the CSI driver on the node writes to /sys/bus/rbd.
-for container in $(docker ps -q --filter label=io.x-k8s.kind.role=worker); do
+for node in "${nodes[@]}"; do
+  # The provider ID of a kind node ends with the name of its container.
+  container=$(kubectl get node "$node" -o jsonpath='{.spec.providerID}')
+  container=${container##*/}
+  # kind makes /sys read-only in its nodes. The kernel attaches a block volume
+  # when the CSI driver on the node writes to /sys/bus/rbd.
   docker exec "$container" mount -o remount,rw /sys
+  # The nodes share this machine's /dev. Rook's list of devices for a node
+  # decides only which empty disks the node prepares. Afterwards Rook reports
+  # every Ceph disk the node can see, and could start two OSDs on one node.
+  # So each node sees /dev/null in place of the other nodes' disks.
+  for other in "${nodes[@]}"; do
+    [ "$other" = "$node" ] && continue
+    docker exec "$container" mount --bind /dev/null "$(readlink -f "/dev/disk/by-id/ceph-$other")"
+  done
 done
