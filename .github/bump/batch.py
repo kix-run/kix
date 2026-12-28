@@ -95,6 +95,17 @@ def batch_pr(prs: list[dict]) -> dict | None:
     return next((pr for pr in prs if pr["head"]["ref"] == BATCH), None)
 
 
+def is_candidate(pr: dict) -> bool:
+    """Return whether an open pull request is one update that no one holds back."""
+    return not (
+        pr["head"]["ref"] == BATCH
+        or pr["draft"]
+        or any(label["name"] == LABEL for label in pr["labels"])
+        or not DIRS.search(pr["body"] or "")
+        or not TARGET.search(pr["body"] or "")
+    )
+
+
 def included(pr: dict) -> list[int]:
     m = PRS.search(pr["body"] or "")
     return [int(n) for n in m.group(1).split()] if m else []
@@ -104,23 +115,19 @@ def list_batch(push: bool) -> dict:
     """Return the bumps to build into the combined pull request.
 
     After a push to main, only an open combined pull request is built
-    again. A new one starts on the schedule or by hand, so that the bumps
-    the weekly check starts together go into one.
+    again. bump-chain.yml or a person starts a new one, so that the bumps
+    of one day go into one.
     """
     prs = bot_prs()
     batch = batch_pr(prs)
     main = api("GET", "commits/main")["sha"]
     ready = []
     for pr in prs:
-        if pr["head"]["ref"] == BATCH or pr["draft"]:
-            continue
-        if any(label["name"] == LABEL for label in pr["labels"]):
+        if not is_candidate(pr):
             continue
         number = pr["number"]
-        dirs = DIRS.search(pr["body"] or "")
-        target = TARGET.search(pr["body"] or "")
-        if not dirs or not target:
-            continue
+        dirs = DIRS.search(pr["body"])
+        target = TARGET.search(pr["body"])
         if checks_state(pr["head"]["sha"]) != "passed":
             print(f"#{number}: checks have not passed", file=sys.stderr)
             continue

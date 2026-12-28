@@ -1061,7 +1061,7 @@ prints `check-bump: PASS` and the upgrade deploy below has run.
   platform the old ones did: a release whose image publishing failed is
   followed by a fix release.
 - `.github/workflows/bump-detect.yml` reads `.github/bump/sources.toml` every
-  week to find new upstream releases. It picks the newest release whose images
+  day to find new upstream releases. It picks the newest release whose images
   are published in their registries, checking every image option whose default
   `tag` contains the package's pinned version. Keep the release version in the
   default `tag` of every image that upgrades with the package so the workflow

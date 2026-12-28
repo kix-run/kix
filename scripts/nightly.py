@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Decide whether to publish a nightly build of Kix, and give a commit its version.
 
-    nightly.py decide --stamp YYYYMMDDHHMM
+    nightly.py decide --stamp YYYYMMDDHHMM [--once-a-day]
     nightly.py set-version VERSION
 
 `decide` reads the checkout, its tags, and the nightly builds still running,
 and prints a JSON object: `{"version": ..., "release": ...}` when a nightly
 should be published, or `{"skip": "<reason>"}` when not.
-`.github/workflows/nightly.yml` runs it once a day on main, and whenever someone
-starts that workflow by hand for a build during the day.
+`.github/workflows/nightly.yml` runs it on main after the day's package updates,
+at a fixed time of the day, and when someone starts that workflow by hand. With
+`--once-a-day`, which the run at the fixed time uses, it also skips a day that
+already has a nightly.
 
 `set-version` writes VERSION into `cli/Cargo.toml` and into the entries for
 Kix's own crates in `cli/Cargo.lock` and `cli/fuzz/Cargo.lock`. The Kix
@@ -113,6 +115,11 @@ def last_nightly(tags: set[str]) -> str | None:
     return max(nightlies, key=version_key) if nightlies else None
 
 
+def day_of(version: str) -> str:
+    """Return the day a nightly was decided on, as YYYYMMDD."""
+    return re.search(r"[-.]nightly\.(\d{8})", version).group(1)
+
+
 def _run(*args: str, cwd: Path = ROOT) -> str:
     return subprocess.run(
         args, cwd=cwd, check=True, capture_output=True, text=True
@@ -132,7 +139,7 @@ def _cargo_version(root: Path = ROOT) -> str:
         return tomllib.load(f)["workspace"]["package"]["version"]
 
 
-def decide(stamp: str) -> dict:
+def decide(stamp: str, once_a_day: bool = False) -> dict:
     head = _run("git", "rev-parse", "HEAD").strip()
     tags = _tags()
 
@@ -158,6 +165,8 @@ def decide(stamp: str) -> dict:
         return {"skip": f"The last nightly is still being built ({' '.join(running)})."}
 
     last = last_nightly(tags)
+    if once_a_day and last and day_of(last) == stamp[:8]:
+        return {"skip": f"Nightly {last} already went out today."}
     if last and _run("git", "rev-parse", f"v{last}^{{commit}}^").strip() == head:
         return {
             "skip": f"Main is still at {head[:12]}, which nightly {last} was built from."
@@ -222,6 +231,11 @@ def main(argv: list[str]) -> int:
     d.add_argument(
         "--stamp", required=True, help="the UTC time of the build, YYYYMMDDHHMM"
     )
+    d.add_argument(
+        "--once-a-day",
+        action="store_true",
+        help="publish nothing when a nightly already went out on the day of the stamp",
+    )
     s = sub.add_parser(
         "set-version", help="write a version into cli/Cargo.toml and the lockfiles"
     )
@@ -229,7 +243,7 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "decide":
-        print(json.dumps(decide(args.stamp)))
+        print(json.dumps(decide(args.stamp, args.once_a_day)))
     else:
         set_version(args.version)
     return 0

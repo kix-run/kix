@@ -8,9 +8,9 @@ name: Bump batch
 # checks, one merge. `.github/bump/batch.py` says which bumps are ready,
 # and bump-merge.yml merges the result.
 #
-# It runs each day, so the bumps the weekly check starts together go into
-# one pull request. After a push to main it builds an open combined pull
-# request again on the new main.
+# bump-chain.yml starts it when the day's bumps are ready, so they go into one
+# pull request. After a push to main it builds an open combined pull request
+# again on the new main.
 #
 # The jobs are split by trust, as in bump-agent.yml:
 #
@@ -21,8 +21,6 @@ name: Bump batch
 #            touches, then moves the branch and writes the pull request.
 
 on:
-  schedule:
-    - cron: '0 12 * * *'
   push:
     branches: [main]
   workflow_dispatch:

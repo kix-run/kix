@@ -295,9 +295,9 @@ class OnePerFolderTest(unittest.TestCase):
             }
         }
         runs = {
-            ("clickhouse", "2"): [("in_progress", 7)],
+            ("clickhouse", "2"): [("in_progress", 7, 1)],
             # A name that is no longer in sources.toml.
-            ("gone", "1"): [("queued", 8)],
+            ("gone", "1"): [("queued", 8, 1)],
         }
         busy = detect.running_folders(sources, runs)
         self.assertEqual(
@@ -314,7 +314,7 @@ class OnePerFolderTest(unittest.TestCase):
 
     def test_a_finished_bump_holds_no_folder(self):
         sources = {"a": {"packages": ["a"]}}
-        runs = {("a", "1"): [("success", 1), ("failure", 2)]}
+        runs = {("a", "1"): [("success", 1, 1), ("failure", 2, 1)]}
         self.assertEqual(detect.running_folders(sources, runs), {})
 
 

@@ -111,6 +111,14 @@ class LastNightly(unittest.TestCase):
         tags.add("0.14.0-nightly.202612200830")
         self.assertEqual(nightly.last_nightly(tags), "0.14.0-nightly.202612200830")
 
+    def test_the_day_of_a_nightly_in_each_form(self):
+        for version in (
+            "0.14.0-nightly.202612190317",
+            "0.14.0-rc.1.nightly.202612190317",
+            "0.14.0-nightly.20261219.1051",
+        ):
+            self.assertEqual(nightly.day_of(version), "20261219")
+
     def test_no_nightly(self):
         self.assertIsNone(nightly.last_nightly({"0.13.0", "0.14.0-rc.1"}))
 

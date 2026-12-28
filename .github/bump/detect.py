@@ -14,11 +14,11 @@ meanwhile. The script writes a summary in Markdown to stdout. With
 `--dispatch N` it starts the bump workflow for at most N packages.
 
 It skips a target that the bump workflow already handled: an issue or pull
-request from the bump app names it, or an earlier run for it failed. A
-failed run needs a person, so the script lists it and does not start
-another. A run that stopped because the Claude API refused to serve it, such
-as at the monthly spend limit, says nothing about the package, so the script
-starts that target again.
+request from the bump app names it, a run for it is still going, or TRIES
+runs for it failed. The next upstream release is a new target and starts
+again at the first try. A run that stopped because the Claude API refused to
+serve it, such as at the monthly spend limit, says nothing about the
+package, so it does not count as a try.
 
 Two entries can cover the same package folder, such as the release lines of
 Ceph. Their bumps would change the same files, so the script starts one of
@@ -51,6 +51,11 @@ WORKFLOW = "bump-agent.yml"
 REFUSED_STEP = "Stop because the Claude API refused the run"
 RUNNING = {"queued", "in_progress", "waiting", "pending", "requested"}
 FAILED = {"failure", "timed_out", "startup_failure"}
+# How often an update to one version may fail. bump-agent.yml counts the tries
+# and starts the next one itself. The number is in its `retry` job too.
+TRIES = 3
+# The title that bump-agent.yml gives a run.
+TITLE = re.compile(r"^Bump (\S+) to (\S+)(?: \(try (\d)\))?$")
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 REPO = os.environ.get("GITHUB_REPOSITORY")
 TOKEN = os.environ.get("GITHUB_TOKEN")
@@ -259,8 +264,8 @@ def folder(package):
 def handled():
     """Return the targets the bump workflow already acted on, the folders in flight, and the runs.
 
-    The runs are a list of (state, run id) for each target, newest first, the
-    order GitHub lists them in.
+    The runs are a list of (state, run id, try) for each target, newest
+    first, the order GitHub lists them in.
     """
     targets, open_dirs = set(), set()
     creator = urllib.parse.quote(BOT)
@@ -274,9 +279,10 @@ def handled():
             open_dirs.update(m[1].split())
     runs = {}
     for run in pages(f"repos/{REPO}/actions/workflows/{WORKFLOW}/runs", limit=3):
-        if m := re.match(r"^Bump (\S+) to (\S+)$", run.get("display_title") or ""):
+        if m := TITLE.match(run.get("display_title") or ""):
             state = run["status"] if run["status"] != "completed" else run["conclusion"]
-            runs.setdefault((m[1], m[2]), []).append((state, run["id"]))
+            entry = (state, run["id"], int(m[3] or 1))
+            runs.setdefault((m[1], m[2]), []).append(entry)
     return targets, open_dirs, runs
 
 
@@ -289,18 +295,26 @@ def api_refused(run_id):
     )
 
 
-def held_by_runs(runs, refused=api_refused):
-    """Return why the earlier runs for a target stop a new one, or None.
+def next_try(runs, refused=api_refused):
+    """Return (the number of the next try, None), or (None, why there is none).
 
-    `runs` lists (state, run id), newest first. The newest failed run
+    `runs` lists (state, run id, try), newest first. The newest failed run
     decides, because an older one was already followed by another try.
     """
-    if any(state in RUNNING for state, _ in runs):
-        return "a bump run for this version is running"
-    failed = next((run_id for state, run_id in runs if state in FAILED), None)
-    if failed is None or refused(failed):
-        return None
-    return "a bump run for this version failed, so a person must start the next one"
+    if any(state in RUNNING for state, _, _ in runs):
+        return None, "a bump run for this version is running"
+    failed = next(((i, n) for state, i, n in runs if state in FAILED), None)
+    if failed is None:
+        return 1, None
+    run_id, number = failed
+    if refused(run_id):
+        return number, None
+    if number >= TRIES:
+        return None, (
+            f"{TRIES} bump runs for this version failed, so the next release "
+            "starts a new one"
+        )
+    return number + 1, None
 
 
 def folders(entry):
@@ -313,7 +327,7 @@ def running_folders(sources, runs):
     return {
         d: name
         for (name, _), states in runs.items()
-        if name in sources and any(state in RUNNING for state, _ in states)
+        if name in sources and any(state in RUNNING for state, _, _ in states)
         for d in folders(sources[name])
     }
 
@@ -424,8 +438,10 @@ def main():
             r["why"] = (
                 "an open issue or pull request from the bump app covers this package"
             )
-        elif why := held_by_runs(runs.get((r["name"], r["target"]), [])):
-            r["why"] = why
+        else:
+            r["try"], why = next_try(runs.get((r["name"], r["target"]), []))
+            if why:
+                r["why"] = why
         if "why" in r:
             waiting.append(r)
         else:
@@ -451,6 +467,7 @@ def main():
                     "tag": r["tag"],
                     "git": r["entry"]["repo"],
                     "newer": " ".join(v for v, _ in r["not_ready"]),
+                    "try": str(r["try"]),
                 },
             },
         )

@@ -1,6 +1,8 @@
 name: Bump detect
+# bump-chain.yml leaves out a run that only lists the packages.
+run-name: Bump detect${{ inputs.limit == '0' && ' (list only)' || '' }}
 
-# Once a week, compare each package's pinned version with upstream's
+# Once a day, compare each package's pinned version with upstream's
 # releases, and start the bump workflow for the packages that are behind.
 # `.github/bump/sources.toml` names each package's upstream, and
 # `.github/bump/detect.py` does the work. A bump targets the newest release
@@ -16,7 +18,7 @@ name: Bump detect
 
 on:
   schedule:
-    - cron: '0 6 * * 1'
+    - cron: '17 3 * * *'
   workflow_dispatch:
     inputs:
       limit:
@@ -44,7 +46,7 @@ jobs:
       NIX_CONFIG: |
         extra-experimental-features = nix-command flakes pipe-operators
         accept-flake-config = true
-      # The weekly run should start every bump that is waiting. The limit
+      # The daily run should start every bump that is waiting. The limit
       # only stops a fault, such as a broken source, from starting dozens of
       # agents at once.
       LIMIT: ${{ inputs.limit || '20' }}

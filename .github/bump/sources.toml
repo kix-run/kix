@@ -1,5 +1,5 @@
 # Where each package's upstream releases come from. `detect.py` reads this
-# file once a week, compares upstream's releases with the version each
+# file once a day, compares upstream's releases with the version each
 # package pins, and starts the bump workflow for each package that is
 # behind. The target is the newest release whose images the registry has.
 # The images come from the package: each default image whose tag names the
@@ -37,7 +37,7 @@
 #             one group that captures the pinned version.
 #
 # A package that sets `meta.version` and appears in no table is listed in
-# the weekly run's summary, so add it here.
+# the daily run's summary, so add it here.
 
 [cnpg-operator]
 packages = ["cnpg-operator"]

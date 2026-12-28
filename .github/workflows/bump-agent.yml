@@ -1,6 +1,6 @@
 name: Bump agent
 # bump-detect.yml reads the package and version from the run name.
-run-name: Bump ${{ inputs.package }} to ${{ inputs.target }}
+run-name: Bump ${{ inputs.package }} to ${{ inputs.target }}${{ inputs.try != '1' && format(' (try {0})', inputs.try) || '' }}
 
 # Update the version one package pins, with an AI agent doing the package
 # change, and open a pull request when the change passes the checks.
@@ -24,13 +24,13 @@ run-name: Bump ${{ inputs.package }} to ${{ inputs.target }}
 #   risky. It checks what the first one tells users against upstream's text
 #   and corrects it, so that a risky update needs no person either.
 #
-#   escalate when a run with Haiku or Sonnet fails, starts the workflow
-#            again with Opus.
+#   retry    when a run fails, starts the workflow again with Opus, until
+#            the third try has failed.
 #
 # When the Claude API refuses to serve the agent, such as at the monthly
 # spend limit, the outcome is `api-refused`. Nothing was learned about the
-# package, so Opus does not try it, and bump-detect.yml may start the same
-# update again.
+# package, so it does not count as a try, and bump-detect.yml starts the
+# same update again.
 #
 # Every job runs on a fresh GitHub-hosted VM, which is thrown away after the
 # job. The agent job shares one thing with later runs, the Kix it builds
@@ -826,17 +826,15 @@ jobs:
             fi
           fi
 
-  escalate:
+  retry:
     needs: [agent, verify, publish]
-    # A failed or stalled run with a smaller model gets one more try with
-    # Opus. A run that ended with an outcome other than "upgraded" is not a
-    # failure, and a failure while publishing is not the agent's. A run that
-    # failed before it chose a model has no model output and is not retried,
-    # since the retry would fail the same way. The same holds for a run the
-    # Claude API refused to serve.
+    # A run that ended with an outcome other than "upgraded" is not a
+    # failure, and a failure while publishing is not the agent's. A run the
+    # Claude API refused to serve is started again by bump-detect.yml.
+    # detect.py has the number of tries too, as TRIES.
     if: >-
-      always()
-      && (needs.agent.outputs.model == 'haiku' || needs.agent.outputs.model == 'sonnet')
+      !cancelled()
+      && fromJSON(inputs.try) < 3
       && needs.agent.outputs.outcome != 'api-refused'
       && (needs.agent.result == 'failure'
           || needs.agent.outputs.outcome == 'invalid'

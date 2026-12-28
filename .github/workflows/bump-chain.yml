@@ -1,0 +1,70 @@
+name: Bump chain
+
+# Take the next step of the daily package updates each time a part of them
+# ends: put the pull requests that are ready into one, or publish a nightly
+# when nothing is left to wait for. `.github/bump/chain.py` decides, and
+# lists what went wrong in one issue.
+#
+# A check workflow counts only when it ran for a pull request of the bump
+# app. The hourly run is for an event that GitHub did not deliver. The job
+# runs the script on main and none of the bumps' code.
+
+on:
+  workflow_run:
+    workflows:
+      - Bump detect
+      - Bump agent
+      - Bump batch
+      - Bundle checks
+      - Change kind
+      - Changelog
+      - CLI tests
+      - CRD vendoring check
+      - Docs site
+      - Documentation captures
+      - Library tests
+      - Lint
+      - Package checks
+      - Private names
+    types: [completed]
+  schedule:
+    - cron: '47 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  next:
+    # A build of the nightly also ends here, so that its failure is listed.
+    if: >-
+      github.event_name != 'workflow_run'
+      || startsWith(github.event.workflow_run.name, 'Bump ')
+      || startsWith(github.event.workflow_run.head_branch, 'bump/')
+      || github.event.workflow_run.head_branch == 'nightly'
+    # The group is on the job, not the workflow. A run whose job is skipped
+    # then never joins it, so it cannot replace a run that waits.
+    concurrency:
+      group: bump-chain
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+      checks: read
+      issues: write
+      pull-requests: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Take the next step
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          ASSIGNEES: adamcharnock,clotodex
+        run: python3 .github/bump/chain.py
