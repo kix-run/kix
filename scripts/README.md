@@ -39,6 +39,7 @@ Helper scripts for building, testing, checking, and releasing Kix.
 | [`vendor-crds.py`](#refresh-vendored-crds) | CRD vendoring workflow, `crd-vendoring` skill | Refreshes the CRDs and operator roles that packages vendor, or checks them with `--check`. |
 | `vendor-clickhouse-crd-schemas.py` | By hand, when bumping `clickhouse-operator` | Vendors the Altinity operator's CRD schemas into the package. |
 | [`check-bump.sh`](#verify-a-package-version-bump) | Bump agent workflow, `package-authoring` skill | Reports whether a package version bump is complete. |
+| [`upgrade-package.py`](#read-and-test-a-package-upgrade) | Bump agent workflow, `package-authoring` skill | Summarizes what changed upstream, and tests an upgrade and the way back on kind. |
 
 ### Pull request checks and change records
 
@@ -193,7 +194,7 @@ uv run scripts/vendor-crds.py --check        # what CI runs
 ## Verify a package version bump
 
 ```bash
-scripts/check-bump.sh <package-dir> <old-version> [<base-commit>]
+scripts/check-bump.sh <package-dir> <old-version> [<base-commit> [<result>]]
 ```
 
 `check-bump.sh` checks each requirement of a package upgrade:
@@ -208,6 +209,18 @@ scripts/check-bump.sh <package-dir> <old-version> [<base-commit>]
 - The Kix library tests pass.
 
 The script prints one line for each check, lists every place `<old-version>` still appears, and ends with `check-bump: PASS` or `check-bump: FAIL`. The `package-authoring` skill ("Upgrading the version a package pins") explains when to run it.
+
+### Read and test a package upgrade
+
+```sh
+scripts/upgrade-package.py read kix/packages/stable/valkey 9.2.1 9.2.2 \
+  --git https://github.com/valkey-io/valkey --tag 9.2.2
+scripts/upgrade-package.py test valkey origin/main
+```
+
+`read` prints about two pages: the security advisories and the titles in upstream's notes, the changed files in groups, the changed fields of the package's vendored definitions, and what to check again in the package. The full texts are in a folder that it names.
+
+`test` creates a kind cluster and deploys the old commit, `HEAD`, the old commit, and `HEAD` again. When `clusters/test-<key>.data.sh` exists, it writes data with the first two versions and reads it after each later deploy. It writes `result.json`. Going back is allowed to fail, and the result then says so. `check-bump.sh` takes the result as its fourth argument and fails when no change record tells users what the test showed.
 
 ## Check change records and write the changelog
 

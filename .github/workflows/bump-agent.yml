@@ -240,11 +240,19 @@ jobs:
           mv "$RUNNER_TEMP/last/judge-findings/findings.md" "$RUNNER_TEMP/findings.md"
           rm -r "$RUNNER_TEMP/last"
 
+      # `upgrade-package.py risk` says whether the update needs the whole
+      # upgrade test. The agent does not choose that.
+      - name: Decide which upgrade test the update needs
+        run: |
+          read -ra dirs <<<"$DIRS"
+          risk=$(scripts/upgrade-package.py risk "$PINNED" "$TARGET" "${dirs[@]}")
+          echo "The whole upgrade test: ${risk:-not needed}"
+          echo "RISK=$risk" >> "$GITHUB_ENV"
+
       # Haiku handles a plain image bump well and stalls on hard ones, so a
-      # bump that looks hard gets Opus from the start. The signals: the
-      # package vendors CRDs, keeps data, or jumps a major version or more
-      # than one minor, or upstream's release notes in between mention a
-      # breaking change or a migration.
+      # bump that looks hard gets Opus from the start: one that needs the
+      # whole test, or one whose release notes mention a breaking change or
+      # a migration.
       - name: Choose the model
         id: model
         run: |
@@ -254,19 +262,7 @@ jobs:
             echo "MODEL=$1" >> "$GITHUB_ENV"
           }
           if [ "$MODEL" != auto ]; then choose "$MODEL" "chosen when the run started"; exit 0; fi
-          read -ra dirs <<<"$DIRS"
-          for d in "${dirs[@]}"; do
-            if [ -d "$d/crds" ]; then choose opus "$d vendors CRDs"; exit 0; fi
-            if grep -rqiE 'volumeClaimTemplates|PersistentVolumeClaim|touches-data|contracts(\.stable|\.experimental)?\.(postgres|mysql|clickhouse|redis|valkey)' "$d"; then
-              choose opus "$d keeps data"; exit 0
-            fi
-          done
-          IFS=. read -r old_major old_minor _ <<<"${PINNED#v}"
-          IFS=. read -r new_major new_minor _ <<<"${TARGET#v}"
-          if [[ "$old_major$old_minor$new_major$new_minor" =~ ^[0-9]+$ ]] \
-            && { [ "$new_major" != "$old_major" ] || [ $((new_minor - old_minor)) -gt 1 ]; }; then
-            choose opus "$PINNED to $TARGET crosses a major or more than one minor"; exit 0
-          fi
+          if [ -n "$RISK" ]; then choose opus "$RISK"; exit 0; fi
           if [[ "$GIT_URL" =~ ^https://github\.com/([^/]+/[^/.]+) ]]; then
             notes=$(curl -sS "https://api.github.com/repos/${BASH_REMATCH[1]}/releases?per_page=50" \
               | jq -r --arg old "${PINNED#v}" --arg new "${TARGET#v}" '
@@ -280,11 +276,28 @@ jobs:
 
       - uses: ./.github/actions/bump-tools
 
+      # The agent starts with a summary, and opens the full texts it names.
+      - name: Read what changed upstream
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          read -ra dirs <<<"$DIRS"
+          timeout 600 scripts/upgrade-package.py read "${dirs[0]}" "$PINNED" "$TARGET" \
+            --git "$GIT_URL" --tag "$TAG" --out "$RUNNER_TEMP/upstream" 2>&1 \
+            | tee "$RUNNER_TEMP/upstream.md" \
+            || echo "::warning::the summary of upstream's changes is not complete"
+
       - name: Write the brief
         env:
           BASE: ${{ steps.base.outputs.sha }}
         run: |
           read -ra dirs <<<"$DIRS"
+          export UPSTREAM="$RUNNER_TEMP/upstream.md" RESULT="" TEST="This update needs the short test."
+          if [ -n "$RISK" ]; then
+            RESULT=" $RUNNER_TEMP/upgrade/result.json"
+            TEST="This update needs the whole test, because $RISK."
+          fi
+          export UPGRADE="$RUNNER_TEMP/upgrade"
           export PKG_DIR1="${dirs[0]}" OLD="$PINNED" NAME="$PACKAGE"
           # The backticks and the brief's placeholders are literal text.
           # shellcheck disable=SC2016
@@ -364,6 +377,7 @@ jobs:
           echo "$(git rev-list --count "$BASE..HEAD") commit(s)"
           if [ -f "$RUNNER_TEMP/report.md" ]; then
             cp "$RUNNER_TEMP/report.md" "$out/report.md"
+            cp "$RUNNER_TEMP/upgrade/result.json" "$out/upgrade-test.json" || true
           else
             echo "The agent wrote no report." > "$out/report.md"
           fi
@@ -545,6 +559,10 @@ jobs:
         run: |
           fail=0
           read -ra dirs <<<"$DIRS"
+          result=()
+          risk=$(git show "$BASE:scripts/upgrade-package.py" \
+            | python3 - risk "$PINNED" "$TARGET" "${dirs[@]}")
+          [ -z "$risk" ] || result=("$RUNNER_TEMP/in/upgrade-test.json")
           for d in "${dirs[@]}"; do
             # The package itself must change. The others may stay as they
             # are, and the first check already searches the whole repository
@@ -553,7 +571,8 @@ jobs:
               echo "$d did not change"
               continue
             fi
-            scripts/check-bump.sh "$d" "$PINNED" "$BASE" || fail=1
+            scripts/check-bump.sh "$d" "$PINNED" "$BASE" "${result[@]}" || fail=1
+            result=()
           done
           exit "$fail"
 
@@ -661,7 +680,7 @@ jobs:
           # shellcheck disable=SC2016
           PKG_DIRS=$(printf '`%s` ' "${dirs[@]}")
           WHY=$(jq -r 'join(", and ")' <<<"$REASONS")
-          export PKG_DIRS WHY OLD="$PINNED" MINUTES="$JUDGE_MINUTES" CLUSTER="judge-$PACKAGE" \
+          export PKG_DIRS WHY PKG_DIR1="${dirs[0]}" UPGRADE="$RUNNER_TEMP/upgrade" OLD="$PINNED" MINUTES="$JUDGE_MINUTES" CLUSTER="judge-$PACKAGE" \
             KUBECONFIG="$RUNNER_TEMP/kubeconfig" VERDICT="$RUNNER_TEMP/verdict.json"
           python3 "$RUNNER_TEMP/fill_brief.py" "$RUNNER_TEMP/judge.md" > "$RUNNER_TEMP/judge-brief.md"
           date +%s > "$RUNNER_TEMP/judge.start"

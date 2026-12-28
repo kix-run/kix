@@ -1,0 +1,166 @@
+"""Tests for scripts/upgrade-package.py."""
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from argparse import Namespace
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location(
+    "upgrade_package", HERE.parents[1] / "scripts/upgrade-package.py"
+)
+up = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(up)
+
+RECORD = '+++\nkind = "{}"\npackages = ["thing"]\n+++\n{}\n'
+
+
+def result(old=True, new=True, back=True, again=True, data="x", change=()):
+    names = zip(up.STEPS, (old, new, back, again))
+    return {
+        "cluster": "thing",
+        "old": {},
+        "new": {"build": "sum", "local_change": list(change)},
+        "data": data,
+        "steps": [{"step": n, "passed": p} for n, p in names if p is not None],
+    }
+
+
+class Passed(unittest.TestCase):
+    def test_only_going_back_may_fail(self):
+        self.assertTrue(up.passed(result()))
+        self.assertTrue(up.passed(result(back=False, again=False)))
+        self.assertFalse(up.passed(result(again=False)))
+        self.assertFalse(up.passed(result(new=False, back=None, again=None)))
+        self.assertFalse(up.passed(result(new=None, back=None, again=None)))
+
+    def test_the_summary_names_what_failed_and_what_is_missing(self):
+        text = up.summary(result(back=False, data=None, change=["a.nix"]))
+        for part in ("Going back FAILS", "No data was written", "change to a.nix"):
+            self.assertIn(part, text)
+
+
+class Risk(unittest.TestCase):
+    def risk(self, old, new, text="{ }"):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "default.nix").write_text(text)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                up.risk(Namespace(old=old, new=new, folders=[folder]))
+            return out.getvalue().strip().removeprefix(folder)
+
+    def test_versions(self):
+        self.assertEqual(self.risk("v1.2.3", "1.3.0"), "")
+        self.assertIn("major", self.risk("1.9.0", "2.0.0"))
+        self.assertIn("minor", self.risk("1.2.0", "1.4.0"))
+
+    def test_data(self):
+        for text in ("storage ? null,", "config.storage.size", "dataVersion = 1;"):
+            self.assertIn("keeps data", self.risk("1.2.3", "1.2.4", text))
+
+
+class Check(unittest.TestCase):
+    """Hold an update in a small repository against a result."""
+
+    def check(self, outcome, record, package="{ }", build="sum"):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+
+            def git(*args):
+                config = ["-c", "user.name=t", "-c", "user.email=t@example.org"]
+                config += [
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                ]
+                subprocess.run(["git", *config, *args], cwd=root, check=True)
+
+            git("init", "-q", "-b", "main")
+            git("commit", "-q", "--allow-empty", "-m", "base")
+            nix = root / "kix/packages/stable/thing/default.nix"
+            nix.parent.mkdir(parents=True)
+            nix.write_text(package)
+            (root / "changes").mkdir()
+            (root / "changes/bump.md").write_text(record)
+            git("add", "-A")
+            git("commit", "-q", "-m", "update")
+            (root / "result.json").write_text(json.dumps(outcome))
+            out, before = io.StringIO(), os.getcwd()
+            os.chdir(root)
+            try:
+                with (
+                    contextlib.redirect_stdout(out),
+                    mock.patch.object(up, "built", return_value=(build, None)),
+                ):
+                    status = up.check(Namespace(base="HEAD^", result="result.json"))
+            finally:
+                os.chdir(before)
+            return status, out.getvalue()
+
+    def test_a_passed_test_is_enough(self):
+        self.assertEqual(self.check(result(), RECORD.format("changed", "New."))[0], 0)
+
+    def test_words_are_shown_and_do_not_fail(self):
+        status, text = self.check(
+            result(), RECORD.format("changed", "Going back was tested.")
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("changes/bump.md: Going back was tested.", text)
+
+    def test_a_failed_way_back_needs_a_silent_record(self):
+        bad = result(back=False, again=False)
+        self.assertEqual(self.check(bad, RECORD.format("changed", "New."))[0], 1)
+        self.assertEqual(self.check(bad, RECORD.format("silent", "New."))[0], 0)
+
+    def test_a_local_change_must_be_in_a_record(self):
+        local = result(change=["kix/packages/stable/other/default.nix"])
+        self.assertEqual(self.check(local, RECORD.format("changed", "New."))[0], 1)
+        self.assertEqual(
+            self.check(local, RECORD.format("changed", "Change `other` too."))[0], 0
+        )
+
+    def test_a_later_change_needs_a_new_test(self):
+        status, text = self.check(
+            result(), RECORD.format("changed", "New."), build="other"
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("changed after the test", text)
+
+    def test_a_data_version_needs_data(self):
+        status, _ = self.check(
+            result(data=None), RECORD.format("changed", "New."), "{ dataVersion = 1; }"
+        )
+        self.assertEqual(status, 1)
+
+
+class Fields(unittest.TestCase):
+    def test_changed_fields(self):
+        def crd(**fields):
+            schema = {"openAPIV3Schema": {"properties": fields}}
+            return {"spec": {"versions": [{"name": "v1", "schema": schema}]}}
+
+        found = up.changed_fields(
+            "x.json",
+            crd(gone={"type": "string"}, moved={"default": 180}),
+            crd(moved={"default": 0}, new={"properties": {"inner": {}}}),
+        )
+        self.assertEqual(
+            found,
+            [
+                "REMOVED: x v1 .gone",
+                'changed: x v1 .moved: {"default": 180} -> {"default": 0}',
+                "added: x v1 .new",
+            ],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
