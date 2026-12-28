@@ -609,6 +609,26 @@ def show(title, lines, file, most=12, width=150):
         print(f"- ... and {len(lines) - most} more")
 
 
+def security_ids(notes, target):
+    """Print the ids in {version: notes}, apart from those of another line.
+
+    A project can release a fix on an older line after the target, as Grafana
+    13.3.4 came after 13.4.0. Such notes say nothing about the target.
+    """
+    own, other = set(), set()
+    for version, text in notes.items():
+        same = numbers(version)[:2] == numbers(target)[:2]
+        ids = re.findall(r"CVE-\d{4}-\d+|GHSA(?:-[0-9a-z]{4}){3}", text)
+        (own if same else other).update(ids)
+    print(f"Security ids in the notes: {', '.join(sorted(own)) or 'none'}")
+    if other - own:
+        print(
+            f"ONLY IN THE NOTES OF AN OLDER LINE: {', '.join(sorted(other - own))}\n"
+            f"{target} may lack these fixes. Name one in a change record only when "
+            f"upstream's advisory or the code at {target} shows the fix."
+        )
+
+
 def read_notes(args, out):
     found = re.match(r"https://github\.com/([^/]+/[^/]+?)(\.git)?/?$", args.git)
     if not found:
@@ -630,12 +650,18 @@ def read_notes(args, out):
     print(
         f"\n## Notes of {len(releases)} release(s): {len(notes)} characters, in {file.name}"
     )
-    ids = sorted(set(re.findall(r"CVE-\d{4}-\d+|GHSA(?:-[0-9a-z]{4}){3}", notes)))
-    print("Security ids: " + (", ".join(ids) or "none in the notes"))
+    versions = [r["tag_name"].removeprefix(prefix) for r in releases]
+    texts = [r["body"] or "" for r in releases]
+    security_ids(dict(zip(versions, texts)), args.new)
     strong = (
         r"break|remov|deprecat|migrat|default|require|rename|no longer|must|security"
     )
-    items = [x.strip(" *-\r") for x in notes.splitlines() if re.search(strong, x, re.I)]
+    items = [
+        f"{version}: {x.strip(' *-\r')}"
+        for version, text in zip(versions, texts)
+        for x in text.splitlines()
+        if re.search(strong, x, re.I) and not x.startswith("#")
+    ]
     show("Lines that often matter", items, out / "notes-that-matter.txt", 20, 200)
     titles = []
     for page in range(1, 6):

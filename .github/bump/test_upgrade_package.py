@@ -79,6 +79,19 @@ class Passed(unittest.TestCase):
         self.assertNotIn("NEEDS", lines(rule, before="isQuantity(self)"))
         self.assertNotIn("NEEDS", lines("self != 'quantity(1)' && has(self.ip)"))
 
+    def test_a_fix_in_an_older_line_is_not_a_fix_in_the_target(self):
+        notes = {
+            "13.3.4": "Fix CVE-2026-10001 and CVE-2026-10002",
+            "13.4.0": "Fix CVE-2026-10002 and CVE-2026-10003",
+        }
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            up.security_ids(notes, "13.4.0")
+        own, other = out.getvalue().split("ONLY IN THE NOTES")
+        self.assertIn("CVE-2026-10002, CVE-2026-10003", own)
+        self.assertIn("CVE-2026-10001\n", other)
+        self.assertNotIn("CVE-2026-10002", other)
+
 
 class Risk(unittest.TestCase):
     def risk(self, old, new, text="{ }"):
