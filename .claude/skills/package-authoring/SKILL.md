@@ -1050,8 +1050,14 @@ prints `check-bump: PASS` and the upgrade deploy below has run.
    of the package. Editing first forces you to undo the edits to get the old
    version back.
 3. Edit and commit.
-4. Run `scripts/check-bump.sh <package-dir> <old-version>` until it passes.
-5. Deploy the new version over the old one, verify, and test going back.
+4. Deploy the new version over the old one, verify, and test going back.
+5. Run `scripts/check-bump.sh <package-dir> <old-version>` until it passes.
+
+`scripts/upgrade-package.py` does the fixed parts. `read` prints a summary of
+what changed upstream and collects the full texts in a folder. `risk` says
+whether the update needs the whole upgrade test: the package vendors
+definitions or keeps data, or the version crosses a major or more than one
+minor release. `test` runs that test. Its header has the options.
 
 ### The target and the upstream changes
 
@@ -1175,8 +1181,14 @@ still appears. Update each place, or say why it stays.
 
 ### The upgrade deploy
 
-Use the package's test cluster (file list, item 3) and the kind deploy in
-"Handover", step 3, with these additions.
+Use the package's test cluster (file list, item 3). When the update needs the
+whole test, run `scripts/upgrade-package.py test <key> <old commit>`. It does
+steps 1 to 3, and goes back to the old version and forward again. It writes
+and reads data with `clusters/test-<key>.data.sh`. When a package stores
+something and has no such file, write one with its next upgrade. Pass the
+`result.json` it writes to `check-bump.sh` as the fourth argument. Steps 4 to 6
+stay with you. For another update, use the kind deploy in "Handover", step 3,
+with these additions.
 
 1. Deploy the old version. Confirm it works by using it, and do not rely on
    pod status alone.

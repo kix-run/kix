@@ -7,15 +7,17 @@
 # each check goes to a log file, which a failing line names. Run it from
 # the repository root after committing the bump.
 #
-# The script does not test the upgrade on a cluster. The kind deploy in the
-# package-authoring skill covers that.
+# The script does not test the upgrade on a cluster. `scripts/upgrade-package.py
+# test` does, and this script holds the change records against its result.
 #
-# usage: scripts/check-bump.sh <package-dir> <old-version> [<base-commit>]
+# usage: scripts/check-bump.sh <package-dir> <old-version> [<base-commit> [<result>]]
 #
 #   package-dir   the package folder, such as kix/packages/stable/valkey
 #   old-version   the version the package pinned before, such as 8.1.10
 #   base-commit   the commit the branch started from. The default is the
 #                 merge base with origin/main.
+#   result        the result.json of the upgrade test. Name it when the
+#                 update needs the whole test (`upgrade-package.py risk`).
 #
 # Exit status: 0 when every check passes, 1 when one fails, 2 on a usage
 # error or when it cannot list the files the package reads.
@@ -170,6 +172,15 @@ fi
 
 system=$("${nix[@]}" eval --impure --raw --expr builtins.currentSystem)
 run "library tests" "${nix[@]}" build ".#checks.$system.kix-lib-tests" --no-link
+
+if [ -n "${4:-}" ]; then
+  if scripts/upgrade-package.py check "$base" "$4" >"$logs/upgrade-test.log" 2>&1; then
+    say ok "the upgrade test passed, and the change records say what it showed"
+  else
+    fail=1
+  fi
+  cat "$logs/upgrade-test.log"
+fi
 
 # List the places that still name the old version. Each needs a decision,
 # so the list does not fail the check. A digit or dot before the version, or

@@ -4,7 +4,7 @@ You judge an update of one Kix package that another agent made. The update moves
 
 - Your working directory is a checkout with the update on the branch `${BRANCH}`. The update is `${BASE}..HEAD`. Read it with `git log -p ${BASE}..HEAD`.
 - Package folder(s): ${PKG_DIRS}
-- Upstream's own text: the release notes for every release after `${OLD}` up to `${TARGET}`, its upgrade guide, and its source at both tags. Fetch them yourself with `curl`. `gh` is not installed.
+- Upstream's own text: the release notes for every release after `${OLD}` up to `${TARGET}`, its upgrade guide, and its source at both tags. `scripts/upgrade-package.py read ${PKG_DIR1} ${OLD} ${TARGET} --git ${GIT_URL} --tag ${TAG}` prints a summary and puts the full texts in a folder. Fetch more with `curl`. `gh` is not installed.
 - What a kind cluster cannot run of this package: ${LIMIT}
 - Docker, `kind`, `kubectl`, and `helm`. The `kix` of both commits is already built, so `nix run .#kix -- <command>` starts within seconds.
 
@@ -16,11 +16,16 @@ You already have `CLAUDE.md` and the files in `.claude/rules/`. Everything you r
 
 ## Your test
 
-1. Find the test cluster for the package under `clusters/test-*`. Create one kind cluster named `${CLUSTER}` with `scripts/kind-for-test.sh <key> --name ${CLUSTER} --kubeconfig ${KUBECONFIG}`, where `clusters/test-<key>.nix` is the test cluster. The script prints the deploy command.
-2. Deploy the old version: `git switch --detach ${BASE}` first. If the update adds or changes the test cluster, take only its files from `${BRANCH}` with `git checkout ${BRANCH} -- clusters/test-<key>.nix`.
-3. Use the software as a user would, and write data into it. Write data of the kinds that the new version migrates or treats differently.
-4. Deploy the update over it: remove your changes with `git checkout -f ${BRANCH}`, then deploy. Check that the data is intact and that the software takes new work.
-5. If a change record tells users how to go back, do that and check the data again. If it says that going back is not possible, check that upstream says so too.
+1. Find the test cluster for the package, `clusters/test-<key>.nix`. When `clusters/test-<key>.data.sh` exists, read it: it writes the test's data. If it does not write data of the kinds that the new version migrates or treats differently, write that data yourself in step 3.
+2. Run the upgrade test in the background, with its output in a file:
+
+   ```
+   scripts/upgrade-package.py test <key> ${BASE} --name ${CLUSTER} --kubeconfig ${KUBECONFIG} --out ${UPGRADE}
+   ```
+
+   It creates the kind cluster, deploys the old version, the update, the old version again, and the update again, and writes and reads data. Read upstream's text in the meantime.
+3. Use the software as a user would, on the cluster it leaves. Check what the test does not show, such as what the software says about itself and the features upstream changed.
+4. If a change record tells users how to go back, do that and check the data again. If it says that going back is not possible, check that upstream says so too.
 
 Do not delete the cluster at the end. The workflow reads from it which versions you deployed.
 
@@ -29,6 +34,7 @@ When the package cannot run on kind at all, test the software itself, such as in
 ## What you judge
 
 - **Does it work?** Your test decides.
+- **Is every claim of a test true?** When a record or a comment says that something was tested, your own test must show it. If it does not, run that test yourself. If it fails, or if you cannot run it, the claim is a finding.
 - **Is it complete?** Go through upstream's breaking and notable changes one by one. The package must handle each one that applies to what it deploys.
 - **Do users learn what they need?** The change records name each thing a user must do, in the right order, and each step works. A user who must act, or who cannot go back by deploying the previous version, has a `silent` record, with `touches-data = true` when stored data changes.
 - **Is anything in it that does not belong there?** Every changed file serves this update.
