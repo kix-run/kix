@@ -253,9 +253,10 @@ let
   managerMetricsPort = 9283;
   exporterMetricsPort = 9926;
 
-  # On a node with one disk, the exporter of Ceph 21.2 holds 264 MiB on x86-64
-  # and 136 MiB on arm64, and that of 20.2 holds 8 MiB. The crash collector of
-  # 21.2 needs 286 MiB on x86-64 while it starts, and 7 MiB afterwards.
+  # The exporter of Ceph 21.2 holds 264 MiB on x86-64 and 136 MiB on arm64, on
+  # a node with one disk as with four. That of 20.2 holds 8 MiB. The crash
+  # collector of 21.2 needs up to 290 MiB on x86-64 while it starts, and 7 MiB
+  # afterwards.
   helpersNeedMore = config: lib.versionAtLeast config.release "21";
 
   podLabels.rook_cluster = ns;
