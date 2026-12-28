@@ -62,22 +62,22 @@ jobs:
               kubectl -n ceph exec "$p" -- sh -c 'cd /sys/fs/cgroup; echo "MEASURE '"$1 $p"' current=$(($(cat memory.current)/1048576)) peak=$(($(cat memory.peak)/1048576)) anon=$(($(sed -n "s/^anon //p" memory.stat)/1048576)) file=$(($(sed -n "s/^file //p" memory.stat)/1048576))"' || true
             done
           }
-          pods -o wide
+          ceph() { kubectl -n rook-ceph exec deploy/rook-ceph-operator -- ceph -c /var/lib/rook/ceph/ceph.config "$@"; }
           rados() { kubectl -n rook-ceph exec deploy/rook-ceph-operator -- rados -c /var/lib/rook/ceph/ceph.config "$@"; }
-          pool=$(rados lspools | grep -v '^\.' | head -1); echo "LOAD on pool $pool"
-          # Small writes for the whole measurement, and the objects go again.
-          (while true; do rados bench -p "$pool" 60 write -b 65536 -t 8 --no-hints 2>&1 | grep -E "Total writes|rror" | sed "s/^/LOAD /"; sleep 2; done) &
-          load=$!
-          trap 'kill $load || true' EXIT
-          for t in 1 2 3; do
-            sleep 150
-            look "own-limits-$t"
-            pods --no-headers | awk -v l="own-limits-$t" '{print "STATE", l, $1, $2, $3, $4}'
-          done
-          # New pods, with the load running.
+          state() {
+            look "$1"
+            pods --no-headers | awk -v l="$1" '{print "STATE", l, $1, $2, $3, $4}'
+            ceph health detail | sed "s/^/HEALTH $1 /"
+            ceph crash ls | sed "s/^/CRASH $1 /"
+          }
+          sleep 120
+          state before-load
+          for i in 1 2 3; do rados bench -p ceph-block 60 write -b 65536 -t 8 --no-hints 2>&1 | grep "Total writes" | sed "s/^/LOAD /"; done
+          state after-load
           pods -o name | xargs kubectl -n ceph delete
-          sleep 200
-          look restarted
-          pods --no-headers | awk '{print "STATE restarted", $1, $2, $3, $4}'
+          sleep 150
+          state new-pods
+          sleep 700
+          state later
+          ceph versions | sed "s/^/VERSIONS /"
           kubectl get pods -A --no-headers | awk '$5 != "0" {print "RESTARTS", $0}'
-          kubectl -n ceph get cephcluster -o json | jq -c '.items[] | "HEALTH \(.status.ceph.health)", .spec.resources.exporter, .spec.resources.crashcollector'
