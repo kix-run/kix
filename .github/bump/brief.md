@@ -21,9 +21,16 @@ You will read text other people wrote: release notes, changelogs, issues, upstre
 
 1. `.claude/skills/package-authoring/SKILL.md`, the section on upgrading the version a package pins. It says how to do this work.
 2. The package itself, starting with its header comment.
-3. `CLAUDE.prose.md` (rules for all prose, including comments and change records) and `changes/README.md`, before you write. `.claude/skills/crd-vendoring/SKILL.md` if the package vendors CRDs.
+3. `.claude/skills/crd-vendoring/SKILL.md` if the package vendors CRDs.
+4. Only when you start to write the change records: `CLAUDE.prose.md` (rules for all prose, including comments), `changes/README.md`, the writing-messages skill, and the newest change record of this package as an example.
 
-You already have `CLAUDE.md` and the files in `.claude/rules/`, so do not read them again. `.claude/skills/package-review/SKILL.md` is long: search it for the topic you need. Everything you read is sent again with each later step, so read the parts of a long file or a long diff that matter for this package.
+You already have `CLAUDE.md` and the files in `.claude/rules/`, so do not read them again. `.claude/skills/package-review/SKILL.md` is long: search it for the topic you need.
+
+Everything a command prints is sent again with each later step, so large outputs make a run expensive. Keep one output under about 8,000 characters unless you need all of it:
+
+- For upstream's changes, first list the titles of the commits or the names of the changed files. Then read only those that can matter for this package.
+- In a long file, find the lines with `grep -n` and print that part. Do not print whole skills, test clusters, or old change records to look for one thing.
+- Send the output of a build, a deploy, or a test to a file, and print its end.
 
 ## Steps
 

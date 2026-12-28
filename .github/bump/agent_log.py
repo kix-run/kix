@@ -29,6 +29,7 @@ from pathlib import Path
 
 SHAPES = {
     "a Claude API credential": re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}"),
+    "an OpenRouter key": re.compile(r"\bsk-or-v1-[A-Za-z0-9]{32,}"),
     "a GitHub token": re.compile(
         r"\bgh[pousr]_[A-Za-z0-9_]{30,}|\bgithub_pat_[A-Za-z0-9_]{40,}"
     ),
