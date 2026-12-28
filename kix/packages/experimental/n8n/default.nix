@@ -142,9 +142,9 @@
 # deleted values, so that instance needs the backup to go back.
 # The MongoDB nodes of 3.7.4 need MongoDB 4.4 or later.
 #
-# n8n 3.7.6 adds no database migrations to 3.7.4. In our test, 3.7.4 started
-# on a database that 3.7.6 had used and ran its workflows, so going back is
-# deploying the previous package.
+# n8n 3.7.6 adds no migrations. Our test went back by deploying the previous
+# package. First revoke the OAuth clients in Settings > Instance-level MCP, or
+# 3.7.4 accepts the refresh tokens again that they exchanged on 3.7.6.
 
 {
   scope,
