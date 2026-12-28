@@ -436,6 +436,69 @@ in
     )
     || throw "keycloak mail egress: ${builtins.toJSON (policyOf server)}";
 
+  # A theme folder becomes a ConfigMap with a key per file, mounted under
+  # the theme's name with the folder's own paths. Its content is in the pod
+  # template, and browsers keep its files for an hour. Without a theme the
+  # pod template has none of it.
+  keycloak-themes =
+    let
+      c = clusterWith { config.themes.example = ../fixtures/keycloak-theme; };
+      cm = byName "keycloak-theme-example" (ofKind "ConfigMap" (manifests c));
+      template = (deploymentOf c).spec.template;
+      volume = builtins.head template.spec.volumes;
+      plain = clusterWith { };
+    in
+    (
+      builtins.attrNames cm.data == [
+        "login__resources__css__example.css"
+        "login__theme.properties"
+      ]
+      && volume.configMap.name == "keycloak-theme-example"
+      &&
+        map (i: "${i.key} ${i.path}") volume.configMap.items == [
+          "login__resources__css__example.css login/resources/css/example.css"
+          "login__theme.properties login/theme.properties"
+        ]
+      &&
+        map (m: { inherit (m) mountPath readOnly; }) (containerOf c).volumeMounts == [
+          {
+            mountPath = "/opt/keycloak/themes/example";
+            readOnly = true;
+          }
+        ]
+      && template.metadata.annotations ? "checksum/theme-example"
+      && (envOf c).KC_SPI_THEME__STATIC_MAX_AGE == "3600"
+      &&
+        (envOf (clusterWith {
+          config.themes.example = ../fixtures/keycloak-theme;
+          config.env.KC_SPI_THEME__STATIC_MAX_AGE = "60";
+        })).KC_SPI_THEME__STATIC_MAX_AGE == "60"
+      && !((envOf plain) ? KC_SPI_THEME__STATIC_MAX_AGE)
+      && !((containerOf plain) ? volumeMounts)
+    )
+    || throw "keycloak themes: ${builtins.toJSON template}";
+
+  # Refused: a folder without a theme type in it, a name that is Keycloak's
+  # own, and a name that no volume can have.
+  keycloak-themes-refused =
+    let
+      accepted = lib.attrNames (
+        lib.filterAttrs
+          (
+            _: themes:
+            !(evalFails (clusterWith {
+              config = { inherit themes; };
+            }))
+          )
+          {
+            noThemeType.example = ../fixtures/keycloak-theme/login;
+            builtIn.keycloak = ../fixtures/keycloak-theme;
+            dotted."keycloak.v2" = ../fixtures/keycloak-theme;
+          }
+      );
+    in
+    accepted == [ ] || throw "keycloak themes accepted: ${builtins.toJSON accepted}";
+
   # Patch releases of one minor release share a database.
   keycloak-data-version =
     let

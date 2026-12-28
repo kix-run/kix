@@ -159,6 +159,30 @@
 # `vendor_jgroups_*` clustering metrics as unfit for alerting, so a split
 # cache cluster has no alert.
 #
+# Themes: `themes.<name>` is a folder in Keycloak's theme layout, with a
+# folder per theme type (`login`, `account`, `email`):
+#
+#   config.themes.example = ./themes/example;
+#   # themes/example/login/theme.properties
+#   # themes/example/login/resources/css/example.css
+#
+# The stock image reads it from /opt/keycloak/themes/<name>, so an own look
+# needs no image of its own. A realm uses a theme once its `loginTheme` (or
+# `accountTheme`, `emailTheme`) names it, set where the realm is managed.
+# Deploy the theme first: Keycloak shows its own theme, and logs an error,
+# for a name it does not find.
+#   - Extend a built-in theme (`parent=keycloak.v2`) and change CSS and
+#     messages. A copied template (`.ftl`) misses the fixes a new release
+#     makes to the original.
+#   - The files are text, 1 MiB per theme. Put a font or a picture into the
+#     CSS as a `data:` URL, or use SVG.
+#   - A changed theme restarts Keycloak, which reads messages and
+#     theme.properties once.
+#   - Browsers keep a theme's files for an hour. Keycloak's own default is
+#     30 days, under an address that changes only with Keycloak's version,
+#     so visitors would keep the old CSS. `env` may set
+#     `KC_SPI_THEME__STATIC_MAX_AGE`, in seconds.
+#
 # Escape hatches: `env` for Keycloak options (`KC_*`), `extraArgs` for
 # options of `kc.sh start`, and the instance's `partsOverlays` for probes,
 # resources, and placement.
@@ -191,6 +215,50 @@ let
   # `kc.sh` reads each option from KC_<OPTION> or --<option>, so the flag
   # spellings of the owned variables come from their names.
   flagOf = var: "--" + lib.toLower (lib.replaceStrings [ "_" ] [ "-" ] (lib.removePrefix "KC_" var));
+
+  # The ConfigMap of a theme folder: its data, a key per file, and where
+  # each key goes. A key cannot have a slash.
+  themeFiles =
+    theme: dir:
+    let
+      files = map (f: lib.removePrefix "${toString dir}/" (toString f)) (
+        lib.filesystem.listFilesRecursive dir
+      );
+      items = map (path: {
+        inherit path;
+        key = lib.replaceStrings [ "/" ] [ "__" ] path;
+      }) files;
+      data = lib.listToAttrs (
+        map (i: lib.nameValuePair i.key (builtins.readFile (dir + "/${i.path}"))) items
+      );
+      badNames = builtins.filter (f: builtins.match "[-._/a-zA-Z0-9]+" f == null) files;
+      size = lib.foldl' (sum: text: sum + builtins.stringLength text) 0 (builtins.attrValues data);
+      refuse =
+        message: fix:
+        scope.fail {
+          option = "themes.${theme}";
+          inherit message fix;
+        };
+    in
+    if builtins.match "[a-z0-9]([-a-z0-9]*[a-z0-9])?" theme == null then
+      refuse "The theme name '${theme}' is not lowercase letters, digits, and '-'." "Rename the theme."
+    else if builtins.elem theme builtinThemes then
+      refuse "'${theme}' is a theme of Keycloak's own, and every realm that uses it would change." "Give the theme another name, and set parent=${theme} in its theme.properties."
+    else if !(lib.any (f: builtins.match "[^/]+/theme.properties" f != null) files) then
+      refuse "The folder has no <type>/theme.properties, such as login/theme.properties." "Pass the folder that holds the theme types (login, account, email)."
+    else if badNames != [ ] then
+      refuse "A ConfigMap cannot hold these file names: ${lib.concatStringsSep ", " badNames}." "Use letters, digits, '-', '_', and '.' only."
+    else if size > 1048576 then
+      refuse "The files are ${toString size} bytes, and a ConfigMap holds at most 1048576." "Make the fonts or pictures smaller."
+    else
+      {
+        inherit data items;
+      };
+
+  builtinThemes = [
+    "base"
+    "keycloak"
+  ];
 
   validUrl = u: builtins.isString u && builtins.match "https?://[^/]+(/.*)?" u != null;
 in
@@ -239,6 +307,12 @@ in
       default = [ ];
       example = [ "--log-level=INFO,org.keycloak.events:DEBUG" ];
       description = "Extra arguments to `kc.sh start`. Options the package sets through environment variables, `--optimized`, and `--hostname` are refused.";
+    };
+    themes = lib.mkOption {
+      type = lib.types.attrsOf lib.types.path;
+      default = { };
+      example = lib.literalExpression "{ example = ./themes/example; }";
+      description = "Theme folders by theme name, mounted at `/opt/keycloak/themes/<name>`. Each holds a folder per theme type, such as `login/theme.properties`. A realm uses a theme once its theme setting names it. Text files only, at most 1 MiB per theme. A changed theme restarts Keycloak.";
     };
     ingress = kix.options.ingress;
     metrics = kix.options.monitor;
@@ -392,8 +466,11 @@ in
           }
         ];
 
+        themes = lib.mapAttrs themeFiles config.themes;
+
         env = kix.mkEnvVars (
-          kix.mergeEnv {
+          lib.optionalAttrs (themes != { }) { KC_SPI_THEME__STATIC_MAX_AGE = "3600"; }
+          // kix.mergeEnv {
             inherit scope;
             owned = ownedGroups;
           } config.env
@@ -446,6 +523,16 @@ in
         };
       in
       {
+        themes = lib.mapAttrs (
+          theme: files:
+          scope.mkResource {
+            apiVersion = "v1";
+            kind = "ConfigMap";
+            name = "${name}-theme-${theme}";
+            inherit (files) data;
+          }
+        ) themes;
+
         deployment =
           {
             inherit name;
@@ -463,9 +550,13 @@ in
               # it once at start. A `secret-ref` has no content hash. The
               # bootstrap secret has no annotation: Keycloak reads it only
               # on the first start, so a restart for it would change nothing.
-              template.metadata.annotations = lib.filterAttrs (_: v: v != null) {
-                "checksum/database" = database.out.credentials.out.contentHash or null;
-              };
+              template.metadata.annotations =
+                lib.filterAttrs (_: v: v != null) {
+                  "checksum/database" = database.out.credentials.out.contentHash or null;
+                }
+                // lib.mapAttrs' (
+                  theme: _: lib.nameValuePair "checksum/theme-${theme}" self.themes.${theme}.out.contentHash
+                ) themes;
               template.spec = {
                 automountServiceAccountToken = false;
                 # A Service named kc-<x> would inject KC_<X>_SERVICE_HOST
@@ -523,6 +614,23 @@ in
               };
             };
           }
+          # `withMounts [ ]` would add empty lists to an instance without
+          # a theme.
+          |> (
+            if themes == { } then
+              lib.id
+            else
+              kix.withMounts (
+                lib.mapAttrsToList (
+                  theme: files:
+                  kix.mount.configMap self.themes.${theme} {
+                    mountPath = "/opt/keycloak/themes/${theme}";
+                    readOnly = true;
+                    inherit (files) items;
+                  }
+                ) themes
+              )
+          )
           |> scope.mkDeployment;
 
         # The management port joins the Service only when something

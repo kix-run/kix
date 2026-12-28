@@ -45,6 +45,8 @@ kix.buildCluster {
           config = {
             ingress.host = "keycloak.localtest.me";
             extraArgs = [ "--log-console-output=json" ];
+            # Served at /resources/<tag>/login/example/css/example.css.
+            themes.example = ../kix/lib/tests/fixtures/keycloak-theme;
           };
         };
         keycloak-pg = {
