@@ -1,0 +1,97 @@
+name: Try Rook on kind
+on:
+  push:
+    branches: [try-ceph-lines]
+permissions:
+  contents: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        line: [ceph-squid, ceph-tentacle, ceph-umbrella]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      NIX_CONFIG: |
+        extra-experimental-features = nix-command flakes pipe-operators
+        accept-flake-config = true
+      KUBECONFIG: ${{ github.workspace }}/../kc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-nix
+        with:
+          github-token: 'false'
+      - name: Tools
+        run: |
+          for tool in kind kubectl kubernetes-helm; do
+            echo "$(nix build --no-link --print-out-paths --inputs-from . "nixpkgs#$tool")/bin" >> "$GITHUB_PATH"
+          done
+          df -h / /mnt; free -g; uname -r
+      - name: Cluster and disks
+        run: scripts/kind-for-test.sh ${{ matrix.line }} --name try --kubeconfig "$KUBECONFIG"
+      - name: Find this commit's Kix
+        id: kix
+        run: echo "key=try-$(basename "$(nix path-info --derivation .#kix)" .drv)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: ${{ runner.temp }}/kix-store
+          key: ${{ steps.kix.outputs.key }}
+      - name: Build Kix
+        run: |
+          store="file://$RUNNER_TEMP/kix-store"
+          kix=$(nix eval --raw .#kix.outPath)
+          [ "${{ steps.cache.outputs.cache-hit }}" != true ] || nix copy --no-check-sigs --from "$store" "$kix" || true
+          nix build --no-link .#kix
+          [ "${{ steps.cache.outputs.cache-hit }}" = true ] || nix copy --to "$store?compression=zstd" "$kix"
+      - name: Deploy
+        env:
+          SOPS_AGE_KEY_FILE: clusters/dev-secrets/age-key.txt
+        run: nix run .#kix -- deploy ${{ matrix.line }} --context kind-try -y --timeout 30m
+      - name: Write a block volume, read it on another node, delete it
+        run: |
+          kubectl create namespace volume-check
+          k() { kubectl -n volume-check "$@"; }
+          pod() {
+            jq -n --arg name "$1" --arg node "$2" --arg run "$3" '{
+              apiVersion: "v1", kind: "Pod", metadata: {name: $name},
+              spec: {
+                restartPolicy: "Never", nodeSelector: {"kubernetes.io/hostname": $node},
+                securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000, seccompProfile: {type: "RuntimeDefault"}},
+                volumes: [{name: "v", persistentVolumeClaim: {claimName: "v"}}],
+                containers: [{name: "c", image: "registry.k8s.io/e2e-test-images/busybox:1.36.1-1", command: ["sh", "-ec", $run],
+                  securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}},
+                  volumeMounts: [{name: "v", mountPath: "/v"}]}]}}' | k apply -f -
+            k wait pod "$1" --for=jsonpath='{.status.phase}'=Succeeded --timeout=5m \
+              || { k describe pod "$1"; k logs "$1"; return 1; }
+            k logs "$1"
+          }
+          jq -n '{apiVersion: "v1", kind: "PersistentVolumeClaim", metadata: {name: "v"},
+            spec: {storageClassName: "ceph-block", accessModes: ["ReadWriteOnce"], resources: {requests: {storage: "1Gi"}}}}' | k apply -f -
+          pod write node-a 'dd if=/dev/urandom of=/v/data bs=1M count=100; cd /v; sha256sum data | tee sum; sync'
+          k get pod write -o wide
+          k delete pod write --wait
+          pod read node-b 'cd /v; cat sum; sha256sum -c sum'
+          k get pod read -o wide
+          k delete pod read --wait
+          pv=$(k get pvc v -o jsonpath='{.spec.volumeName}')
+          kubectl get pv "$pv" -o wide
+          k delete pvc v --wait
+          kubectl wait pv "$pv" --for=delete --timeout=5m
+          kubectl get volumeattachment
+          echo "The block volume was written, read on another node, and deleted."
+      - name: Look
+        if: always()
+        run: |
+          kubectl get nodes -o wide || true
+          kubectl get cephcluster,cephblockpool,cephfilesystem,cephobjectstore -A || true
+          kubectl get pods -A -o wide || true
+          kubectl get events -A --field-selector type=Warning --sort-by=.lastTimestamp | tail -40 || true
+          for p in $(kubectl -n ceph get pods -l app=rook-ceph-osd-prepare -o name); do kubectl -n ceph logs "$p" --all-containers --tail=120 || true; done
+          kubectl -n rook-ceph logs deploy/rook-ceph-operator --tail=60 || true
+          kubectl -n rook-ceph logs -l app=rook-ceph.rbd.csi.ceph.com-nodeplugin --all-containers --tail=40 || true
+          lsblk; ls -l /dev/disk/by-id
+          df -h /; free -g; docker stats --no-stream || true
