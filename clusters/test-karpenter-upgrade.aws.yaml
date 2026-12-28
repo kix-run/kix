@@ -1,0 +1,251 @@
+# What clusters/test-karpenter-upgrade.nix needs from AWS: the AWS APIs
+# (Moto), and nodes for the instances that Karpenter launches there (`joiner`
+# and KWOK). For tests on kind only: `joiner` and KWOK are cluster admins.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aws
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fake-nodes
+  namespace: aws
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: aws-fake-nodes
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: fake-nodes
+    namespace: aws
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: moto
+  namespace: aws
+spec:
+  selector:
+    app: moto
+  ports:
+    - port: 5000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: moto
+  namespace: aws
+spec:
+  selector:
+    matchLabels:
+      app: moto
+  template:
+    metadata:
+      labels:
+        app: moto
+    spec:
+      # A service link would set MOTO_PORT, which Moto reads as a number.
+      enableServiceLinks: false
+      containers:
+        - name: moto
+          image: docker.io/motoserver/moto:5.2.7@sha256:9d6a02f85c40484818cece7a5f54cb27ca4a5eabcfe395c8da1462dcd4997219
+          readinessProbe:
+            httpGet:
+              path: /moto-api/
+              port: 5000
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: scripts
+  namespace: aws
+data:
+  # Create the AWS objects that the cluster definition names.
+  seed.py: |
+    import boto3
+
+    CLUSTER = "karpenter-test"
+    TAGS = [{"Key": "karpenter.sh/discovery", "Value": CLUSTER}]
+    ec2, eks, iam, sqs = map(boto3.client, ("ec2", "eks", "iam", "sqs"))
+
+    subnets = [s["SubnetId"] for s in ec2.describe_subnets()["Subnets"]]
+    vpc = ec2.describe_vpcs()["Vpcs"][0]["VpcId"]
+    group = ec2.create_security_group(
+        GroupName=CLUSTER, Description=CLUSTER, VpcId=vpc
+    )["GroupId"]
+    ec2.create_tags(Resources=subnets + [group], Tags=TAGS)
+    ec2.register_image(
+        Name=CLUSTER,
+        Architecture="x86_64",
+        RootDeviceName="/dev/xvda",
+        VirtualizationType="hvm",
+    )
+    iam.create_role(RoleName="karpenter-node", AssumeRolePolicyDocument="{}")
+    eks.create_cluster(
+        name=CLUSTER,
+        roleArn="arn:aws:iam::123456789012:role/cluster",
+        resourcesVpcConfig={"subnetIds": subnets},
+        version="1.35",
+    )
+    sqs.create_queue(QueueName=CLUSTER)
+  # Add a Node for each launched NodeClaim, as the kubelet of a real instance
+  # would.
+  joiner.py: |
+    import time
+
+    import requests
+
+    SA = "/var/run/secrets/kubernetes.io/serviceaccount"
+    API = "https://kubernetes.default.svc"
+    http = requests.Session()
+    http.verify = f"{SA}/ca.crt"
+
+
+    def call(method, path, **kwargs):
+        with open(f"{SA}/token") as token:
+            http.headers["Authorization"] = f"Bearer {token.read()}"
+        return http.request(method, API + path, timeout=10, **kwargs)
+
+
+    def join():
+        claims = call("GET", "/apis/karpenter.sh/v1/nodeclaims").json()
+        for claim in claims.get("items", []):
+            meta, status = claim["metadata"], claim.get("status", {})
+            if (
+                "providerID" not in status
+                or "nodeName" in status
+                or "deletionTimestamp" in meta
+            ):
+                continue
+            name = meta["name"]
+            node = {
+                "apiVersion": "v1",
+                "kind": "Node",
+                "metadata": {
+                    "name": name,
+                    "labels": meta["labels"] | {"kubernetes.io/hostname": name},
+                    "annotations": {"kwok.x-k8s.io/node": "fake"},
+                },
+                "spec": {
+                    "providerID": status["providerID"],
+                    "taints": [
+                        {"key": "karpenter.sh/unregistered", "effect": "NoExecute"}
+                    ],
+                },
+                "status": {
+                    "capacity": status["capacity"],
+                    "allocatable": status["allocatable"],
+                },
+            }
+            created = call("POST", "/api/v1/nodes", json=node)
+            print(name, created.status_code, flush=True)
+
+
+    while True:
+        try:
+            join()
+        except requests.RequestException as error:
+            print(error, flush=True)
+        time.sleep(2)
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seed
+  namespace: aws
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      initContainers:
+        - name: wait-for-moto
+          image: docker.io/motoserver/moto:5.2.7@sha256:9d6a02f85c40484818cece7a5f54cb27ca4a5eabcfe395c8da1462dcd4997219
+          command:
+            - sh
+            - -c
+            - until curl -sf http://moto:5000/moto-api/ >/dev/null; do sleep 1; done
+      containers:
+        - name: seed
+          image: docker.io/motoserver/moto:5.2.7@sha256:9d6a02f85c40484818cece7a5f54cb27ca4a5eabcfe395c8da1462dcd4997219
+          command: ["python", "/scripts/seed.py"]
+          env:
+            - { name: AWS_ENDPOINT_URL, value: "http://moto:5000" }
+            - { name: AWS_DEFAULT_REGION, value: eu-central-1 }
+            - { name: AWS_ACCESS_KEY_ID, value: test }
+            - { name: AWS_SECRET_ACCESS_KEY, value: test }
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts }
+      volumes:
+        - name: scripts
+          configMap:
+            name: scripts
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: joiner
+  namespace: aws
+spec:
+  selector:
+    matchLabels:
+      app: joiner
+  template:
+    metadata:
+      labels:
+        app: joiner
+    spec:
+      serviceAccountName: fake-nodes
+      containers:
+        - name: joiner
+          image: docker.io/motoserver/moto:5.2.7@sha256:9d6a02f85c40484818cece7a5f54cb27ca4a5eabcfe395c8da1462dcd4997219
+          command: ["python", "/scripts/joiner.py"]
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts }
+      volumes:
+        - name: scripts
+          configMap:
+            name: scripts
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kwok
+  namespace: aws
+spec:
+  selector:
+    matchLabels:
+      app: kwok
+  template:
+    metadata:
+      labels:
+        app: kwok
+    spec:
+      serviceAccountName: fake-nodes
+      containers:
+        - name: kwok
+          image: registry.k8s.io/kwok/kwok:v0.8.0@sha256:6d25aa8fbdfe78845423160bf125b5513f9522e2770981f0945c2a250c2b26f0
+          args:
+            - --config=/config/kwok.yaml
+            - --manage-nodes-with-annotation-selector=kwok.x-k8s.io/node=fake
+            - --node-lease-duration-seconds=40
+            - --node-ip=$(POD_IP)
+          env:
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+          volumeMounts:
+            - { name: stages, mountPath: /config }
+      volumes:
+        # KWOK's own rules for ready nodes and pods, which
+        # test-karpenter-upgrade.kind.json downloads from its release.
+        - name: stages
+          configMap:
+            name: kwok-stages
