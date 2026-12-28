@@ -33,8 +33,8 @@ run-name: Bump ${{ inputs.package }} to ${{ inputs.target }}
 # update again.
 #
 # Every job runs on a fresh GitHub-hosted VM, which is thrown away after the
-# job. The agent and verify jobs restore and save no Nix cache, so nothing
-# they build reaches another run.
+# job. The agent job shares one thing with later runs, the Kix it builds
+# before the agent starts. Nothing the agent makes reaches another run.
 
 on:
   workflow_dispatch:
@@ -157,6 +157,47 @@ jobs:
       # No Nix cache: this job runs code that came from upstream or from an
       # agent, and a cache it saved would be restored by other workflows.
       - uses: ./.github/actions/setup-nix
+
+      # The agent deploys with the Kix of this commit, which takes about nine
+      # minutes to compile. Its derivation names every source it is built
+      # from, so a cached build is the one this commit would make. The cache
+      # is saved before the agent starts, so it holds nothing the agent made.
+      - name: Find this commit's Kix
+        id: kix
+        run: |
+          drv=$(nix path-info --derivation .#kix)
+          echo "key=bump-$RUNNER_OS-$RUNNER_ARCH-$(basename "$drv" .drv)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore it
+        id: kix-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/kix-store
+          key: ${{ steps.kix.outputs.key }}
+
+      - name: Build it, or take it from the cache
+        env:
+          HIT: ${{ steps.kix-cache.outputs.cache-hit }}
+        run: |
+          store="file://$RUNNER_TEMP/kix-store"
+          kix=$(nix eval --raw .#kix.outPath)
+          if [ "$HIT" = true ]; then
+            nix copy --no-check-sigs --from "$store" "$kix" \
+              || echo "::warning::could not use the cached Kix, so this run builds it"
+          fi
+          nix build --no-link .#kix
+          if [ "$HIT" != true ]; then
+            nix copy --to "$store?compression=zstd" "$kix"
+          fi
+          du -sh "$RUNNER_TEMP/kix-store"
+          nix run .#kix -- --version
+
+      - name: Save it for the next run
+        if: steps.kix-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/kix-store
+          key: ${{ steps.kix.outputs.key }}
 
       - name: Prepare the branch
         id: base
