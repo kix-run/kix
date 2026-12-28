@@ -277,6 +277,8 @@ jobs:
       - uses: ./.github/actions/bump-tools
 
       # The agent starts with a summary, and opens the full texts it names.
+      # The summary says itself which part could not be read, so the pipe may
+      # hide the exit status.
       - name: Read what changed upstream
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -284,8 +286,7 @@ jobs:
           read -ra dirs <<<"$DIRS"
           timeout 600 scripts/upgrade-package.py read "${dirs[0]}" "$PINNED" "$TARGET" \
             --git "$GIT_URL" --tag "$TAG" --out "$RUNNER_TEMP/upstream" 2>&1 \
-            | tee "$RUNNER_TEMP/upstream.md" \
-            || echo "::warning::the summary of upstream's changes is not complete"
+            | tee "$RUNNER_TEMP/upstream.md"
 
       - name: Write the brief
         env:
