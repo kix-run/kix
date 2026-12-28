@@ -27,8 +27,8 @@
 #   3. `schemaFiles`, a ConfigMap in the server's namespace holding the
 #      consumer's `schema` files, when there are any.
 #   4. `bootstrapJob`, in the server's namespace, logged in as the server's
-#      administrator from `clickhouse.out.credentials`. It creates the
-#      database and the user, sets the password, grants the privileges, and
+#      administrator from `clickhouse.out.credentials`. It waits until every
+#      replica lists all the others, creates the database and the user, sets the password, grants the privileges, and
 #      then runs the schema files in name order. Every statement is
 #      idempotent. The Job carries `kix.run/rerun: on-change`, so the deploy
 #      runs it again when its own content changes. Its pod template carries
@@ -349,15 +349,29 @@ in
       bootstrapScript = ''
         set -eu
         client() {
-          clickhouse-client --host "$CH_HOST" --port "$CH_PORT" \
+          clickhouse-client --host "$host" --port "$CH_PORT" \
             --user "$CH_ADMIN_USER" --password "$CH_ADMIN_PASSWORD" "$@"
         }
 
-        echo "waiting for clickhouse at $CH_HOST:$CH_PORT"
-        for _ in $(seq 1 60); do
-          if client --query "SELECT 1" >/dev/null 2>&1; then break; fi
-          sleep 2
+        # An operator adds the replicas to a new cluster one by one. A
+        # replica that another one does not list yet gets no statement sent
+        # ON CLUSTER from there, and a table it gets later has an identity of
+        # its own and never replicates.
+        set -- $CH_REPLICA_HOSTS
+        for host in "$@"; do
+          echo "waiting until $host lists $# replica(s)"
+          listed=0
+          for _ in $(seq 1 60); do
+            listed=$(client --query "SELECT count() FROM system.clusters WHERE cluster = getMacro('cluster')" 2>/dev/null) || listed=0
+            if [ "$listed" -ge $# ]; then break; fi
+            sleep 2
+          done
+          if [ "$listed" -lt $# ]; then
+            echo "$host does not answer, or lists only $listed of $# replica(s)" >&2
+            exit 1
+          fi
         done
+        host=$CH_HOST
         client --query "SELECT 1" >/dev/null
 
         echo "ensuring database ${config.database}, user ${config.user} and grants"
@@ -503,6 +517,7 @@ in
                       env = kix.mkEnvVars {
                         HOME = "/home/clickhouse";
                         CH_HOST = server.host;
+                        CH_REPLICA_HOSTS = lib.concatStringsSep " " server.replicaHosts;
                         CH_PORT = server.ports.native;
                         CH_ADMIN_USER = server.username;
                         CH_ADMIN_PASSWORD = server.credentials.out.keyRef "password";

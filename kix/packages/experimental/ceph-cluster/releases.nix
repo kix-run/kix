@@ -11,7 +11,7 @@
     digest = "sha256:63c595a2a5f2734e809a4581fe797e0415e1c868888bc78fcd4c80ac2cc1909b";
   };
   "21.2" = {
-    tag = "v21.2.1";
-    digest = "sha256:b50269589f61b5c4ffa23d98b861b1584a1c300d1874599dd408b5f2a96d7244";
+    tag = "v21.2.2";
+    digest = "sha256:f2b9ba5d37f385a605906d879ff33f680efcd7293f32739305e589a5a3cfdefb";
   };
 }

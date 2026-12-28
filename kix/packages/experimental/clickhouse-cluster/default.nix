@@ -558,7 +558,8 @@ in
               null;
 
           # The health check asks every replica whether it has read-only
-          # tables, which a query through the load-balanced Service cannot.
+          # tables, and clickhouse-database asks which replicas it lists. A
+          # query through the load-balanced Service can do neither.
           replicaServices = map (
             replica:
             scope.mkServiceRef {
@@ -571,6 +572,11 @@ in
                 {
                   name = "http";
                   port = ports.http;
+                  protocol = "TCP";
+                }
+                {
+                  name = "tcp";
+                  port = ports.native;
                   protocol = "TCP";
                 }
               ];
