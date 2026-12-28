@@ -1,0 +1,5 @@
++++
+kind = "security"
+packages = ["experimental/n8n"]
++++
+`n8n` (`packages.experimental.n8n`) moves from n8n 3.7.4 to 3.7.6, and the task-runner sidecar moves with it. The new release fixes six security advisories, which have no CVE ids. A member could run code on the host through the Onfleet node (GHSA-74cg-w924-5fhq) or through the HTTP agent options of a Code node (GHSA-2mww-g3mx-q2gq). Expressions that read small binary values exposed memory of the n8n process, including the encryption key (GHSA-35pc-7m6h-6c56). `N8N_COMMUNITY_PACKAGES_ENABLED = "false"` did not stop n8n from installing and loading community packages (GHSA-p92p-r46p-g8gw). Query values could inject SQL through the MySQL node when the server runs with `NO_BACKSLASH_ESCAPES` (GHSA-w8hp-vwfm-fppx). Testing or connecting a credential could read external secrets that are not shared with its project (GHSA-73vr-6rfj-jg48). n8n 3.7.6 adds no database migrations. In our test, n8n 3.7.4 started again on the database that 3.7.6 had used, so going back is deploying the previous package.

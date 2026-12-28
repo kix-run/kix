@@ -141,6 +141,10 @@
 # write to the new audit table. `n8n db:revert` does not bring back the
 # deleted values, so that instance needs the backup to go back.
 # The MongoDB nodes of 3.7.4 need MongoDB 4.4 or later.
+#
+# n8n 3.7.6 adds no database migrations to 3.7.4. In our test, 3.7.4 started
+# on a database that 3.7.6 had used and ran its workflows, so going back is
+# deploying the previous package.
 
 {
   scope,
@@ -150,7 +154,7 @@
 }:
 
 let
-  release = "3.7.4";
+  release = "3.7.6";
 
   name = scope.instanceName;
 
@@ -257,7 +261,7 @@ in
     image = kix.options.image {
       repository = "docker.io/n8nio/n8n";
       tag = release;
-      digest = "sha256:4081c664e5529bf7c67ef82a95c843a3d2ab7e338f710e8ce6c69d4719e0105c";
+      digest = "sha256:159f0a34add1ebc16dfc788997f2c2d7efafc505527ce735564245520df7d7b4";
       description = "The n8n image, for the main instance, the workers, and the init container that writes the task-runner token.";
     };
 
@@ -314,7 +318,7 @@ in
       image = kix.options.image {
         repository = "docker.io/n8nio/runners";
         tag = release;
-        digest = "sha256:a77de73df46ee329a28f91cc59b6955e885a0b157314b98cb8ee17ea4df04137";
+        digest = "sha256:1f05131bfb134baeb44e393528e178e5d3e85457fa1b47312c089198035f0c44";
         tagText = "config.image.tag";
         description = "The task-runner sidecar image. Its version must match the n8n image's, so its tag follows `image.tag`.";
       };
