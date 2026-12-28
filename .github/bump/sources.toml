@@ -28,8 +28,10 @@
 #             next one. Each move is a bump of its own.
 #   skip      Optional. Versions not to move to, each with the reason.
 #   also      Optional. More package names whose folders the bump may
-#             change, for packages that set no `meta.version` but pin the
-#             same image, such as a Job that runs the server's client.
+#             change: a package that sets no `meta.version` but pins the
+#             same image, such as a Job that runs the server's client, and
+#             a package that writes the custom resources of this one, such
+#             as `karpenter-node-pool` for `karpenter`.
 #   pinned    Optional, for a version that is not the package's
 #             `meta.version`. A `file` and a regular expression `match` with
 #             one group that captures the pinned version.
@@ -40,7 +42,7 @@
 [cnpg-operator]
 packages = ["cnpg-operator"]
 # cnpg-cluster and cnpg-pooler refuse an operator minor release they do not list.
-also = ["cnpg-cluster", "experimental.cnpg-pooler"]
+also = ["cnpg-cluster", "experimental.cnpg-pooler", "experimental.cnpg-database"]
 repo = "https://github.com/cloudnative-pg/cloudnative-pg"
 
 [cnpg-cluster-postgres]
@@ -144,6 +146,7 @@ pinned = { file = "kix/packages/experimental/ceph-cluster/releases.nix", match =
 
 [cert-manager]
 packages = ["experimental.cert-manager"]
+also = ["experimental.cluster-issuer"]
 repo = "https://github.com/cert-manager/cert-manager"
 
 [cilium]
@@ -183,6 +186,7 @@ repo = "https://github.com/coredns/coredns"
 
 [db-operator]
 packages = ["experimental.db-operator"]
+also = ["experimental.db-operator-database", "experimental.db-operator-instance"]
 repo = "https://github.com/db-operator/db-operator"
 
 [descheduler]
@@ -203,6 +207,7 @@ repo = "https://github.com/kubernetes-sigs/external-dns"
 
 [external-secrets]
 packages = ["experimental.external-secrets"]
+also = ["experimental.external-secret"]
 repo = "https://github.com/external-secrets/external-secrets"
 
 [falco]
@@ -215,6 +220,7 @@ repo = "https://github.com/filebrowser/filebrowser"
 
 [garage]
 packages = ["experimental.garage"]
+also = ["experimental.garage-bucket"]
 repo = "https://git.deuxfleurs.fr/Deuxfleurs/garage"
 # 3.0 is in beta; stay on 2.x until it is a stable release.
 track = "major"
@@ -245,6 +251,7 @@ tags = '^controller-v(\d+\.\d+\.\d+)$'
 
 [karpenter]
 packages = ["experimental.karpenter"]
+also = ["experimental.karpenter-node-pool"]
 repo = "https://github.com/aws/karpenter-provider-aws"
 
 [keda]
@@ -278,7 +285,7 @@ pinned = { file = "kix/packages/experimental/mariadb-cluster/options.nix", match
 [mariadb-operator]
 packages = ["experimental.mariadb-operator"]
 # The agent in each server's pod runs the operator's image.
-also = ["experimental.mariadb-cluster"]
+also = ["experimental.mariadb-cluster", "experimental.mariadb-database"]
 repo = "https://github.com/mariadb-operator/mariadb-operator"
 
 [mayastor]
@@ -377,7 +384,7 @@ repo = "https://github.com/RocketChat/Rocket.Chat"
 [rook-ceph]
 packages = ["experimental.rook-ceph-operator"]
 # ceph-cluster names the Rook release whose fields and roles it writes.
-also = ["experimental.ceph-cluster"]
+also = ["experimental.ceph-cluster", "experimental.ceph-block-pool", "experimental.ceph-filesystem", "experimental.ceph-object-bucket", "experimental.ceph-object-store"]
 repo = "https://github.com/rook/rook"
 # Rook supports an upgrade from one minor version to the next only.
 through = "minor"
@@ -405,6 +412,7 @@ pinned = { file = "kix/packages/experimental/stackgres-database/default.nix", ma
 
 [stackgres-operator]
 packages = ["experimental.stackgres-operator"]
+also = ["experimental.stackgres-cluster", "experimental.stackgres-object-storage"]
 repo = "https://gitlab.com/ongresinc/stackgres.git"
 
 # A Strimzi release adds and drops Kafka versions, so a bump also updates
@@ -413,7 +421,7 @@ repo = "https://gitlab.com/ongresinc/stackgres.git"
 [strimzi-kafka-operator]
 packages = ["experimental.strimzi-kafka-operator"]
 repo = "https://github.com/strimzi/strimzi-kafka-operator"
-also = ["experimental.kafka-cluster"]
+also = ["experimental.kafka-cluster", "experimental.kafka-topic", "experimental.kafka-user"]
 
 [tailscale]
 packages = ["experimental.tailscale"]
