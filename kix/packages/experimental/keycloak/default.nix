@@ -171,6 +171,12 @@
 # `accountTheme`, `emailTheme`) names it, set where the realm is managed.
 # Deploy the theme first: Keycloak shows its own theme, and logs an error,
 # for a name it does not find.
+#   - A `.properties` file or a template that Keycloak cannot read answers
+#     every sign-in to the realm with an error 500. Evaluation does not read
+#     them, so open the sign-in page with a changed theme before a deploy.
+#     Giving the realm its old theme back in the admin API helps at once,
+#     without a restart. Keep the `master` realm on a built-in theme, so
+#     that its administrators can still sign in.
 #   - Extend a built-in theme (`parent=keycloak.v2`) and change CSS and
 #     messages. A copied template (`.ftl`) misses the fixes a new release
 #     makes to the original.
