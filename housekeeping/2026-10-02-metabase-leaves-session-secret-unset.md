@@ -5,3 +5,4 @@ Metabase v0.63.19 logs at every start in the W6 kind run K14: "MB_SESSION_SECRET
 Decision required from Adam: read a second key (for example `sessionKey`) from the `encryptionKey` secret, add a separate dependency, or document `env` as the way to set it.
 
 - Hit again 2026-12-05 on kind with `test-cnpg` (Metabase v0.65.8): the same warning at start.
+- Hit again 2026-12-28 on kind with `test-metabase` (Metabase v0.66.1): the same warning at start.

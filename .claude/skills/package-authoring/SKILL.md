@@ -486,7 +486,7 @@ The header is the package's contract for a reader who will not open the code
 2. `Dependencies:`, one per line, `(required)` or `(optional)`, what each
    brings.
 3. A minimal instance that the test cluster evaluates (T5).
-4. One paragraph per operational fact, with network policy last (metabase:48-93
+4. One paragraph per operational fact, with network policy last (metabase:47-111
    is the model).
 5. `` `out`: `` the fields consumers read.
 6. `Escape hatches:` the hatches and their locked paths.
@@ -730,14 +730,14 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 
 | Pattern | Reference |
 |---|---|
-| Release binding, digest, `startupSeconds` in one `let` | metabase:108-118, 136-140 |
+| Release binding, digest, `startupSeconds` in one `let` | metabase:127-134, 155-159 |
 | Shared release file for a release group | `immich/release.nix`, immich:125 |
 | Running version published from the image (`out.version`) | echo-server:247; among several images, valkey:694 |
 | Image tag checked against the vendored release (`kix.image.checkRelease`) | cnpg-operator:236-245 |
 | Follower image tag with `tagText` and `mkDefault` | n8n:312-318, 351 |
-| `kix.contracts.secret.helpers.use`, read through the binding | metabase:178-183, 228, 283 |
-| `mergeEnv` defaults and owned groups | metabase:188-251 |
-| Discrete database variables through `keyRef`, owned `_FILE` twins | metabase:205-226 |
+| `kix.contracts.secret.helpers.use`, read through the binding | metabase:197-202, 247, 306 |
+| `mergeEnv` defaults and owned groups | metabase:207-270 |
+| Discrete database variables through `keyRef`, owned `_FILE` twins | metabase:224-245 |
 | URL-shaped credential through `$(VAR)` | vaultwarden:243-247, 321-342 |
 | `mergeArgs`, owned flags stated once with their values | `cert-manager/controller.nix`:397-416 |
 | `mergeArgs`, refused flags from owned env groups | keycloak:404-429 |
@@ -749,10 +749,10 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `argValues` to read what `extraArgs` gives a flag | external-dns:471; reloader:107-111 |
 | `argValues` with `boolean = true` for a boolean flag | `prometheus-operator/operator.nix`:20-45 |
 | `mergeGuarded` on `settings` or `extraSpec` | tempo:494; cnpg-cluster:410, 557, 672 |
-| Migrations at start: Recreate, deadline from `startupSeconds`, probes | metabase:112-115, 271-275, 303-308 |
-| Config injection into a dependency | metabase:128-132; stackgres-database:123-131; cnpg-database:388-399 |
+| Migrations at start: Recreate, deadline from `startupSeconds`, probes | metabase:131-134, 294-298, 326-331 |
+| Config injection into a dependency | metabase:147-151; stackgres-database:123-131; cnpg-database:388-399 |
 | PostgreSQL extension requests with version ranges (`requestExtensions`) | immich:133-145, 222 |
-| Contracts: consumer `assertions`, provider `check` | metabase:131; stackgres-database:547; keycloak:213; tempo:792 |
+| Contracts: consumer `assertions`, provider `check` | metabase:150; stackgres-database:547; keycloak:213; tempo:792 |
 | `pick` as an option default with `defaultText` | `cnpg-cluster/options.nix`:12-18 |
 | `pick` inline, header names the instance override (O19) | keycloak:269, header 80-81 |
 | `atLeast` | valkey:133 |
@@ -760,14 +760,14 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `accept` on `importChart` (`"<Kind>/<name>"`), guarded so it covers only the expected finding | cilium:439-457, 463-473 |
 | `accept` matching an upstream manifest, naming both the pinned version and that manifest | coredns:470-476 |
 | Ceilings: package-wide, per builder | tempo:318; valkey:596, `harbor/registry.nix`:248, `harbor/jobservice.nix`:337 |
-| `kix.expose`, `exposure.urlOrNull` | metabase:195, 386 |
-| Metrics toggle that does not restart the workload | metabase:172-176, 239-248; keycloak header 30-35 |
+| `kix.expose`, `exposure.urlOrNull` | metabase:214, 409 |
+| Metrics toggle that does not restart the workload | metabase:191-196, 258-268; keycloak header 30-35 |
 | `kix.monitor` with alerts | openbao:418-425; clickhouse:669-672 and `alerts.nix` |
 | `kix.alerts` over a PodMonitor | `cnpg-cluster/alerts.nix`:57 |
 | `kix.targetDownExpr` for the alert that no target answers | coredns, `CoreDNSDown`; `envoy-gateway/alerts.nix` (`job` labels) |
 | `kix.reconcileErrorsAlert` for an operator | cnpg-operator:936; victoria-metrics-operator:354 (`job` labels) |
 | `kix.healthCheck` with a script file | victoria-metrics-agent:364-381 |
-| Checksum annotations from `out.contentHash`, `enableServiceLinks = false` | metabase:277-290 |
+| Checksum annotations from `out.contentHash`, `enableServiceLinks = false` | metabase:300-313 |
 | Facade: consumer-namespace Secret, server-namespace Job | clickhouse-database:1-37; stackgres-database |
 | Facade resources in the server's namespace named with the consumer's namespace | clickhouse-database:318 (`serverSideName`) |
 | Job whose inputs can change: fixed name with no content hash, `scope.mkJob` (sets `kix.run/rerun` automatically), and `checksum/*` only for resources reached over the network or the Kubernetes API | stackgres-database:415-430; clickhouse-database:467-484, 538 |
