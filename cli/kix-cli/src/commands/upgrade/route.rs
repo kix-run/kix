@@ -9,7 +9,7 @@ use miette::{Result, miette};
 use super::choose::Chosen;
 use super::halt::Flow;
 use super::plan::{self, ReleaseRecords};
-use super::state::{self, Step};
+use super::state::Step;
 use super::subject::Subject;
 
 /// The way from the baseline to the goal, and the change records on it.
@@ -19,7 +19,7 @@ pub(super) struct Route {
     pub(super) from: Version,
     /// The version the person asked for.
     pub(super) target: Version,
-    /// What `kix-upgrade.json` records as asked for.
+    /// The `--to` value, or `latest`, which a resumed run asks for again.
     pub(super) requested: String,
     /// Where this run ends: `target`, or the release a required stop ends
     /// the upgrade at.
@@ -89,7 +89,7 @@ pub(super) fn walk_from(recorded: &[Step], steps: &[Version], goal: &Version) ->
     let at: Version = last
         .version
         .parse()
-        .map_err(|_| miette!("{} names no version in its last step", state::FILE))?;
+        .map_err(|_| miette!("the unfinished upgrade names no version in its last step"))?;
     let done = last.result == "ok";
     let remaining: Vec<Version> = steps
         .iter()
@@ -215,7 +215,6 @@ mod tests {
         Step {
             version: version.into(),
             result: result.into(),
-            failed: Vec::new(),
         }
     }
 

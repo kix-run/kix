@@ -10,7 +10,7 @@ use kix::release::{self, Source};
 use kix::version::Version;
 use miette::miette;
 
-use super::choose::{Chosen, check_acknowledged};
+use super::choose::Chosen;
 use super::halt::{Flow, refused};
 use super::preview::dry_run;
 use super::report::{UpgradeReport, UpgradeResult};
@@ -27,14 +27,13 @@ pub(super) fn relocate(
     dir: &Path,
     subject: Subject,
     args: &UpgradeArgs,
-    previous: Option<&UpgradeState>,
+    resume: Option<&UpgradeState>,
     verbose: bool,
     report: &mut UpgradeReport,
 ) -> Flow<Exit> {
     let Subject::Cluster { cluster, from, to } = &subject else {
         unreachable!("only a cluster is moved between inputs");
     };
-    let resume = previous.filter(|s| s.unfinished());
     if from == to && resume.is_none() {
         tell!("Cluster `{cluster}` already uses input `{to}`. Nothing to move.");
         return Ok(Exit::Success);
@@ -45,9 +44,8 @@ pub(super) fn relocate(
     let from_version = match resume {
         Some(s) => Some(s.from.parse::<Version>().map_err(|_| {
             miette!(
-                "Cannot resume from kix-upgrade.json: `from` (`{}`) is not a valid Kix version. No project files were modified. Delete kix-upgrade.json to discard the saved upgrade state, then run `{}` again.",
-                s.from,
-                subject.command()
+                "Cannot resume the upgrade: the version it started from (`{}`) is not a version of Kix.",
+                s.from
             )
         })?),
         None => release_of(dir, from)?,
@@ -94,9 +92,6 @@ pub(super) fn relocate(
         target: to_version.clone(),
         requested: to_version.release(),
     };
-    if resume.is_none() && !args.dry_run {
-        check_acknowledged(previous, &decision, &subject.command())?;
-    }
     let source = Source::from_env();
     let index = release::fetch_index(&source).map_err(|e| miette!("{e}"))?;
     let chosen = Chosen {
@@ -172,6 +167,7 @@ fn edit_only(
         return Ok(Exit::Success);
     }
     kix::versions::move_cluster(dir, cluster, to).map_err(|e| refused(e.to_string()))?;
+    UpgradeState::discard(dir)?;
     report.result = UpgradeResult::NotCompared;
     tell!("Moved cluster `{cluster}` to input `{to}` (updated kix.toml). {why}");
     tell!("Commit kix.toml, and run `kix plan {cluster}` before deploying to preview any changes.");

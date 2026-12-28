@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
 use base64::Engine;
-use predicates::prelude::*;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use sha2::{Digest, Sha256};
 
@@ -236,8 +235,41 @@ impl Setup {
         (out.status.code().unwrap_or(-1), json, stderr)
     }
 
+    /// The folder in the cache that keeps the builds and the state of the
+    /// project's upgrades.
+    fn upgrade_cache(&self) -> std::path::PathBuf {
+        let mut dirs = std::fs::read_dir(self.cache.join("kix/upgrade")).unwrap();
+        dirs.next().unwrap().unwrap().path()
+    }
+
+    /// The state of the unfinished upgrade.
     fn state(&self) -> serde_json::Value {
-        serde_json::from_str(&self.read("kix-upgrade.json")).unwrap()
+        let path = self.upgrade_cache().join("unfinished.json");
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    fn write_state(&self, state: &serde_json::Value) {
+        let path = self.upgrade_cache().join("unfinished.json");
+        std::fs::write(path, state.to_string()).unwrap();
+    }
+
+    /// Whether an upgrade is unfinished.
+    fn unfinished(&self) -> bool {
+        self.cache.join("kix/upgrade").exists()
+            && self.upgrade_cache().join("unfinished.json").exists()
+    }
+
+    /// Write `kix-upgrade.json` as Kix 0.15 does for the upgrade in the
+    /// cache, with `status`, and remove the state from the cache.
+    fn as_an_older_kix(&self, status: &str) {
+        let mut state = self.state();
+        state["schema"] = format!("{}/upgrade/v1", kix::manifest::keys::DOMAIN).into();
+        state["status"] = status.into();
+        state["before"] = serde_json::json!(self.upgrade_cache().join("before"));
+        state["records"] = serde_json::json!({});
+        state["sensitiveChanges"] = 0.into();
+        self.write("kix-upgrade.json", &state.to_string());
+        std::fs::remove_file(self.upgrade_cache().join("unfinished.json")).unwrap();
     }
 
     fn installed(&self) -> Vec<String> {
@@ -470,7 +502,7 @@ fn dry_run_lists_the_steps_and_records_and_changes_nothing() {
     // The steps are printed only with -v.
     assert!(!out.contains("Stepping plan"), "{out}");
     assert_eq!(s.pinned(), "9.1.0");
-    assert!(!s.project.join("kix-upgrade.json").exists());
+    assert!(!s.unfinished());
     assert!(s.installed().is_empty());
 }
 
@@ -536,20 +568,9 @@ fn a_jump_that_builds_pins_the_target_and_removes_nothing_it_keeps() {
     assert!(calls.contains("9.3.0 export west"), "{calls}");
     assert!(!calls.contains("9.2.1"), "{calls}");
     assert_eq!(s.installed(), ["9.1.0", "9.3.0"]);
-    let state = s.state();
-    assert_eq!(
-        state["schema"],
-        format!("{}/upgrade/v1", kix::manifest::keys::DOMAIN)
-    );
-    assert_eq!(state["status"], "needs-person");
-    assert_eq!(state["from"], "9.1.0");
-    assert_eq!(state["to"], "9.3.0");
-    assert_eq!(
-        state["records"]["error"],
-        serde_json::json!(["K0001", "K0002"])
-    );
-    assert!(state.get("unexplainedChanges").is_none());
-    assert_eq!(state["sensitiveChanges"], 0);
+    assert!(!s.unfinished());
+    // Nothing but the pin changed in the project.
+    assert!(!s.project.join("kix-upgrade.json").exists());
 }
 
 #[test]
@@ -582,7 +603,6 @@ fn a_failed_jump_steps_and_stops_at_the_first_failing_minor_then_resumes() {
     );
     assert_eq!(s.pinned(), "9.2.1");
     let state = s.state();
-    assert_eq!(state["status"], "fix-needed");
     let steps: Vec<(String, String)> = state["steps"]
         .as_array()
         .unwrap()
@@ -629,7 +649,7 @@ fn a_failed_jump_steps_and_stops_at_the_first_failing_minor_then_resumes() {
     std::fs::remove_file(s.project.join("fake/fail-9.3.0")).unwrap();
     let (code, out) = s.upgrade(&[]);
     assert_eq!(code, 0, "{out}");
-    assert_eq!(s.state()["status"], "done");
+    assert!(!s.unfinished());
     assert_eq!(s.pinned(), "9.3.0");
 }
 
@@ -660,7 +680,7 @@ fn a_required_stop_ends_the_upgrade_at_that_minor() {
         "{out}"
     );
     assert_eq!(s.pinned(), "9.2.1");
-    assert_eq!(s.state()["status"], "required-stop");
+    assert!(!s.unfinished());
 }
 
 /// A program that runs an upgrade reads one document from stdout however the
@@ -701,10 +721,6 @@ fn the_json_report_says_how_an_upgrade_ended() {
     assert_eq!(note["touches_data"], true);
     assert_eq!(note["release"], "9.3.0");
 
-    s.kix()
-        .args(["upgrade", "--acknowledge", "move-data"])
-        .assert()
-        .success();
     let (code, again, _) = s.report(&[]);
     assert_eq!(code, 0);
     assert_eq!(again["result"], "nothing_to_do", "{again}");
@@ -799,9 +815,7 @@ fn a_sensitive_change_needs_a_person() {
         out.contains("Upgraded to Kix 9.3.0, but review before deploying:\n  1. 1 ClusterRole changed in cluster west\n     (ClusterRole.rbac.authorization.k8s.io/db-reader).\n  2. 1 object changed in cluster west; read the changes above, or run `kix plan\n     west`, before you deploy.\n"),
         "{out}"
     );
-    let state = s.state();
-    assert_eq!(state["status"], "needs-person");
-    assert_eq!(state["sensitiveChanges"], 1);
+    assert!(!s.unfinished());
 }
 
 #[test]
@@ -829,70 +843,28 @@ fn lines_that_use_a_changed_flag_are_listed() {
         "{out}"
     );
     assert!(!out.contains("CHANGELOG.md:"), "{out}");
-    assert_eq!(s.state()["cliHits"][0]["file"], "ci/deploy.sh");
 }
 
+/// `kix upgrade` says which changes move stored data. The deploy goes ahead,
+/// and its plan warns.
 #[test]
-fn a_data_change_stops_deploys_until_acknowledged() {
+fn a_data_change_is_reviewed_and_does_not_hold_a_deploy() {
     let s = Setup::new();
-    s.releases(vec![serde_json::json!({
-        "name": "move-data",
-        "kind": "silent",
-        "packages": ["db"],
-        "touchesData": true,
-        "body": "`db` keeps its data in a new volume.",
-    })]);
+    s.releases(vec![data_record("move-data", "db")]);
     let (code, out) = s.upgrade(&[]);
     assert_eq!(code, 3, "{out}");
-    assert!(out.contains("kix upgrade --acknowledge move-data"), "{out}");
-
-    // Set as if selection chose this Kix, which it does in a real project.
-    let chosen = |mut cmd: Command| {
-        cmd.env("KIX_SELECTED_BY", "/usr/bin/kix");
-        cmd
-    };
-    chosen(s.kix())
-        .args(["deploy", "east"])
-        .assert()
-        .code(1)
-        .stderr(predicate::str::starts_with(
-            "Deploy blocked: upgrade to Kix 9.3.0 includes an unacknowledged data migration.",
-        ))
-        .stderr(predicate::str::contains(
-            "  [move-data] (9.3.0, moves stored data):\n    `db` keeps its data in a new volume.",
-        ))
-        .stderr(predicate::str::contains(
-            "  kix upgrade --acknowledge move-data\n",
-        ));
-
-    s.kix()
-        .args(["upgrade", "--acknowledge", "nope"])
-        .assert()
-        .code(1)
-        .stdout(predicate::str::contains("(pending: move-data)"));
-    s.kix()
-        .args(["upgrade", "--acknowledge", "move-data"])
-        .assert()
-        .success()
-        .stdout("Acknowledged move-data in kix-upgrade.json. You can now run `kix deploy`.\n");
-    assert_eq!(s.state()["acknowledged"], serde_json::json!(["move-data"]));
-
-    // The deploy now goes past the check and starts to build, which stops
-    // at once for want of a Kix runtime.
-    let runtime = s.cache.join("empty-runtime");
-    std::fs::create_dir_all(&runtime).unwrap();
-    let out = chosen(s.kix())
-        .env("KIX_RUNTIME_DIR", &runtime)
-        .args(["deploy", "east"])
-        .output()
-        .unwrap();
-    let all = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+    assert!(
+        out.contains("[move-data] moves stored data in db; read the release note above"),
+        "{out}"
     );
-    assert!(all.contains("Building cluster 'east'"), "{all}");
-    assert!(!all.contains("move-data"), "{all}");
+    let (_, out) = deploy(&s);
+    assert!(out.contains("Building cluster 'east'"), "{out}");
+    assert!(!out.contains("move-data"), "{out}");
+
+    let (code, out) = s.upgrade(&["--acknowledge", "move-data", "move-more", "and-more"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("[K1868]"), "{out}");
+    assert!(out.contains("`kix plan`"), "{out}");
 }
 
 #[test]
@@ -952,16 +924,11 @@ fn a_silent_record_applies_whatever_the_instance_is_called() {
     s.releases(vec![data_record("move-web-data", "web")]);
     let (code, out) = s.upgrade(&[]);
     assert_eq!(code, 3, "{out}");
-    let state = s.state();
-    assert_eq!(state["status"], "needs-person");
-    assert_eq!(state["dataChanges"][0]["reference"], "move-web-data");
-    let (code, out) = deploy(&s);
-    assert_eq!(code, 1, "{out}");
-    assert!(out.contains("move-web-data"), "{out}");
+    assert_eq!(data_changes(&out), ["move-web-data"]);
 }
 
 #[test]
-fn a_data_record_for_a_package_no_cluster_installs_does_not_block_deploys() {
+fn a_data_record_for_a_package_no_cluster_installs_needs_no_review() {
     let s = Setup::new();
     s.releases(vec![
         data_record("move-registry-data", "harbor"),
@@ -971,29 +938,17 @@ fn a_data_record_for_a_package_no_cluster_installs_does_not_block_deploys() {
     assert_eq!(code, 3, "{out}");
     // The release notes still list it, without the mark for a package in use.
     assert!(out.contains("[move-registry-data] harbor"), "{out}");
-    let state = s.state();
-    assert_eq!(
-        state["dataChanges"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|d| d["reference"].as_str().unwrap())
-            .collect::<Vec<_>>(),
-        ["move-db-data"]
-    );
-    let (code, out) = s.upgrade(&["--acknowledge", "move-db-data"]);
-    assert_eq!(code, 0, "{out}");
-    let (_, out) = deploy(&s);
-    assert!(out.contains("Building cluster 'east'"), "{out}");
+    assert_eq!(data_changes(&out), ["move-db-data"]);
 }
 
-/// Return the references of the data changes in the state of `s`.
-fn data_changes(s: &Setup) -> Vec<String> {
-    s.state()["dataChanges"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|d| d["reference"].as_str().unwrap().to_string())
+/// Return the references of the data changes that the review list of a
+/// finished upgrade names.
+fn data_changes(out: &str) -> Vec<String> {
+    let (_, review) = out.split_once("review before deploying:").unwrap();
+    review
+        .lines()
+        .filter_map(|l| l.split_once("] moves stored data"))
+        .map(|(l, _)| l.rsplit_once('[').unwrap().1.to_string())
         .collect()
 }
 
@@ -1006,11 +961,7 @@ fn a_package_only_the_new_build_installs_counts() {
     let (code, out) = s.upgrade(&[]);
     assert_eq!(code, 3, "{out}");
     assert!(out.contains("  * [move-cache-data] cache"), "{out}");
-    assert_eq!(data_changes(&s), ["move-cache-data"]);
-    assert_eq!(
-        s.state()["packageIdsInUse"],
-        serde_json::json!(["cache", "db", "web"])
-    );
+    assert_eq!(data_changes(&out), ["move-cache-data"]);
 }
 
 /// Install the experimental package `keycloak` in cluster `east`, and make
@@ -1031,22 +982,19 @@ fn a_graduated_package_counts() {
     let (code, out) = s.upgrade(&[]);
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("Stopped at Kix 9.3.0"), "{out}");
-    assert_eq!(data_changes(&s), ["move-keycloak-data"]);
 
     // The person renames the package, and the resume finishes.
     std::fs::remove_file(s.project.join("fake/fail-9.3.0-east")).unwrap();
     let (code, out) = s.upgrade(&[]);
     assert_eq!(code, 3, "{out}");
     assert!(out.contains("  * [move-keycloak-data] keycloak"), "{out}");
-    assert_eq!(data_changes(&s), ["move-keycloak-data"]);
-    assert_eq!(
-        s.state()["packageIdsInUse"],
-        serde_json::json!(["db", "experimental/keycloak", "keycloak", "web"])
-    );
+    assert_eq!(data_changes(&out), ["move-keycloak-data"]);
 }
 
+/// Until every cluster built, the packages in use are not known, so the
+/// report names every data change.
 #[test]
-fn a_stopped_upgrade_blocks_deploys_for_every_data_record() {
+fn the_report_of_a_stopped_upgrade_names_every_data_record() {
     let s = Setup::new();
     s.releases(vec![
         data_record("move-keycloak-data", "keycloak"),
@@ -1055,35 +1003,16 @@ fn a_stopped_upgrade_blocks_deploys_for_every_data_record() {
     // Only east would install `keycloak`, and east fails at that step, so
     // no complete build names the package yet.
     graduate_keycloak(&s);
-    let (code, out) = s.upgrade(&[]);
-    assert_eq!(code, 1, "{out}");
-    let state = s.state();
-    assert_eq!(state["status"], "fix-needed");
-    assert!(state.get("packageIdsInUse").is_none(), "{state}");
-    assert_eq!(
-        data_changes(&s),
-        ["move-keycloak-data", "move-registry-data"]
-    );
-    let (code, out) = deploy(&s);
-    assert_eq!(code, 1, "{out}");
-    assert!(out.contains("move-keycloak-data"), "{out}");
-}
-
-#[test]
-fn a_resume_that_stops_before_it_builds_keeps_every_data_record() {
-    let s = Setup::new();
-    s.releases(vec![data_record("move-registry-data", "harbor")]);
-    s.write("fake/fail-9.3.0", "");
-    let system = kix::release::system().unwrap();
-    let archive = s.site.join(format!("download/9.2.1/kix-{system}.tar.gz"));
-    std::fs::rename(&archive, archive.with_extension("hidden")).unwrap();
-    let (code, out) = s.upgrade(&[]);
-    assert_eq!(code, 1, "{out}");
-    assert_eq!(data_changes(&s), ["move-registry-data"]);
-    let (code, out) = s.upgrade(&[]);
-    assert_eq!(code, 1, "{out}");
-    assert!(out.contains("Cannot download Kix 9.2.1"), "{out}");
-    assert_eq!(data_changes(&s), ["move-registry-data"]);
+    let (code, report, text) = s.report(&[]);
+    assert_eq!(code, 1, "{text}");
+    let data: Vec<&str> = report["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["touches_data"] == true)
+        .map(|n| n["reference"].as_str().unwrap())
+        .collect();
+    assert_eq!(data, ["move-keycloak-data", "move-registry-data"]);
 }
 
 #[test]
@@ -1098,38 +1027,7 @@ fn a_build_that_names_no_package_leaves_the_packages_unknown() {
     }
     let (code, out) = s.upgrade(&[]);
     assert_eq!(code, 3, "{out}");
-    let state = s.state();
-    assert!(state.get("packageIdsInUse").is_none(), "{state}");
-    assert_eq!(data_changes(&s), ["move-registry-data"]);
-}
-
-#[test]
-fn an_acknowledgement_given_while_stopped_survives_the_finish() {
-    let s = Setup::new();
-    s.releases(vec![
-        data_record("move-db-data", "db"),
-        data_record("move-registry-data", "harbor"),
-    ]);
-    s.write("fake/fail-9.2.1", "");
-    s.write("fake/fail-9.3.0", "");
-    let (code, out) = s.upgrade(&[]);
-    assert_eq!(code, 1, "{out}");
-    let (code, out) = s.upgrade(&["--acknowledge", "move-db-data", "move-registry-data"]);
-    assert_eq!(code, 0, "{out}");
-
-    std::fs::remove_file(s.project.join("fake/fail-9.2.1")).unwrap();
-    std::fs::remove_file(s.project.join("fake/fail-9.3.0")).unwrap();
-    let (code, out) = s.upgrade(&[]);
-    assert_eq!(code, 3, "{out}");
-    assert!(!out.contains("--acknowledge"), "{out}");
-    // `harbor` is not installed, so its change and acknowledgement go.
-    assert_eq!(data_changes(&s), ["move-db-data"]);
-    assert_eq!(
-        s.state()["acknowledged"],
-        serde_json::json!(["move-db-data"])
-    );
-    let (_, out) = deploy(&s);
-    assert!(out.contains("Building cluster 'east'"), "{out}");
+    assert_eq!(data_changes(&out), ["move-registry-data"]);
 }
 
 #[test]
@@ -1143,15 +1041,9 @@ fn a_resume_reads_the_packages_from_the_builds() {
     s.write("fake/fail-9.3.0", "");
     let (code, out) = s.upgrade(&[]);
     assert_eq!(code, 1, "{out}");
-    assert_eq!(s.state()["status"], "fix-needed");
-    // Until the upgrade finishes, every data record counts.
-    assert_eq!(data_changes(&s), ["move-cache-data", "move-registry-data"]);
 
-    // A saved list is not read: the resume reads the cached baseline and
-    // the new builds, in which 9.3.0 adds the package `cache`.
-    let mut state = s.state();
-    state["packageIdsInUse"] = serde_json::json!(["harbor"]);
-    s.write("kix-upgrade.json", &state.to_string());
+    // The resume reads the cached baseline and the new builds, in which
+    // 9.3.0 adds the package `cache`.
     std::fs::remove_file(s.project.join("fake/fail-9.2.1")).unwrap();
     std::fs::remove_file(s.project.join("fake/fail-9.3.0")).unwrap();
     std::fs::remove_file(s.project.join("fake/calls.log")).unwrap();
@@ -1160,11 +1052,7 @@ fn a_resume_reads_the_packages_from_the_builds() {
     let (code, out) = s.upgrade(&[]);
     assert_eq!(code, 3, "{out}");
     assert!(!s.calls().contains("9.1.0 "), "{}", s.calls());
-    assert_eq!(data_changes(&s), ["move-cache-data"]);
-    assert_eq!(
-        s.state()["packageIdsInUse"],
-        serde_json::json!(["cache", "db", "web"])
-    );
+    assert_eq!(data_changes(&out), ["move-cache-data"]);
 }
 
 #[test]
@@ -1199,18 +1087,11 @@ fn an_upgrade_between_prereleases_lists_only_the_newer_records() {
     assert!(!out.contains("[early]"), "{out}");
     assert!(out.contains("[late]"), "{out}");
     assert!(out.contains("[edited]"), "{out}");
-    let state = s.state();
-    let refs: Vec<&str> = state["dataChanges"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|d| d["reference"].as_str().unwrap())
-        .collect();
-    assert_eq!(refs, ["edited", "late"], "{state}");
+    assert_eq!(data_changes(&out), ["edited", "late"]);
 }
 
 #[test]
-fn a_silent_record_without_data_needs_a_person_and_does_not_block_deploys() {
+fn a_silent_record_without_data_needs_a_person() {
     let s = Setup::new();
     s.releases(vec![serde_json::json!({
         "name": "new-default",
@@ -1220,44 +1101,11 @@ fn a_silent_record_without_data_needs_a_person_and_does_not_block_deploys() {
     })]);
     let (code, out) = s.upgrade(&[]);
     assert_eq!(code, 3, "{out}");
-    let state = s.state();
-    assert_eq!(state["status"], "needs-person");
-    assert_eq!(
-        state["records"]["silent"],
-        serde_json::json!(["new-default"])
+    assert!(
+        out.contains("[new-default] changes runtime behavior in web"),
+        "{out}"
     );
-    assert_eq!(state["dataChanges"], serde_json::json!([]));
-    let (_, out) = deploy(&s);
-    assert!(out.contains("Building cluster 'east'"), "{out}");
-}
-
-#[test]
-fn a_second_upgrade_waits_for_acknowledged_data_changes() {
-    let s = Setup::new();
-    s.releases(vec![data_record("move-data", "db")]);
-    let (code, _) = s.upgrade(&["--to", "9.2.1"]);
-    // 9.2.1 carries no data change; the first upgrade stops at 9.2.1.
-    assert_eq!(code, 0);
-    s.upgrade(&[]);
-    assert_eq!(s.pinned(), "9.3.0");
-    let before = s.read("kix-upgrade.json");
-
-    s.publish("9.4.0", "2026-04-01", Some(serde_json::json!([])));
-    let (code, out) = s.upgrade(&[]);
-    assert_eq!(code, 1, "{out}");
-    assert!(out.contains("--acknowledge move-data"), "{out}");
-    assert_eq!(s.read("kix-upgrade.json"), before);
-    assert_eq!(s.pinned(), "9.3.0");
-
-    s.kix()
-        .args(["upgrade", "--acknowledge", "move-data"])
-        .assert()
-        .success();
-    let (code, out) = s.upgrade(&[]);
-    assert_eq!(code, 0, "{out}");
-    assert_eq!(s.pinned(), "9.4.0");
-    // An acknowledgement belongs to the upgrade it was given for.
-    assert_eq!(s.state()["acknowledged"], serde_json::json!([]));
+    assert_eq!(data_changes(&out), Vec::<String>::new());
 }
 
 #[test]
@@ -1280,32 +1128,208 @@ fn resuming_works_out_a_required_stop_again() {
     s.write("fake/fail-9.2.1", "");
     let (code, out) = s.upgrade(&[]);
     assert_eq!(code, 1, "{out}");
-    assert_eq!(s.state()["status"], "fix-needed");
     assert_eq!(s.state()["to"], "9.2.1");
 
     std::fs::remove_file(s.project.join("fake/fail-9.2.1")).unwrap();
     let (code, out) = s.upgrade(&[]);
     assert_eq!(code, 3, "{out}");
-    assert_eq!(s.state()["status"], "required-stop");
+    assert!(!s.unfinished());
     assert_eq!(s.pinned(), "9.2.1");
 }
 
+/// Without the first builds there is nothing to compare with, so the upgrade
+/// starts again from the version the project is on.
 #[test]
-fn resuming_without_the_first_builds_is_refused() {
+fn an_upgrade_without_its_first_builds_starts_again() {
     let s = Setup::new();
     s.releases(vec![]);
     s.write("fake/fail-9.3.0", "");
     s.write("fake/fail-9.2.1", "");
     let (code, _) = s.upgrade(&[]);
     assert_eq!(code, 1);
-    let before = std::path::PathBuf::from(s.state()["before"].as_str().unwrap());
-    std::fs::remove_dir_all(&before).unwrap();
-    std::fs::remove_file(s.project.join("fake/calls.log")).unwrap();
+    assert_eq!(s.pinned(), "9.2.1");
+    std::fs::remove_dir_all(s.upgrade_cache().join("before")).unwrap();
+    std::fs::remove_file(s.project.join("fake/fail-9.2.1")).unwrap();
+    std::fs::remove_file(s.project.join("fake/fail-9.3.0")).unwrap();
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.starts_with("Upgrading Kix 9.2.1 -> 9.3.0\n"), "{out}");
+    assert_eq!(s.pinned(), "9.3.0");
+}
+
+/// Restoring the files from git undoes a stopped upgrade. The next run then
+/// compares with new builds of the project, not with the old ones.
+#[test]
+fn an_upgrade_undone_in_git_starts_again() {
+    let s = Setup::new();
+    s.releases(vec![]);
+    let (flake, lock) = (s.read("flake.nix"), s.read("flake.lock"));
+    s.write("fake/fail-9.3.0", "");
+    s.write("fake/fail-9.2.1", "");
     let (code, out) = s.upgrade(&[]);
     assert_eq!(code, 1, "{out}");
-    assert!(out.contains("kix-upgrade.json"), "{out}");
-    assert_eq!(s.calls(), "", "Kix built nothing");
+    assert!(s.unfinished());
+
+    s.write("flake.nix", &flake);
+    s.write("flake.lock", &lock);
+    std::fs::remove_file(s.project.join("fake/fail-9.2.1")).unwrap();
+    std::fs::remove_file(s.project.join("fake/fail-9.3.0")).unwrap();
+    std::fs::remove_file(s.project.join("fake/calls.log")).unwrap();
+    let (code, out) = s.upgrade(&["--to", "9.2"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.starts_with("Upgrading Kix 9.1.0 -> 9.2.1\n"), "{out}");
+    assert!(s.calls().contains("9.1.0 export"), "{}", s.calls());
+    assert!(!s.unfinished());
+}
+
+/// The upgrade failed at 9.3.0 and then at 9.2.1. When 9.3.0 arrives in
+/// another way, such as from a colleague, the old upgrade must not move the
+/// project back to 9.2.1.
+#[test]
+fn an_upgrade_someone_else_finished_does_not_go_back() {
+    let s = Setup::new();
+    s.releases(vec![]);
+    s.write("fake/fail-9.3.0", "");
+    s.write("fake/fail-9.2.1", "");
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 1, "{out}");
     assert_eq!(s.pinned(), "9.2.1");
+
+    s.pin_to("9.3.0");
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("Resuming"), "{out}");
+    assert_eq!(s.pinned(), "9.3.0");
+}
+
+/// New builds replace the ones an unfinished upgrade goes on from, so that
+/// upgrade is over even when the new one does not get past them.
+#[test]
+fn new_first_builds_end_an_unfinished_upgrade() {
+    let s = Setup::new();
+    s.releases(vec![]);
+    s.write("fake/fail-9.3.0", "");
+    s.write("fake/fail-9.2.1", "");
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 1, "{out}");
+    s.pin_to("9.1.0");
+    s.write("fake/fail-9.1.0", "");
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("No project files were modified."), "{out}");
+    s.pin_to("9.2.1");
+    std::fs::remove_file(s.project.join("fake/fail-9.2.1")).unwrap();
+    std::fs::remove_file(s.project.join("fake/fail-9.3.0")).unwrap();
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.starts_with("Upgrading Kix 9.2.1 -> 9.3.0\n"), "{out}");
+}
+
+/// A run that pinned nothing starts again, so its message repeats `--to`.
+#[test]
+fn a_tag_that_cannot_be_locked_names_the_whole_command() {
+    let s = Setup::new();
+    s.releases(vec![]);
+    git(
+        std::path::Path::new(s.library.strip_prefix("git+file://").unwrap()),
+        &["tag", "-d", "v9.2.0"],
+    );
+    let (code, out) = s.upgrade(&["--to", "9.2.0"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.ends_with("then run `kix upgrade --to 9.2.0` again.\n"),
+        "{out}"
+    );
+    assert_eq!(s.pinned(), "9.1.0");
+}
+
+/// The last cluster of an input moves away while the upgrade of that input
+/// is unfinished. Upgrading the input then only pins it, and ends the
+/// upgrade.
+#[test]
+fn an_input_without_clusters_ends_its_unfinished_upgrade() {
+    let s = Setup::new();
+    s.releases(vec![]);
+    two_versions(&s);
+    s.write("fake/fail-9.2.0", "");
+    let (code, out) = s.upgrade(&["kix-stable", "--to", "9.2.0"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(s.unfinished());
+    s.write(
+        "kix.toml",
+        "[versions]\nkix = [\"east\", \"west\"]\nkix-stable = []\n",
+    );
+    let (code, out) = s.upgrade(&["kix-stable", "--to", "9.2.0"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!s.unfinished());
+}
+
+/// Kix 0.15 kept the state in the project. The first run of this Kix goes on
+/// from it and deletes the file.
+#[test]
+fn an_unfinished_upgrade_of_an_older_kix_goes_on() {
+    let s = Setup::new();
+    s.releases(vec![]);
+    s.write("fake/fail-9.3.0", "");
+    s.write("fake/fail-9.2.1", "");
+    let (code, _) = s.upgrade(&[]);
+    assert_eq!(code, 1);
+    s.as_an_older_kix("fix-needed");
+
+    // A run that changes nothing leaves the file, and a refusal names it.
+    let (code, out) = s.upgrade(&["--dry-run"]);
+    assert_eq!(code, 0, "{out}");
+    let path = s.project.join("kix-upgrade.json");
+    two_versions_in_kix_toml(&s);
+    let (code, out) = s.upgrade(&["kix-stable", "--to", "9.3.0"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains(&format!("or delete {} to discard it.", path.display())),
+        "{out}"
+    );
+    assert!(path.exists());
+    std::fs::remove_file(s.project.join("kix.toml")).unwrap();
+
+    std::fs::remove_file(s.project.join("fake/fail-9.2.1")).unwrap();
+    std::fs::remove_file(s.project.join("fake/fail-9.3.0")).unwrap();
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.starts_with("Resuming upgrade Kix 9.1.0 -> 9.3.0"),
+        "{out}"
+    );
+    assert!(
+        out.contains("Deleted kix-upgrade.json, which Kix no longer uses. If it is in git, commit the deletion.\n"),
+        "{out}"
+    );
+    assert!(!s.project.join("kix-upgrade.json").exists());
+    assert!(!s.unfinished());
+}
+
+/// A finished upgrade of an older Kix may list data changes nobody
+/// acknowledged. They hold back neither a deploy nor the next upgrade.
+#[test]
+fn a_finished_upgrade_of_an_older_kix_holds_nothing_back() {
+    let s = Setup::new();
+    s.releases(vec![]);
+    s.write("fake/fail-9.3.0", "");
+    s.write("fake/fail-9.2.1", "");
+    let (code, _) = s.upgrade(&[]);
+    assert_eq!(code, 1);
+    s.as_an_older_kix("needs-person");
+    std::fs::remove_file(s.project.join("fake/fail-9.2.1")).unwrap();
+    std::fs::remove_file(s.project.join("fake/fail-9.3.0")).unwrap();
+    let mut file: serde_json::Value = serde_json::from_str(&s.read("kix-upgrade.json")).unwrap();
+    file["dataChanges"] =
+        serde_json::json!([{"reference": "move-data", "release": "9.2.1", "body": "Moved."}]);
+    s.write("kix-upgrade.json", &file.to_string());
+
+    let (_, out) = deploy(&s);
+    assert!(out.contains("Building cluster 'east'"), "{out}");
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("Upgrading Kix 9.2.1 -> 9.3.0"), "{out}");
+    assert!(!s.project.join("kix-upgrade.json").exists());
 }
 
 #[test]
@@ -1344,9 +1368,6 @@ fn an_explained_sensitive_change_still_needs_a_person() {
     }
     let (code, out) = s.upgrade(&[]);
     assert_eq!(code, 3, "{out}");
-    let state = s.state();
-    assert_eq!(state["sensitiveChanges"], 2);
-    assert_eq!(state["status"], "needs-person");
 }
 
 #[test]
@@ -1365,9 +1386,6 @@ fn a_plain_change_needs_a_person() {
     );
     let (code, out) = s.upgrade(&[]);
     assert_eq!(code, 3, "{out}");
-    let state = s.state();
-    assert_eq!(state["status"], "needs-person");
-    assert_eq!(state["sensitiveChanges"], 0);
     assert!(
         out.contains("  1. 2 objects changed in cluster east;"),
         "{out}"
@@ -1396,7 +1414,6 @@ fn an_interrupted_run_leaves_a_state_and_resumes() {
         "{out}"
     );
     let state = s.state();
-    assert_eq!(state["status"], "fix-needed");
     let last = state["steps"].as_array().unwrap().last().unwrap().clone();
     assert_eq!(last["version"], "9.2.1");
     assert_eq!(last["result"], "started");
@@ -1409,7 +1426,7 @@ fn an_interrupted_run_leaves_a_state_and_resumes() {
     // The project is pinned to the target from the failed jump, so the
     // opening line names no step.
     assert!(
-        out.starts_with("Resuming upgrade Kix 9.1.0 -> 9.3.0 (reusing 9.1.0 baseline)\n\n"),
+        out.starts_with("Resuming upgrade Kix 9.1.0 -> 9.3.0 (reusing 9.1.0 baseline)\nThe 9.1.0 baseline is from "),
         "{out}"
     );
     assert!(
@@ -1418,7 +1435,7 @@ fn an_interrupted_run_leaves_a_state_and_resumes() {
     );
     assert!(!s.calls().contains("9.1.0 "), "{}", s.calls());
     assert!(s.calls().contains("9.2.1 export"), "{}", s.calls());
-    assert_eq!(s.state()["status"], "done");
+    assert!(!s.unfinished());
     assert_eq!(s.pinned(), "9.3.0");
 }
 
@@ -1517,8 +1534,6 @@ fn lock_flake(dir: &Path) {
 
 /// Needs a Kix runtime (`KIX_RUNTIME_DIR` in the development shell), since
 /// Kix reads the library input with Nix.
-/// Needs a Kix runtime (`KIX_RUNTIME_DIR` in the development shell), since
-/// Kix reads the library input with Nix.
 #[test]
 fn two_urls_kix_cannot_tell_apart_stop_for_an_edit_before_installing() {
     let s = Setup::new();
@@ -1542,24 +1557,39 @@ fn two_urls_kix_cannot_tell_apart_stop_for_an_edit_before_installing() {
         "{out}"
     );
     assert!(
-        out.contains("flake.nix and flake.lock were not changed. Upgrade state is saved in kix-upgrade.json (the 9.1.0 baseline build is cached)."),
+        out.contains("flake.nix and flake.lock were not changed."),
         "{out}"
     );
     assert!(
         out.trim_end().ends_with("then run `kix upgrade` again."),
         "{out}"
     );
-    assert_eq!(s.state()["status"], "edit-needed");
     assert_eq!(s.read("flake.nix"), flake);
     assert_eq!(s.read("flake.lock"), lock);
     assert_eq!(s.installed(), ["9.1.0"]);
+    // The next run also goes on from the state an older Kix wrote here.
+    let mut state = s.state();
+    state["steps"][0]["result"] = "started".into();
+    s.write_state(&state);
+    s.as_an_older_kix("edit-needed");
 
-    // After the person's edit, the rerun resumes from the version the
-    // project is still on, locks the tag, and finishes.
+    // After the person's edit, a rerun that stops before the pin keeps the
+    // edit.
     s.write("flake.nix", &flake.replacen("v9.1.0", "v9.3.0", 1));
+    let system = kix::release::system().unwrap();
+    let archive = s.site.join(format!("download/9.3.0/kix-{system}.tar.gz"));
+    let hidden = archive.with_extension("hidden");
+    std::fs::rename(&archive, &hidden).unwrap();
+    let (code, out) = s.upgrade(&[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("Cannot download Kix 9.3.0: "), "{out}");
+    std::fs::rename(&hidden, &archive).unwrap();
+
+    // The next one resumes from the version the project is still on, locks
+    // the tag, and finishes.
     let (code, out) = s.upgrade(&[]);
     assert!(
-        out.starts_with("Resuming upgrade Kix 9.1.0 -> 9.3.0 (reusing 9.1.0 baseline)\n"),
+        out.contains("Resuming upgrade Kix 9.1.0 -> 9.3.0 (reusing 9.1.0 baseline)\n"),
         "{out}"
     );
     assert!(
@@ -1586,7 +1616,7 @@ fn a_project_that_does_not_build_now_is_left_alone() {
         "{out}"
     );
     assert_eq!(s.pinned(), "9.1.0");
-    assert!(!s.project.join("kix-upgrade.json").exists());
+    assert!(!s.unfinished());
 }
 
 #[test]
@@ -1629,7 +1659,7 @@ fn a_range_without_listed_notes_says_so() {
         out.ends_with("Upgraded to Kix 9.2.0. Ready to deploy.\n"),
         "{out}"
     );
-    assert_eq!(s.state()["status"], "done");
+    assert!(!s.unfinished());
 }
 
 #[test]
@@ -1703,7 +1733,7 @@ fn a_resumed_upgrade_keeps_its_prerelease_target() {
         "{out}"
     );
     assert_eq!(s.pinned(), "9.2.0-rc.1");
-    assert_eq!(s.state()["status"], "done");
+    assert!(!s.unfinished());
 }
 
 #[test]
@@ -1734,16 +1764,14 @@ fn a_resume_of_a_state_without_its_request_asks_for_to() {
     s.write("fake/fail-9.2.0-rc.1", "");
     let (code, out) = s.upgrade(&["--to", "9.2.0-rc.1"]);
     assert_eq!(code, 1, "{out}");
-    let mut state = s.state();
-    assert_eq!(state["requested"], "9.2.0-rc.1");
+    assert_eq!(s.state()["requested"], "9.2.0-rc.1");
 
     // A Kix that did not record the request wrote this state. Aiming at the
     // latest release, 9.3.0, would leave the prerelease track unasked.
+    s.as_an_older_kix("fix-needed");
+    let mut state: serde_json::Value = serde_json::from_str(&s.read("kix-upgrade.json")).unwrap();
     state.as_object_mut().unwrap().remove("requested");
-    s.write(
-        "kix-upgrade.json",
-        &serde_json::to_string_pretty(&state).unwrap(),
-    );
+    s.write("kix-upgrade.json", &state.to_string());
     let lock = s.read("flake.lock");
     std::fs::remove_file(s.project.join("fake/fail-9.2.0-rc.1")).unwrap();
     let (code, out) = s.upgrade(&[]);
@@ -1775,7 +1803,7 @@ fn the_version_the_project_is_on_needs_no_release_index() {
     assert_eq!(code, 0, "{out}");
     assert_eq!(out, "Already on Kix 9.1.0. Nothing to upgrade.\n");
     assert_eq!(s.read("flake.lock"), lock);
-    assert!(!s.project.join("kix-upgrade.json").exists());
+    assert!(!s.unfinished());
 }
 
 #[test]
@@ -1806,7 +1834,7 @@ fn an_older_target_is_refused_and_changes_nothing() {
     assert_eq!(out, refused);
     assert_eq!(s.read("flake.nix"), moved);
     assert_eq!(s.read("flake.lock"), lock);
-    assert!(!s.project.join("kix-upgrade.json").exists());
+    assert!(!s.unfinished());
 }
 
 #[test]
@@ -1893,6 +1921,10 @@ fn two_versions(s: &Setup) {
         &project_flake(&[("kix", &url), ("kix-stable", &url)]),
     );
     lock_flake(&s.project);
+    two_versions_in_kix_toml(s);
+}
+
+fn two_versions_in_kix_toml(s: &Setup) {
     s.write(
         "kix.toml",
         "[versions]\nkix = [\"east\"]\nkix-stable = [\"west\"]\n",
@@ -1914,7 +1946,7 @@ fn an_upgrade_moves_only_the_input_kix_and_builds_only_its_clusters() {
     let s = Setup::new();
     s.releases(vec![]);
     two_versions(&s);
-    let (code, out) = s.upgrade(&["--to", "9.2.0"]);
+    let (code, report, out) = s.report(&["--to", "9.2.0"]);
     assert_eq!(code, 0, "{out}");
     assert!(
         out.contains("Input `kix` in flake.nix, used by east"),
@@ -1926,7 +1958,7 @@ fn an_upgrade_moves_only_the_input_kix_and_builds_only_its_clusters() {
     assert!(calls.contains("export east"), "{calls}");
     assert!(!calls.contains("west"), "{calls}");
     assert!(!calls.contains("list clusters"), "{calls}");
-    assert_eq!(s.state()["clusters"], serde_json::json!(["east"]));
+    assert_eq!(report["clusters"], serde_json::json!(["east"]));
 }
 
 #[test]
@@ -1937,7 +1969,7 @@ fn a_named_input_moves_to_the_version_kix_is_on() {
     let (code, out) = s.upgrade(&["--to", "9.2.0"]);
     assert_eq!(code, 0, "{out}");
 
-    let (code, out) = s.upgrade(&["kix-stable"]);
+    let (code, report, out) = s.report(&["kix-stable"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.starts_with("Upgrading Kix 9.1.0 -> 9.2.0\n"), "{out}");
     assert!(
@@ -1954,8 +1986,8 @@ fn a_named_input_moves_to_the_version_kix_is_on() {
     );
     assert_eq!(locked_tag(&s, "kix"), "refs/tags/v9.2.0");
     assert_eq!(locked_tag(&s, "kix-stable"), "refs/tags/v9.2.0");
-    assert_eq!(s.state()["input"], "kix-stable");
-    assert_eq!(s.state()["clusters"], serde_json::json!(["west"]));
+    assert_eq!(report["input"], "kix-stable");
+    assert_eq!(report["clusters"], serde_json::json!(["west"]));
 
     let (code, out) = s.upgrade(&["kix-stable"]);
     assert_eq!(code, 0, "{out}");
@@ -1969,11 +2001,11 @@ fn an_input_may_pin_a_newer_version_than_kix() {
     let s = Setup::new();
     s.releases(vec![]);
     two_versions(&s);
-    let (code, out) = s.upgrade(&["kix-stable", "--to", "9.3.0"]);
+    let (code, report, out) = s.report(&["kix-stable", "--to", "9.3.0"]);
     assert_eq!(code, 0, "{out}");
     assert_eq!(locked_tag(&s, "kix"), "refs/tags/v9.1.0");
     assert_eq!(locked_tag(&s, "kix-stable"), "refs/tags/v9.3.0");
-    assert_eq!(s.state()["clusters"], serde_json::json!(["west"]));
+    assert_eq!(report["clusters"], serde_json::json!(["west"]));
 
     // Without `--to`, the input would go back to the version of `kix`.
     let (code, out) = s.upgrade(&["kix-stable"]);
@@ -2019,7 +2051,7 @@ fn a_cluster_moves_to_another_input_after_a_review() {
     );
     assert!(s.read("kix.toml").contains("kix-stable = [\"west\"]"));
 
-    let (code, out) = s.upgrade(&["west", "--to", "kix"]);
+    let (code, report, out) = s.report(&["west", "--to", "kix"]);
     assert_eq!(code, 3, "{out}");
     assert!(
         out.contains("Cluster `west`, from input `kix-stable` to input `kix`"),
@@ -2041,7 +2073,7 @@ fn a_cluster_moves_to_another_input_after_a_review() {
     );
     // The lock holds the versions, and a move changes none.
     assert_eq!(locked_tag(&s, "kix-stable"), "refs/tags/v9.1.0");
-    assert_eq!(s.state()["cluster"], "west");
+    assert_eq!(report["cluster"], "west");
 
     let (code, out) = s.upgrade(&["west"]);
     assert_eq!(code, 0, "{out}");
@@ -2069,7 +2101,7 @@ fn a_cluster_that_fails_on_its_new_input_stays_there_and_resumes() {
     let (code, out) = s.upgrade(&[]);
     assert_eq!(code, 1, "{out}");
     assert!(
-        out.contains("Next: run `kix upgrade west --to kix` to finish that upgrade, or delete kix-upgrade.json to discard its saved state."),
+        out.contains("Next: run `kix upgrade west --to kix` to finish that upgrade, or delete "),
         "{out}"
     );
     std::fs::remove_file(s.project.join("fake/fail-9.2.0")).unwrap();
@@ -2120,7 +2152,6 @@ fn the_first_lock_of_an_input_keeps_the_tag_flake_nix_names() {
         "kix.toml",
         "[versions]\nkix = [\"east\"]\nkix-stable = [\"west\"]\n",
     );
-    std::fs::remove_file(s.project.join("kix-upgrade.json")).ok();
 
     let (code, out) = s.upgrade(&["kix-stable", "--dry-run"]);
     assert_eq!(code, 0, "{out}");

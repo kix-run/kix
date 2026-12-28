@@ -12,9 +12,10 @@ use super::EXIT_NEEDS_PERSON;
 use super::halt::Flow;
 use super::phases::packages_in_use;
 use super::plan::{self, Applying};
+use super::report::UpgradeResult;
 use super::route::Route;
 use super::run::Run;
-use super::state::{self, DataChange, Status};
+use super::state::UpgradeState;
 use super::subject::Subject;
 use super::{compare, out, search};
 use crate::exit::Exit;
@@ -22,25 +23,21 @@ use kix::flake_lock::INPUT;
 
 impl Run<'_> {
     /// Compare the builds, print the release notes and what a person should
-    /// review, save the final state, and return how the run ends.
+    /// review, forget the run's state, and return how the run ends.
     pub(super) fn finish(&mut self, route: &Route) -> Flow<Exit> {
         let (from, goal) = (&route.from, &route.goal);
-        let mut state = self.state.take().expect("the steps ran with a state");
         // Both ends built every cluster, so the packages in use are known
         // from here on. A package whose id changed within the range is in
         // the union under each id.
         let in_use = packages_in_use(&[self.work.join("before"), self.work.join(goal.release())]);
         let applying = &plan::applying(&route.records, from, goal, in_use.as_ref(), &route.shipped);
-        state.data_changes = data_changes(applying);
         self.report.notes(applying);
-        state.package_ids_in_use = in_use.map(|p| p.into_iter().collect());
         let report = report_changes(
             &self.work.join("before"),
             &self.work.join(goal.release()),
             from,
             goal,
         )?;
-        state.sensitive_changes = report.sensitive;
 
         let notes = out::notes(applying, false, from, goal);
         if !notes.is_empty() {
@@ -53,29 +50,24 @@ impl Run<'_> {
                 tell!("{line}");
             }
         }
-        state.cli_hits = cli_hits(&self.dir, applying);
+        print_cli_hits(&self.dir, applying);
         self.prune(from, goal);
 
-        state
-            .acknowledged
-            .retain(|a| state.data_changes.iter().any(|d| &d.reference == a));
         let mut items = report.review.items();
         for a in silent(applying) {
-            if !a.record.touches_data {
-                items.push(out::silent_item(a));
-            } else if !state.acknowledged.contains(&a.reference()) {
-                items.push(out::data_item(a));
-            }
+            items.push(if a.record.touches_data {
+                out::data_item(a)
+            } else {
+                out::silent_item(a)
+            });
         }
-        state.status = finished_status(Findings {
+        let result = finished(Findings {
             stop: route.stop.is_some(),
             changed: report.any_changed,
-            sensitive: report.sensitive,
             silent: silent(applying).next().is_some(),
-            unacknowledged: !state.unacknowledged().is_empty(),
         });
-        self.report.finished(state.status);
-        state.write(&self.dir).map_err(|e| miette!("{e}"))?;
+        self.report.result = result;
+        UpgradeState::forget(&self.dir)?;
 
         tell!();
         let upgraded = match &self.subject {
@@ -90,7 +82,7 @@ impl Run<'_> {
                 goal.release()
             ),
         };
-        if state.status == Status::Done {
+        if result == UpgradeResult::Upgraded {
             tell!("{upgraded}. Ready to deploy.");
             return Ok(Exit::Success);
         }
@@ -135,29 +127,24 @@ struct Findings {
     stop: bool,
     /// An object changed in some cluster.
     changed: bool,
-    /// The changes to RBAC, Secrets, network policy, and TLS.
-    sensitive: usize,
     /// A record changes behaviour or data with no error.
     silent: bool,
-    /// A data migration no one has acknowledged.
-    unacknowledged: bool,
 }
 
 /// Return how an upgrade that built every step ends.
-fn finished_status(f: Findings) -> Status {
+fn finished(f: Findings) -> UpgradeResult {
     if f.stop {
-        Status::RequiredStop
-    } else if f.changed || f.sensitive > 0 || f.silent || f.unacknowledged {
-        Status::NeedsPerson
+        UpgradeResult::RequiredStop
+    } else if f.changed || f.silent {
+        UpgradeResult::NeedsReview
     } else {
-        Status::Done
+        UpgradeResult::Upgraded
     }
 }
 
 /// What the comparison of the builds found.
 struct Report {
     any_changed: bool,
-    sensitive: usize,
     review: out::Review,
 }
 
@@ -185,13 +172,11 @@ fn report_changes(before: &Path, after: &Path, from: &Version, to: &Version) -> 
     let mut groups: BTreeMap<Vec<String>, Vec<String>> = BTreeMap::new();
     let mut report = Report {
         any_changed: false,
-        sensitive: 0,
         review: out::Review::default(),
     };
     for cluster in &clusters {
         let changes = compare::compare(&load(before.join(cluster))?, &load(after.join(cluster))?);
         report.any_changed |= !changes.is_empty();
-        report.sensitive += changes.iter().filter(|c| c.review.is_some()).count();
         report.review.add(cluster, &changes);
         groups
             .entry(out::change_lines(&changes))
@@ -213,30 +198,6 @@ fn report_changes(before: &Path, after: &Path, from: &Version, to: &Version) -> 
     Ok(report)
 }
 
-/// Return the references of the applying records by kind name.
-pub(super) fn by_kind(applying: &[Applying]) -> BTreeMap<String, Vec<String>> {
-    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for a in applying {
-        out.entry(a.record.kind.name().to_string())
-            .or_default()
-            .push(a.reference());
-    }
-    out
-}
-
-/// Return the applying records that change stored data with no error and
-/// [can change the project's clusters](super::plan::touches_project).
-pub(super) fn data_changes(applying: &[Applying]) -> Vec<DataChange> {
-    silent(applying)
-        .filter(|a| a.record.touches_data)
-        .map(|a| DataChange {
-            reference: a.reference(),
-            release: a.release.release(),
-            body: a.record.body.trim().to_string(),
-        })
-        .collect()
-}
-
 /// Return the applying records that change behaviour with no error and
 /// [can change the project's clusters](super::plan::touches_project).
 fn silent(applying: &[Applying]) -> impl Iterator<Item = &Applying> {
@@ -247,7 +208,7 @@ fn silent(applying: &[Applying]) -> impl Iterator<Item = &Applying> {
 
 /// Search the project's scripts and CI files in `dir` for uses of the commands and
 /// flags the `applying` records change, and print what matched.
-fn cli_hits(dir: &Path, applying: &[Applying]) -> Vec<state::CliHit> {
+fn print_cli_hits(dir: &Path, applying: &[Applying]) {
     let cli = crate::cli::command();
     let mut needles: Vec<search::Needle> = applying
         .iter()
@@ -257,14 +218,14 @@ fn cli_hits(dir: &Path, applying: &[Applying]) -> Vec<state::CliHit> {
     needles.sort_by(|a, b| a.entry.cmp(&b.entry));
     needles.dedup();
     if needles.is_empty() {
-        return Vec::new();
+        return;
     }
     let Some(files) = search::tracked(dir) else {
         tell!();
         tell!(
             "Note: skipped searching project files for changed commands or flags (not a git repository)."
         );
-        return Vec::new();
+        return;
     };
     let hits = search::search(dir, &files, &needles);
     if !hits.is_empty() {
@@ -274,7 +235,6 @@ fn cli_hits(dir: &Path, applying: &[Applying]) -> Vec<state::CliHit> {
             tell!("  {}:{}: {}", hit.file, hit.line, hit.text);
         }
     }
-    hits
 }
 
 #[cfg(test)]
@@ -284,32 +244,24 @@ mod tests {
     #[test]
     fn a_finished_upgrade_needs_a_person_for_any_finding() {
         let none = Findings::default();
-        assert_eq!(finished_status(none), Status::Done);
+        assert_eq!(finished(none), UpgradeResult::Upgraded);
         for f in [
             Findings {
                 changed: true,
                 ..none
             },
             Findings {
-                sensitive: 1,
-                ..none
-            },
-            Findings {
                 silent: true,
                 ..none
             },
-            Findings {
-                unacknowledged: true,
-                ..none
-            },
         ] {
-            assert_eq!(finished_status(f), Status::NeedsPerson, "{f:?}");
+            assert_eq!(finished(f), UpgradeResult::NeedsReview, "{f:?}");
         }
         let stop = Findings {
             stop: true,
             changed: true,
             ..none
         };
-        assert_eq!(finished_status(stop), Status::RequiredStop);
+        assert_eq!(finished(stop), UpgradeResult::RequiredStop);
     }
 }

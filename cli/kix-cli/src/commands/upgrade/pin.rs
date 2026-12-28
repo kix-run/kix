@@ -6,8 +6,6 @@ use std::path::Path;
 use kix::pin_library::{HandEdit, PinLibraryError, Plan};
 use kix::version::Version;
 
-use super::subject::input_command;
-
 /// Why Kix could not pin the project. Each message is ready to print and
 /// ends with a `Next:` line.
 #[derive(Debug)]
@@ -65,12 +63,13 @@ pub fn first_lock(dir: &Path, input: &str) -> Result<Option<Version>, PinError> 
 
 /// Work out how to pin the Kix library input `input` of the project in
 /// `dir`, now pinned to `current`, to `version`, before Kix installs that
-/// version or changes a file.
+/// version or changes a file. `command` runs the upgrade again.
 pub fn prepare(
     dir: &Path,
     input: &str,
     current: Option<&Version>,
     version: &Version,
+    command: &str,
 ) -> Result<Plan, PinError> {
     crate::commands::select_builder_for(dir)?;
     kix::runtime::runtime().map_err(|e| e.to_string())?;
@@ -78,22 +77,21 @@ pub fn prepare(
         Ok(plan) => Ok(plan),
         Err(PinLibraryError::Edit(edit)) => Err(PinError::Edit(edit)),
         Err(e @ PinLibraryError::Read(_)) => {
-            Err(PinError::Lock(lock_failed(&e, input, version, "", None)))
+            Err(PinError::Lock(lock_failed(&e, command, version, "", None)))
         }
         Err(e) => Err(PinError::ByHand(format!(
-            "{e}\n{}\nNext: make that change, then run `{} --to {}` again.",
-            remains(current),
-            input_command(input),
-            version.release()
+            "{e}\n{}\nNext: make that change, then run `{command}` again.",
+            remains(current)
         ))),
     }
 }
 
 /// Return the message for a Nix command that failed while Kix moved the
-/// input `input` to `version`, followed by `restored` and the next step.
+/// library to `version`, followed by `restored` and the next step, which is
+/// to run `command`.
 fn lock_failed(
     error: &PinLibraryError,
-    input: &str,
+    command: &str,
     version: &Version,
     restored: &str,
     tag: Option<&str>,
@@ -110,7 +108,6 @@ fn lock_failed(
         Some(tag) => format!("Cannot lock Kix library tag {tag} for Kix {release}:\n{detail}\n"),
         None => format!("Cannot read the inputs of flake.nix:\n{detail}\n"),
     };
-    let command = input_command(input);
     let next = match tag {
         Some(tag) => format!(
             "Next: check that tag {tag} is reachable in your Kix input repository, then run `{command}` again."
@@ -120,14 +117,14 @@ fn lock_failed(
     format!("{head}{restored}{next}")
 }
 
-/// Pin the input `input`, now pinned to `current`, to `version` as `plan` says.
+/// Pin the input of `plan`, now pinned to `current`, to `version`.
 /// Return the name of each file Kix changed. When pinning fails, Kix puts
-/// `flake.nix` and `flake.lock` back.
+/// `flake.nix` and `flake.lock` back. `command` runs the upgrade again.
 pub fn pin(
-    input: &str,
     current: Option<&Version>,
     version: &Version,
     plan: &Plan,
+    command: &str,
 ) -> Result<Vec<&'static str>, PinError> {
     plan.apply().map_err(|e| {
         let restored = match current {
@@ -140,15 +137,14 @@ pub fn pin(
         match e {
             PinLibraryError::Lock { .. } => PinError::Lock(lock_failed(
                 &e,
-                input,
+                command,
                 version,
                 &restored,
                 Some(&format!("v{}", version.release())),
             )),
             // The check says itself that Kix put the files back.
             e => PinError::ByHand(format!(
-                "{e}\nNext: make that change, then run `{}` again.",
-                input_command(input)
+                "{e}\nNext: make that change, then run `{command}` again."
             )),
         }
     })

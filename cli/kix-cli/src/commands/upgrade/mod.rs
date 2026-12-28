@@ -17,7 +17,6 @@ macro_rules! tell {
     };
 }
 
-mod acknowledge;
 mod choose;
 mod compare;
 mod finish;
@@ -42,9 +41,7 @@ use miette::{Result, miette};
 use crate::cli::{GlobalArgs, UpgradeArgs};
 use crate::exit::Exit;
 use crate::output;
-use acknowledge::acknowledge;
-pub use acknowledge::{Unacknowledged, check_deploy};
-use choose::{NothingToCompare, check_acknowledged, choose, conclude, pin_only, reset_moved_tag};
+use choose::{NothingToCompare, choose, conclude, pin_only, reset_moved_tag};
 use halt::{Flow, Halt, refused};
 use kix::flake_lock::INPUT;
 use kix::version::Version;
@@ -82,38 +79,25 @@ fn upgrade(args: &UpgradeArgs, global: &GlobalArgs, report: &mut UpgradeReport) 
             global.flake
         )));
     };
-    if !args.acknowledge.is_empty() {
-        acknowledge(&dir, &args.acknowledge)?;
-        return Ok(Exit::Success);
-    }
     let subject = Subject::resolve(&dir, args)?;
     report.subject(&subject);
     let config = kix::project::ProjectConfig::read(Some(&dir), None).map_err(|e| miette!("{e}"))?;
-    let previous = UpgradeState::read(&dir).map_err(|e| miette!("{e}"))?;
-    if let Some(unfinished) = previous
-        .as_ref()
-        .filter(|s| s.unfinished() && !subject.wrote(s))
-    {
-        let other = subject::command_of(unfinished);
-        return Err(refused(format!(
-            "Cannot run `{}`: an earlier `{other}` run to Kix {} has not finished (recorded in kix-upgrade.json).\nNo project files were modified.\nNext: run `{other}` to finish that upgrade, or delete kix-upgrade.json to discard its saved state.",
-            subject.command(),
-            unfinished.to,
-        )));
+    let unfinished = UpgradeState::unfinished(&dir)?;
+    if let Some(unfinished) = &unfinished {
+        unfinished.refuse_other(&subject)?;
     }
+    let resume = unfinished.as_ref().map(|u| &u.state);
     match &subject {
         Subject::Input { .. } => upgrade_input(
             dir,
             subject,
             args,
             config.upgrade_min_age,
-            previous.as_ref(),
+            resume,
             verbose,
             report,
         ),
-        Subject::Cluster { .. } => {
-            relocate(&dir, subject, args, previous.as_ref(), verbose, report)
-        }
+        Subject::Cluster { .. } => relocate(&dir, subject, args, resume, verbose, report),
     }
 }
 
@@ -127,14 +111,13 @@ fn upgrade_input(
     subject: Subject,
     args: &UpgradeArgs,
     min_age: Option<u32>,
-    previous: Option<&UpgradeState>,
+    resume: Option<&UpgradeState>,
     verbose: bool,
     report: &mut UpgradeReport,
 ) -> Flow<Exit> {
     let Subject::Input { name, clusters } = subject.clone() else {
         unreachable!("only an input moves to a newer release");
     };
-    let resume = previous.filter(|s| s.unfinished());
     let command = subject.command();
     // The first lock of an input keeps the tag flake.nix names. After that,
     // an input moves to the version `kix` is on. `--to` overrides both.
@@ -153,9 +136,6 @@ fn upgrade_input(
     };
     let chosen = choose(&dir, &name, to.as_deref(), min_age, resume)?;
     report.versions(chosen.pinned.as_ref(), None);
-    if resume.is_none() && !args.dry_run {
-        check_acknowledged(previous, &chosen.decision, &subject.command())?;
-    }
     let Decision::Proceed {
         from,
         target,

@@ -122,8 +122,6 @@ format_modes! {
     SelfCmd,
     Doctor,
     Upgrade,
-    /// `kix upgrade --acknowledge`.
-    UpgradeAcknowledge,
     Bundle,
     Inspect,
     /// `kix inspect` with a flag that prints one part.
@@ -161,7 +159,6 @@ impl FormatMode {
             | M::Completions
             | M::SelfCmd
             | M::Doctor
-            | M::UpgradeAcknowledge
             | M::Bundle
             | M::InspectUnpack
             | M::Gc
@@ -195,7 +192,7 @@ impl FormatMode {
             M::Completions => "completions",
             M::SelfCmd => "self",
             M::Doctor => "doctor",
-            M::Upgrade | M::UpgradeAcknowledge => "upgrade",
+            M::Upgrade => "upgrade",
             M::Bundle => "bundle",
             M::Inspect | M::InspectPart | M::InspectUnpack => "inspect",
             M::Gc => "gc",
@@ -213,7 +210,6 @@ impl FormatMode {
         match self {
             FormatMode::PlanReadOnly => Some("--read-only"),
             FormatMode::DeployDryRun => Some("--dry-run"),
-            FormatMode::UpgradeAcknowledge => Some("--acknowledge"),
             FormatMode::DeploySavedPlanDryRun => Some("--plan FILE --dry-run"),
             _ => None,
         }
@@ -310,7 +306,6 @@ impl Command {
             Command::Completions(_) => M::Completions,
             Command::SelfCmd(_) => M::SelfCmd,
             Command::Doctor => M::Doctor,
-            Command::Upgrade(args) if !args.acknowledge.is_empty() => M::UpgradeAcknowledge,
             Command::Upgrade(_) => M::Upgrade,
             Command::Bundle(_) => M::Bundle,
             Command::Inspect(args) if args.part.unpack.is_some() => M::InspectUnpack,
@@ -419,14 +414,6 @@ pub fn run(cli: &Cli) -> Result<Exit> {
 /// Check and set up the project for a [`Needs::Project`] command, cheapest
 /// check first.
 fn prepare_project(cli: &Cli) -> Result<()> {
-    // A deploy waits for a person to acknowledge each change to stored data
-    // that the last `kix upgrade` found.
-    if let Command::Deploy(args) = &cli.command
-        && !args.dry_run
-        && let Some(dir) = commands::project_dir(&cli.global.flake)
-    {
-        commands::upgrade::check_deploy(&dir, &args.plan.cluster)?;
-    }
     prepare_evaluation(&cli.global, cli.command.cluster_name())
 }
 

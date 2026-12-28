@@ -14,8 +14,6 @@ use std::path::Path;
 
 use kix::changes::Kind;
 
-use super::state::CliHit;
-
 /// Files larger than this are not searched.
 const MAX_BYTES: u64 = 1024 * 1024;
 
@@ -354,6 +352,14 @@ fn logical_lines(text: &str) -> Vec<(usize, String)> {
     }
     out.extend(current);
     out
+}
+
+/// A line in a project file that names a command or flag a record changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CliHit {
+    pub text: String,
+    pub file: String,
+    pub line: usize,
 }
 
 /// Search the scripts and CI files among `files` under `dir` for each of

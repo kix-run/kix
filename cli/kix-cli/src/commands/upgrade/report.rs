@@ -12,7 +12,6 @@ use super::halt::{Flow, Halt};
 use super::plan::{self, Applying};
 use super::route::Route;
 use super::run::Failures;
-use super::state::Status;
 use super::subject::Subject;
 use crate::exit::Exit;
 use crate::output::CommandResponse;
@@ -213,18 +212,6 @@ impl UpgradeReport {
                 })
                 .collect(),
         });
-    }
-
-    /// Record the state a run ends in. A run that needs a fix without a
-    /// failed build could not lock the version.
-    pub(super) fn finished(&mut self, status: Status) {
-        self.result = match status {
-            Status::Done => UpgradeResult::Upgraded,
-            Status::NeedsPerson => UpgradeResult::NeedsReview,
-            Status::RequiredStop => UpgradeResult::RequiredStop,
-            Status::EditNeeded => UpgradeResult::EditNeeded,
-            Status::FixNeeded => UpgradeResult::Error,
-        };
     }
 
     /// Record why the run ended early, when `end` says so.

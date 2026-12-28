@@ -27,7 +27,6 @@ in the same change.
 
 ```text
 kix upgrade [NAME] [--to <VERSION or INPUT>] [--dry-run] [-o text|json|yaml]
-kix upgrade --acknowledge <ID>...
 ```
 
 ## Arguments and flags
@@ -37,7 +36,6 @@ kix upgrade --acknowledge <ID>...
 | `[NAME]` | `kix` | Optional. In projects with a `[versions]` table in [`kix.toml`](/docs/reference/kix-toml/#the-versions-table), an input name from `[versions]` (or `kix`) or a cluster name. Projects without `[versions]` accept only `kix` (or no name). |
 | `--to <VERSION or INPUT>` | `latest` for `kix`; the `kix` input's version for another input, or the tag in `flake.nix` when the input is not in `flake.lock` yet; `kix` for a cluster | When upgrading an input, sets the target version: an exact release (`0.10.2`), a full prerelease (`0.11.0-rc.1`), a minor series (`0.10`, choosing its newest release), or `latest` (the newest non-prerelease). Inputs with no locked version or no clusters are [pinned without building](#pin-a-project-that-has-no-version). When `NAME` is a cluster, `--to` names the target input, which must appear in `[versions]` (or be `kix`). |
 | `--dry-run` | `false` | Print what the upgrade would do and the release notes that apply, and change nothing. |
-| `--acknowledge <ID>...` | none | Acknowledge a change to stored data by its id or name, so that `kix deploy` goes ahead. Does nothing else. |
 
 `kix upgrade` has three forms:
 
@@ -160,7 +158,7 @@ Kix 0.10.0 -> 0.12.1 (dry run, no files changed)
       unmatched egress traffic in namespaces with at least one workload.
     [K0007] harbor (0.12.0, moves stored data): Registry blob metadata moved
       to v2 layout; existing PVCs are migrated in place on first start.
-      Requires `kix upgrade --acknowledge K0007` before `kix deploy`.
+      If you may need to go back, take a backup before you deploy.
 
   Security fixes (builds cleanly, recommended for this upgrade):
     [K0008] caddy (0.11.2, CVE-2026-4102): Fixes HTTP/2 CONTINUATION frame
@@ -198,9 +196,9 @@ garbage-collecting the cluster; `kix deploy` warns before applying (see
 [Deploys that raise the Kix version](/docs/reference/cli/deploy/#deploys-that-raise-the-kix-version)).
 
 Because `--dry-run` does not build clusters, it cannot tell which built-in
-packages your clusters install. It leaves all notes unmarked and shows the
-`--acknowledge` notice on every stored-data change, even for packages your
-clusters do not install. It also cannot tell which `Config changes` affect your
+packages your clusters install. It leaves all notes unmarked and advises a
+backup for every stored-data change, even for packages your clusters do not
+install. It also cannot tell which `Config changes` affect your
 clusters, because a config change stops `kix upgrade` only when a cluster build
 fails. Changes that affect only `kix` commands or flags never fail a cluster
 build, so Kix lists them under `Command changes` instead of `Config changes`.
@@ -231,9 +229,8 @@ security, or upgrade notes, `--dry-run` prints
    `flake.nix` to its input (`inputs.<name>.url = "..."`, or `url = "..."`
    inside `<name> = { ... }`) and updates only the target input's URL. If
    `flake.nix` has multiple matching URLs and Kix cannot tell which input owns
-   them, Kix changes no files, prints the matching lines, writes `edit-needed`
-   to `kix-upgrade.json`, and exits `3` before installing the target; update the
-   input's URL yourself and run the command again. If Nix cannot lock the new
+   them, Kix changes no files, prints the matching lines, and exits `3` before
+   installing the target; update the input's URL yourself and run the command again. If Nix cannot lock the new
    tag, or the project evaluates with a mismatched Kix library version, Kix
    restores `flake.nix` and `flake.lock`, prints the error, and exits `1` or
    `3`.
@@ -266,11 +263,10 @@ security, or upgrade notes, `--dry-run` prints
    release, then run `kix upgrade` again. The next run reuses the builds from
    step 1, tries that release again, and
    continues to the version the first run aimed at, such as the release
-   candidate it named with `--to`. So does a run after an interruption, since Kix writes
-   `kix-upgrade.json` before it first pins the project. If the cached builds
-   from step 1 are missing, Kix stops with an error. Delete `kix-upgrade.json`
-   and run `kix upgrade` again; the comparison then starts from the version
-   the project is pinned to now.
+   candidate it named with `--to`. So does a run that
+   was interrupted after Kix pinned the project. After an earlier interruption,
+   run the same command again, with its `--to`. See
+   [Continue an unfinished upgrade](#continue-an-unfinished-upgrade).
 4. Compares the first build with the last, cluster by cluster, and prints the
    objects added, removed, and changed. An object also counts as changed when
    only the way Kix deploys it changed, such as its readiness rule
@@ -313,8 +309,7 @@ security, or upgrade notes, `--dry-run` prints
 6. Removes each version of Kix it installed only to build with, keeping the
    version the project used and the version it is now pinned to. It says so
    only with `-v`.
-7. Writes `kix-upgrade.json` in the project, and ends with what to review
-   before you deploy:
+7. Ends with what to review before you deploy:
 
    ```text
    Upgraded to Kix 0.12.1, but review before deploying:
@@ -322,9 +317,8 @@ security, or upgrade notes, `--dry-run` prints
         Secret/harbor-exporter@registry, Secret/harbor-jobservice@registry).
      2. 5 objects changed in clusters dev, prod; read the changes above, or run
         `kix plan <cluster>`, before you deploy.
-     3. [K0007] moves stored data in harbor. Once you are ready for the
-        migration, unblock deploy with:
-          kix upgrade --acknowledge K0007
+     3. [K0007] moves stored data in harbor; read the release note above, and
+        take a backup before deploying if you may need to go back.
    ```
 
    Any object that changed in any cluster is on this list, and the run
@@ -371,8 +365,7 @@ and exits `0`. When an object changed or a note requires review, it ends with
 and exits `3`.
 
 If the cluster fails to build on the new version, Kix leaves it listed under
-the target input in `kix.toml` so you can fix the build, saves
-`kix-upgrade.json`, and exits `1`:
+the target input in `kix.toml` so you can fix the build, and exits `1`:
 
 ```text
 kix.toml now lists cluster `west` under `kix` (Kix 9.2.0) so you can fix the build.
@@ -403,43 +396,40 @@ Other rules when moving a cluster:
 
 ## Changes to stored data
 
-A change that moves or reinterprets stored data with no error goes into
-`dataChanges` in `kix-upgrade.json`. While an upgrade is unfinished,
-`dataChanges` holds every stored-data change in the version range because the
-new version has not built every cluster yet. Once the upgrade finishes, Kix
-reads the built-in package IDs (`spec.package` on `PackageInstance` resources)
-from the starting and new builds, and omits any change that applies only to
-packages installed in neither build. If either build records no built-in package IDs (on Kix
-0.10.0-rc.4 and older, or in a project that installs no built-in packages), Kix
-keeps the change in `dataChanges`. Until someone acknowledges it, `kix deploy` blocks any
-cluster that the upgrade built, prints the note, and shows the command to run:
+A release note marked `moves stored data` is about a change that moves or
+reinterprets the data a package stores, and that no build error shows. When a
+cluster installs the package, the review list names the note. Read it, and take
+a backup before you deploy if you may need to go back.
 
-```text
-Deploy blocked: upgrade to Kix 0.12.1 includes an unacknowledged data migration.
-No clusters were contacted.
+`kix upgrade` does not hold back a deploy. When a package records its
+[`dataVersion`](/docs/reference/resources-and-out/#dataversion), `kix plan` and
+[`kix deploy`](/docs/reference/cli/deploy/) warn about each of its objects whose
+stored data may move to a newer version. For any other package, the release
+note is the only sign.
 
-  [K0007] (0.12.0, moves stored data):
-    Registry blob metadata moved to v2 layout; existing PVCs are migrated in
-    place on first start.
+## Continue an unfinished upgrade
 
-Next: once you are ready for this migration, run:
-  kix upgrade --acknowledge K0007
-Then run `kix deploy` again.
-```
+While an upgrade is unfinished, Kix keeps its state and its builds in
+`~/.cache/kix/upgrade/<project>/` on the computer that runs it. Run
+the same command again in the same folder on that computer to continue. Kix
+prints the date of the builds it compares with, and the file to delete if you
+want to start again instead.
 
-`kix upgrade --acknowledge K0007` records the acknowledgement in
-`kix-upgrade.json`:
+The upgrade starts again from the version the project is on now when:
 
-```text
-Acknowledged K0007 in kix-upgrade.json. You can now run `kix deploy`.
-```
+- you run it on another computer, or in another copy of the project,
+- the cached builds are gone, or
+- `flake.lock` no longer pins the version that the upgrade left there, for
+  example after `git restore` or after someone else upgraded the project. When
+  you moved a cluster to another input, `kix.toml` counts instead.
 
-`kix deploy --dry-run` and `kix plan` are not blocked.
-Another `kix upgrade` also refuses until each change is acknowledged.
+While the upgrade of one input or cluster is unfinished, Kix refuses to upgrade
+another one. The message names the command that finishes the first upgrade, and
+the file to delete to discard it.
 
-This check reads `kix-upgrade.json`, so it protects only a project that was
-upgraded with `kix upgrade` and kept the file. A project whose pins were
-moved by hand gets no refusal. Commit `kix-upgrade.json` with the upgrade.
+Kix 0.15 and older kept this state in `kix-upgrade.json` in the project.
+`kix upgrade` continues an unfinished upgrade that the file recorded on the same
+computer, and deletes the file when it changes the project. `kix plan` and `kix deploy` ignore the file.
 
 ## JSON output
 
@@ -495,40 +485,18 @@ without `-o`. The JSON Schema is `cli/kix-cli/schema/upgrade.schema.json`.
 | `nothing_to_do` | The project already is on `target` or a newer version, or the cluster already uses the input. | `0` |
 | `dry_run` | `--dry-run` changed nothing. | `0` |
 
-A program must skip keys it does not know. `--acknowledge` prints only text.
-
-## `kix-upgrade.json`
-
-| Field | Meaning |
-| --- | --- |
-| `schema` | `kix.run/upgrade/v1` |
-| `from`, `to` | The version the upgrade started from, and the version it moved to. |
-| `requested` | The `--to` value the upgrade started with. Absent when it moved to the latest release. A run that resumes without `--to` uses it. |
-| `input` | Optional. Flake input upgraded (omitted when upgrading `kix`), or target input when moving a cluster. |
-| `cluster` | Optional. Cluster moved between inputs (omitted when upgrading an input). |
-| `clusters` | Optional. Subset of project clusters built by this upgrade. |
-| `status` | `done`, `fix-needed` (a build failed, or the run stopped part of the way), `edit-needed` (manual edit needed in `flake.nix` or `kix.toml`), `needs-person`, or `required-stop`. |
-| `steps` | Each version the project was built with: `version`, `result` (`ok`, `failed`, or `started` for a step that stopped before it built), and `failed`, the clusters that did not build. |
-| `records` | The ids (or names, for a note without an id) of the release notes that apply, by kind. |
-| `dataChanges` | Changes to stored data that require acknowledgement: `reference`, `release`, and `body`. Lists every stored-data change in the range while the upgrade is unfinished. Once the upgrade finishes, when `packageIdsInUse` is present, omits changes that apply only to packages not listed in `packageIdsInUse`. When `from` is a prerelease, also omits unchanged notes already included in `from`. |
-| `acknowledged` | The data changes someone acknowledged with `--acknowledge`. |
-| `sensitiveChanges` | How many changed objects are sensitive. |
-| `cliHits` | Each project line that uses a changed command or flag: `text`, `file`, `line`. |
-| `before` | The directory of the builds made with the version the upgrade started from. |
-| `packageIdsInUse` | Built-in package IDs (such as `harbor` or `experimental/coredns`) installed by the upgraded clusters, read from `spec.package` on each `PackageInstance` in the `from` and `to` builds. Written when the upgrade finishes; Kix itself does not read this field. Omitted while the upgrade is unfinished, when either build cannot be read, or when either build records no built-in package IDs (such as builds from Kix 0.10.0-rc.4 and older, or projects that install no built-in packages). |
-
-Programs that read the file must skip fields they do not know.
+A program must skip keys it does not know.
 
 ## Environment
 
 | Variable | Effect |
 | --- | --- |
 | `KIX_RELEASE_SOURCE` | A site laid out like kix.run to fetch releases from, such as an internal mirror. See [`kix self`](/docs/reference/cli/self/#environment). |
-| `XDG_CACHE_HOME` | The builds go under `$XDG_CACHE_HOME/kix/upgrade/` in place of `~/.cache/kix/upgrade/`. |
+| `XDG_CACHE_HOME` | The builds and the state of an unfinished upgrade go under `$XDG_CACHE_HOME/kix/upgrade/` in place of `~/.cache/kix/upgrade/`. |
 
 ## Exit status
 
-- `0` when the upgraded clusters build cleanly on the target version with no manifest changes or items requiring review, and on `--dry-run` or `--acknowledge`.
+- `0` when the upgraded clusters build cleanly on the target version with no manifest changes or items requiring review, and on `--dry-run`.
 - `1` when the release index or release notes cannot be fetched or verified, a version cannot be installed, the input or cluster cannot be upgraded, or a cluster fails to build on its current version or a target version.
 - `3` when the upgrade needs your attention: either the run paused for a manual edit to `flake.nix` or `kix.toml`, or the upgraded clusters built on the target version with items to review before deploying (manifest changes, sensitive resource changes, behavior or data migrations, or a required intermediate deploy).
 

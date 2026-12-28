@@ -10,7 +10,7 @@ use miette::miette;
 use super::halt::{Flow, refused};
 use super::pin::edit_message;
 use super::report::{UpgradeReport, UpgradeResult};
-use super::state::{self, UpgradeState};
+use super::state::UpgradeState;
 use super::subject::input_command;
 use super::target::{self, Decision};
 use super::{out, pin, plan};
@@ -45,7 +45,7 @@ pub(super) fn choose(
             baseline: s
                 .from
                 .parse()
-                .map_err(|_| miette!("{} names no version in `from`", state::FILE))?,
+                .map_err(|_| miette!("the unfinished upgrade names no version it started from"))?,
             requested: s.requested.clone(),
             goal: s.to.clone(),
         }),
@@ -80,39 +80,6 @@ pub(super) fn choose(
         min_age,
         today,
     })
-}
-
-/// Refuse a new upgrade that would change files while the previous one
-/// lists data migrations no one has acknowledged.
-pub(super) fn check_acknowledged(
-    previous: Option<&UpgradeState>,
-    decision: &Decision,
-    command: &str,
-) -> Flow<()> {
-    if !matches!(decision, Decision::Proceed { .. } | Decision::PinOnly(_)) {
-        return Ok(());
-    }
-    let Some(p) = previous else { return Ok(()) };
-    let refs: Vec<&str> = p
-        .unacknowledged()
-        .iter()
-        .map(|d| d.reference.as_str())
-        .collect();
-    if refs.is_empty() {
-        return Ok(());
-    }
-    let migration = if refs.len() == 1 {
-        "an unacknowledged data migration"
-    } else {
-        "unacknowledged data migrations"
-    };
-    Err(refused(format!(
-        "Cannot start a new upgrade: the previous upgrade to Kix {} has {migration} ({}).\nNo project files were modified.\nNext: review {} in kix-upgrade.json, run `kix upgrade --acknowledge {}`, then run `{command}` again.",
-        p.to,
-        out::list(&refs),
-        out::list(&refs),
-        refs.join(" ")
-    )))
 }
 
 /// End a run on the input `input` whose decision is not to proceed: pin an
@@ -160,12 +127,12 @@ pub(super) fn conclude(
             older_message(&pinned, &target)
         }
         Decision::ResumeNotNewer { from, target } => format!(
-            "Cannot resume upgrade from Kix {from}: target Kix {target} is not newer than {from}.\nNo project files were modified.\nNext: pass a version newer than {from} with `--to`, or delete kix-upgrade.json to start a new upgrade.",
+            "Cannot resume upgrade from Kix {from}: target Kix {target} is not newer than {from}.\nNo project files were modified.\nNext: pass a version newer than {from} with `--to`.",
             from = from.release(),
             target = target.release()
         ),
         Decision::ResumeNeedsTo { goal } => format!(
-            "Cannot resume upgrade to Kix {goal} without `--to`: an older version of Kix wrote kix-upgrade.json without saving the requested target.\nNo project files were modified.\nNext: run `kix upgrade --to <version>` with the version you asked for, or `kix upgrade --to latest` for the latest release."
+            "Cannot resume upgrade to Kix {goal} without `--to`: an older version of Kix started it and did not save the requested target.\nNo project files were modified.\nNext: run `kix upgrade --to <version>` with the version you asked for, or `kix upgrade --to latest` for the latest release."
         ),
         Decision::InvalidTo(text) => format!(
             "Invalid `--to` value `{text}`: expected a version (such as `0.12.1`), a minor series (such as `0.12`), or `latest`."
@@ -390,8 +357,12 @@ pub(super) fn pin_only(
         report.result = UpgradeResult::DryRun;
         return Ok(());
     }
-    let pinned = pin::prepare(dir, input, None, version)
-        .and_then(|plan| pin::pin(input, None, version, &plan));
+    let again = format!("{command} --to {release}");
+    let pinned = pin::prepare(dir, input, None, version, &again)
+        .and_then(|plan| pin::pin(None, version, &plan, &again));
+    if pinned.is_ok() {
+        UpgradeState::discard(dir)?;
+    }
     match pinned {
         Ok(files) if files.is_empty() => {
             if input == kix::flake_lock::INPUT {
@@ -418,7 +389,7 @@ pub(super) fn pin_only(
         Err(pin::PinError::Edit(edit)) => Err(refused(edit_message(
             &edit,
             "Kix did not change flake.nix or flake.lock.",
-            &format!("{command} --to {release}"),
+            &again,
         ))),
         Err(e) => Err(refused(e.to_string())),
     }

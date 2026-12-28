@@ -14,7 +14,17 @@ use clap::{Arg, ArgAction, ArgMatches};
 pub const COMMANDS: &[RemovedCommand] = &[];
 
 /// Flags that a release removed from a command.
-pub const FLAGS: &[RemovedFlag] = &[];
+pub const FLAGS: &[RemovedFlag] = &[RemovedFlag {
+    command: "upgrade",
+    long: "acknowledge",
+    max_values: usize::MAX,
+    removed: Removed {
+        old: "kix upgrade --acknowledge",
+        new: "kix plan",
+        id: "K1868",
+        note: "Delete the old command from scripts and CI jobs. `kix deploy` no longer waits for an acknowledgement, and the plan warns when a deploy may move stored data to a newer version.",
+    },
+}];
 
 /// What a user typed that no longer works, and what to type instead.
 #[derive(Debug, PartialEq, Eq)]
@@ -47,9 +57,10 @@ pub struct RemovedFlag {
     pub command: &'static str,
     /// The long name without dashes, such as `hard`.
     pub long: &'static str,
-    /// Whether the flag took a value. A stub that takes no value would leave
-    /// the value to a positional argument.
-    pub takes_value: bool,
+    /// The most values the flag took after its name: 0 for a switch, and
+    /// `usize::MAX` for a list. The stub takes as many, so that they are not
+    /// read as positional arguments.
+    pub max_values: usize,
     pub removed: Removed,
 }
 
@@ -149,10 +160,10 @@ fn add_flag(cmd: clap::Command, path: &[&str], flag: &RemovedFlag) -> clap::Comm
         }),
         None => {
             let arg = Arg::new(flag_id(flag)).long(flag.long).hide(true);
-            cmd.arg(if flag.takes_value {
-                arg.action(ArgAction::Set)
-            } else {
-                arg.action(ArgAction::SetTrue)
+            cmd.arg(match flag.max_values {
+                0 => arg.action(ArgAction::SetTrue),
+                1 => arg.action(ArgAction::Set),
+                _ => arg.action(ArgAction::Append).num_args(1..),
             })
         }
     }
@@ -207,7 +218,7 @@ mod tests {
         RemovedFlag {
             command: "gc",
             long: "everything",
-            takes_value: false,
+            max_values: 0,
             removed: Removed {
                 old: "kix gc --everything",
                 new: "kix gc --full-scan",
@@ -218,7 +229,7 @@ mod tests {
         RemovedFlag {
             command: "compliance audit",
             long: "dir",
-            takes_value: true,
+            max_values: 1,
             removed: Removed {
                 old: "kix compliance audit --dir",
                 new: "kix compliance audit --out",

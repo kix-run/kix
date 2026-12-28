@@ -116,8 +116,8 @@ impl Subject {
     pub(super) fn work_name(&self) -> Option<String> {
         match self {
             Subject::Input { name, .. } if name == INPUT => None,
-            Subject::Input { name, .. } => Some(format!("input-{name}")),
-            Subject::Cluster { cluster, .. } => Some(format!("cluster-{cluster}")),
+            Subject::Input { name, .. } => Some(input_folder(name)),
+            Subject::Cluster { cluster, .. } => Some(cluster_folder(cluster)),
         }
     }
 
@@ -151,6 +151,16 @@ impl Subject {
             ),
         }
     }
+}
+
+/// Return the folder name of the builds of an upgrade of `input`.
+pub(super) fn input_folder(input: &str) -> String {
+    format!("input-{input}")
+}
+
+/// Return the folder name of the builds of a move of `cluster`.
+pub(super) fn cluster_folder(cluster: &str) -> String {
+    format!("cluster-{cluster}")
 }
 
 /// Return the command that upgrades the input `input`.
@@ -209,7 +219,6 @@ mod tests {
             name: name.map(str::to_owned),
             to: to.map(str::to_owned),
             dry_run: false,
-            acknowledge: Vec::new(),
         }
     }
 

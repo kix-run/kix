@@ -591,10 +591,8 @@ names (`pin::first_lock`). An input with no clusters is only pinned. With the na
 cluster, `--to` names an input, and `upgrade/relocate.rs` moves the cluster
 there: it builds the cluster on the version it is on, lists it under the new
 input (`versions::move_cluster`, which edits the text of `kix.toml` and reads
-it back), builds it again, and reports like any upgrade. `kix-upgrade.json`
-records `input`, `cluster`, and `clusters`, so a stopped run resumes only
-under the same name, and `check_deploy` holds back only the clusters the
-upgrade built.
+it back), builds it again, and reports like any upgrade. The state records
+`input` and `cluster`, so a stopped run resumes only under the same name.
 
 `kix-cli/src/commands/upgrade/` moves a project to a newer Kix. It skips
 selection, and the Kix that runs it evaluates nothing: every list and build
@@ -609,9 +607,8 @@ an inline package, or an import). `phases::packages_in_use` takes the
 union over complete builds, and is unknown when a build cannot be read or
 names no package (Kix 0.10.0-rc.4 and older record none; a project that
 installs no Kix package looks the same and counts every record). The set
-is known only once both ends built every cluster: `begin` writes every
-data record into `dataChanges` and no `packageIdsInUse`, and `finish`
-reads `before/` and the goal's build, then writes both. A failed step
+is known only once both ends built every cluster, so `finish` reads it
+from `before/` and the goal's build. A failed step
 built only some clusters, so `stopped_at` marks notes from `before/`
 alone and changes no decision.
 
@@ -638,8 +635,8 @@ alone and changes no decision.
   out), and `touches_project` (false only for a record whose sole subject
   is packages not in use; the ids in use come from the builds before and
   after, so a package that graduates within the range is in use under
-  both its ids; `finish.rs` keeps only touching records in
-  `dataChanges`, the review list, and the needs-person finding). When the baseline is a prerelease, `route.rs`
+  both its ids; `finish.rs` keeps only touching records in the
+  review list and the needs-person finding). When the baseline is a prerelease, `route.rs`
   fetches its records into `Route::shipped`, and `applying` leaves out a
   record of the same version that is identical to one it shipped. The
   route itself (`required_stop`) still reads every record.
@@ -690,27 +687,24 @@ alone and changes no decision.
   (`schema/upgrade.schema.json`). `run` makes one, the phases fill it, and
   `run` prints it however the run ends. The `tell!` macro sends every line
   for a person to stderr then.
-- `state.rs`: `kix-upgrade.json` (`kix.run/upgrade/v1`). The run writes it
-  before the first pin (`fix-needed`, the step `started`) and after each
-  step, so a project left part of the way always has one. A state that is
-  `fix-needed` or `edit-needed` resumes: `from`, `before`, the steps, the
-  acknowledgements, and `requested` (the first run's
-  `--to`, or `latest`, used when the resume passes none) come from the
-  file, and the target and any required stop are worked out again. The
-  packages in use are read when the upgrade finishes, from the cached
-  `before/` build and the goal's new build, never from
-  `packageIdsInUse`. A
-  state that Kix 0.10.0-rc.4 or older wrote has no `requested`, and its
-  resume without `--to` is `ResumeNeedsTo`. A resume refuses a
-  target below the version the project is pinned to now. A resume never runs the
-  version the upgrade started from, and refuses when `before` is gone.
-  Another run refuses while the last state has unacknowledged
-  `dataChanges`. `Unacknowledged::of` decides which `dataChanges` hold back a
-  deploy of a cluster: references not in `acknowledged`, for a cluster the
-  upgrade built. `check_deploy` (called from `main` for every deploy but a
-  dry run, before the runtime check) refuses on them, and `kix plan` prints
-  `plan_text` or `plan_markdown` and exits 3; `--acknowledge` adds to
-  `acknowledged`.
+- `state.rs`: `UpgradeState`, what a stopped run goes on from, in
+  `unfinished.json` in the project's folder of Kix's cache. The run writes it
+  before the first pin (the step `started`) and after each step, and `finish`
+  deletes it. `UpgradeState::unfinished` returns it only when the first
+  builds are still in the cache and the project is where the run left it
+  (`is_where_it_left`): `flake.lock` pins one of the steps, the first step
+  waits for an edit (`edit-needed`) and `flake.lock` still pins `from`, or
+  the cluster is under its new input. Otherwise the upgrade starts again, since
+  someone may have restored the files from git and changed the project since.
+  On a resume, `from`, the steps, and `requested` (the first run's `--to`, or
+  `latest`, used when the resume passes none) come from the state, and the
+  target and any required stop are worked out again. A resume refuses a
+  target below the version the project is pinned to now, and never runs the
+  version the upgrade started from. `ProjectFile` reads `kix-upgrade.json`,
+  where Kix 0.15 and older kept the state: `kix upgrade` moves an unfinished
+  run of this computer into the cache and deletes the file. A state that Kix
+  0.10.0-rc.4 or older wrote has no `requested`, and its resume without
+  `--to` is `ResumeNeedsTo`.
 - `halt.rs`: `Halt`, how a run ends early. Every phase returns
   `Flow<T>` (`Result<T, Halt>`): `Refused(text)` prints the text and exits
   1, `Stopped(exit)` exits with a code after the phase printed why, and
@@ -725,10 +719,9 @@ alone and changes no decision.
   `begin` (write the state), `walk` (pin and build; `walk_from` decides
   where a stopped run goes on), and `stopped_at` (a failed step;
   `stopped_lines`), all in `phases.rs`, and `finish` (compare, notes,
-  review list; `finished_status` decides the final status) in `finish.rs`.
+  review list; `finished` decides the result) in `finish.rs`.
   `subprocess.rs` runs the other Kix (`run_kix`, `clusters`,
-  `new_command_line`), and `acknowledge.rs` holds `--acknowledge`,
-  `check_deploy`, and `Unacknowledged`. The builds live under
+  `new_command_line`). The builds and the state live under
   `default_cache_dir()/upgrade/<sha256 of the project path, 16 hex>/`
   (`before/`, and one directory per version). `Run::step` plans the
   library move, and stops for a `flake.nix` edit, before it installs the
@@ -1313,9 +1306,7 @@ over that plan through `ops::DryRun`, so every SSA and DELETE goes with
   something would (a prune `delete` fate counts, `Plan::has_changes`), and 3
   when the deploy would stop (a refusal, a
   stateful migration, a replace that deletes data and an object whose data
-  version goes back included, without `--accept-migrations`, or a data
-  migration in `kix-upgrade.json` that `kix deploy` would refuse on,
-  `upgrade::Unacknowledged`).
+  version goes back included, without `--accept-migrations`).
 - **Offline.** `--offline` connects to nothing: the plan
   compares the cached build with the new one, `made_by: builds`, and every
   write-path check, and drift, is `not_checked` with reason `builds_only`.
@@ -1569,7 +1560,7 @@ manager took shows as an ownership conflict in a plan unless
 - `plugin.rs`: `kix NAME ARGS…` execs the first executable `kix-NAME` in an absolute PATH directory (NAME letters, digits, `-`, and `_` only), git-style: no plugin ABI. The global flags given before NAME reach it as the `KIX_*` variables Kix reads them from, `--no-color` as `NO_COLOR`, `-o` as the first two arguments `--output FORMAT` (Kix reads no variable for it), and `KIX_BIN` names the running `kix` binary, so a `kix` subprocess the plugin runs has the user's flags. An `--override-input` value with whitespace is refused there, since the variable could not carry it. A name that is no plugin gets clap's own unknown-command error. Tested with shell-script plugins in `tests/plugin_test.rs`
 - `main.rs`: selects the Kix version, parses the command line, refuses a removed command or flag and an `-o` format the command does not print (`check_format`, `[K2184]`), sets up logging and output, and calls `dispatch::run`. It is the only caller of `std::process::exit` apart from `interrupt.rs`: `kix-cli/clippy.toml` bans it everywhere else
 - `interrupt.rs`: `cancel_on_interrupt(&CancelToken)`, which `kix deploy` and `kix plan` call before a run. The first Ctrl-C or SIGTERM cancels the token with the reason `interrupted` or `terminated`, a second one exits with code 130, and an interrupt while no run watches exits with the signal's shell code (Tokio never restores the OS default handler). The library never ends the process: `kix`, `kix-core`, `kix-bundle`, and `kix-container` each have a `clippy.toml` that bans `std::process::exit`, because the operator embeds the library too
-- `dispatch.rs`: `Command::format_mode` maps the parsed command to a `FormatMode`, one variant per way a command prints (`Plan` and `PlanReadOnly`, `Deploy`, `DeployDryRun`, and `DeploySavedPlanDryRun`, and one for each other command), or `None` for a plugin, which gets the format as `--output FORMAT` in front of its arguments from `plugin.rs` and decides for itself. `FormatMode::formats` lists the mode's `-o` formats, its default first; `path` names its command path, `flags` the flags that select it as a user types them, and `hint` the advice a refusal adds. Every one of these is an exhaustive `match`, and the `format_modes!` macro builds `FormatMode::ALL` from the same list as the enum, so a new command or mode does not compile until it says what it prints. `Command::formats` reads the mode of the parsed command, and `Command::help_formats` gives each command path every format its modes list, each as a `HelpFormat` with the flags it needs (`None` when a mode without flags lists it). `dispatch::reads_output` says whether a command path shows `-o` at all: when it or a subcommand prints more than text. `src/cli/scoped.rs` (`output_arg`) puts the formats in that command's `-o` help through `FormatParser`: a value parser that still parses every format, so `main` refuses the others with K2184, and marks the formats the command does not print hidden, so `--help`, shell completions, and `cli_surface.snap` list only the ones it prints. When a format needs flags, `output_arg` hides clap's list and writes the formats and their flags into the `-h` and `--help` text, so the help never offers a format without the flags it needs; `dispatch::tests::help_agrees_with_what_each_command_accepts` checks the help against `formats`, and `modes_and_command_paths_agree` checks that every command path in clap's tree has a mode and every mode's path is a command. `Command::needs` says what each command needs before it runs (`Needs::Nothing`, or `Needs::Project`: the deploy acknowledgement check, a valid cluster name, the builder from `kix.toml`, and a Kix runtime from this release), and `dispatch::run` sets that up and calls the command from one `match`. `Needs::Nothing` is for commands that must work where a project cannot load: `status`, `pin`, `upgrade`, `doctor`, `self`, `completions`, and plugins. Every command gets a `CommandContext`, whose evaluator (`ctx.evaluator()?`) and Tokio runtime (`ctx.runtime()?`) are made on first use
+- `dispatch.rs`: `Command::format_mode` maps the parsed command to a `FormatMode`, one variant per way a command prints (`Plan` and `PlanReadOnly`, `Deploy`, `DeployDryRun`, and `DeploySavedPlanDryRun`, and one for each other command), or `None` for a plugin, which gets the format as `--output FORMAT` in front of its arguments from `plugin.rs` and decides for itself. `FormatMode::formats` lists the mode's `-o` formats, its default first; `path` names its command path, `flags` the flags that select it as a user types them, and `hint` the advice a refusal adds. Every one of these is an exhaustive `match`, and the `format_modes!` macro builds `FormatMode::ALL` from the same list as the enum, so a new command or mode does not compile until it says what it prints. `Command::formats` reads the mode of the parsed command, and `Command::help_formats` gives each command path every format its modes list, each as a `HelpFormat` with the flags it needs (`None` when a mode without flags lists it). `dispatch::reads_output` says whether a command path shows `-o` at all: when it or a subcommand prints more than text. `src/cli/scoped.rs` (`output_arg`) puts the formats in that command's `-o` help through `FormatParser`: a value parser that still parses every format, so `main` refuses the others with K2184, and marks the formats the command does not print hidden, so `--help`, shell completions, and `cli_surface.snap` list only the ones it prints. When a format needs flags, `output_arg` hides clap's list and writes the formats and their flags into the `-h` and `--help` text, so the help never offers a format without the flags it needs; `dispatch::tests::help_agrees_with_what_each_command_accepts` checks the help against `formats`, and `modes_and_command_paths_agree` checks that every command path in clap's tree has a mode and every mode's path is a command. `Command::needs` says what each command needs before it runs (`Needs::Nothing`, or `Needs::Project`: a valid cluster name, the builder from `kix.toml`, and a Kix runtime from this release), and `dispatch::run` sets that up and calls the command from one `match`. `Needs::Nothing` is for commands that must work where a project cannot load: `status`, `pin`, `upgrade`, `doctor`, `self`, `completions`, and plugins. Every command gets a `CommandContext`, whose evaluator (`ctx.evaluator()?`) and Tokio runtime (`ctx.runtime()?`) are made on first use
 - `exit.rs`: `Exit`, every exit code `kix` uses with its meaning. 0 success; 1 failure or refusal, including a command line clap cannot parse, a removed command or flag, and an unsupported `-o` format; 2 the command finished and found something to look at (`kix plan` changes, `kix diff` and `kix plan --read-only` differences, a problem `kix status` found), except a failed `kix upgrade` build, the one documented exception; 3 a plan that would stop, or an upgrade a person must review; 4 a stale saved plan. A command returns `miette::Result<Exit>` (or `Result<()>`, which means success). A helper that stops the command after printing why returns `Err(Stopped(exit).into())`, and `main` exits with that code without printing more. Any other error prints its report and exits 1. Exit codes are a public API, so a new meaning is a new variant and a change record
 - `removed.rs`: `COMMANDS` and `FLAGS` list what a release removed, with the replacement and the change record id. `cli::command()` registers each as a hidden stub, so clap still parses it and a removed command does not reach the plugin lookup, and `main` returns `Removed::refusal()`, a miette error that prints like other refusals (``[K1234] `old` was removed.`` with ``help: Use `new` instead.``), and exits 1
 - **Adding a command**: add its arguments to the group's file in `cli/`, a variant to `Command` in `cli.rs` (and its cluster to `Command::cluster_name`), the flags it reads to `SCOPED_GLOBALS` in `src/cli/scoped.rs`, an arm to `Command::needs`, `Command::format_mode`, and the `match` in `dispatch::run`, and a `FormatMode` variant with its formats and command path. The compiler enforces the `dispatch.rs` matches, and `dispatch::tests::modes_and_command_paths_agree` fails for a command path no mode covers. A command that prints data returns a type that implements `CommandResponse` and prints it with `output::result`; add its schema to `schemas.rs`. Then accept the new `cli_surface.snap`
@@ -2226,7 +2217,7 @@ a record line need regenerating.
 - `commands/pin/locate.rs`: finds the pin file when `--pins-file` is absent. It checks the working directory, then the directory named by `--flake` without evaluating the flake, then the git root. At the git root it accepts `pins.json`, or a single `*pins.json` file whose header declares `managedBy`. The marker prevents unrelated JSON files from becoming candidates. The scan does not follow symlinks or run outside a repository, and it refuses to choose when several candidates remain. A flake cannot declare the source path directly because a path literal evaluates to a Nix store path; recovering the original path would require evaluating the flake, which this command avoids
 - `select.rs`: chooses which installed Kix runs before clap parses the arguments, and hands over with `exec` and `KIX_SELECTED_BY`. See "Versions, selection, and installs"
 - `commands/self_cmd.rs`: `kix self install|list|prune|upgrade`, over `kix::installs` and `kix::release`
-- `commands/upgrade/`: `kix upgrade`, and the check `kix deploy` runs on `kix-upgrade.json`. See "`kix upgrade`"
+- `commands/upgrade/`: `kix upgrade`. See "`kix upgrade`"
 - `commands/compliance/`: compliance exports for auditors, CI, and compliance platforms. Three subcommands, all built on the same `shared::build_and_load` helper that runs `nix build` + loads the StoreGraph:
   - `sbom` emits a CycloneDX 1.6 SBOM to stdout. Walks the StoreGraph to produce a `platform` root component for the cluster, one `application` component per package (`pkg:kix/<ns>/<name>@<version>` purl), one `container` component per unique image (deduped, with optional SHA-256 digest from `@sha256:` refs, `pkg:docker/...?repository_url=<host>` purl), and one `library` component per flake input read from `flake.lock` (`pkg:nix/<name>@<rev>`). The dependency graph is derived from `StoreGraph::cross_deps` plus per-package image edges.
   - `attest` emits an unsigned in-toto Statement with a SLSA v1 provenance predicate. Subject is the activation identity hash (`nixStoreHash` digest type). `externalParameters` include the flake ref and a BLAKE3 digest of the on-disk `flake.lock`; `resolvedDependencies` carry the git HEAD, every flake input's rev/narHash, and every container image, with a `sha256` digest only when the reference actually carries one. `--builder-id` and `--invocation-id` override the `runDetails` block so CI can stamp its workflow URL. `--from-cluster` reads the deploy receipt off the cluster's active Activation instead of building, so the statement describes what **was** deployed rather than what would be, from a machine that has never built this cluster. Both routes go through `receipt::attestation_from_receipt`, so they cannot drift apart.

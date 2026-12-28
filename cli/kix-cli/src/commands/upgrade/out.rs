@@ -105,8 +105,7 @@ pub fn note(a: &Applying, indent: usize, preview: bool) -> Vec<String> {
     }
     if preview && r.kind == Kind::Silent && r.touches_data && a.touches_project {
         lines.push(format!(
-            "{more}Requires `kix upgrade --acknowledge {}` before `kix deploy`.",
-            a.reference()
+            "{more}If you may need to go back, take a backup before you deploy."
         ));
     }
     if !r.cli.is_empty() {
@@ -529,23 +528,15 @@ pub fn silent_item(a: &Applying) -> Vec<String> {
 
 /// Return the review item for a change that moves stored data.
 pub fn data_item(a: &Applying) -> Vec<String> {
-    let first = if a.record.packages.is_empty() {
-        format!(
-            "[{}] moves stored data. Once you are ready for the",
-            a.reference()
-        )
+    let place = if a.record.packages.is_empty() {
+        String::new()
     } else {
-        format!(
-            "[{}] moves stored data in {}. Once you are ready for the",
-            a.reference(),
-            packages(a)
-        )
+        format!(" in {}", packages(a))
     };
-    vec![
-        first,
-        "     migration, unblock deploy with:".to_string(),
-        format!("       kix upgrade --acknowledge {}", a.reference()),
-    ]
+    wrap_item(&format!(
+        "[{}] moves stored data{place}; read the release note above, and take a backup before deploying if you may need to go back.",
+        a.reference()
+    ))
 }
 
 #[cfg(test)]

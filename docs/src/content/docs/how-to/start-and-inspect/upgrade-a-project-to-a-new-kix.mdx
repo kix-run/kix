@@ -1,6 +1,6 @@
 ---
 title: "Upgrade a project to a new version of Kix"
-description: "Move a project to a newer version of Kix with kix upgrade: preview the release notes, fix build errors one release at a time, review what changed, and acknowledge changes to stored data."
+description: "Move a project to a newer version of Kix with kix upgrade: preview the release notes, fix build errors one release at a time, review what changed, and prepare for changes to stored data."
 ---
 
 import Command from '../../../../components/Command.astro';
@@ -12,7 +12,7 @@ new version changes before you deploy.
 :::note[Helpful background]
 - [Install and run Kix](/docs/how-to/start-and-inspect/install-and-run-the-kix-cli/#choose-the-version-of-kix-for-a-project): how Kix chooses the version a project uses.
 - [Keep clusters on different versions of Kix](/docs/how-to/start-and-inspect/hold-clusters-on-different-kix-versions/): upgrade staging first while keeping production on its current version.
-- [`kix upgrade` reference](/docs/reference/cli/upgrade/): every flag, the steps of a run, and `kix-upgrade.json`.
+- [`kix upgrade` reference](/docs/reference/cli/upgrade/): every flag, the steps of a run, and its JSON output.
 :::
 
 ## Where the version lives
@@ -129,8 +129,7 @@ min-age = "7d"
 
 When every cluster builds with the new version, `kix upgrade` pins the project
 to it in `flake.nix` and `flake.lock`. Read the `Manifest changes`
-summary for each cluster, then commit the changed files with
-`kix-upgrade.json`. When no object changed and nothing needs a review, the
+summary for each cluster, then commit the changed files. When no object changed and nothing needs a review, the
 run ends with `Upgraded to Kix 0.12.1. Ready to deploy.`
 
 ## Fix a build that fails
@@ -148,7 +147,8 @@ Next: fix the error above, then run `kix upgrade` to continue to 0.12.1.
 ```
 
 Make the edit the release note describes, then run `kix upgrade` again. It
-tries that release again and continues to the newest one.
+tries that release again and continues to the newest one. Run it on the same
+computer, because Kix keeps the state of an unfinished upgrade there.
 
 ## Review what needs a person
 
@@ -184,21 +184,18 @@ Kix`, upgrade every tool that reads the cluster before or alongside that
 deploy. Once the new version deploys, older Kix versions cannot even run
 `kix plan` against the cluster.
 
-## Acknowledge a change to stored data
+## Prepare for a change to stored data
 
-When a change moves or reinterprets the data a package stores, `kix deploy`
-blocks deploys for the upgraded clusters until someone acknowledges the change.
-Once `kix upgrade` finishes, you do not need to acknowledge changes for
-packages that none of the upgraded clusters install before or after the
-upgrade. Every stored-data change still requires acknowledgement while an
-upgrade is unfinished, after an upgrade from Kix 0.10.0-rc.4 or older, or when
-the upgraded clusters install no built-in packages. Until you acknowledge a
-required change, `kix deploy` stops with an error before it contacts the
-cluster, and `kix plan` says that the deploy would stop and exits `3`.
-Both print the release note. Read it, take any backup it asks for, and
-acknowledge the change by ID:
+When a new version changes the data that software stores, the older version may
+not be able to use that data afterwards. `kix upgrade` lists release notes about
+such changes with `moves stored data`. When the package records its data
+version, `kix plan` and `kix deploy` also list each object under
+`Stored data may move to a newer version`:
 
-<Command commands={["kix upgrade --acknowledge K0012"]} cwd="my-project/" />
+<Command commands={["kix plan my-cluster"]} cwd="my-project/" />
 
-Commit `kix-upgrade.json`, so that whoever deploys next sees the
-acknowledgement.
+This is a warning, and the deploy goes on when you confirm it. A job that runs
+`kix deploy --yes` does not wait for anyone, so read the plan before you merge
+the upgrade. If you may need to go back, take a backup first. A later deploy of
+the older version stops with `[K3398]` when the package records its data
+version.

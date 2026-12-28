@@ -26,11 +26,6 @@ pub struct UpgradeArgs {
     /// the notes that name a package the clusters use, and change nothing
     #[arg(long)]
     pub dry_run: bool,
-
-    /// Acknowledge a data migration by its id or name so `kix deploy` goes ahead, and
-    /// do nothing else
-    #[arg(long, value_name = "ID", num_args = 1.., conflicts_with_all = ["to", "dry_run"])]
-    pub acknowledge: Vec<String>,
 }
 
 /// Install, list, and remove versions of Kix.

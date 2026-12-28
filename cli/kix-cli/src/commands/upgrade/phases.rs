@@ -2,7 +2,7 @@
 //! a step that failed.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use kix::changes::Kind;
 use kix::version::Version;
@@ -10,14 +10,23 @@ use miette::miette;
 
 use super::EXIT_BUILD_FAILED;
 use super::compare;
-use super::finish::{by_kind, data_changes};
 use super::halt::{Flow, Halt, refused};
 use super::out::{self, Failed};
 use super::plan::{self, Applying};
 use super::route::{Route, Walk, stopped_lines, walk_from};
 use super::run::{Failures, Outcome, Run};
-use super::state::{self, Status, UpgradeState};
+use super::state::{EDIT_NEEDED, UpgradeState};
 use super::subject::Subject;
+
+/// Return when the builds in `folder` were made, as `from 3 December 2026`.
+fn built_on(folder: &Path) -> String {
+    match std::fs::metadata(folder).and_then(|m| m.modified()) {
+        Ok(at) => chrono::DateTime::<chrono::Local>::from(at)
+            .format("from %-d %B %Y")
+            .to_string(),
+        Err(_) => "from an earlier run".to_string(),
+    }
+}
 
 /// The phases of a run, in the order [`super::upgrade`] calls them.
 impl Run<'_> {
@@ -28,16 +37,7 @@ impl Run<'_> {
     pub(super) fn baseline(&mut self, resume: Option<&UpgradeState>, route: &Route) -> Flow<()> {
         let (from, goal) = (&route.from, &route.goal);
         let before = self.work.join("before");
-        if let Some(s) = resume {
-            if s.before != before || !before.is_dir() {
-                return Err(refused(format!(
-                    "Cannot resume upgrade from Kix {from}: cached baseline builds were not found at {}.\nflake.nix and flake.lock remain at Kix {pinned}.\nNext: delete kix-upgrade.json and run `{command}` to start a new comparison from Kix {pinned}.",
-                    before.display(),
-                    command = self.subject.command(),
-                    from = from.release(),
-                    pinned = self.pinned.release()
-                )));
-            }
+        if resume.is_some() {
             // Name the pin only when the project is on a step between the
             // two ends; otherwise the next lines say what Kix does first.
             if &self.pinned != from && &self.pinned != goal {
@@ -56,6 +56,12 @@ impl Run<'_> {
                     from.release()
                 );
             }
+            tell!(
+                "The {} baseline is {}. To start again from the version the project is on now, delete {}.",
+                from.release(),
+                built_on(&before),
+                UpgradeState::path(&self.dir).display()
+            );
             tell!();
             return Ok(());
         }
@@ -86,6 +92,8 @@ impl Run<'_> {
                 self.subject.command()
             )));
         }
+        // The new builds replace the ones an earlier upgrade would go on from.
+        UpgradeState::forget(&self.dir)?;
         let built = self.build_all(&from_kix, from, &before);
         self.report.clusters = Some(names);
         let failed: Vec<String> = built.failures.iter().map(|f| f.cluster.clone()).collect();
@@ -131,21 +139,11 @@ impl Run<'_> {
     /// pin and after each step, so a project left pinned part of the way
     /// always has a state to resume from.
     pub(super) fn begin(&mut self, resume: Option<&UpgradeState>, route: &Route) -> Flow<()> {
-        // Until both ends of the upgrade built every cluster, the packages in
-        // use are not known, so every record counts.
-        let applying = plan::applying(
-            &route.records,
-            &route.from,
-            &route.goal,
-            None,
-            &route.shipped,
-        );
         self.report.reached = resume.and_then(|s| {
             let built = s.steps.iter().rev().find(|step| step.result == "ok")?;
             Some(built.version.clone())
         });
         self.state = Some(UpgradeState {
-            schema: state::SCHEMA.into(),
             from: route.from.release(),
             to: route.goal.release(),
             requested: Some(route.requested.clone()),
@@ -158,16 +156,8 @@ impl Run<'_> {
                 Subject::Cluster { cluster, .. } => Some(cluster.clone()),
                 Subject::Input { .. } => None,
             },
-            clusters: self.subject.clusters(),
-            status: Status::FixNeeded,
+            pinned: None,
             steps: resume.map(|s| s.steps.clone()).unwrap_or_default(),
-            records: by_kind(&applying),
-            data_changes: data_changes(&applying),
-            acknowledged: resume.map(|s| s.acknowledged.clone()).unwrap_or_default(),
-            sensitive_changes: 0,
-            cli_hits: Vec::new(),
-            before: self.work.join("before"),
-            package_ids_in_use: None,
         });
         self.save()
     }
@@ -180,7 +170,7 @@ impl Run<'_> {
             .state()
             .steps
             .last()
-            .is_some_and(|last| last.result != "ok")
+            .is_some_and(|last| last.result != "ok" && last.result != EDIT_NEEDED)
         {
             self.state_mut().steps.pop();
         }
@@ -190,8 +180,8 @@ impl Run<'_> {
         }
     }
 
-    /// Print why the build at `failing` stopped the upgrade, save the state,
-    /// and return the halt.
+    /// Print why the build at `failing` stopped the upgrade, and return the
+    /// halt.
     pub(super) fn stopped_at(
         &mut self,
         route: &Route,
@@ -225,10 +215,6 @@ impl Run<'_> {
         tell!();
         for line in stopped_lines(&self.subject, failing, &route.goal, &route.steps) {
             tell!("{line}");
-        }
-        self.state_mut().status = Status::FixNeeded;
-        if let Err(halt) = self.save() {
-            return halt;
         }
         self.prune(&route.from, failing);
         Halt::Stopped(EXIT_BUILD_FAILED)

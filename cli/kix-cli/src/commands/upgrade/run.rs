@@ -11,10 +11,11 @@ use miette::miette;
 use super::halt::{Flow, Halt, refused};
 use super::out::{self, Failed};
 use super::pin::{self, edit_message};
-use super::report::UpgradeReport;
-use super::state::{Status, Step, UpgradeState};
+use super::report::{UpgradeReport, UpgradeResult};
+use super::state::{EDIT_NEEDED, Step, UpgradeState};
 use super::subject::Subject;
 use super::subprocess::{clusters, new_command_line, run_kix};
+use super::target::LATEST;
 use super::{EXIT_BUILD_FAILED, EXIT_NEEDS_PERSON};
 use crate::exit::Exit;
 use kix::flake_lock::INPUT;
@@ -53,7 +54,7 @@ pub(super) struct Run<'r> {
     /// The version the project is pinned to now, whose release tag
     /// `flake.nix` may name.
     pub(super) pinned: Version,
-    /// What `kix-upgrade.json` holds, once the steps begin.
+    /// Where a later run goes on from, once the steps begin.
     pub(super) state: Option<UpgradeState>,
     pub(super) verbose: bool,
     pub(super) report: &'r mut UpgradeReport,
@@ -68,8 +69,10 @@ impl Run<'_> {
         self.state.as_mut().expect("the steps run with a state")
     }
 
-    pub(super) fn save(&self) -> Flow<()> {
-        Ok(self.state().write(&self.dir).map_err(|e| miette!("{e}"))?)
+    /// Save the state, with the version the project is pinned to now.
+    pub(super) fn save(&mut self) -> Flow<()> {
+        self.state_mut().pinned = Some(self.pinned.release());
+        self.state().write(&self.dir)
     }
 
     /// Return the `kix` of `version`, installing it first when needed.
@@ -92,14 +95,18 @@ impl Run<'_> {
         );
         let installed = match installed {
             Ok(i) => i,
-            // Once the steps began, the state is saved and a rerun resumes.
             Err(e) if self.state.is_some() => {
                 let v = version.release();
+                // Once the project is pinned to a step, a rerun resumes.
+                let next = if self.pinned == self.from {
+                    format!("run `{}` again", self.command())
+                } else {
+                    format!("run `{}` to resume at Kix {v}", self.command())
+                };
                 return Err(refused(format!(
-                    "Installing Kix {v}... failed\n\nCannot download Kix {v}: {}.\nUpgrade state is saved in kix-upgrade.json (the {} baseline build is cached).\nNext: check your network connection, then run `{}` to resume at Kix {v}.",
+                    "Installing Kix {v}... failed\n\nCannot download Kix {v}: {}.\n{}\nNext: check your network connection, then {next}.",
                     e.to_string().trim_end_matches('.'),
-                    self.from.release(),
-                    self.subject.command()
+                    self.left(),
                 )));
             }
             Err(e) => {
@@ -114,12 +121,17 @@ impl Run<'_> {
         Ok(installed.install.bin())
     }
 
-    /// Save the state as `status`, print `message`, remove what this run
-    /// installed, and return the halt that exits with `code`.
-    fn stop(&mut self, status: Status, message: &str, code: Exit) -> Halt {
-        self.state_mut().status = status;
-        self.report.finished(status);
+    /// Save the state, print `message`, remove what this run installed, and
+    /// return the halt that exits with `code`. The report says `result`, and
+    /// the last step records that it waits when a person must edit a file.
+    fn stop(&mut self, result: UpgradeResult, message: &str, code: Exit) -> Halt {
+        self.report.result = result;
         self.report.message = Some(message.to_string());
+        if result == UpgradeResult::EditNeeded
+            && let Some(last) = self.state_mut().steps.last_mut()
+        {
+            last.result = EDIT_NEEDED.into();
+        }
         if let Err(halt) = self.save() {
             return halt;
         }
@@ -130,22 +142,33 @@ impl Run<'_> {
         Halt::Stopped(code)
     }
 
+    /// Return the command that runs this upgrade again. It names the version
+    /// asked for, because a run that pinned nothing starts again.
+    fn command(&self) -> String {
+        let command = self.subject.command();
+        match (&self.subject, self.state().requested.as_deref()) {
+            (Subject::Input { .. }, Some(to)) if to != LATEST => format!("{command} --to {to}"),
+            _ => command,
+        }
+    }
+
+    /// Return the sentence that says what the run left the project on.
+    fn left(&self) -> String {
+        if self.pinned == self.from {
+            "flake.nix and flake.lock were not changed.".to_string()
+        } else {
+            format!(
+                "{} (the {} baseline build is cached on this computer).",
+                self.subject.left_on(&self.pinned),
+                self.from.release()
+            )
+        }
+    }
+
     /// Return the text of the stop for an edit a person must make in
     /// `flake.nix`.
     fn edit_message(&self, edit: &kix::pin_library::HandEdit) -> String {
-        let state = if self.pinned == self.from {
-            format!(
-                "flake.nix and flake.lock were not changed. Upgrade state is saved in kix-upgrade.json (the {} baseline build is cached).",
-                self.from.release()
-            )
-        } else {
-            format!(
-                "flake.nix and flake.lock are pinned to Kix {} (the {} baseline build is cached).",
-                self.pinned.release(),
-                self.from.release()
-            )
-        };
-        edit_message(edit, &state, &self.subject.command())
+        edit_message(edit, &self.left(), &self.command())
     }
 
     /// Return the clusters this run builds. A project with a `[versions]`
@@ -161,23 +184,23 @@ impl Run<'_> {
     /// version. The version is installed only after Kix knows it can make
     /// the flake.nix edit.
     fn pin_step(&mut self, input: &str, version: &Version) -> Flow<PathBuf> {
-        let plan = match pin::prepare(&self.dir, input, Some(&self.pinned), version) {
+        let command = self.command();
+        let plan = match pin::prepare(&self.dir, input, Some(&self.pinned), version, &command) {
             Ok(plan) => plan,
             Err(pin::PinError::Edit(edit)) => {
                 let message = self.edit_message(&edit);
-                return Err(self.stop(Status::EditNeeded, &message, EXIT_NEEDS_PERSON));
+                return Err(self.stop(UpgradeResult::EditNeeded, &message, EXIT_NEEDS_PERSON));
             }
             Err(pin::PinError::ByHand(message)) => {
-                return Err(self.stop(Status::EditNeeded, &message, EXIT_NEEDS_PERSON));
+                return Err(self.stop(UpgradeResult::EditNeeded, &message, EXIT_NEEDS_PERSON));
             }
             Err(pin::PinError::Lock(message)) => {
-                self.finish_step("failed", &Vec::new())?;
-                return Err(self.stop(Status::FixNeeded, &message, EXIT_BUILD_FAILED));
+                return Err(self.stop(UpgradeResult::Error, &message, EXIT_BUILD_FAILED));
             }
             Err(e) => return Err(miette!("{e}").into()),
         };
         let kix = self.kix(version)?;
-        match pin::pin(input, Some(&self.pinned), version, &plan) {
+        match pin::pin(Some(&self.pinned), version, &plan, &command) {
             Ok(files) => {
                 if !files.is_empty() {
                     let pinned = if input == INPUT {
@@ -194,15 +217,14 @@ impl Run<'_> {
                 Ok(kix)
             }
             Err(pin::PinError::Lock(message)) => {
-                self.finish_step("failed", &Vec::new())?;
-                Err(self.stop(Status::FixNeeded, &message, EXIT_BUILD_FAILED))
+                Err(self.stop(UpgradeResult::Error, &message, EXIT_BUILD_FAILED))
             }
             Err(pin::PinError::ByHand(message)) => {
-                Err(self.stop(Status::EditNeeded, &message, EXIT_NEEDS_PERSON))
+                Err(self.stop(UpgradeResult::EditNeeded, &message, EXIT_NEEDS_PERSON))
             }
             Err(pin::PinError::Edit(edit)) => {
                 let message = self.edit_message(&edit);
-                Err(self.stop(Status::EditNeeded, &message, EXIT_NEEDS_PERSON))
+                Err(self.stop(UpgradeResult::EditNeeded, &message, EXIT_NEEDS_PERSON))
             }
             Err(e) => Err(miette!("{e}").into()),
         }
@@ -222,9 +244,9 @@ impl Run<'_> {
         if let Err(e) = kix::versions::move_cluster(&self.dir, cluster, to) {
             let message = format!(
                 "{e}\nNext: make that change, then run `{}` again.",
-                self.subject.command()
+                self.command()
             );
-            return Err(self.stop(Status::EditNeeded, &message, EXIT_NEEDS_PERSON));
+            return Err(self.stop(UpgradeResult::EditNeeded, &message, EXIT_NEEDS_PERSON));
         }
         tell!(
             "Moved cluster `{cluster}` to input `{to}` on Kix {} (updated kix.toml)",
@@ -234,32 +256,35 @@ impl Run<'_> {
     }
 
     /// Set the result of the step in progress, and save the state.
-    fn finish_step(&mut self, result: &str, failures: &Failures) -> Flow<()> {
+    fn finish_step(&mut self, result: &str) -> Flow<()> {
         let step = self
             .state_mut()
             .steps
             .last_mut()
             .expect("a step is in progress");
         step.result = result.to_string();
-        step.failed = failures.iter().map(|f| f.cluster.clone()).collect();
         self.save()
     }
 
     /// Move the project to `version` and build its clusters. A first try of
     /// the target (`jump`) names the failed clusters only.
     fn step(&mut self, version: &Version, jump: bool) -> Flow<std::result::Result<(), Failures>> {
-        self.state_mut().steps.push(Step {
-            version: version.release(),
-            result: "started".into(),
-            failed: Vec::new(),
-        });
-        self.state_mut().status = Status::FixNeeded;
+        // A step that waited for an edit keeps waiting until Kix has pinned
+        // it, so a stop before the pin does not lose the edit.
+        match self.state_mut().steps.last_mut() {
+            Some(last) if last.result == EDIT_NEEDED => last.version = version.release(),
+            _ => self.state_mut().steps.push(Step {
+                version: version.release(),
+                result: "started".into(),
+            }),
+        }
         self.save()?;
         let kix = match self.subject.clone() {
             Subject::Input { name, .. } => self.pin_step(&name, version)?,
             Subject::Cluster { cluster, to, .. } => self.move_step(&cluster, &to, version)?,
         };
         self.pinned = version.clone();
+        self.save()?;
         let out_dir = self.work.join(version.release());
         let built = self.build_all(&kix, version, &out_dir);
         if !built.clusters.is_empty() {
@@ -278,11 +303,11 @@ impl Run<'_> {
             out::build_line(built.clusters.len(), version, false, None, how)
         );
         if built.failures.is_empty() {
-            self.finish_step("ok", &Vec::new())?;
+            self.finish_step("ok")?;
             self.report.reached = Some(version.release());
             Ok(Ok(()))
         } else {
-            self.finish_step("failed", &built.failures)?;
+            self.finish_step("failed")?;
             Ok(Err(built.failures))
         }
     }
@@ -409,16 +434,21 @@ impl Run<'_> {
     }
 }
 
-/// Return the directory `kix upgrade` keeps its builds of the project in
-/// `dir` in, under Kix's cache directory. Each input and each cluster that
-/// moves has its own.
-pub(super) fn work_dir(dir: &Path, subject: &Subject) -> PathBuf {
+/// Return the directory under Kix's cache directory that `kix upgrade` keeps
+/// for the project in `dir`.
+pub(super) fn cache_dir(dir: &Path) -> PathBuf {
     use sha2::Digest;
     let digest = sha2::Sha256::digest(dir.as_os_str().as_encoded_bytes());
     let key: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
-    let work = kix::eval::store::default_cache_dir()
+    kix::eval::store::default_cache_dir()
         .join("upgrade")
-        .join(key);
+        .join(key)
+}
+
+/// Return the directory of the builds of an upgrade of `subject` in the
+/// project in `dir`. Each input and each cluster that moves has its own.
+pub(super) fn work_dir(dir: &Path, subject: &Subject) -> PathBuf {
+    let work = cache_dir(dir);
     match subject.work_name() {
         Some(name) => work.join(name),
         None => work,

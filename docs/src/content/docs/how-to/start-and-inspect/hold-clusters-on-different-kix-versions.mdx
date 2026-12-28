@@ -14,9 +14,9 @@ of `kix.toml`. The same table lets one cluster
 stay on a release.
 
 :::note[Helpful background]
-- [Upgrade a project to a new version of Kix](/docs/how-to/start-and-inspect/upgrade-a-project-to-a-new-kix/): preview release notes, fix build errors one minor release at a time, and acknowledge changes to stored data.
+- [Upgrade a project to a new version of Kix](/docs/how-to/start-and-inspect/upgrade-a-project-to-a-new-kix/): preview release notes, fix build errors one minor release at a time, and review what changed.
 - [`kix.toml` reference](/docs/reference/kix-toml/#the-versions-table): rules and error messages for the `[versions]` table.
-- [`kix upgrade` reference](/docs/reference/cli/upgrade/): upgrading an input, moving a single cluster, and `kix-upgrade.json`.
+- [`kix upgrade` reference](/docs/reference/cli/upgrade/): upgrading an input, and moving a single cluster.
 :::
 
 ## Add a second input and `[versions]`
@@ -106,12 +106,10 @@ Input `kix` in flake.nix, used by staging
 ```
 
 `kix-stable` stays on `v0.12.3` in `flake.nix` and `flake.lock`, so `prod` does
-not change. If the upgrade includes a data migration that requires
-`kix upgrade --acknowledge`, `kix deploy staging` is blocked until you
-acknowledge it, while `kix deploy prod` still runs normally.
+not change.
 
-Review the manifest changes and release notes, commit `flake.nix`, `flake.lock`,
-and `kix-upgrade.json`, and deploy `staging`:
+Review the manifest changes and release notes, commit `flake.nix` and
+`flake.lock`, and deploy `staging`:
 
 <Command commands={["kix deploy staging"]} cwd="my-project/" />
 
@@ -200,7 +198,7 @@ version, Kix leaves `prod` under `kix` in `kix.toml` so you can fix the build
 error and run `kix upgrade prod --to kix` again to finish.
 
 Commit the changed files (`flake.nix` and `flake.lock` when upgrading an input,
-or `kix.toml` when moving a cluster, along with `kix-upgrade.json`) and deploy
+or `kix.toml` when moving a cluster) and deploy
 `prod`:
 
 <Command commands={["kix deploy prod"]} cwd="my-project/" />
