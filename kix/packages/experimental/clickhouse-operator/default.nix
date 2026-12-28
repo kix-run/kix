@@ -65,10 +65,10 @@
 #
 # Upgrades: 0.28.1 takes over the installations 0.28.0 created. The
 # ClickHouse and Keeper pods keep running, except in an installation that
-# sets `hotReload` on a user's password: upstream restarts its ClickHouse
-# pods once, one after another, because they mount a new ConfigMap. To go
-# back to 0.28.0, deploy the older package. The 0.28.0 operator then
-# reconciles the installations again.
+# sets `hotReload` on a user's password: its ClickHouse pods get one rolling
+# restart, because they mount a new ConfigMap. To go back to 0.28.0, deploy
+# the older package. The 0.28.0 operator then reconciles the installations
+# again, and the pods of a `hotReload` installation restart once more.
 #
 # An upgrade from 0.27.4 or older also crosses 0.28.0, which changes which
 # value wins when an installation, its templates, and the operator's

@@ -45,7 +45,9 @@ let
   #
   # The operator writes status.observedGeneration when a reconcile finishes,
   # and `kix deploy` reads that field by default. So a Completed left from
-  # the previous spec does not count as ready after a spec change.
+  # the previous spec does not count as ready after a spec change. The field
+  # is absent until operator 0.28.1 or later has reconciled the CR, and Kix
+  # then goes by status.status alone.
   operandReadiness = {
     path = "/status/status";
     equals = "Completed";
