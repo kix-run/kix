@@ -209,6 +209,13 @@ in
             # and keeps the way back to 26.3. Remove this at the next LTS
             # bump, when no supported version predates format 8.
             "keeper_server/coordination_settings/write_snapshot_version" = "6";
+            # Keeper keeps its latest log entries in memory, up to 1 GiB by
+            # default and whatever the container's limit is. With the default
+            # limit of 512Mi it then refuses writes, also after a restart.
+            # Older entries are read from the volume.
+            "keeper_server/coordination_settings/latest_logs_cache_size_threshold" = toString (
+              128 * 1024 * 1024
+            );
           };
           defaults.templates = {
             podTemplate = "keeper";

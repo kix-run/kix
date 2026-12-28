@@ -279,6 +279,13 @@ in
           else
             null;
 
+        aliveProbe = {
+          tcpSocket.port = ports.http;
+          periodSeconds = 10;
+          timeoutSeconds = 3;
+          failureThreshold = 3;
+        };
+
         # The lessons of the bare package that the operator's own fragments
         # do not cover: the shipped console log level is trace, most system
         # log tables have no TTL (the operator already gives query_log,
@@ -299,6 +306,8 @@ in
             lib.genAttrs
               [
                 "asynchronous_metric_log"
+                "background_schedule_pool_log"
+                "backup_log"
                 "error_log"
                 "metric_log"
                 "query_metric_log"
@@ -362,6 +371,15 @@ in
                         image = kix.image.ref config.image;
                         imagePullPolicy = config.image.pullPolicy;
                         inherit (config) resources;
+                        # The operator's own liveness probe asks `/ping`
+                        # with a timeout of one second, and kills a server
+                        # that is busy, or still loading its parts 90
+                        # seconds after the start. These ask only whether
+                        # the port is open, as in the bare package.
+                        livenessProbe = aliveProbe;
+                        startupProbe = aliveProbe // {
+                          failureThreshold = 60;
+                        };
                       }
                       # A scrape finds only a port the container declares. The
                       # operator adds ClickHouse's own ports to this list.
