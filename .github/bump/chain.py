@@ -22,7 +22,8 @@ closes it when nothing on the list is true any more.
 An agent or a check that takes too long holds the others back for LONGEST
 at most. What it was working on goes into the next batch.
 
-It needs GH_TOKEN and GITHUB_REPOSITORY.
+It needs GH_TOKEN and GITHUB_REPOSITORY, and APP_TOKEN, a token of the bump
+app, to run the checks of an update again on a newer main.
 """
 
 import datetime
@@ -214,19 +215,53 @@ def report(found):
             batch.api("POST", f"issues/{issue['number']}/comments", {"body": text})
 
 
-def take_apart(failed):
-    """Act on the pull requests whose checks failed. Return whether any changed."""
+def take_apart(failed, now):
+    """Act on the pull requests whose checks failed.
+
+    Nothing is closed while main's own checks fail or still run, because
+    then the failure may not be the update's. Return whether anything
+    changed, and a line of Markdown for each check that fails on main.
+    """
+    changed, broken = False, {}
+    query = "actions/runs?branch=main&event=push&per_page=100"
+    pushes = batch.api("GET", query)["workflow_runs"] if failed else []
     for pr in failed:
         number = pr["number"]
-        if batch.rerun_failed(pr["head"]["sha"]):
-            print(f"#{number}: runs its failed checks a second time")
-        elif pr["head"]["ref"] == batch.BATCH:
+        checks, _ = batch.newest_runs(pr["head"]["sha"])
+        combined = pr["head"]["ref"] == batch.BATCH
+        on_main = batch.main_checks(pushes, checks)
+        if on_main and batch.ended_badly(on_main):
+            broken[on_main["workflow_id"]] = (
+                f"Main's own checks fail: [{on_main['name']}]({on_main['html_url']}). "
+                "Until they pass, no update is closed because of a failed check."
+            )
+            print(f"#{number}: stays open, because main's own checks fail")
+            continue
+        # A combined pull request is built again by each push to main.
+        started = min(r["created_at"] for r in checks if batch.ended_badly(r))
+        then = batch.main_checks(pushes, checks, before=started)
+        if not combined and then and batch.ended_badly(then):
+            if on_main is None:
+                batch.check_afresh(number)
+                changed = True
+            print(f"#{number}: was tested on a broken main, and is tested again")
+            continue
+        # Updates that failed together get their next runs one by one.
+        tries = 2 if combined and len(batch.included(pr)) > 1 else 3
+        if doing := batch.rerun_failed(checks, now, tries):
+            print(f"#{number}: {doing}")
+            changed = True
+        elif on_main:
+            print(f"#{number}: waits, because main's own checks still run")
+        elif combined:
             batch.split(pr)
             print(f"#{number}: closed, and its updates go one by one")
+            changed = True
         else:
-            batch.drop(number, "A check failed twice on this pull request.")
+            batch.drop(number, "A check failed each time it ran.", afresh=True)
             print(f"#{number}: closed")
-    return bool(failed)
+            changed = True
+    return changed, list(broken.values())
 
 
 def when(text):
@@ -306,8 +341,11 @@ def main():
         print(__doc__, file=sys.stderr)
         return 2
     state, found, failed = read()
-    if failed and not dry_run and take_apart(failed):
-        state, found, _ = read()
+    if failed and not dry_run:
+        changed, broken = take_apart(failed, state.now)
+        if changed:
+            state, found, _ = read()
+        found += broken
     step, why = next_step(state)
     print(f"{step}: {why}")
     for line in found:

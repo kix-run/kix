@@ -23,6 +23,7 @@ The token comes from `GH_TOKEN`, and the repository from
 runs none of their code.
 """
 
+import datetime
 import json
 import os
 import re
@@ -45,6 +46,7 @@ BATCH = "bump/batch"
 # folders.
 CORE_CHECKS = {"changelog", "change-kind", "lib-tests"}
 PASSED = {"success", "skipped", "neutral"}
+OUTAGE = datetime.timedelta(hours=3)
 DIRS = re.compile(r"<!-- bump-dirs: ([^>]*) -->")
 TARGET = re.compile(r"<!-- bump-target: (\S+) (\S+) -->")
 # The Git tree that bump-agent.yml checked, and that the judge's verdict is
@@ -53,13 +55,13 @@ TREE = re.compile(r"<!-- bump-tree: ([0-9a-f]{40}) -->")
 PRS = re.compile(r"<!-- bump-prs: ([^>]*) -->")
 
 
-def api(method: str, path: str, body: dict | None = None):
+def api(method: str, path: str, body: dict | None = None, token: str = TOKEN):
     req = urllib.request.Request(
         f"{API}/repos/{REPO}/{path}",
         method=method,
         data=None if body is None else json.dumps(body).encode(),
         headers={
-            "Authorization": f"Bearer {TOKEN}",
+            "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
         },
     )
@@ -103,31 +105,79 @@ def checks_state(sha: str) -> str:
     return "passed"
 
 
-def rerun_failed(sha: str) -> bool:
-    """Run the failed checks of a commit a second time.
+def ended_badly(run: dict) -> bool:
+    return run["status"] == "completed" and run["conclusion"] not in PASSED
 
-    A check can fail because a download broke off. Return False when each
-    failed check already had its second run.
+
+def rerun_failed(checks: list[dict], now: datetime.datetime, tries: int) -> str:
+    """Run the failed checks among `checks` again, up to `tries` times in all.
+
+    A check can fail because a download broke off, so its second run starts
+    at once. A service can be down for longer, so the third one starts
+    OUTAGE after the second. Return what happens now, or "" when each failed
+    check had all its runs.
     """
-    again = [
-        r
-        for r in newest_runs(sha)[0]
-        if r["status"] == "completed"
-        and r["conclusion"] not in PASSED
-        and r["run_attempt"] < 2
-    ]
+    left = [r for r in checks if ended_badly(r) and r["run_attempt"] < tries]
+    if not left:
+        return ""
+    again = [r for r in left if r["run_attempt"] < 2]
+    if not again:
+        ended = max(datetime.datetime.fromisoformat(r["updated_at"]) for r in left)
+        if now - ended < OUTAGE:
+            return "waits before its failed checks run a last time"
+        again = left
     for run in again:
         api("POST", f"actions/runs/{run['id']}/rerun-failed-jobs")
-    return bool(again)
+    return "runs its failed checks again"
 
 
-def drop(number: int, why: str) -> None:
+def main_checks(runs: list[dict], checks: list[dict], before=None) -> dict | None:
+    """Return the run on main that says whether a failure is the update's own.
+
+    `runs` lists the runs that pushes to main started, newest first. Of each
+    workflow that is also in `checks`, the newest run counts, and with
+    `before`, the newest one that started before that time. Return a run that
+    failed, or else one that has not ended. Return None when all passed. A
+    cancelled run says nothing, because a newer push replaced it.
+    """
+    wanted = {r["workflow_id"] for r in checks}
+    newest: dict[int, dict] = {}
+    for run in runs:
+        if run["workflow_id"] not in wanted or run["conclusion"] == "cancelled":
+            continue
+        if before is None or run["created_at"] < before:
+            newest.setdefault(run["workflow_id"], run)
+    failed = [r for r in newest.values() if ended_badly(r)]
+    running = [r for r in newest.values() if r["status"] != "completed"]
+    return next(iter(failed + running), None)
+
+
+def check_afresh(number: int) -> None:
+    """Start all checks of an update again, on main as it is now.
+
+    A second run of a check tests the same commits as the first, also when
+    main was repaired meanwhile. A pull request that opens again is tested
+    with the current main. GitHub starts no checks for what the workflow's
+    own token does, so this needs the bump app's.
+    """
+    for state in ("closed", "open"):
+        api("PATCH", f"pulls/{number}", {"state": state}, os.environ["APP_TOKEN"])
+
+
+def drop(number: int, why: str, afresh: bool = False) -> None:
     """Close an update's pull request, so that the next release can start one.
 
-    Its branch stays. bump-chain.yml lists the package by the label.
+    Its branch stays. bump-chain.yml lists the package by the label. With
+    `afresh`, the comment says how to run the checks again on a later main.
     """
     api("POST", f"issues/{number}/labels", {"labels": [FAILED]})
     body = f"{why} The package keeps its version until upstream's next release."
+    if afresh:
+        body += (
+            " To try this update again before that, open this pull request again: "
+            f"`gh pr reopen {number} --repo {REPO}`. All its checks then run on "
+            "main as it is at that time."
+        )
     api("POST", f"issues/{number}/comments", {"body": body})
     api("PATCH", f"pulls/{number}", {"state": "closed"})
 
@@ -146,7 +196,8 @@ def split(batch: dict) -> None:
     else:
         body = "A check failed, so this does not merge."
         for n in numbers:
-            drop(n, f"The checks failed on main, in #{batch['number']}.")
+            why = f"Its checks failed on top of main, in #{batch['number']}."
+            drop(n, why, afresh=True)
     api("POST", f"issues/{path}/comments", {"body": body})
     api("PATCH", f"pulls/{path}", {"state": "closed"})
 

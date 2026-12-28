@@ -7,6 +7,7 @@ Run from the repository root:
 import datetime
 import os
 import unittest
+from unittest import mock
 
 os.environ.setdefault("GH_TOKEN", "unused")
 os.environ.setdefault("GITHUB_REPOSITORY", "kix-run/kix")
@@ -149,6 +150,72 @@ class DroppedTest(unittest.TestCase):
         self.assertEqual(self.lines([run("Bump n8n to 3.7.7", "success")]), 0)
         self.assertEqual(self.lines(closed=ago(days=31)), 0)
         self.assertEqual(self.lines(label="other"), 0)
+
+
+class TakeApartTest(unittest.TestCase):
+    """The update #3 failed all its checks. Only main's own checks differ."""
+
+    def setUp(self):
+        self.done, self.pushes = [], []
+
+        def record(name):
+            return lambda number, *_, **__: self.done.append((name, number))
+
+        for name in ("drop", "check_afresh"):
+            patch = mock.patch.object(chain.batch, name, record(name))
+            patch.start()
+            self.addCleanup(patch.stop)
+
+        def api(method, path, body=None):
+            head = "head_sha" in path
+            return {"workflow_runs": [self.update] if head else self.pushes}
+
+        patch = mock.patch.object(chain.batch, "api", api)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.update = self.run_("failure", ago(hours=5), run_attempt=3)
+
+    def run_(self, conclusion, created, **more):
+        return {
+            "id": int(created.timestamp()),
+            "workflow_id": 7,
+            "name": "Library tests",
+            "html_url": "url",
+            "check_suite_id": 1,
+            "status": "completed" if conclusion else "in_progress",
+            "conclusion": conclusion,
+            "run_attempt": 1,
+            "created_at": created.isoformat(),
+            "updated_at": created.isoformat(),
+        } | more
+
+    def take(self, *pushes):
+        self.done.clear()
+        self.pushes = list(pushes)
+        pr = {"number": 3, "body": "", "head": {"sha": "abc", "ref": "bump/a-1"}}
+        changed, broken = chain.take_apart([pr], NOON)
+        return changed, len(broken), self.done
+
+    def test_an_update_that_fails_on_a_good_main_is_closed(self):
+        good = self.run_("success", ago(hours=6))
+        self.assertEqual(self.take(good), (True, 0, [("drop", 3)]))
+
+    def test_nothing_is_closed_while_main_fails(self):
+        good, bad = (self.run_(c, ago(hours=6)) for c in ("success", "failure"))
+        self.assertEqual(self.take(bad), (False, 1, []))
+        self.assertEqual(self.take(self.run_("failure", ago(hours=1)), good)[2], [])
+
+    def test_nothing_is_closed_while_mains_checks_run(self):
+        good = self.run_("success", ago(hours=6))
+        running = self.run_(None, ago(minutes=5))
+        self.assertEqual(self.take(running, good), (False, 0, []))
+
+    def test_an_update_tested_on_a_broken_main_is_tested_afresh(self):
+        good = self.run_("success", ago(hours=1))
+        running = self.run_(None, ago(hours=1))
+        bad = self.run_("failure", ago(hours=6))
+        self.assertEqual(self.take(good, bad), (True, 0, [("check_afresh", 3)]))
+        self.assertEqual(self.take(running, bad), (False, 0, []))
 
 
 class ReportTest(unittest.TestCase):

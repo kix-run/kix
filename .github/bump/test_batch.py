@@ -4,6 +4,7 @@ Run from the repository root:
     python3 -m unittest discover -s .github/bump -p 'test_*.py'
 """
 
+import datetime
 import os
 import unittest
 from unittest import mock
@@ -91,13 +92,28 @@ class SameTreeTest(unittest.TestCase):
         self.assertFalse(self.same(None, "a" * 40))
 
 
+def check(
+    run_id, workflow_id, conclusion="success", attempt=1, ended=None, created=None
+):
+    """Return a run as GitHub's API describes it. Without a conclusion it runs."""
+    return {
+        "id": run_id,
+        "workflow_id": workflow_id,
+        "status": "completed" if conclusion else "in_progress",
+        "conclusion": conclusion,
+        "run_attempt": attempt,
+        "updated_at": ended,
+        "created_at": created or "2026-01-01T03",
+    }
+
+
 class FailedTest(unittest.TestCase):
     """A stand-in for GitHub that answers from `self.answers` and keeps the rest."""
 
     def setUp(self):
         self.sent, self.answers = [], {}
 
-        def api(method, path, body=None):
+        def api(method, path, body=None, token=None):
             if method == "GET":
                 return next(v for k, v in self.answers.items() if path.startswith(k))
             self.sent.append((method, path, body))
@@ -113,15 +129,40 @@ class FailedTest(unittest.TestCase):
         body = f"<!-- bump-prs: {' '.join(map(str, numbers))} -->"
         return {"number": 9, "body": body, "merged_at": None} | more
 
-    def test_failed_checks_run_a_second_time_and_not_a_third(self):
-        done = {"status": "completed", "conclusion": "failure"}
-        first = workflow(10, 1, 7, run_attempt=1, **done)
-        good = workflow(11, 2, 8, run_attempt=1, **done | {"conclusion": "success"})
-        self.answers["actions/runs"] = {"workflow_runs": [first, good]}
-        self.assertTrue(batch.rerun_failed("abc"))
-        self.assertEqual(self.paths(), [("POST", "actions/runs/10/rerun-failed-jobs")])
-        self.answers["actions/runs"] = {"workflow_runs": [first | {"run_attempt": 2}]}
-        self.assertFalse(batch.rerun_failed("abc"))
+    def test_failed_checks_run_again(self):
+        noon = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
+
+        def again(attempt, ended, tries=3):
+            self.sent.clear()
+            failed = check(10, 1, "failure", attempt, ended)
+            good = check(11, 2, "success", 1, ended)
+            doing = batch.rerun_failed([failed, good], noon, tries)
+            return bool(doing), self.paths()
+
+        rerun = [("POST", "actions/runs/10/rerun-failed-jobs")]
+        # The second run starts at once, and the third one after an outage.
+        self.assertEqual(again(1, "2026-01-01T11:59:00Z"), (True, rerun))
+        self.assertEqual(again(2, "2026-01-01T09:30:00Z"), (True, []))
+        self.assertEqual(again(2, "2026-01-01T08:30:00Z"), (True, rerun))
+        self.assertEqual(again(3, "2026-01-01T08:30:00Z"), (False, []))
+        self.assertEqual(again(2, "2026-01-01T08:30:00Z", tries=2), (False, []))
+
+    def test_which_run_on_main_counts(self):
+        def on_main(*runs, before=None):
+            found = batch.main_checks(runs, [check(1, 7), check(2, 8)], before)
+            return found and found["id"]
+
+        good, bad = check(20, 7), check(19, 7, "failure", created="2026-01-01T01")
+        self.assertIsNone(on_main(good, bad, check(18, 8)))
+        self.assertEqual(on_main(bad, check(18, 8)), 19)
+        # A run that a newer push replaced says nothing.
+        self.assertEqual(on_main(check(21, 7, "cancelled"), bad), 19)
+        # A workflow that did not test the update does not count.
+        self.assertIsNone(on_main(check(22, 9, "failure"), good))
+        running = check(23, 8, None)
+        self.assertEqual(on_main(running, good), 23)
+        self.assertEqual(on_main(running, bad), 19)
+        self.assertEqual(on_main(good, bad, before="2026-01-01T02"), 19)
 
     def test_updates_that_failed_together_stay_open(self):
         batch.split(self.combined(3, 4))

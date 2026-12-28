@@ -501,6 +501,7 @@ jobs:
     outputs:
       sources: ${{ steps.images.outputs.sources }}
       reasons: ${{ steps.reasons.outputs.reasons }}
+      commit: ${{ steps.apply.outputs.commit }}
     steps:
       - name: Checkout the base commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -520,7 +521,10 @@ jobs:
           name: bump-agent
           path: ${{ runner.temp }}/in
 
+      # Each job that applies the commits gets the same commit, because the
+      # dates come from the patches. The later jobs refuse any other.
       - name: Apply the agent's commits
+        id: apply
         run: |
           cp .github/bump/check-paths.sh "$RUNNER_TEMP/"
           shopt -s nullglob
@@ -529,7 +533,8 @@ jobs:
           git config user.name "kix-bump agent"
           git config user.email "kix-bump@users.noreply.github.com"
           git switch -c "$BRANCH"
-          git am --keep-cr "${patches[@]}"
+          git am --keep-cr --committer-date-is-author-date "${patches[@]}"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Check which files changed
         run: |
@@ -723,10 +728,10 @@ jobs:
     env:
       BASE: ${{ needs.agent.outputs.base }}
       REASONS: ${{ needs.verify.outputs.reasons }}
+      COMMIT: ${{ needs.verify.outputs.commit }}
     outputs:
       verdict: ${{ steps.verdict.outputs.verdict }}
       judged: ${{ steps.verdict.outputs.judged }}
-      commit: ${{ steps.verdict.outputs.commit }}
     steps:
       - name: Checkout the base commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -746,7 +751,10 @@ jobs:
           git config user.name "kix-bump agent"
           git config user.email "kix-bump@users.noreply.github.com"
           git am --keep-cr --committer-date-is-author-date "$RUNNER_TEMP"/in/bump-agent/patches/*.patch
-          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [ "$(git rev-parse HEAD)" != "$COMMIT" ]; then
+            echo "::error::these are not the commits that the verify job checked"
+            exit 1
+          fi
           if [ "$REASONS" = '[]' ]; then
             echo "This update is routine, so it needs no judge."
             echo "verdict=good" >> "$GITHUB_OUTPUT"
@@ -785,7 +793,7 @@ jobs:
       SOURCES: ${{ needs.verify.outputs.sources }}
       # What the judge says, as JSON. Empty for a routine update.
       JUDGED: ${{ needs.verdict.outputs.judged }}
-      COMMIT: ${{ needs.verdict.outputs.commit }}
+      COMMIT: ${{ needs.verify.outputs.commit }}
       JUDGE_COST: ${{ needs.judge.outputs.cost }}
       JUDGE_LOG: ${{ needs.judge.outputs.log }}
       COST: ${{ needs.agent.outputs.cost }}
@@ -818,9 +826,8 @@ jobs:
           git config user.email "kix-bump@users.noreply.github.com"
           git switch -c "$BRANCH"
           git am --keep-cr --committer-date-is-author-date "$RUNNER_TEMP"/in/patches/*.patch
-          # A verdict is about one commit.
           if [ "$(git rev-parse HEAD)" != "$COMMIT" ]; then
-            echo "::error::these are not the commits that the verdict is about"
+            echo "::error::these are not the commits that the verify job checked"
             exit 1
           fi
           read -ra dirs <<<"$DIRS"
