@@ -371,8 +371,14 @@ def summary(result):
     back = of(result, "going back")
     if back is None:
         parts.append("Going back was not tried.")
+    elif back:
+        parts.append("Going back works.")
+    elif of(result, "upgrade again"):
+        parts.append("Going back FAILS, and upgrading again repairs the cluster.")
     else:
-        parts.append("Going back works." if back else "Going back FAILS.")
+        parts.append(
+            "Going back FAILS, and upgrading again does not repair the cluster."
+        )
     if not result["data"]:
         parts.append("No data was written, because the cluster has no data script.")
     if result["new"]["local_change"]:
