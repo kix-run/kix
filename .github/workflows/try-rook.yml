@@ -1,0 +1,46 @@
+name: Try Rook on kind
+on:
+  push:
+    branches: [try-rook-on-kind]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      NIX_CONFIG: |
+        extra-experimental-features = nix-command flakes pipe-operators
+        accept-flake-config = true
+      KUBECONFIG: ${{ github.workspace }}/../kc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-nix
+        with:
+          github-token: 'false'
+      - name: Tools
+        run: |
+          for tool in kind kubectl kubernetes-helm; do
+            echo "$(nix build --no-link --print-out-paths --inputs-from . "nixpkgs#$tool")/bin" >> "$GITHUB_PATH"
+          done
+          df -h / /mnt; free -g; uname -r
+      - name: Cluster and disks
+        run: scripts/kind-for-test.sh rook-ceph-kind --name try --kubeconfig "$KUBECONFIG"
+      - name: Build Kix
+        run: nix build --no-link .#kix
+      - name: Deploy
+        env:
+          SOPS_AGE_KEY_FILE: clusters/dev-secrets/age-key.txt
+        run: nix run .#kix -- deploy rook-ceph-kind --context kind-try -y --timeout 30m
+      - name: Look
+        if: always()
+        run: |
+          kubectl get nodes -o wide || true
+          kubectl get cephcluster,cephblockpool,cephfilesystem,cephobjectstore -A || true
+          kubectl get pods -A -o wide || true
+          kubectl get events -A --field-selector type=Warning --sort-by=.lastTimestamp | tail -40 || true
+          for p in $(kubectl -n ceph get pods -l app=rook-ceph-osd-prepare -o name); do kubectl -n ceph logs "$p" --all-containers --tail=40 || true; done
+          kubectl -n rook-ceph logs deploy/rook-ceph-operator --tail=60 || true
+          df -h /; free -g; docker stats --no-stream || true
