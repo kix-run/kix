@@ -41,7 +41,11 @@
 # while no feature of the newer version has been used. The deploy stops with
 # `[K3398]` until you pass `--accept-migrations`. Going back to 26.3
 # can need a manual step for clickhouse-keeper (see its header). Keep
-# clickhouse-keeper on the same LTS line as the servers. On amd64 nodes, 26.6 and later need a CPU with AVX2.
+# clickhouse-keeper on the same LTS line as the servers. Before you go back
+# from 26.8.78.4 to an older 26.8 version, drop every database with the
+# engine `Backup` that was created on 26.8.78.4, because the older server
+# does not start while one exists. On amd64 nodes, 26.6 and later need a
+# CPU with AVX2.
 #
 # Object storage is not modelled. A serverConfig that adds an S3 disk, and
 # especially one that turns on allow_remote_fs_zero_copy_replication (off
