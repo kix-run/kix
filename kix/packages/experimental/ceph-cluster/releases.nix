@@ -3,8 +3,8 @@
 # that this package was tested with. Rook supports v20.2 from v20.2.1 on.
 {
   "19.2" = {
-    tag = "v19.2.7";
-    digest = "sha256:3fc0a79f1c671f0e75be24ba77a4ab32227e5ea080e16dfc0840a1dc6c30bf7e";
+    tag = "v19.2.8";
+    digest = "sha256:7ee84bfe74b0c3b13645338c71c21e08d4e1dd487e60200ddc9bfe230d2d765b";
   };
   "20.2" = {
     tag = "v20.2.4";
