@@ -316,6 +316,27 @@ class OnePerFolderTest(unittest.TestCase):
         )
         self.assertEqual((free, self.names(held)), ([], ["other"]))
 
+    def test_a_package_with_a_release_every_day_does_not_hold_up_another(self):
+        bumps = [
+            self.bump("clickhouse", "a", "b") | {"step": "patch"},
+            self.bump("clickhouse-operator", "b", "c") | {"step": "minor"},
+        ]
+        runs = {
+            ("clickhouse", "26.8.78.4"): [("success", 90, 1)],
+            ("clickhouse", "26.8.77.10"): [("success", 80, 1)],
+            ("clickhouse-operator", "0.28.0"): [("success", 70, 1)],
+        }
+        free, _ = detect.one_per_folder(detect.in_turn(bumps, runs), {})
+        self.assertEqual(self.names(free), ["clickhouse-operator"])
+        runs["clickhouse-operator", "0.28.1"] = [("failure", 95, 1)]
+        free, _ = detect.one_per_folder(detect.in_turn(bumps, runs), {})
+        self.assertEqual(self.names(free), ["clickhouse"])
+
+    def test_without_an_earlier_bump_the_smallest_step_goes_first(self):
+        steps = {"a": "major", "b": "minor", "c": "patch", "d": "patch"}
+        bumps = [self.bump(n, n) | {"step": s} for n, s in steps.items()]
+        self.assertEqual(self.names(detect.in_turn(bumps, {})), ["c", "d", "b", "a"])
+
     def test_a_finished_bump_holds_no_folder(self):
         sources = {"a": {"packages": ["a"]}}
         runs = {("a", "1"): [("success", 1, 1), ("failure", 2, 1)]}

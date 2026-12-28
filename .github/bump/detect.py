@@ -337,6 +337,23 @@ def running_folders(sources, runs):
     }
 
 
+def in_turn(behind, runs):
+    """Sort the bumps: the package whose last bump started longest ago is first.
+
+    A project may publish a release every day. Its bump would otherwise go
+    first each time, and a package that shares a folder with it would never
+    be bumped. Among packages without an earlier bump, the smallest step goes
+    first.
+    """
+    last = {}
+    for (name, _), states in runs.items():
+        last[name] = max([last.get(name, 0), *(run_id for _, run_id, _ in states)])
+    steps = {"patch": 0, "minor": 1, "major": 2}
+    return sorted(
+        behind, key=lambda r: (last.get(r["name"], 0), steps[r["step"]], r["name"])
+    )
+
+
 def one_per_folder(behind, busy):
     """Split the bumps into those that may start now and those that must wait.
 
@@ -454,9 +471,7 @@ def main():
             r["step"] = step(r["pinned"], r["target"])
             behind.append(r)
 
-    order = {"patch": 0, "minor": 1, "major": 2}
-    behind.sort(key=lambda r: (order[r["step"]], r["name"]))
-    behind, held = one_per_folder(behind, running_folders(sources, runs))
+    behind, held = one_per_folder(in_turn(behind, runs), running_folders(sources, runs))
     waiting += held
     started = []
     for r in behind[:dispatch]:
