@@ -95,7 +95,7 @@ impl PackageDiff {
                 (id, content)
             });
         let written: HashMap<&ResourceId, bool> = added.chain(modified).collect();
-        let mut upgrades: Vec<DataVersionChange> = new
+        let mut changes: Vec<DataVersionChange> = new
             .into_iter()
             .filter_map(|manifest| {
                 let to = data_version(manifest);
@@ -120,8 +120,8 @@ impl PackageDiff {
                 })
             })
             .collect();
-        upgrades.sort();
-        self.data_version_changes = upgrades;
+        changes.sort();
+        self.data_version_changes = changes;
     }
 }
 
@@ -151,7 +151,7 @@ mod tests {
     }
 
     /// Return the versions a deploy of `new` over `old` lists.
-    fn upgrades(old: &Value, new: &Value) -> Vec<(Option<String>, Option<String>)> {
+    fn changes(old: &Value, new: &Value) -> Vec<(Option<String>, Option<String>)> {
         let mut diff = diff_of(std::slice::from_ref(old), std::slice::from_ref(new));
         diff.set_data_version_changes([new], Before::in_manifests([old]));
         diff.data_version_changes
@@ -178,7 +178,7 @@ mod tests {
             }]
         );
         assert!(
-            upgrades(&new, &old).is_empty(),
+            changes(&new, &old).is_empty(),
             "going back is not an upgrade"
         );
     }
@@ -186,9 +186,9 @@ mod tests {
     #[test]
     fn a_change_that_keeps_the_version_is_not_listed() {
         let old = store(1, "2.16", Some("2.16.0"));
-        assert!(upgrades(&old, &store(3, "2.16", Some("2.16.0"))).is_empty());
-        assert!(upgrades(&old, &store(1, "2.16-r1", Some("2.16"))).is_empty());
-        assert!(upgrades(&old, &old).is_empty());
+        assert!(changes(&old, &store(3, "2.16", Some("2.16.0"))).is_empty());
+        assert!(changes(&old, &store(1, "2.16-r1", Some("2.16"))).is_empty());
+        assert!(changes(&old, &old).is_empty());
     }
 
     /// The build before the package set a data version recorded none. The
@@ -199,13 +199,13 @@ mod tests {
         let old = store(1, "2.15", None);
         let image = store(1, "2.16", Some("2.16.0"));
         let replicas = store(3, "2.15", Some("2.15.5"));
-        assert_eq!(upgrades(&old, &image), [(None, Some("2.16.0".into()))]);
-        assert_eq!(upgrades(&old, &replicas), [(None, Some("2.15.5".into()))]);
+        assert_eq!(changes(&old, &image), [(None, Some("2.16.0".into()))]);
+        assert_eq!(changes(&old, &replicas), [(None, Some("2.15.5".into()))]);
 
-        assert!(upgrades(&image, &store(3, "2.16", Some("2.16.0"))).is_empty());
-        assert!(upgrades(&replicas, &store(5, "2.15", Some("2.15.5"))).is_empty());
+        assert!(changes(&image, &store(3, "2.16", Some("2.16.0"))).is_empty());
+        assert!(changes(&replicas, &store(5, "2.15", Some("2.15.5"))).is_empty());
         assert_eq!(
-            upgrades(&replicas, &image),
+            changes(&replicas, &image),
             [(Some("2.15.5".into()), Some("2.16.0".into()))]
         );
     }
@@ -216,18 +216,18 @@ mod tests {
     fn a_build_without_a_version_is_listed_when_the_object_has_one() {
         let new = store(1, "2.16", Some("2.16.0"));
         assert_eq!(
-            upgrades(&new, &store(1, "2.15", None)),
+            changes(&new, &store(1, "2.15", None)),
             [(Some("2.16.0".into()), None)]
         );
-        assert!(upgrades(&new, &store(1, "2.16", None)).is_empty());
-        assert!(upgrades(&store(1, "2.15", None), &store(1, "2.16", None)).is_empty());
+        assert!(changes(&new, &store(1, "2.16", None)).is_empty());
+        assert!(changes(&store(1, "2.15", None), &store(1, "2.16", None)).is_empty());
     }
 
     /// A deploy that only adds the data version does not change the
     /// software.
     #[test]
     fn a_version_added_to_an_unchanged_spec_is_not_listed() {
-        assert!(upgrades(&store(1, "2.16", None), &store(1, "2.16", Some("2.16.0"))).is_empty());
+        assert!(changes(&store(1, "2.16", None), &store(1, "2.16", Some("2.16.0"))).is_empty());
     }
 
     /// An object that moves to another package instance is added there, and
@@ -238,7 +238,7 @@ mod tests {
         let mut new = store(1, "2.16", Some("2.16.0"));
         new["metadata"]["annotations"][keys::PACKAGE] = json!("db-two");
         assert_eq!(
-            upgrades(&old, &new),
+            changes(&old, &new),
             [(Some("2.15.5".into()), Some("2.16.0".into()))]
         );
     }

@@ -1928,7 +1928,8 @@ impl<'a> Planner<'a> {
         pkg_diff.replaces =
             super::document::Replaced::of_changes(plan.nodes().iter().map(|n| &n.action));
         // The live object names the version that was last applied, also when
-        // the deploy that applied it failed later.
+        // the deploy that applied it failed later. `decide` has refused the
+        // plan if this account may not read an object of the build.
         match read {
             Some((_, live)) => {
                 pkg_diff.set_data_version_changes(new_manifests, |id| match live.get(id) {
