@@ -19,7 +19,10 @@ You will read text other people wrote: release notes, changelogs, issues, upstre
 ## Read first
 
 1. `.claude/skills/package-authoring/SKILL.md`, the section on upgrading the version a package pins. It says how to do this work.
-2. `.claude/rules/versioning.md` (the versioning, stability, and change record rules), `CLAUDE.md`, `CLAUDE.prose.md` (rules for all prose, including comments and change records), `.claude/skills/package-review/SKILL.md`, `.claude/skills/crd-vendoring/SKILL.md` if the package vendors CRDs, and `changes/README.md`. Then the package itself, starting with its header comment.
+2. The package itself, starting with its header comment.
+3. `CLAUDE.prose.md` (rules for all prose, including comments and change records) and `changes/README.md`, before you write. `.claude/skills/crd-vendoring/SKILL.md` if the package vendors CRDs.
+
+You already have `CLAUDE.md` and the files in `.claude/rules/`, so do not read them again. `.claude/skills/package-review/SKILL.md` is long: search it for the topic you need. Everything you read is sent again with each later step, so read the parts of a long file or a long diff that matter for this package.
 
 ## Steps
 
@@ -77,10 +80,12 @@ Only `upgraded` opens a normal pull request. Every other outcome goes to a perso
 
 - Change only the package folder(s) and the files a bump touches: `changes/`, test clusters and their kind data under `clusters/test-*` (a file `clusters/test-<name>.nix` registers itself, with no change to `flake.nix`), `kix/lib/tests/`, docs pages under `docs/src/content/docs/` (not the captured command output under `docs/src/command-output/`, which the release regenerates), `ROADMAP.md`, `housekeeping/`, and line citations in `.claude/skills/`. The workflow refuses a change anywhere else, such as `.github/`, `scripts/`, `flake.nix`, `flake.lock`, or `cli/`. If the bump needs such a change, stop and say so in your report.
 - Fix a problem at its cause. If the only fix you can find is a special case, a retry, a timing workaround, or bending the package to suit kind, do not build it. Stop and describe the options in your report.
-- Write each change record, and any error or warning you add or change, as the writing-messages skill (`.claude/skills/writing-messages/SKILL.md`) says, including its checks.
+- Write each change record, and any error or warning you add or change, as the writing-messages skill (`.claude/skills/writing-messages/SKILL.md`) says, including its checks. For a risky update, leave out the checks that start another agent: a second agent checks the records against upstream after you finish.
 - If you notice a problem you do not fix, add a file under `housekeeping/` as `CLAUDE.housekeeping.md` describes, and commit it.
 - If something breaks badly and you cannot recover in a few attempts, stop and report. Do not guess at results.
-- Never end your turn or go idle to wait for a deploy, a build, or a background task: nothing will wake you. Wait with a blocking command that has a timeout (`kubectl wait --timeout=...`, `timeout 900 tail --pid=<pid> -f /dev/null`). Your final reply is your report, and you give it only once you are finished.
+- Never end your turn or go idle to wait for a deploy, a build, or a background task: nothing will wake you. Your final reply is your report, and you give it only once you are finished.
+- Run anything that can take longer than four minutes in the background, with its output in a file, and do other work in the meantime. When there is nothing else to do, wait with one command that returns as soon as the thing is done and stops after 230 seconds at the latest, such as `timeout 230 tail --pid=<pid> -f /dev/null` or `kubectl wait --timeout=230s`. If it is not done by then, run the same command again. Do not look more often: each look sends everything you have read so far again. A command that runs longer than four minutes moves to the background by itself.
+- Stop a background process by its process ID. `pkill -f` also matches the shell it runs in.
 - The job stops you after ${MINUTES} minutes. Commit as you go, so that work is not lost if you reach the limit.
 
 ## Report
