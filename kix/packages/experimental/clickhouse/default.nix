@@ -41,9 +41,9 @@
 # works only while no feature of 26.8 has been used, and 26.8 writes
 # lightweight UPDATE patch parts in a format 26.3 cannot read. Before you
 # go back from 26.8.78.4 to an older 26.8 version, drop every database
-# with the engine `Backup` that was created on 26.8.78.4, because the older
-# server does not start while one exists. On amd64 nodes, 26.6 and later
-# need a CPU with AVX2.
+# with the engine `Backup` that was created or restored on 26.8.78.4,
+# because the older server does not start while one exists. On amd64
+# nodes, 26.6 and later need a CPU with AVX2.
 #
 # Dependencies:
 #   storage (required)      a persistent-volume-claim instance, mounted at
