@@ -72,6 +72,7 @@ class CredentialsTest(unittest.TestCase):
         github = web_token("https://token.actions.githubusercontent.com")
         for secret, kind in [
             ("sk-ant-oat01-" + "Ab1_" * 10, "a Claude API credential"),
+            ("sk-or-v1-" + "a1" * 32, "an OpenRouter key"),
             ("ghs_" + "a1" * 18, "a GitHub token"),
             ("github_pat_" + "a1_" * 20, "a GitHub token"),
             (github, "a GitHub identity token"),

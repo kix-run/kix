@@ -7,6 +7,7 @@ Run from the repository root:
 import datetime
 import os
 import unittest
+import urllib.error
 from unittest import mock
 
 os.environ.setdefault("GH_TOKEN", "unused")
@@ -146,6 +147,22 @@ class FailedTest(unittest.TestCase):
         self.assertEqual(again(2, "2026-01-01T08:30:00Z"), (True, rerun))
         self.assertEqual(again(3, "2026-01-01T08:30:00Z"), (False, []))
         self.assertEqual(again(2, "2026-01-01T08:30:00Z", tries=2), (False, []))
+
+    def test_an_update_is_opened_again_when_github_fails_at_first(self):
+        states = []
+
+        def api(method, path, body=None, token=None):
+            states.append(body["state"])
+            if states == ["closed", "open"]:
+                raise urllib.error.URLError("GitHub is busy")
+
+        with (
+            mock.patch.object(batch, "api", api),
+            mock.patch.object(batch.time, "sleep"),
+            mock.patch.dict(os.environ, {"APP_TOKEN": "unused"}),
+        ):
+            batch.check_afresh(3)
+        self.assertEqual(states, ["closed", "open", "open"])
 
     def test_which_run_on_main_counts(self):
         def on_main(*runs, before=None):

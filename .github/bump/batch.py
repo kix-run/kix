@@ -28,6 +28,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -159,9 +160,20 @@ def check_afresh(number: int) -> None:
     main was repaired meanwhile. A pull request that opens again is tested
     with the current main. GitHub starts no checks for what the workflow's
     own token does, so this needs the bump app's.
+
+    Nothing lists a pull request that stays closed here, so a failed opening
+    is tried again.
     """
-    for state in ("closed", "open"):
-        api("PATCH", f"pulls/{number}", {"state": state}, os.environ["APP_TOKEN"])
+    token = os.environ["APP_TOKEN"]
+    api("PATCH", f"pulls/{number}", {"state": "closed"}, token)
+    for wait in (5, 15, 45, 0):
+        try:
+            api("PATCH", f"pulls/{number}", {"state": "open"}, token)
+            return
+        except OSError:
+            if not wait:
+                raise
+            time.sleep(wait)
 
 
 def drop(number: int, why: str, afresh: bool = False) -> None:
