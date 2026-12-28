@@ -688,11 +688,12 @@ impl LiveSide {
     /// `deployed`, with each import marker of the deployed build
     /// ([`owned_view::imports_as_deployed`]). The imports join only here,
     /// because Kix writes no object for one. The orphans are objects read
-    /// from the cluster, so they never include an import. Record the
-    /// markers whose old content is not known in `unrecorded`.
+    /// from the cluster, so they hold a marker only when an older Kix applied
+    /// an object for it. Record the markers whose old content is not known in
+    /// `unrecorded`.
     fn old_graph(&mut self, new: &StoreGraph, deployed: Option<&RecordPackageIndex>) -> StoreGraph {
         let built = new.manifests_by_hash();
-        let imports = owned_view::imports_as_deployed(&self.imports, &built, &self.manifests);
+        let imports = owned_view::imports_as_deployed(&self.imports, &built, &mut self.manifests);
         let manifests: Vec<&Value> = self.manifests.iter().chain(&imports.manifests).collect();
         let graph = StoreGraph::synthesize_placed(&manifests, new, &Vec::from_iter(deployed));
         self.unrecorded = imports.unrecorded;
@@ -2113,6 +2114,28 @@ mod tests {
         let text = text_output(&result);
         assert!(text.contains(kix::plan::OLD_NOT_RECORDED), "{text}");
         assert!(!text.contains("added"), "{text}");
+    }
+
+    /// The object an older Kix applied for a marker holds content from
+    /// before the deployed build, which changed the marker. `kix plan
+    /// --read-only` of the deployed build finds no change, and still lists
+    /// the object among the unused import markers.
+    #[test]
+    fn a_live_diff_does_not_read_an_import_from_the_object_an_older_kix_applied() {
+        let (new, web, marker, deployed) = build_with_import();
+        let mut leftover = marker.clone();
+        leftover["metadata"]["annotations"] =
+            json!({ keys::MODE: "import", keys::IMPORT_NAME: "an-older-name" });
+        let mut live = live_of(vec![web, leftover]);
+        live.imports = vec![RevisionImport::of_marker(&marker, Vec::new())];
+        live.set_aside_left_earlier(&new, Some(&deployed));
+        let old = live.old_graph(&new, Some(&deployed));
+        let result = diff_graphs(&old, &new, &OldSide::Live(Box::new(live)), Detail::Fields);
+        assert!(!result.has_diff(), "{}", result.doc.to_json());
+        let [entry] = result.doc.prune.items() else {
+            panic!("{}", result.doc.to_json());
+        };
+        assert!(entry.import_marker);
     }
 
     /// A marker an older Kix applied is on the cluster, and the build does

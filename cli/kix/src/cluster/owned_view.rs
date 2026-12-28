@@ -2,7 +2,7 @@
 //! server-side apply owns, with Secret values redacted.
 
 use std::borrow::Borrow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::field_manager::FieldManager;
 use super::revision::AppliedHashes;
@@ -373,21 +373,22 @@ pub struct DeployedImports {
 /// deployed build's markers ([`super::tenancy::Tenancy::imports_of`]).
 ///
 /// Kix writes no object for a marker, so a comparison of the cluster with a
-/// build adds the deployed markers to the live objects here. A marker whose
+/// build adds the deployed markers to the live objects `live`. A marker whose
 /// object hash did not change is taken as the build has it, as an object
 /// the build does not change is ([`kix_owned_manifests_against`]). A changed
 /// marker is taken as its revision recorded it. A revision written before
 /// format 3 recorded no manifest, so the marker is listed in `unrecorded`.
-/// A marker that another object of `already` stands for, such as one an
-/// older Kix applied, is left out, and so is a marker the deployed build
-/// does not have.
+/// A marker the deployed build does not have is left out.
+///
+/// An older Kix applied an object for each marker, and no later deploy
+/// updates that object. Remove it from `live` when `deployed` lists the
+/// marker, because its content may be older than the deployed build. Keep it
+/// when `deployed` does not, because the oldest revisions list no markers.
 pub fn imports_as_deployed(
     deployed: &[super::revision::RevisionImport],
     built: &HashMap<String, &serde_json::Value>,
-    already: &[serde_json::Value],
+    live: &mut Vec<serde_json::Value>,
 ) -> DeployedImports {
-    let held: std::collections::HashSet<ResourceId> =
-        already.iter().map(ResourceId::from_value).collect();
     let by_id: HashMap<ResourceId, &super::revision::RevisionImport> =
         deployed.iter().map(|i| (i.resource_id(), i)).collect();
     let mut out = DeployedImports::default();
@@ -397,11 +398,14 @@ pub fn imports_as_deployed(
         .filter(|m| crate::manifest::lifecycle::is_marker(m))
         .collect();
     markers.sort_by_key(|m| ResourceId::from_value(m));
+    let replaced: HashSet<ResourceId> = markers
+        .iter()
+        .map(|m| ResourceId::from_value(m))
+        .filter(|rid| by_id.contains_key(rid))
+        .collect();
+    live.retain(|m| !replaced.contains(&ResourceId::from_value(m)));
     for marker in markers {
         let rid = ResourceId::from_value(marker);
-        if held.contains(&rid) {
-            continue;
-        }
         let Some(import) = by_id.get(&rid) else {
             continue;
         };
@@ -1521,28 +1525,46 @@ mod tests {
     }
 
     /// The live side of a comparison takes the build's marker when the
-    /// deployed build has it with the same object hash, and not when a live
-    /// object already stands for it or the deployed build lacks it.
+    /// deployed build has it with the same object hash, and not when the
+    /// deployed build lacks it.
     #[test]
     fn an_unchanged_import_reads_as_built() {
         let marker = marker("kube-dns");
         let deployed = vec![RevisionImport::of_marker(&marker, Vec::new())];
         let built: HashMap<String, &Value> = [("h".to_string(), &marker)].into();
         assert_eq!(
-            imports_as_deployed(&deployed, &built, &[]),
+            imports_as_deployed(&deployed, &built, &mut Vec::new()),
             DeployedImports {
                 manifests: vec![marker.clone()],
                 unrecorded: Vec::new(),
             }
         );
         assert_eq!(
-            imports_as_deployed(&[], &built, &[]),
+            imports_as_deployed(&[], &built, &mut Vec::new()),
             DeployedImports::default()
         );
-        assert_eq!(
-            imports_as_deployed(&deployed, &built, std::slice::from_ref(&marker)),
-            DeployedImports::default()
-        );
+    }
+
+    /// The object an older Kix applied for a marker gives way to the marker
+    /// the deployed build lists. It stays when the deployed build lists
+    /// none, and so does every other live object.
+    #[test]
+    fn a_listed_import_replaces_the_object_an_older_kix_applied() {
+        let leftover = marker("kube-dns");
+        let new = marker("coredns");
+        let other = json!({ "kind": "Service", "metadata": { "name": "web" } });
+        let built: HashMap<String, &Value> = [("h".to_string(), &new)].into();
+
+        let mut live = vec![leftover.clone(), other.clone()];
+        let deployed = vec![RevisionImport::of_marker(&new, Vec::new())];
+        let found = imports_as_deployed(&deployed, &built, &mut live);
+        assert_eq!(found.manifests, vec![new.clone()]);
+        assert_eq!(live, vec![other.clone()]);
+
+        let mut live = vec![leftover.clone(), other.clone()];
+        let found = imports_as_deployed(&[], &built, &mut live);
+        assert_eq!(found, DeployedImports::default());
+        assert_eq!(live, vec![leftover, other]);
     }
 
     /// A changed marker reads as its revision recorded it, so the
@@ -1554,7 +1576,7 @@ mod tests {
         let deployed = vec![RevisionImport::of_marker(&old, Vec::new())];
         let built: HashMap<String, &Value> = [("h".to_string(), &new)].into();
         assert_eq!(
-            imports_as_deployed(&deployed, &built, &[]),
+            imports_as_deployed(&deployed, &built, &mut Vec::new()),
             DeployedImports {
                 manifests: vec![crate::manifest::hash::hashed_form(&old)],
                 unrecorded: Vec::new(),
@@ -1574,7 +1596,7 @@ mod tests {
             ..RevisionImport::of_marker(&old, Vec::new())
         }];
         let built: HashMap<String, &Value> = [("h".to_string(), &new)].into();
-        let found = imports_as_deployed(&deployed, &built, &[]);
+        let found = imports_as_deployed(&deployed, &built, &mut Vec::new());
         assert_eq!(found.unrecorded, vec![ResourceId::from_value(&new)]);
         assert_eq!(
             found.manifests,
