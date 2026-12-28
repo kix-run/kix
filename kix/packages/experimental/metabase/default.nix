@@ -90,7 +90,7 @@
 # (run_metabase.sh passes only its first argument to Java) and the same
 # database variables, then deploy the older package version with
 # `kix deploy --accept-migrations`. Metabase 0.63.19 then started and kept a question created on 0.65.5. After a
-# `migrate down` with 0.66.1, Metabase 0.65.9 started, kept the hidden
+# `migrate down` with 0.66.1 or 0.66.3, 0.65.9 started, kept the hidden
 # table hidden, and ran the questions saved on both versions. Upstream
 # recommends a backup of the application database before every upgrade,
 # and restoring it is the other way back.
