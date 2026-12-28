@@ -4,7 +4,8 @@
 # Installs a Deployment and a Service on port 15353. It needs no
 # dependencies and no config. Prometheus asks it for a query through the
 # `/query` path with `server` and `query_name` parameters, usually from a
-# ScrapeConfig or a Probe the cluster author writes.
+# ScrapeConfig or a Probe the cluster author writes. The exporter asks the
+# server over IPv6 unless the query has the parameter `family=ipv4`.
 #
 # Minimal instance:
 #
