@@ -556,7 +556,7 @@ in
       otherSeries = refuses [ "\"v19.2.8\"" "`release` is \"20.2\"" ] (ceph {
         images."20.2".tag = "v19.2.8";
       });
-      unreadableTag = refuses [ "\"latest\"" "such as \"v20.2.4\"" ] (ceph {
+      unreadableTag = refuses [ "\"latest\"" "such as \"v20.2.6\"" ] (ceph {
         images."20.2".tag = "latest";
       });
       # Every series has a tested version, and nothing else is a series.
@@ -579,7 +579,7 @@ in
         });
       patchAsRelease =
         !passesAtAll (ceph {
-          release = "20.2.4";
+          release = "20.2.6";
         });
       shortDir = refuses [ "\"/var/lib\"" ] (ceph {
         dataDirHostPath = "/var/lib";
@@ -1512,7 +1512,7 @@ in
     in
     got == [
       { "CephCluster/ceph" = "19.2.8"; }
-      { "CephCluster/ceph" = "20.2.4"; }
+      { "CephCluster/ceph" = "20.2.6"; }
     ]
     || throw "rook-ceph-data-version: ${builtins.toJSON got}";
 }
