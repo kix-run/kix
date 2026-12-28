@@ -1,0 +1,32 @@
+name: Try manifest checksums
+on:
+  push:
+    branches: [try-sums]
+permissions:
+  contents: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      NIX_CONFIG: |
+        extra-experimental-features = nix-command flakes pipe-operators
+        accept-flake-config = true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-nix
+        with:
+          github-token: 'false'
+      - run: |
+          nix build --no-link .#kix
+          for f in clusters/test-*.kind.json; do
+            key=$(basename "$f" .kind.json); key=${key#test-}
+            nix run .#kix -- build "$key" -o json > out.json 2>err.txt \
+              && echo "SUM $key $(sha256sum < out.json | cut -c1-16)" || echo "SUM $key failed: $(tail -1 err.txt | cut -c1-120)"
+          done
