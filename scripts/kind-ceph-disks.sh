@@ -41,7 +41,7 @@ sudo targetcli /iscsi create "$target"
 sudo targetcli "/iscsi/$target/tpg1/acls" create "$initiator"
 mapfile -t nodes < <(kubectl get nodes -o name -l '!node-role.kubernetes.io/control-plane' | sed 's|node/||' | sort)
 disks=()
-for node in "${nodes[@]}"; do for i in 1 2 3 4; do disks+=("$node-$i"); done; done
+for node in "${nodes[@]}"; do for i in 1 2 3 4; do if [ "$i" = 1 ] || [ "$node" = node-a ]; then disks+=("$node-$i"); fi; done; done
 for node in "${disks[@]}"; do
   truncate -s 10G "$folder/$node.img"
   # The disk's model is the name given here.

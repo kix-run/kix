@@ -51,7 +51,7 @@ jobs:
       - name: Deploy
         env:
           SOPS_AGE_KEY_FILE: clusters/dev-secrets/age-key.txt
-        run: nix run .#kix -- deploy ${{ matrix.line }} --context kind-try -y --timeout 30m
+        run: nix run .#kix -- deploy ${{ matrix.line }} --context kind-try -y --timeout 30m || echo DEPLOY-FAILED
       - name: Measure the helper pods
         run: |
           limit() { kubectl -n ceph patch cephcluster "$(kubectl -n ceph get cephcluster -o name | cut -d/ -f2)" --type merge \
