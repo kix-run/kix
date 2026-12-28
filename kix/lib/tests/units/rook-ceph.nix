@@ -1491,6 +1491,43 @@ in
     (builtins.length sources >= 3 && stray == [ ])
     || throw "sources.txt URLs not at ${release} or ${csiRelease}: ${builtins.toJSON stray}";
 
+  # The exporter and the crash collector of Ceph 21.2 need more memory.
+  rook-ceph-helper-memory =
+    let
+      limits =
+        release:
+        let
+          inherit
+            (cephClusterOf (
+              manifests (rook {
+                config = { inherit release; };
+              })
+            ))
+            resources
+            ;
+        in
+        [
+          resources.exporter.limits.memory
+          resources.crashcollector.limits.memory
+        ];
+      got = lib.genAttrs [ "19.2" "20.2" "21.2" ] limits;
+    in
+    got == {
+      "19.2" = [
+        "128Mi"
+        "60Mi"
+      ];
+      "20.2" = [
+        "128Mi"
+        "60Mi"
+      ];
+      "21.2" = [
+        "512Mi"
+        "512Mi"
+      ];
+    }
+    || throw "rook-ceph-helper-memory: ${builtins.toJSON got}";
+
   # The CephCluster carries the whole Ceph version, because Ceph cannot go back
   # to an older point release either.
   rook-ceph-data-version =
