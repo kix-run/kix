@@ -13,6 +13,7 @@
   kixlib,
   mkCluster,
   manifests,
+  dataVersionsOf,
   ofKind,
   byName,
   evalFails,
@@ -358,4 +359,20 @@ in
     in
     (refused "1.24" && refusals "1.25.0" == [ ] && refusals "1.40" == [ ] && refusals null == [ ])
     || throw "n8n k8s range: 1.24 ${builtins.toJSON (refusals "1.24")}, 1.25.0 ${builtins.toJSON (refusals "1.25.0")}, 1.40 ${builtins.toJSON (refusals "1.40")}";
+
+  # The main pod migrates the database, so only its Deployment has a version.
+  n8n-data-version =
+    let
+      got = lib.filterAttrs (name: _: lib.hasPrefix "Deployment/" name) (
+        dataVersionsOf (
+          manifests (n8nCluster {
+            config.image.tag = "3.6.6";
+          })
+        )
+      );
+    in
+    got == {
+      "Deployment/n8n" = "3.6";
+    }
+    || throw "n8n data versions: ${builtins.toJSON got}";
 }

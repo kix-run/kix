@@ -24,7 +24,9 @@
 # "Downgrading makes data ingested by the new version not searchable", so
 # 1.157 and older may miss samples that 1.158 or later wrote. To go back,
 # deploy the previous Kix release. The operator then restarts each
-# component with the older image.
+# component with the older image. A deploy that goes back past a release that
+# changed the format stops with `[K3398]` until you pass
+# `--accept-migrations`.
 #
 # Dependencies:
 #   vmOperator (required)        provides the VMCluster CRD + mkVMCluster
@@ -89,6 +91,21 @@ let
     placementProblems
     replicasOf
     ;
+
+  # The releases after which an older vmstorage cannot read all the data,
+  # newest first. Upstream names each in its release notes, and says that
+  # going back is safe otherwise.
+  formatChanges = [
+    "1.158"
+    "1.92"
+    "1.90"
+  ];
+
+  # Return the newest release in `formatChanges` that `version` includes, or
+  # null when `version` is null or older than all of them.
+  dataFormat =
+    version:
+    if version == null then null else lib.findFirst (kix.versionAtLeast version) null formatChanges;
 in
 {
   meta = {
@@ -547,6 +564,7 @@ in
           else
             vmOperator.out.mkVMCluster scope {
               inherit name spec;
+              dataVersion = dataFormat (kix.versionOfTag config.clusterVersion);
             };
 
         # The operator creates the pods, so no workload policy is derived

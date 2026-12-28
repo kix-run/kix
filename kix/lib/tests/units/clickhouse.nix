@@ -723,8 +723,8 @@ in
       }
     }";
 
-  # The Keeper installation and the single server, which embeds a Keeper, carry
-  # the major.minor of their image. The operator copies the annotations of an
+  # Both installations and the single server carry the major.minor of their
+  # image. The operator copies the annotations of an
   # installation to its pods, and its config leaves this one out.
   clickhouse-data-version =
     let
@@ -732,6 +732,7 @@ in
         keeper = dataVersionsOf (
           manifests (replicated {
             keeperConfig.image.tag = "26.8.72.6";
+            clusterConfig.image.tag = "26.8.72.6";
           })
         );
         bare = dataVersionsOf (
@@ -752,6 +753,7 @@ in
     in
     got == {
       keeper = {
+        "ClickHouseInstallation/ch" = "26.8";
         "ClickHouseKeeperInstallation/keeper" = "26.8";
       };
       bare = {

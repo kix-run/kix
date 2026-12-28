@@ -12,6 +12,7 @@
   kixlib,
   mkCluster,
   manifests,
+  dataVersionsOf,
   ofKind,
   byName,
   evalFails,
@@ -434,4 +435,18 @@ in
       && lib.hasInfix "465" (builtins.toJSON (policyOf server))
     )
     || throw "keycloak mail egress: ${builtins.toJSON (policyOf server)}";
+
+  # Patch releases of one minor release share a database.
+  keycloak-data-version =
+    let
+      got = dataVersionsOf (
+        manifests (clusterWith {
+          config.image.tag = "26.8.2";
+        })
+      );
+    in
+    got == {
+      "Deployment/keycloak" = "26.8";
+    }
+    || throw "keycloak data versions: ${builtins.toJSON got}";
 }

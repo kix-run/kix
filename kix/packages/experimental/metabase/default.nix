@@ -82,8 +82,8 @@
 # ready. To go back to an older major version, scale the Deployment to
 # zero, run the newer image once with the single argument `migrate down`
 # (run_metabase.sh passes only its first argument to Java) and the same
-# database variables, then deploy the older package version. Metabase
-# 0.63.19 then started and kept a question created on 0.65.5. After a
+# database variables, then deploy the older package version with
+# `kix deploy --accept-migrations`. Metabase 0.63.19 then started and kept a question created on 0.65.5. After a
 # `migrate down` with 0.66.1, Metabase 0.65.9 started, kept the hidden
 # table hidden, and ran the questions saved on both versions. Upstream
 # recommends a backup of the application database before every upgrade,
@@ -274,6 +274,10 @@ in
         deployment =
           {
             inherit name;
+            # Metabase compares the major version of its database with its
+            # own, which is the second number of the tag, such as 66 in
+            # v0.66.1.
+            dataVersion = kix.image.minorVersion config.image;
             spec = {
               replicas = kix.availability.pick availability {
                 none = 1;

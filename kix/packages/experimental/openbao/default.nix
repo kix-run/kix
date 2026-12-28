@@ -59,7 +59,9 @@
 # replacing the binary "will not cleanly downgrade OpenBao" and that the
 # data store must be rolled back too. This package does not back up the
 # data before an upgrade, so take a Raft snapshot first. Going back means
-# deploying the previous version of this package. Upstream's HA guide says
+# deploying the previous version of this package. When it runs an older minor
+# release, the deploy stops with `[K3398]` until you pass
+# `--accept-migrations`. Upstream's HA guide says
 # not to fail over from a newer OpenBao to an older one. A deploy replaces
 # the pods in order, so the peers run two versions for a while. On kind,
 # three pods ran 2.7.3 and 2.7.4 together for a few seconds while they

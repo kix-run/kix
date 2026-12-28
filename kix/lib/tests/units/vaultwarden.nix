@@ -5,6 +5,8 @@
   lib,
   kixlib,
   storageClassImport,
+  manifests,
+  dataVersionsOf,
   ...
 }:
 
@@ -19,11 +21,10 @@ let
     kixlib = helpers.loadCaught ../../vocab { inherit lib; };
   };
 
-  # Return the failed assertions of a cluster with one Vaultwarden, whose
-  # `env` is `env`.
-  failedOf =
-    env:
-    (evalCaught.buildCluster {
+  # Return a cluster with one Vaultwarden, whose configuration adds `config`.
+  clusterWith =
+    config:
+    evalCaught.buildCluster {
       name = "test";
       modules = [
         (
@@ -34,8 +35,8 @@ let
                 package = import ../../../packages/experimental/vaultwarden;
                 config = {
                   domain = "https://vault.example.org";
-                  inherit env;
-                };
+                }
+                // config;
               };
               storage = {
                 package = import ../../../packages/stable/persistent-volume-claim;
@@ -66,7 +67,11 @@ let
           }
         )
       ];
-    }).diagnostics.failedAssertions;
+    };
+
+  # Return the failed assertions of a cluster whose Vaultwarden has the
+  # settings `env`.
+  failedOf = env: (clusterWith { inherit env; }).diagnostics.failedAssertions;
 
   signups = value: failedOf { SIGNUPS_ALLOWED = value; };
   refusal = map (a: [
@@ -132,4 +137,18 @@ in
     in
     (failed == [ ] && unset == [ ])
     || throw "readable SIGNUPS_ALLOWED refused: ${builtins.toJSON failed}, unset: ${builtins.toJSON unset}";
+
+  # Patch releases of one minor release share a database.
+  vaultwarden-data-version =
+    let
+      got = dataVersionsOf (
+        manifests (clusterWith {
+          image.tag = "1.37.5-alpine";
+        })
+      );
+    in
+    got == {
+      "Deployment/vaultwarden" = "1.37";
+    }
+    || throw "vaultwarden data versions: ${builtins.toJSON got}";
 }

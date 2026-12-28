@@ -11,6 +11,7 @@
   kixlib,
   mkCluster,
   manifests,
+  dataVersionsOf,
   ofKind,
   byName,
   evalFails,
@@ -547,4 +548,17 @@ in
         }) == null
     )
     || throw "openbao alerts: one ${builtins.toJSON (builtins.attrNames one)}, three ${builtins.toJSON (builtins.attrNames three)}";
+
+  # Patch releases of one minor release count as one version.
+  openbao-data-version =
+    let
+      got = dataVersionsOf (
+        manifests (clusterWith {
+          config = declared // {
+            image.tag = "2.7.3";
+          };
+        })
+      );
+    in
+    got == { "StatefulSet/openbao" = "2.7"; } || throw "openbao data versions: ${builtins.toJSON got}";
 }
