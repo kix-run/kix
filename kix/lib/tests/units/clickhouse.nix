@@ -633,6 +633,60 @@ in
       builtins.toJSON (if rules3 == null then null else builtins.attrNames rules3)
     }, one ${builtins.toJSON (if rules1 == null then null else builtins.attrNames rules1)}";
 
+  # The bootstrap Job gets the address of each replica, so that it can wait
+  # until every one lists all of them.
+  clickhouse-database-waits-for-every-replica =
+    let
+      cluster = replicated {
+        clusterConfig.replicas = 3;
+        modules = [
+          (
+            { ref, ... }:
+            {
+              instances.apps = {
+                app-db = {
+                  package = databasePackage;
+                  deps = {
+                    clickhouse = ref.db.ch;
+                    password = ref.apps.app-db-password;
+                  };
+                };
+                app-db-password = {
+                  package = secretPackage;
+                  config = {
+                    source = ./clickhouse.nix;
+                    keys = [ "password" ];
+                  };
+                };
+              };
+            }
+          )
+        ];
+      };
+      hostsOf =
+        cluster:
+        let
+          job = byName "app-db-apps-bootstrap" (ofKind "Job" (manifests cluster));
+          env = (builtins.head job.spec.template.spec.containers).env;
+        in
+        map (host: builtins.head (lib.splitString "." host)) (
+          lib.splitString " " (lib.findFirst (e: e.name == "CH_REPLICA_HOSTS") { value = ""; } env).value
+        );
+      got = map hostsOf [
+        cluster
+        (withDatabase { })
+      ];
+    in
+    got == [
+      [
+        "chi-ch-default-0-0"
+        "chi-ch-default-0-1"
+        "chi-ch-default-0-2"
+      ]
+      [ "ch" ]
+    ]
+    || throw "clickhouse-database replica hosts: ${builtins.toJSON got}";
+
   # The removed `password`, `passwordSource`, and `passwordHash` options
   # fail the build, and so does a database with no `password` dependency.
   # A packages.secret with a SOPS source fills both Secrets from that file
