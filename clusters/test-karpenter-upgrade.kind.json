@@ -1,0 +1,8 @@
+{
+  "setup": [
+    "kubectl apply -f clusters/test-karpenter-upgrade.aws.yaml",
+    "curl -fsSL https://github.com/kubernetes-sigs/kwok/releases/download/v0.8.0/stage-fast.yaml | kubectl -n aws create configmap kwok-stages --from-file=kwok.yaml=/dev/stdin",
+    "kubectl -n aws rollout status deployment/moto deployment/joiner deployment/kwok --timeout=300s",
+    "kubectl -n aws wait --for=condition=complete job/seed --timeout=120s"
+  ]
+}

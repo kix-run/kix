@@ -101,6 +101,12 @@
 # `out.iamPolicies` before and after, and update the role in AWS before the
 # deploy. A new release can change how nodes are launched, which makes
 # Karpenter replace existing nodes within each pool's disruption budgets.
+# 1.16.0 keeps the nodes that 1.15 started, and 1.15 keeps the nodes that
+# 1.16 started. To go back, remove what only 1.16 accepts (`amiDriftAction`,
+# gp3a and io2a volumes, an expression in `volumeSize`), then deploy the
+# previous Kix version. Upstream keeps the 1.16 definitions when it goes back.
+# Kix puts back the 1.15 ones, and the API server then drops the 1.16 fields
+# from every NodePool and EC2NodeClass that is written.
 #
 # root = the Deployment.
 
@@ -112,7 +118,7 @@
 }:
 
 let
-  release = "1.15.5";
+  release = "1.16.0";
 
   name = scope.instanceName;
   ns = scope.namespaceName;
@@ -163,13 +169,15 @@ let
   # The reasons after which the controller stops retrying until the spec
   # changes (reconcile.TerminalError and the kubelet check in
   # pkg/controllers/nodeclass/validation.go). A missing subnet, image, or
-  # permission is retried, so it is not listed. KubeletExpressionsDisabled is
+  # permission is retried, so it is not listed. NodeClassCELDisabled is
   # not listed either: turning on the NodeClassCEL feature gate clears it
   # without a new spec, so an old report must not fail that deploy.
   finalValidationReasons = [
     "InvalidKubeletConfiguration"
     "KubeletExpressionInvalid"
     "KubeletExpressionEvaluationFailed"
+    "BlockDeviceMappingExpressionInvalid"
+    "BlockDeviceMappingExpressionEvaluationFailed"
     "UnsupportedKubeletConfiguration"
     "TagValidationFailed"
   ];
@@ -194,9 +202,9 @@ in
       "karpenter.k8s.aws"
     ];
     k8s.supported = {
-      minVersion = "1.30";
-      maxVersion = "1.36";
-      source = "the compatibility matrix at karpenter.sh/docs/upgrading/compatibility";
+      minVersion = "1.32";
+      maxVersion = "1.37";
+      source = "the compatibility matrix at karpenter.sh/v1.16/upgrading/compatibility";
     };
     # The EC2, EKS, IAM, SSM, SQS, and Pricing APIs.
     network.intents.awsApi.egress = [
@@ -216,7 +224,7 @@ in
     image = kix.options.image {
       repository = "public.ecr.aws/karpenter/controller";
       tag = release;
-      digest = "sha256:f8c377b7751124bc1cbddf715d20d3b944e9b79f7bec67be677891e6b2ac1faa";
+      digest = "sha256:d1f8b8dcfaa32613bebf380f3d8138dc26d7c515ddf98054518e655bf89fce06";
     };
 
     clusterName = lib.mkOption {

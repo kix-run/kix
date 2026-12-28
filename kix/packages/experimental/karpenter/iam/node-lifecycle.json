@@ -130,6 +130,83 @@
         "arn:${AWS::Partition}:ec2:${AWS::Region}:*:launch-template/*"
       ],
       "Sid": "AllowScopedDeletion"
+    },
+    {
+      "Action": "ec2:ModifyInstanceCapacityReservationAttributes",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/kubernetes.io/cluster/${ClusterName}": "owned"
+        },
+        "StringLike": {
+          "aws:ResourceTag/karpenter.sh/nodepool": "*"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:${AWS::Partition}:ec2:${AWS::Region}:*:instance/*",
+      "Sid": "AllowScopedInstanceCapacityReservationModification"
+    },
+    {
+      "Action": "ec2:CreateReplaceRootVolumeTask",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/kubernetes.io/cluster/${ClusterName}": "owned"
+        },
+        "StringLike": {
+          "aws:ResourceTag/karpenter.sh/nodepool": "*"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:${AWS::Partition}:ec2:${AWS::Region}:*:instance/*",
+      "Sid": "AllowScopedReplaceRootVolume"
+    },
+    {
+      "Action": "ec2:ModifyInstanceCapacityReservationAttributes",
+      "Effect": "Allow",
+      "Resource": "arn:${AWS::Partition}:ec2:${AWS::Region}:*:capacity-reservation/*",
+      "Sid": "AllowCapacityReservationTargetForModification"
+    },
+    {
+      "Action": "ec2:CreateReplaceRootVolumeTask",
+      "Effect": "Allow",
+      "Resource": [
+        "arn:${AWS::Partition}:ec2:${AWS::Region}::image/*",
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:volume/*"
+      ],
+      "Sid": "AllowReplaceRootVolumeResources"
+    },
+    {
+      "Action": "ec2:CreateReplaceRootVolumeTask",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/eks:eks-cluster-name": "${ClusterName}",
+          "aws:RequestTag/kubernetes.io/cluster/${ClusterName}": "owned"
+        },
+        "StringLike": {
+          "aws:RequestTag/karpenter.sh/nodepool": "*"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:replace-root-volume-task/*",
+      "Sid": "AllowScopedReplaceRootVolumeTaskWithTags"
+    },
+    {
+      "Action": "ec2:CreateTags",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/eks:eks-cluster-name": "${ClusterName}",
+          "aws:RequestTag/kubernetes.io/cluster/${ClusterName}": "owned",
+          "ec2:CreateAction": "CreateReplaceRootVolumeTask"
+        },
+        "StringLike": {
+          "aws:RequestTag/karpenter.sh/nodepool": "*"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": [
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:replace-root-volume-task/*",
+        "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:volume/*"
+      ],
+      "Sid": "AllowScopedReplaceRootVolumeTaskTagging"
     }
   ],
   "Version": "2012-10-17"

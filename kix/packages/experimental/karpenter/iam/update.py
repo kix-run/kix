@@ -12,7 +12,7 @@ from vendor_crds import VendorError, fetch
 
 # `release` in default.nix, and the tag in crds/sources.txt.
 URL = (
-    "https://raw.githubusercontent.com/aws/karpenter-provider-aws/v1.15.5/"
+    "https://raw.githubusercontent.com/aws/karpenter-provider-aws/v1.16.0/"
     "website/content/en/preview/getting-started/"
     "getting-started-with-karpenter/cloudformation.yaml"
 )

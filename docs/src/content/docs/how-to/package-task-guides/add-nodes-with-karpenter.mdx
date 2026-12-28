@@ -10,7 +10,7 @@ import karpenter from '/src/snippets/clusters/test-karpenter/karpenter.json';
 Karpenter starts EC2 instances for pods that fit on no node, and removes nodes
 that are no longer needed. Two packages set it up on Amazon EKS:
 
-- `packages.experimental.karpenter` runs the controller, version 1.15.5.
+- `packages.experimental.karpenter` runs the controller, version 1.16.0.
 - `packages.experimental.karpenter-node-pool` describes one kind of node. Add
   one instance for each kind.
 
@@ -178,8 +178,9 @@ Kix creates a PodDisruptionBudget for a workload at availability `node` or
   Karpenter deletes the pods left on a node when that time ends, whatever their
   PodDisruptionBudget says. The package leaves it unset.
 - **Second exception.** With the feature gate `NodeRepair` in `env.FEATURE_GATES`,
-  Karpenter replaces broken nodes and limits how long each drain may take. The
-  gate is off by default.
+  Karpenter replaces broken nodes and limits how long each drain may take. An
+  entry in `nodePool.disruption.budgets` limits these replacements only if its
+  `reasons` include `Unhealthy`. The gate is off by default.
 
 ## Find out why a pod stays `Pending`
 
