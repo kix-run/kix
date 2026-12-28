@@ -19,6 +19,7 @@ on:
       - Library tests
       - Lint
       - Package checks
+      - Private names
     types: [completed]
   workflow_dispatch:
 
