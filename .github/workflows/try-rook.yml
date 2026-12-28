@@ -9,8 +9,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        line: [ceph-squid, ceph-tentacle, ceph-umbrella]
-    runs-on: ubuntu-24.04-arm
+        line: [ceph-tentacle]
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+        number: [1, 2, 3]
+        include:
+          - {line: ceph-squid, os: ubuntu-24.04-arm, number: 1}
+          - {line: ceph-umbrella, os: ubuntu-24.04-arm, number: 1}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
       NIX_CONFIG: |
