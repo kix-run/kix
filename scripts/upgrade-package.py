@@ -19,7 +19,8 @@ full texts are in the folder, and each part names its file.
 old commit, HEAD, the old commit, and HEAD again. It writes data at the first
 two steps and reads all of it at each later one. The result is `result.json`
 in the folder. Going back can be impossible for a package, so a failure there
-is a result and not a failed test.
+is a result and not a failed test. A step passes when the deploy passed, every
+pod has been ready and unchanged for 90 seconds, and the data is right.
 
 `--only-old` stops after the first step. A later call goes on from there.
 `--with` applies a patch to HEAD for the test, such as one that lets another
@@ -108,6 +109,30 @@ def built(tree, cluster):
     return hashlib.sha256(done.stdout.encode()).hexdigest(), None
 
 
+def not_done(pod):
+    return pod["status"].get("phase") != "Succeeded"
+
+
+def why_not_ready(pod):
+    """Return why a pod is not ready, or an empty text."""
+    status = pod["status"]
+    conditions = {c["type"]: c for c in status.get("conditions") or []}
+    if conditions.get("Ready", {}).get("status") == "True":
+        return ""
+    every = (status.get("initContainerStatuses") or []) + (
+        status.get("containerStatuses") or []
+    )
+    for container in every:
+        states = [container.get("state") or {}, container.get("lastState") or {}]
+        for state in states:
+            for kind in ("waiting", "terminated"):
+                about = state.get(kind) or {}
+                if about.get("reason") not in (None, "Completed"):
+                    return f"{container['name']} {about['reason']}"
+    scheduled = conditions.get("PodScheduled", {})
+    return scheduled.get("message") or status.get("phase") or "not ready"
+
+
 class Test:
     def __init__(self, args):
         self.root = Path(git("rev-parse", "--show-toplevel"))
@@ -169,6 +194,9 @@ class Test:
         step |= {"command": shlex.join(deploy), "log": str(log), "data": []}
         if not passed:
             step["error"] = last
+        elif wrong := self.settle():
+            passed = False
+            step["error"] = f"15 minutes after the deploy:\n{wrong}"
         elif self.data:
             for i, call in enumerate(self.data_calls(name)):
                 data_log = self.out / f"{number}-{i}-{'-'.join(call)}.log"
@@ -178,30 +206,53 @@ class Test:
                 step["data"].append(f"{' '.join(call)}: {'ok' if passed else 'FAILED'}")
                 if not passed:
                     step["error"] = f"{' '.join(call)}: {last}"
+                    step["log"] = str(data_log)
                     break
         step["passed"] = passed
         step |= self.running()
         step["seconds"] = round(time.monotonic() - began)
         return step
 
+    def get(self, what):
+        words = ["kubectl", "--kubeconfig", self.kubeconfig, "get", what]
+        done = run(*words, "-A", "-o", "json", check=False)
+        return json.loads(done.stdout)["items"] if not done.returncode else []
+
+    def settle(self, quiet=90, limit=900):
+        """Wait until every pod is ready and none has changed for a while.
+
+        An operator can start to replace pods after the deploy has ended.
+        Return what is wrong with the pods that are not ready in time.
+        """
+        end, before, since = time.monotonic() + limit, None, time.monotonic()
+        while True:
+            pods = [p for p in self.get("pods") if not_done(p)]
+            now = {(p["metadata"]["uid"], why_not_ready(p)) for p in pods}
+            if now != before:
+                before, since = now, time.monotonic()
+            bad = [
+                f"pod {p['metadata']['namespace']}/{p['metadata']['name']}: {why}"
+                for p in pods
+                if (why := why_not_ready(p))
+            ]
+            if pods and not bad and time.monotonic() - since >= quiet:
+                return ""
+            if time.monotonic() > end:
+                return "\n".join(bad[:6]) or "the pods still change"
+            time.sleep(5)
+
     def running(self):
         """Return the versions and images that the cluster runs."""
-
-        def get(what):
-            words = ["kubectl", "--kubeconfig", self.kubeconfig, "get", what]
-            done = run(*words, "-A", "-o", "json", check=False)
-            return json.loads(done.stdout)["items"] if not done.returncode else []
-
         versions = {
             f"{i['metadata']['namespace']}/{i['metadata']['name']}": i["spec"][
                 "version"
             ]
-            for i in get("packageinstances.kix.run")
+            for i in self.get("packageinstances.kix.run")
             if (i.get("spec") or {}).get("version")
         }
         images = {
             s["image"]
-            for pod in get("pods")
+            for pod in self.get("pods")
             for s in (pod.get("status") or {}).get("containerStatuses") or []
         }
         return {"versions": versions, "images": sorted(images)}
