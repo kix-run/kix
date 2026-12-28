@@ -11,17 +11,29 @@
 # The kind config must mount the machine's /dev and /run/udev into the
 # nodes. Ceph asks udev about each disk, and kind runs no udev of its own.
 #
-# Only for a machine that is thrown away, such as a GitHub-hosted runner. It
-# installs packages with apt, and the disks stay until the machine is gone.
+# It runs only on a GitHub-hosted runner, which is thrown away after the job.
+# It installs packages, loads kernel modules, and adds disks and udev rules to
+# the machine, and removes none of them.
 #
 # usage: KUBECONFIG=<file> scripts/kind-ceph-disks.sh
 set -euo pipefail
+
+if [ "${GITHUB_ACTIONS:-}" != true ] || [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; then
+  echo "kind-ceph-disks.sh changes the kernel's disks and modules, so it runs only on a GitHub-hosted runner." >&2
+  exit 1
+fi
 
 target=iqn.2026-02.run.kix:ceph
 initiator=iqn.2026-02.run.kix:node
 folder=${RUNNER_TEMP:-/var/tmp}/ceph-disks
 
+sudo apt-get update -qq
 sudo apt-get install -y -qq targetcli-fb open-iscsi >/dev/null
+modules=(target_core_file iscsi_target_mod iscsi_tcp rbd ceph)
+sudo modprobe -a "${modules[@]}" || {
+  sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null
+  sudo modprobe -a "${modules[@]}"
+}
 echo "InitiatorName=$initiator" | sudo tee /etc/iscsi/initiatorname.iscsi >/dev/null
 sudo systemctl restart iscsid
 mkdir -p "$folder"
@@ -41,4 +53,8 @@ sudo iscsiadm -m discovery -t sendtargets -p 127.0.0.1
 sudo iscsiadm -m node -T "$target" -p 127.0.0.1 --login
 sudo udevadm settle
 for node in "${nodes[@]}"; do ls -l "/dev/disk/by-id/ceph-$node"; done
-sudo modprobe -a rbd ceph
+# kind makes /sys read-only in its nodes. The kernel attaches a block volume
+# when the CSI driver on the node writes to /sys/bus/rbd.
+for container in $(docker ps -q --filter label=io.x-k8s.kind.role=worker); do
+  docker exec "$container" mount -o remount,rw /sys
+done

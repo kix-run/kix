@@ -6,7 +6,11 @@ permissions:
   contents: read
 jobs:
   try:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
       NIX_CONFIG: |
@@ -47,6 +51,38 @@ jobs:
         env:
           SOPS_AGE_KEY_FILE: clusters/dev-secrets/age-key.txt
         run: nix run .#kix -- deploy rook-ceph-kind --context kind-try -y --timeout 20m
+      - name: Write a block volume, read it on another node, delete it
+        run: |
+          kubectl create namespace volume-check
+          k() { kubectl -n volume-check "$@"; }
+          pod() {
+            jq -n --arg name "$1" --arg node "$2" --arg run "$3" '{
+              apiVersion: "v1", kind: "Pod", metadata: {name: $name},
+              spec: {
+                restartPolicy: "Never", nodeSelector: {"kubernetes.io/hostname": $node},
+                securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000, seccompProfile: {type: "RuntimeDefault"}},
+                volumes: [{name: "v", persistentVolumeClaim: {claimName: "v"}}],
+                containers: [{name: "c", image: "registry.k8s.io/e2e-test-images/busybox:1.36.1-1", command: ["sh", "-ec", $run],
+                  securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}},
+                  volumeMounts: [{name: "v", mountPath: "/v"}]}]}}' | k apply -f -
+            k wait pod "$1" --for=jsonpath='{.status.phase}'=Succeeded --timeout=5m \
+              || { k describe pod "$1"; k logs "$1"; return 1; }
+            k logs "$1"
+          }
+          jq -n '{apiVersion: "v1", kind: "PersistentVolumeClaim", metadata: {name: "v"},
+            spec: {storageClassName: "ceph-block", accessModes: ["ReadWriteOnce"], resources: {requests: {storage: "1Gi"}}}}' | k apply -f -
+          pod write node-a 'dd if=/dev/urandom of=/v/data bs=1M count=100; cd /v; sha256sum data | tee sum; sync'
+          k get pod write -o wide
+          k delete pod write --wait
+          pod read node-b 'cd /v; cat sum; sha256sum -c sum'
+          k get pod read -o wide
+          k delete pod read --wait
+          pv=$(k get pvc v -o jsonpath='{.spec.volumeName}')
+          kubectl get pv "$pv" -o wide
+          k delete pvc v --wait
+          kubectl wait pv "$pv" --for=delete --timeout=5m
+          kubectl get volumeattachment
+          echo "The block volume was written, read on another node, and deleted."
       - name: Look
         if: always()
         run: |
