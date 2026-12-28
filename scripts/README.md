@@ -19,6 +19,7 @@ Helper scripts for building, testing, checking, and releasing Kix.
 | `kind-gateway.sh`, `kind-mayastor.sh`, `kind-operators.sh`, `kind-spread.sh`, `kind-velero.sh`, `kind-virtualization.sh` | By hand | Each script creates a kind cluster, deploys the test cluster named in its header, and checks the result. `kind-spread-config.yaml` configures the three-zone cluster for `kind-operators.sh` and `kind-spread.sh`. |
 | `kind-glitchtip.py` | By hand | Sends errors with the Sentry SDK to GlitchTip on the kind cluster of `clusters/test-glitchtip.nix`, and checks issues, mail, uploads, uptime monitors, and metrics. `--deletions` also deletes a pod of each part while events arrive. |
 | `kind-valkey.py` | By hand | Restarts, kills, and freezes the pods of the Valkey with Sentinel on the kind cluster of `clusters/test-valkey.nix` while a client writes, and checks that one primary is left and which confirmed writes are lost. |
+| `kind-ceph-disks.sh` | `kind-for-test.sh` | Adds one empty disk for each node of a kind cluster, for `clusters/test-ceph-*.nix`. It changes the machine it runs on, so it refuses to run anywhere but on a GitHub-hosted runner. |
 | `kind-secrets.sh` | By hand | Deploys `clusters/test-secrets.nix` to a new kind cluster and checks that `kix deploy` decrypts the SOPS secret and the pod can read it. |
 | `test-monitoring-integration.sh` | By hand | Deploys `clusters/test-monitoring-native.nix` to a new kind cluster and checks that Prometheus, Alertmanager, and Grafana work. |
 

@@ -1,0 +1,73 @@
+{
+  "config": {
+    "kind": "Cluster",
+    "apiVersion": "kind.x-k8s.io/v1alpha4",
+    "networking": {
+      "disableDefaultCNI": true
+    },
+    "nodes": [
+      {
+        "role": "control-plane"
+      },
+      {
+        "role": "worker",
+        "kubeadmConfigPatches": [
+          "kind: JoinConfiguration\nnodeRegistration:\n  name: node-a\n"
+        ],
+        "extraMounts": [
+          {
+            "hostPath": "/dev",
+            "containerPath": "/dev"
+          },
+          {
+            "hostPath": "/run/udev",
+            "containerPath": "/run/udev"
+          }
+        ]
+      },
+      {
+        "role": "worker",
+        "kubeadmConfigPatches": [
+          "kind: JoinConfiguration\nnodeRegistration:\n  name: node-b\n"
+        ],
+        "extraMounts": [
+          {
+            "hostPath": "/dev",
+            "containerPath": "/dev"
+          },
+          {
+            "hostPath": "/run/udev",
+            "containerPath": "/run/udev"
+          }
+        ]
+      },
+      {
+        "role": "worker",
+        "kubeadmConfigPatches": [
+          "kind: JoinConfiguration\nnodeRegistration:\n  name: node-c\n"
+        ],
+        "extraMounts": [
+          {
+            "hostPath": "/dev",
+            "containerPath": "/dev"
+          },
+          {
+            "hostPath": "/run/udev",
+            "containerPath": "/run/udev"
+          }
+        ]
+      }
+    ]
+  },
+  "image": "kindest/node:v1.36.4",
+  "env": {
+    "SOPS_AGE_KEY_FILE": "clusters/dev-secrets/age-key.txt"
+  },
+  "deployFlags": [
+    "--timeout",
+    "30m"
+  ],
+  "setup": [
+    "scripts/kind-ceph-disks.sh"
+  ]
+}
