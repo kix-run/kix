@@ -59,6 +59,26 @@ class Passed(unittest.TestCase):
         self.assertTrue(up.why_stopped(log).startswith("[K3398] Deploy stopped"))
         self.assertEqual(up.why_stopped("a timeout\nexit 1"), "")
 
+    def test_a_rule_inside_a_new_field_says_which_kubernetes_it_needs(self):
+        def crd(spec):
+            schema = {"properties": {"spec": {"properties": spec}}}
+            version = {"name": "v1", "schema": {"openAPIV3Schema": schema}}
+            return {"spec": {"versions": [version]}}
+
+        def field(rule):
+            inner = {"x-kubernetes-validations": [{"rule": rule}]}
+            return {"limit": {"properties": {"ratio": inner}}}
+
+        def lines(rule, before=None):
+            old = crd(field(before) if before else {})
+            return "\n".join(up.changed_fields("things.json", old, crd(field(rule))))
+
+        rule = "quantity(string(self)).isLessThan(quantity('1'))"
+        self.assertIn("NEEDS Kubernetes 1.29", lines(rule))
+        self.assertIn(".spec.limit.ratio: quantity(", lines(rule))
+        self.assertNotIn("NEEDS", lines(rule, before="isQuantity(self)"))
+        self.assertNotIn("NEEDS", lines("self != 'quantity(1)' && has(self.ip)"))
+
 
 class Risk(unittest.TestCase):
     def risk(self, old, new, text="{ }"):

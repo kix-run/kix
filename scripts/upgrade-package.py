@@ -711,6 +711,37 @@ def fields(schema, path=""):
     return out
 
 
+# The first Kubernetes version that takes a new definition whose rules call
+# these functions: one after the version that brought them, since a server
+# compiles new rules as the version before it would. From `baseOpts` in
+# staging/src/k8s.io/apiserver/pkg/cel/environment/base.go of Kubernetes.
+RULE_FUNCTIONS = {
+    r"(?<![\w.])(?:quantity|isQuantity)\(": 29,
+    r"(?<![\w.])optional\.\w+\(|\.\?\w|\[\?": 29,
+    r"(?<![\w.])sets\.\w+\(": 30,
+    r"(?<![\w.])(?:ip|isIP|cidr|isCIDR|ip\.isCanonical)\(": 31,
+    r"(?<![\w.])format\.\w+\(": 32,
+    r"(?<![\w.])(?:semver|isSemver)\(": 34,
+}
+
+
+def rule_needs(schema, path=""):
+    """Return {minor version: a field whose rule needs it} for a definition."""
+    needs = {}
+    if isinstance(schema, dict):
+        for item in schema.get("x-kubernetes-validations") or []:
+            rule = item.get("rule", "") if isinstance(item, dict) else ""
+            # Text in quotes calls nothing.
+            code = re.sub(r"'[^']*'|\"[^\"]*\"", "''", rule)
+            for call, minor in RULE_FUNCTIONS.items():
+                if re.search(call, code):
+                    needs.setdefault(minor, f"{path or '.'}: {rule}")
+        for key, value in schema.items():
+            here = path if key in ("properties", "items") else f"{path}.{key}"
+            needs = rule_needs(value, here) | needs
+    return needs
+
+
 def read_definitions(args, out):
     """Compare the vendored definitions with those of the new version."""
     package = Path(args.package)
@@ -749,7 +780,7 @@ def read_definitions(args, out):
                     lines.append(f"changed rules: rbac/{name}")
                 else:
                     lines += changed_fields(name, a, b)
-        lines.sort(key=lambda x: x.startswith("added"))
+        lines.sort(key=lambda x: (x.startswith("added"), not x.startswith("NEEDS")))
         show("Changes in the package's definitions", lines, out / "crds.txt", most=20)
     finally:
         git("worktree", "remove", "--force", str(folder), check=False)
@@ -774,6 +805,14 @@ def changed_fields(name, a, b):
         ]
         # A new field's own fields say nothing more.
         fresh = [p for p in y if p not in x]
+        before, after = (
+            rule_needs(c[v]["schema"]["openAPIV3Schema"]) for c in (old, new)
+        )
+        if max(after, default=0) > max(before, default=0):
+            lines.append(
+                f"NEEDS Kubernetes 1.{max(after)} or later, older ones refuse the "
+                f"definition: {short} {after[max(after)]}"
+            )
         inside = tuple(f"{p}{sign}" for p in fresh for sign in ".[{")
         lines += [f"added: {short} {p}" for p in fresh if not p.startswith(inside)]
     return lines or [f"changed outside the fields: {name}"]
