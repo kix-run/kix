@@ -38,7 +38,8 @@
 # replica cannot read. Upstream's advice for a rolling upgrade is to set
 # patch_parts_version to v1 until every replica runs 26.8. Going back
 # works the same way, by deploying the older package version, and only
-# while no feature of the newer version has been used. Going back to 26.3
+# while no feature of the newer version has been used. The deploy stops with
+# `[K3398]` until you pass `--accept-migrations`. Going back to 26.3
 # can need a manual step for clickhouse-keeper (see its header). Keep
 # clickhouse-keeper on the same LTS line as the servers. On amd64 nodes, 26.6 and later need a CPU with AVX2.
 #
@@ -429,6 +430,9 @@ in
         {
           installation = clickhouseOperator.out.mkClickHouseInstallation scope {
             inherit name;
+            # An older server cannot read what some features of a newer one
+            # wrote, such as the patch parts of 26.8.
+            dataVersion = kix.image.minorVersion config.image;
             spec = kix.mergeGuarded {
               inherit scope;
               # The Keeper address carries the netpol edge, the password

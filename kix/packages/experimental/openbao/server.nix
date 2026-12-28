@@ -367,6 +367,9 @@ in
   statefulSet =
     {
       inherit name;
+      # Upstream supports no downgrade. Patch releases count as one version
+      # here, because 2.7.3 ran on the volumes that 2.7.4 had written.
+      dataVersion = kix.image.minorVersion config.image;
       spec = {
         inherit replicas;
         headlessService = self.headlessService;

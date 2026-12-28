@@ -7,6 +7,7 @@
   lib,
   mkCluster,
   manifests,
+  dataVersionsOf,
   ofKind,
   byName,
   evalFails,
@@ -267,4 +268,18 @@ in
       cm = byName "db-extensions" (ofKind "ConfigMap" (manifests (clusterWith { })));
     in
     cm.data.extensions == "citext" || throw "metabase citext: ${builtins.toJSON cm}";
+
+  # The second number of the tag is Metabase's major version.
+  metabase-data-version =
+    let
+      got = dataVersionsOf (
+        manifests (clusterWith {
+          config.image.tag = "v0.65.7";
+        })
+      );
+    in
+    got == {
+      "Deployment/metabase" = "0.65";
+    }
+    || throw "metabase data versions: ${builtins.toJSON got}";
 }

@@ -112,7 +112,7 @@
 # but FUTO Backups fails to start with "corrupted migrations: previously
 # executed migration ... is missing". To go back, restore a database backup
 # taken before the upgrade into an empty database, and deploy the older
-# release.
+# release with `kix deploy --accept-migrations`.
 
 {
   scope,
@@ -787,6 +787,9 @@ in
         deployment =
           {
             name = "${name}-server";
+            # Patch releases add migrations too, and an older server does not
+            # start on them.
+            dataVersion = serverVersion;
             spec = {
               replicas = 1;
               # The package treats the library as ReadWriteOnce: a surge pod

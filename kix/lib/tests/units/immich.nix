@@ -16,6 +16,7 @@
   kixlib,
   mkCluster,
   manifests,
+  dataVersionsOf,
   ofKind,
   byName,
   evalFails,
@@ -522,4 +523,19 @@ in
     && evalFails (immichMailCluster {
       config.env.IMMICH_CONFIG_NOTIFICATIONS_SMTP_TRANSPORT_PASSWORD = "pw";
     });
+
+  # An older server refuses the migrations of a newer patch release, so the
+  # whole version counts.
+  immich-data-version =
+    let
+      got = dataVersionsOf (
+        manifests (immichCluster {
+          config.image.tag = "v3.3.4";
+        })
+      );
+    in
+    got == {
+      "Deployment/immich-server" = "3.3.4";
+    }
+    || throw "immich data versions: ${builtins.toJSON got}";
 }

@@ -18,6 +18,7 @@
   kixlib,
   mkCluster,
   manifests,
+  dataVersionsOf,
   ofKind,
   byName,
   alertRulesOf,
@@ -863,4 +864,32 @@ in
       })
     )
     || throw "a VictoriaMetrics component with another scheduler built at node";
+
+  # Only the releases that changed the storage format count, so an upgrade
+  # between two others changes no data version.
+  victoria-metrics-cluster-data-version =
+    let
+      of =
+        tag:
+        (dataVersionsOf (vmStack {
+          clusterConfig.clusterVersion = tag;
+        }))."VMCluster/vm-cluster" or null;
+      got = map of [
+        "v1.160.2-cluster"
+        "v1.158.0-cluster"
+        "v1.157.4-cluster"
+        "v1.91.3-cluster"
+        "v1.89.0-cluster"
+        "latest"
+      ];
+    in
+    got == [
+      "1.158"
+      "1.158"
+      "1.92"
+      "1.90"
+      null
+      null
+    ]
+    || throw "victoria-metrics-cluster data versions: ${builtins.toJSON got}";
 }

@@ -103,7 +103,9 @@
 # Going back to 26.8.3 on an upgraded database starts the pod, and the log
 # says "Possibly incorrect state of migration". Realms, users, clients, and
 # keys stay as they were, and logins and admin writes work. Upstream supports
-# going back only by restoring a database backup, so take one first.
+# going back only by restoring a database backup, so take one first. A
+# deploy that goes back to an older minor release stops with `[K3398]` until
+# you pass `--accept-migrations`.
 #
 # Each instance needs its own database. Two instances on one database share
 # realms and the JGroups discovery table, and nothing in the build refuses
@@ -447,6 +449,9 @@ in
         deployment =
           {
             inherit name;
+            # Two patch releases of one minor may share a database
+            # (upstream's guide "Checking if rolling updates are possible").
+            dataVersion = kix.image.minorVersion config.image;
             spec = {
               inherit replicas;
               # Pods of an older minor release must not run against a

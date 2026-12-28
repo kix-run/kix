@@ -124,6 +124,8 @@
 # the backup, because some migrations delete rows. Upstream's way back is to
 # stop both Deployments, restore that backup (or run `n8n db:revert` from
 # the newer image once for each migration), and deploy the previous package.
+# A deploy that goes back to an older minor release stops with `[K3398]`
+# until you pass `--accept-migrations`.
 #
 # n8n 3 removes some nodes and settings and changes defaults. Before moving
 # from 2.x, fix what Settings > Migration Report lists on the 2.x instance.
@@ -680,6 +682,9 @@ in
         deployment =
           {
             inherit name;
+            # Patch releases add migrations too, but n8n starts on ones it
+            # does not know. Minor releases can drop columns.
+            dataVersion = kix.image.minorVersion config.image;
             availability = {
               max = "none";
               reason = "The n8n main pod runs triggers and schedules, and multi-main mode requires n8n Enterprise. Without it, a second main pod fires every trigger twice, even during a rolling update.";
