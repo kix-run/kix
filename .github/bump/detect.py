@@ -29,6 +29,7 @@ them, and the next run starts another once that bump is merged or closed.
 It needs GITHUB_TOKEN and GITHUB_REPOSITORY, and git, nix, and crane on PATH.
 """
 
+import datetime
 import http.client
 import json
 import os
@@ -267,17 +268,23 @@ def folder(package):
 
 
 def handled():
-    """Return the targets the bump workflow already acted on, the folders in flight, and the runs.
+    """Return what the bump workflow already did, as four values.
 
-    The runs are a list of (state, run id, try) for each target, newest
-    first, the order GitHub lists them in.
+    - the targets it acted on
+    - the folders that an open issue or pull request covers
+    - the day on which the pull request of each target was closed
+    - the runs of each target, as a list of (state, run id, try), newest
+      first, the order GitHub lists them in
     """
-    targets, open_dirs = set(), set()
+    targets, open_dirs, closed = set(), set(), {}
     creator = urllib.parse.quote(BOT)
     for item in pages(f"repos/{REPO}/issues?state=all&creator={creator}"):
         body = item.get("body") or ""
         if m := re.search(r"<!-- bump-target: (\S+) (\S+) -->", body):
             targets.add((m[1], m[2]))
+            if item["state"] == "closed":
+                day = datetime.datetime.fromisoformat(item["closed_at"]).date()
+                closed.setdefault((m[1], m[2]), day)
         if item["state"] == "open" and (
             m := re.search(r"<!-- bump-dirs: ([^>]*) -->", body)
         ):
@@ -288,7 +295,25 @@ def handled():
             state = run["status"] if run["status"] != "completed" else run["conclusion"]
             entry = (state, run["id"], int(m[3] or 1))
             runs.setdefault((m[1], m[2]), []).append(entry)
-    return targets, open_dirs, runs
+    return targets, open_dirs, closed, runs
+
+
+def not_yet(entry, merged, today):
+    """Say why a package with `every-days` must wait, or return None.
+
+    `merged` is the day the pinned version reached main, or None when a
+    person updated the package.
+    """
+    days = entry.get("every-days")
+    if not days or not merged:
+        return None
+    turn = merged + datetime.timedelta(days=days)
+    if today >= turn:
+        return None
+    return (
+        f"this package is updated at most every {days} days, last on {merged}, "
+        f"so its turn is on {turn}"
+    )
 
 
 def api_refused(run_id):
@@ -439,7 +464,8 @@ def main():
     with ThreadPoolExecutor(12) as pool:
         list(pool.map(choose, [r for r in results if r.get("newer")]))
 
-    targets, open_dirs, runs = handled()
+    targets, open_dirs, closed, runs = handled()
+    today = datetime.datetime.now(datetime.UTC).date()
     behind, waiting, errors, not_ready, unchecked = [], [], [], [], []
     for r in results:
         if "error" in r:
@@ -461,7 +487,10 @@ def main():
                 "an open issue or pull request from the bump app covers this package"
             )
         else:
-            r["try"], why = next_try(runs.get((r["name"], r["target"]), []))
+            # The pull request of the pinned version closed when it merged.
+            why = not_yet(r["entry"], closed.get((r["name"], r["pinned"])), today)
+            if why is None:
+                r["try"], why = next_try(runs.get((r["name"], r["target"]), []))
             if why:
                 r["why"] = why
         if "why" in r:
@@ -522,7 +551,7 @@ def main():
         ]
         out += [f"- {r['name']} {version}: {why}." for r, version, why in not_ready]
     if waiting:
-        out += ["", "### Behind, and waiting on earlier work", ""]
+        out += ["", "### Behind, and waiting", ""]
         out += [
             f"- {r['name']} {r['pinned']} to {r['target']}: {r['why']}."
             for r in waiting
