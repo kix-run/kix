@@ -29,6 +29,7 @@ them, and the next run starts another once that bump is merged or closed.
 It needs GITHUB_TOKEN and GITHUB_REPOSITORY, and git, nix, and crane on PATH.
 """
 
+import http.client
 import json
 import os
 import re
@@ -80,14 +81,18 @@ def api(path, data=None):
             "Accept": "application/vnd.github+json",
         },
     )
-    for attempt in range(3):
+    # GitHub answers a slow listing with 502 or 504 now and then, and a long
+    # one can break off. Only a read is asked for again: a request that
+    # starts a workflow may have worked although the answer was lost.
+    tries = 3 if data is None else 1
+    for attempt in range(1, tries + 1):
         try:
             with urllib.request.urlopen(req, timeout=60) as resp:
                 body = resp.read()
                 return json.loads(body) if body else None
-        except urllib.error.HTTPError as e:
-            # GitHub answers a slow listing with 502 or 504 now and then.
-            if e.code < 500 or attempt == 2:
+        except (OSError, http.client.HTTPException) as e:
+            refused = isinstance(e, urllib.error.HTTPError) and e.code < 500
+            if refused or attempt == tries:
                 raise
 
 
