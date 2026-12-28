@@ -1070,7 +1070,8 @@ prints `check-bump: PASS` and the upgrade deploy below has run.
   package within its pinned major or minor version, set `track = "major"` or
   `track = "minor"` with a comment explaining why. If upstream supports
   upgrading only one minor version at a time, set `through = "minor"` with a
-  comment citing upstream's rule.
+  comment citing upstream's rule. If upstream releases almost every day, set
+  `every-days = 7` with a comment giving the reason.
 - Read the notes of every release between the pinned version and the
   target. Release notes omit what a package depends on. Also compare
   upstream's own deployment files between the two versions (manifests, Helm
