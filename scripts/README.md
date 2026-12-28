@@ -220,7 +220,7 @@ scripts/upgrade-package.py test valkey origin/main
 
 `read` prints about two pages: the security advisories and the titles in upstream's notes, the changed files in groups, the changed fields of the package's vendored definitions, and what to check again in the package. The full texts are in a folder that it names.
 
-`test` creates a kind cluster and deploys the old commit, `HEAD`, the old commit, and `HEAD` again. When `clusters/test-<key>.data.sh` exists, it writes data with the first two versions and reads it after each later deploy. It writes `result.json`. Going back is allowed to fail, and the result then says so. `check-bump.sh` takes the result as its fourth argument and fails when no change record tells users what the test showed.
+`test` creates a kind cluster and deploys the old commit, `HEAD`, the old commit, and `HEAD` again. When `clusters/test-<key>.data.sh` exists, it writes data with the first two versions and reads it after each later deploy. It writes `result.json`. Going back is allowed to fail, and the result then says so. `check-bump.sh` takes the result as its fourth argument and fails when no change record tells users what the test showed. `cannot-test` prints why `test` cannot test a package, such as a cluster with its own test script.
 
 ## Check change records and write the changelog
 

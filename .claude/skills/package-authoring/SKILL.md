@@ -1057,7 +1057,11 @@ prints `check-bump: PASS` and the upgrade deploy below has run.
 what changed upstream and collects the full texts in a folder. `risk` says
 whether the update needs the whole upgrade test: the package vendors
 definitions or keeps data, or the version crosses a major or more than one
-minor release. `test` runs that test. Its header has the options.
+minor release. `test` runs that test. Its header has the options. `cannot-test` says why
+the script cannot test a package: a `kind-limit`, or no cluster with a
+`.kind.json` except those with their own `script`. The bump workflow then asks
+for no result and lets the judge test the update, so give a new package an
+ordinary kind cluster when it can run on one.
 
 ### The target and the upstream changes
 

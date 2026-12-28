@@ -61,6 +61,7 @@ scripts/upgrade-package.py test <key> ${BASE} --name ${CLUSTER} --kubeconfig ${K
 - To save time, run it with `--only-old` in the background before you read upstream's notes. The same command without that option goes on from there.
 - When another package refuses the new version, first see whether its folder is one of yours. If it is, change it. If not, change it in a patch and test with `--with <patch>`. The result then names that change, and so must a change record or, for `held`, your report.
 - When going back fails, that is a result and not a fault of the test. The last step then shows whether upgrading again repairs the cluster. Find out what a user must do, try it on the cluster, and write it in a `silent` change record.
+- When the script cannot test this package, do the same four steps yourself, with the cluster's own script or, when the package cannot run on kind, in plain containers. Write data before the upgrade and read it after each step. A second agent then tests the update again.
 - Run it again after a change to what the package deploys. `check-bump` refuses a result from before such a change.
 
 Say in your report and in the records only what a test showed. Whoever reads them sees the result beside your sentences.

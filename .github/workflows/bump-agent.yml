@@ -294,7 +294,10 @@ jobs:
         run: |
           read -ra dirs <<<"$DIRS"
           export UPSTREAM="$RUNNER_TEMP/upstream.md" RESULT="" TEST="This update needs the short test."
-          if [ -n "$RISK" ]; then
+          cannot=$(scripts/upgrade-package.py cannot-test "$BASE" "${dirs[0]}")
+          if [ -n "$RISK" ] && [ -n "$cannot" ]; then
+            TEST="This update needs the whole test, because $RISK. The script cannot do it, because $cannot."
+          elif [ -n "$RISK" ]; then
             RESULT=" $RUNNER_TEMP/upgrade/result.json"
             TEST="This update needs the whole test, because $RISK."
           fi
@@ -556,6 +559,9 @@ jobs:
           read -ra dirs <<<"$DIRS"
           "$RUNNER_TEMP/check-paths.sh" "$BASE" "${dirs[@]}"
 
+      # Whether the update must show a result of the whole test is decided
+      # with the script and the clusters of the base commit. Without a
+      # result, the judge's own test has to show that the update works.
       - name: Check the bump is complete
         run: |
           fail=0
@@ -563,7 +569,16 @@ jobs:
           result=()
           risk=$(git show "$BASE:scripts/upgrade-package.py" \
             | python3 - risk "$PINNED" "$TARGET" "${dirs[@]}")
-          [ -z "$risk" ] || result=("$RUNNER_TEMP/in/upgrade-test.json")
+          if [ -n "$risk" ]; then
+            cannot=$(git show "$BASE:scripts/upgrade-package.py" \
+              | python3 - cannot-test "$BASE" "${dirs[0]}")
+            if [ -n "$cannot" ]; then
+              echo "There is no result of the whole upgrade test, because $cannot."
+              echo "NO_RESULT=the upgrade test's script cannot test it, because $cannot" >> "$GITHUB_ENV"
+            else
+              result=("$RUNNER_TEMP/in/upgrade-test.json")
+            fi
+          fi
           for d in "${dirs[@]}"; do
             # The package itself must change. The others may stay as they
             # are, and the first check already searches the whole repository
@@ -621,6 +636,7 @@ jobs:
           read -ra dirs <<<"$DIRS"
           reasons=$(python3 .github/bump/judge.py why "$PINNED" "$TARGET" "$BASE" \
             "$RUNNER_TEMP/in/report.md" "$RUNNER_TEMP/sources.json" "${dirs[@]}")
+          [ -z "${NO_RESULT:-}" ] || reasons=$(jq -c --arg no "$NO_RESULT" '. + [$no]' <<<"$reasons")
           echo "$reasons"
           echo "reasons=$reasons" >> "$GITHUB_OUTPUT"
 

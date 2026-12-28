@@ -24,6 +24,7 @@ You already have `CLAUDE.md` and the files in `.claude/rules/`. Everything you r
    ```
 
    It creates the kind cluster, deploys the old version, the update, the old version again, and the update again, and writes and reads data. Read upstream's text in the meantime.
+   When the script cannot test this package, do the same steps yourself, with the cluster's own script.
 3. Use the software as a user would, on the cluster it leaves. Check what the test does not show, such as what the software says about itself and the features upstream changed.
 4. If a change record tells users how to go back, do that and check the data again. If it says that going back is not possible, check that upstream says so too.
 

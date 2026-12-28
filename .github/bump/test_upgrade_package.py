@@ -66,6 +66,39 @@ class Risk(unittest.TestCase):
             self.assertIn("keeps data", self.risk("1.2.3", "1.2.4", text))
 
 
+class CannotTest(unittest.TestCase):
+    """Decide from the clusters of a commit whether `test` can test a package."""
+
+    FILES = {
+        ".github/bump/sources.toml": '[a]\npackages = ["thing"]\n'
+        '[b]\npackages = ["experimental.cloudy"]\nkind-limit = "it needs an account"\n',
+        "clusters/approvals.nix": "{ thing = 1; own = 1; }",
+        "clusters/shared.nix": "packages.thing # own",
+        "clusters/test-thing.nix": "import ./shared.nix (import ./approvals.nix)",
+        "clusters/test-thing.kind.json": "{}",
+        "clusters/test-own.nix": "packages.experimental.own packages.thing-other",
+        "clusters/test-own.kind.json": '{"script": "scripts/kind-own.sh"}',
+        "clusters/test-cloudy.nix": "packages.experimental.cloudy",
+        "clusters/test-cloudy.kind.json": "{}",
+        "clusters/test-no-kind.nix": "packages.elsewhere",
+    }
+
+    def why(self, folder):
+        return up.why_not_testable(self.FILES, f"kix/packages/{folder}")
+
+    def test_an_ordinary_cluster_can_name_the_package_in_an_import(self):
+        self.assertEqual(self.why("stable/thing"), "")
+
+    def test_a_cluster_with_its_own_script_cannot(self):
+        self.assertIn("scripts/kind-own.sh", self.why("experimental/own"))
+
+    def test_a_kind_limit_counts_although_a_cluster_exists(self):
+        self.assertIn("it needs an account", self.why("experimental/cloudy"))
+
+    def test_a_cluster_without_kind_data_does_not_count(self):
+        self.assertIn("no test cluster", self.why("stable/elsewhere"))
+
+
 class Check(unittest.TestCase):
     """Hold an update in a small repository against a result."""
 

@@ -39,6 +39,14 @@ The data comes from `clusters/test-<cluster>.data.sh`, when that file exists.
 not. The reasons are vendored definitions, stored data, and a version that
 crosses a major or more than one minor release.
 
+    upgrade-package.py cannot-test <commit> <package folder>
+
+`cannot-test` prints why `test` cannot test the package, or nothing when it
+can. It reads the commit and not the checkout, so an update cannot change the
+answer. The reason is the `kind-limit` in .github/bump/sources.toml, or that
+no cluster with a `.kind.json` deploys the package, except those that have
+their own test script.
+
     upgrade-package.py check <base commit> <result.json>
 
 `check` holds the commits since the base against the result of a test. It
@@ -53,6 +61,7 @@ usage error, 3 when the cluster has its own test script.
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
@@ -60,6 +69,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import tomllib
@@ -419,6 +429,62 @@ def risk(args):
             if any(KEEPS_DATA.search(f.read_text()) for f in folder.rglob("*.nix")):
                 print(f"{folder} keeps data")
                 break
+    return 0
+
+
+def files_at(commit, *paths):
+    """Return the text of each file at a commit, with links followed."""
+    words = ["git", "archive", "--format=tar", commit, *paths]
+    done = subprocess.run(words, stdout=subprocess.PIPE, check=True)
+    texts, links = {}, {}
+    with tarfile.open(fileobj=io.BytesIO(done.stdout)) as tar:
+        for entry in tar:
+            if entry.issym():
+                links[entry.name] = os.path.join(
+                    os.path.dirname(entry.name), entry.linkname
+                )
+            elif entry.isfile():
+                texts[entry.name] = tar.extractfile(entry).read().decode()
+    return texts | {k: texts.get(os.path.normpath(v), "") for k, v in links.items()}
+
+
+def reads(files, name, seen):
+    """Return the code of a cluster and of the files it imports."""
+    # Nearly every cluster imports the approvals, which name many packages.
+    if name in seen or name not in files or name.endswith("/approvals.nix"):
+        return ""
+    seen.add(name)
+    code = re.sub(r"(^|\s)#.*", "", files[name])
+    folder = os.path.dirname(name)
+    imports = re.findall(r"(?<![\w.])\.\.?/[\w./-]+\.nix", code)
+    return code + "".join(
+        reads(files, os.path.normpath(os.path.join(folder, i)), seen) for i in imports
+    )
+
+
+def why_not_testable(files, folder):
+    level, name = Path(folder).parts[-2:]
+    package = name if level == "stable" else f"{level}.{name}"
+    for entry in tomllib.loads(files[".github/bump/sources.toml"]).values():
+        if package in entry["packages"] and entry.get("kind-limit"):
+            return f"a kind cluster cannot run all of it: {entry['kind-limit']}"
+    scripts = set()
+    for data in (f for f in files if f.endswith(".kind.json")):
+        cluster = data.replace(".kind.json", ".nix")
+        if re.search(rf"(?<![\w-]){name}(?![\w-])", reads(files, cluster, set())):
+            script = json.loads(files[data]).get("script")
+            if not script:
+                return ""
+            scripts.add(script)
+    if scripts:
+        return f"its test clusters have their own scripts: {', '.join(sorted(scripts))}"
+    return "no test cluster deploys it on kind"
+
+
+def cannot_test(args):
+    files = files_at(args.commit, "clusters", ".github/bump/sources.toml")
+    if why := why_not_testable(files, args.folder):
+        print(why)
     return 0
 
 
@@ -794,6 +860,9 @@ def main():
     for name in ("old", "new"):
         p.add_argument(name)
     p.add_argument("folders", nargs="+")
+    p = commands.add_parser("cannot-test")
+    for name in ("commit", "folder"):
+        p.add_argument(name)
     p = commands.add_parser("check")
     for name in ("base", "result"):
         p.add_argument(name)
@@ -801,7 +870,8 @@ def main():
     if args.command == "read":
         return read(args)
     if args.command != "test":
-        return {"risk": risk, "check": check}[args.command](args)
+        commands = {"risk": risk, "cannot-test": cannot_test, "check": check}
+        return commands[args.command](args)
     test = Test(args)
     try:
         return test.run(args)
