@@ -40,7 +40,9 @@ mkdir -p "$folder"
 sudo targetcli /iscsi create "$target"
 sudo targetcli "/iscsi/$target/tpg1/acls" create "$initiator"
 mapfile -t nodes < <(kubectl get nodes -o name -l '!node-role.kubernetes.io/control-plane' | sed 's|node/||' | sort)
-for node in "${nodes[@]}"; do
+disks=()
+for node in "${nodes[@]}"; do for i in 1 2 3 4; do disks+=("$node-$i"); done; done
+for node in "${disks[@]}"; do
   truncate -s 10G "$folder/$node.img"
   # The disk's model is the name given here.
   sudo targetcli /backstores/fileio create "ceph-$node" "$folder/$node.img" 10G
@@ -52,7 +54,7 @@ sudo udevadm control --reload
 sudo iscsiadm -m discovery -t sendtargets -p 127.0.0.1
 sudo iscsiadm -m node -T "$target" -p 127.0.0.1 --login
 # The login returns before the kernel has made the disks.
-for node in "${nodes[@]}"; do
+for node in "${disks[@]}"; do
   sudo udevadm wait --timeout=60 --settle "/dev/disk/by-id/ceph-$node"
 done
 for node in "${nodes[@]}"; do
@@ -66,8 +68,8 @@ for node in "${nodes[@]}"; do
   # decides only which empty disks the node prepares. Afterwards Rook reports
   # every Ceph disk the node can see, and could start two OSDs on one node.
   # So each node sees /dev/null in place of the other nodes' disks.
-  for other in "${nodes[@]}"; do
-    [ "$other" = "$node" ] && continue
+  for other in "${disks[@]}"; do
+    [ "${other%-*}" = "$node" ] && continue
     docker exec "$container" mount --bind /dev/null "$(readlink -f "/dev/disk/by-id/ceph-$other")"
   done
 done

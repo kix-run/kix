@@ -1,7 +1,7 @@
 name: Try Rook on kind
 on:
   push:
-    branches: [try-ceph-limits]
+    branches: [try-ceph-disks]
 permissions:
   contents: read
 jobs:
@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         line: [ceph-umbrella]
-        os: [ubuntu-latest, ubuntu-24.04-arm]
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
@@ -79,5 +79,7 @@ jobs:
           state new-pods
           sleep 700
           state later
+          ceph osd tree | sed 's/^/TREE /'
+          free -m | sed 's/^/FREE /'
           ceph versions | sed "s/^/VERSIONS /"
           kubectl get pods -A --no-headers | awk '$5 != "0" {print "RESTARTS", $0}'

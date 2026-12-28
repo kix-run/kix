@@ -111,7 +111,12 @@ kix.buildCluster {
               inherit release;
               storage = {
                 nodes = lib.genAttrs [ "node-a" "node-b" "node-c" ] (node: {
-                  devices = [ (device node) ];
+                  devices = map (i: "${device node}-${i}") [
+                    "1"
+                    "2"
+                    "3"
+                    "4"
+                  ];
                 });
                 resources = small "200m" "2Gi" "3Gi";
               };
