@@ -623,6 +623,52 @@ mod tests {
         );
     }
 
+    /// An offline plan compares the data version with the build on this
+    /// machine, and a connected one with the live object. A deploy that
+    /// raised it and failed later left the live object ahead of its record,
+    /// so the next deploy does not warn again.
+    #[tokio::test]
+    async fn a_newer_data_version_is_listed_until_the_live_object_has_it() {
+        let deployed = build(&[versioned("store", "9.1")], "a-cur");
+        let deployed = deployed.graph().clone();
+        let newer = build(&[versioned("store", "9.2")], "a-new");
+        let versions =
+            |checked: &crate::plan::CheckedPlan| -> Vec<(Option<String>, Option<String>)> {
+                let changes = &checked.pkg_diff().data_version_changes;
+                changes
+                    .iter()
+                    .map(|c| (c.from.clone(), c.to.clone()))
+                    .collect()
+            };
+        let raised = [(Some("9.1".to_string()), Some("9.2".to_string()))];
+
+        let baseline = crate::plan::baseline::Baseline {
+            source: crate::plan::baseline::ActiveSource::Build(Box::new(deployed.clone())),
+            active_manifests: manifests(&deployed),
+            ..crate::plan::baseline::Baseline::empty()
+        };
+        let offline = Planner::new(crate::plan::fixtures::flags(&[]), &|_| {})
+            .plan(newer.graph(), "a", &baseline, None)
+            .await
+            .unwrap();
+        assert_eq!(versions(&offline), raised);
+
+        let api = cluster(&deployed, None, &live_of(&deployed), &["store"], &[]).await;
+        let first = replanned(&api, &deployed, &newer)
+            .await
+            .map_err(|e| e.to_string())
+            .unwrap();
+        assert_eq!(versions(&first.checked), raised);
+
+        let ahead = live_of(newer.graph());
+        let api = cluster(&deployed, None, &ahead, &["store"], &[]).await;
+        let again = replanned(&api, &deployed, &newer)
+            .await
+            .map_err(|e| e.to_string())
+            .unwrap();
+        assert_eq!(versions(&again.checked), []);
+    }
+
     /// The cluster's revisions record a fixed field the build this machine
     /// deployed last does not, for example after a deploy from another
     /// machine. The offline plan applies the object in place, and the live

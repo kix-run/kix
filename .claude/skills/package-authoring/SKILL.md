@@ -443,7 +443,8 @@ pattern table has each form.
   has used its data. Read the upgrade notes, the downgrade page, and the code
   that reads the data format. When it cannot, set `dataVersion` on the object
   that runs it (the workload, or the custom resource an operator reads), so a
-  rollback stops with `[K3398]` (E16). Give only the part of the version that
+  rollback stops with `[K3398]` (E16) and the plan of an upgrade warns that
+  the data may not go back. Give only the part of the version that
   decides it: `kix.image.minorVersion config.image` when patch releases share
   a data format (`valkey`), `kix.image.version` when no downgrade is
   supported (`ceph-cluster`), or the option that sets the data format

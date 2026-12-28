@@ -39,7 +39,7 @@ use kix::plan::document::{
     Build, Checked, DataJudgement, DeployedBuild, Detail, MadeBy, NotCheckedReason, Plan, Replaced,
 };
 use kix::plan::origin::{self, Sides};
-use kix::plan::{ManifestIndex, PackageDiff};
+use kix::plan::{Before, ManifestIndex, PackageDiff};
 use kube::api::DynamicObject;
 
 use super::CommandContext;
@@ -381,6 +381,10 @@ fn diff_graphs(old: &StoreGraph, new: &StoreGraph, side: &OldSide, detail: Detai
         OldSide::Build => kix::plan::diff_graphs(old, new),
     };
     packages.replaces = Replaced::of_changes(&replaces);
+    packages.set_data_version_changes(
+        new_manifests.iter().copied(),
+        Before::in_manifests(old_manifests.iter().copied()),
+    );
     // An object whose package keeps it when removed stays on the cluster, so
     // it is kept rather than removed. The old build's manifests say so, and
     // against the cluster the current record's revisions do.
@@ -971,6 +975,12 @@ fn text_output(result: &DiffResult) -> String {
     let replaces = plan::render_replaces(&result.packages.replaces, false);
     if !replaces.is_empty() {
         out.push_str(&replaces);
+        out.push('\n');
+    }
+
+    let data_versions = plan::render_data_version_changes(&result.packages.data_version_changes);
+    if !data_versions.is_empty() {
+        out.push_str(&data_versions);
         out.push('\n');
     }
 

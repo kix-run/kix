@@ -1,5 +1,5 @@
 //! The version an object's data belongs to, and whether a build goes back
-//! from it.
+//! from it or moves past it.
 //!
 //! Some software cannot open data that a newer version of it has written. A
 //! package says so with the `dataVersion` argument of the object that holds
@@ -57,6 +57,12 @@ impl std::fmt::Display for OlderDataVersion {
             self.current, self.build
         )
     }
+}
+
+/// Return whether data version `build` is newer than `current`. Return false
+/// when the two cannot be compared.
+pub fn is_newer(build: &str, current: &str) -> bool {
+    compare(build, current) == Some(Ordering::Greater)
 }
 
 /// Return the `kix.run/data-version` annotation of `manifest`.

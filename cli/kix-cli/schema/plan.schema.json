@@ -644,6 +644,37 @@
       ],
       "type": "object"
     },
+    "DataVersionChange": {
+      "description": "An object that the build gives a newer data version (`dataVersion` in its\npackage) than it has now, or a changed object with a data version on only\none side. `from` and `to` are never both `null`.",
+      "properties": {
+        "from": {
+          "description": "The data version of the object before the deploy. `null` when the\nobject has none, because the build that made it did not set one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "instance": {
+          "description": "The `namespace/instance` of the package instance that owns the\nobject, or the object's namespace and name when none does.",
+          "type": "string"
+        },
+        "resource": {
+          "type": "string"
+        },
+        "to": {
+          "description": "The data version the build gives the object. `null` when the build\nnames none, so it may run older software than `from`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "resource",
+        "instance"
+      ],
+      "type": "object"
+    },
     "DeployedBuild": {
       "description": "The build a cluster runs, as its Activation record names it.",
       "properties": {
@@ -2228,6 +2259,13 @@
     "conflicts": {
       "$ref": "#/$defs/Checked3",
       "description": "Fields another field manager owns that the apply would set."
+    },
+    "data_version_changes": {
+      "description": "Objects whose stored data the deploy may move to another version of\ntheir software, which may not be able to go back. The deploy does not\nstop on them. `migrations` lists an object known to go back to an\nolder version, which does stop a deploy. Left out when there are\nnone.",
+      "items": {
+        "$ref": "#/$defs/DataVersionChange"
+      },
+      "type": "array"
     },
     "deployed": {
       "anyOf": [

@@ -10,6 +10,8 @@
 pub mod baseline;
 mod decide;
 pub use decide::fixed_replaces;
+mod data_versions;
+pub use data_versions::Before;
 mod diff;
 pub mod document;
 pub mod file;
@@ -420,6 +422,9 @@ pub struct PackageDiff {
     /// against the cluster fills it. A comparison of two builds leaves it
     /// empty.
     pub replaces: Vec<document::Replaced>,
+    /// The objects whose data the deploy may move to another version, which
+    /// [`PackageDiff::set_data_version_changes`] fills.
+    pub data_version_changes: Vec<document::DataVersionChange>,
 }
 
 /// Objects that a [`PackageDiff`] shows a deploy writing and deleting, paired

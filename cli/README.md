@@ -1964,6 +1964,14 @@ plan and `kix diff` between builds compare manifests
 `MigrationPair` with `older_data`, so `migrate::refused` decides on it too.
 There is no stop when either side has no version, or one that does not parse.
 
+`PackageDiff::set_data_version_changes` (`plan/data_versions.rs`) fills the
+warning beside it, `data_version_changes` in the plan document: modified
+objects whose version rises, and modified objects with a version on one side
+only when more than their metadata changes. `Planner::check` compares with the
+live object, and an offline plan and `kix diff` with the old manifests. It
+never stops a run. `plan::render_data_version_changes` prints it with the
+package diff, so every view has it.
+
 A
 create that Kubernetes refuses after the delete is `ReplaceError::Create`,
 whose text says the old object was deleted and is not on the cluster.

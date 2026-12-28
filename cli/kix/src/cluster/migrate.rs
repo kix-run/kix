@@ -669,7 +669,7 @@ pub fn replaces_losing_data<'a>(
 
 /// Return the `namespace/instance` of the package instance that owns
 /// `manifest`, or the namespace and name of the object when none does.
-fn slot_or_name(manifest: &Value, rid: &ResourceId) -> String {
+pub(crate) fn slot_or_name(manifest: &Value, rid: &ResourceId) -> String {
     slot_of(manifest, &Instances::default())
         .unwrap_or_else(|| format!("{}/{}", rid.namespace, rid.name))
 }
