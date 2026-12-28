@@ -1,0 +1,72 @@
+name: Try Rook on kind
+on:
+  push:
+    branches: [try-ceph-memory]
+permissions:
+  contents: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        line: [ceph-umbrella, ceph-tentacle, ceph-squid]
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      NIX_CONFIG: |
+        extra-experimental-features = nix-command flakes pipe-operators
+        accept-flake-config = true
+      KUBECONFIG: ${{ github.workspace }}/../kc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-nix
+        with:
+          github-token: 'false'
+      - name: Tools
+        run: |
+          for tool in kind kubectl kubernetes-helm; do
+            echo "$(nix build --no-link --print-out-paths --inputs-from . "nixpkgs#$tool")/bin" >> "$GITHUB_PATH"
+          done
+          df -h / /mnt; free -g; uname -r
+      - name: Cluster and disks
+        run: scripts/kind-for-test.sh ${{ matrix.line }} --name try --kubeconfig "$KUBECONFIG"
+      - name: Find this commit's Kix
+        id: kix
+        run: echo "key=try-$(basename "$(nix path-info --derivation .#kix)" .drv)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: ${{ runner.temp }}/kix-store
+          key: ${{ steps.kix.outputs.key }}
+      - name: Build Kix
+        run: |
+          store="file://$RUNNER_TEMP/kix-store"
+          kix=$(nix eval --raw .#kix.outPath)
+          [ "${{ steps.cache.outputs.cache-hit }}" != true ] || nix copy --no-check-sigs --from "$store" "$kix" || true
+          nix build --no-link .#kix
+          [ "${{ steps.cache.outputs.cache-hit }}" = true ] || nix copy --to "$store?compression=zstd" "$kix"
+      - name: Deploy
+        env:
+          SOPS_AGE_KEY_FILE: clusters/dev-secrets/age-key.txt
+        run: nix run .#kix -- deploy ${{ matrix.line }} --context kind-try -y --timeout 30m
+      - name: Measure the helper pods
+        run: |
+          limit() { kubectl -n ceph patch cephcluster "$(kubectl -n ceph get cephcluster -o name | cut -d/ -f2)" --type merge \
+            -p "{\"spec\":{\"resources\":{\"crashcollector\":{\"limits\":{\"memory\":\"$1\"}},\"exporter\":{\"limits\":{\"memory\":\"$1\"}}}}}"; }
+          pods() { kubectl -n ceph get pods -l "app in (rook-ceph-crashcollector,rook-ceph-exporter)" "$@"; }
+          look() {
+            for p in $(pods --field-selector status.phase=Running -o name); do
+              kubectl -n ceph exec "$p" -- sh -c 'cd /sys/fs/cgroup; echo "MEASURE '"$1 $p"' current=$(($(cat memory.current)/1048576)) peak=$(($(cat memory.peak)/1048576)) anon=$(($(sed -n "s/^anon //p" memory.stat)/1048576)) file=$(($(sed -n "s/^file //p" memory.stat)/1048576))"' || true
+            done
+          }
+          pods -o wide
+          for l in 1Gi 512Mi 384Mi 256Mi 192Mi 160Mi 128Mi; do
+            limit "$l"
+            sleep 200
+            look "$l"
+            pods --no-headers | awk -v l="$l" '{print "STATE", l, $1, $2, $3, $4}'
+            [ "$l" != 1Gi ] || { sleep 240; look "$l-later"; }
+          done
