@@ -63,6 +63,12 @@ jobs:
             done
           }
           pods -o wide
+          rados() { kubectl -n rook-ceph exec deploy/rook-ceph-operator -- rados -c /var/lib/rook/ceph/ceph.config "$@"; }
+          pool=$(rados lspools | grep -v '^\.' | head -1); echo "LOAD on pool $pool"
+          # Small writes for the whole measurement, and the objects go again.
+          (while true; do rados bench -p "$pool" 60 write -b 65536 -t 8 --no-hints 2>&1 | grep -E "Total writes|rror" | sed "s/^/LOAD /"; sleep 2; done) &
+          load=$!
+          trap 'kill $load || true' EXIT
           for l in 1Gi 512Mi 384Mi 256Mi 192Mi 160Mi 128Mi; do
             limit "$l"
             sleep 200
