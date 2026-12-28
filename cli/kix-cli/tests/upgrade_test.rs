@@ -218,6 +218,24 @@ impl Setup {
         (out.status.code().unwrap_or(-1), text)
     }
 
+    /// Run `kix upgrade -o json` with `args`, and return its exit code, the
+    /// document on stdout, and what it printed for a person.
+    fn report(&self, args: &[&str]) -> (i32, serde_json::Value, String) {
+        let out = self
+            .kix()
+            .args(["-o", "json", "upgrade"])
+            .args(args)
+            .output()
+            .unwrap();
+        let (stdout, stderr) = (
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        );
+        let json = serde_json::from_str(&stdout)
+            .unwrap_or_else(|e| panic!("stdout is not one document: {e}\n{stdout}\n{stderr}"));
+        (out.status.code().unwrap_or(-1), json, stderr)
+    }
+
     fn state(&self) -> serde_json::Value {
         serde_json::from_str(&self.read("kix-upgrade.json")).unwrap()
     }
@@ -632,14 +650,105 @@ fn a_required_stop_ends_the_upgrade_at_that_minor() {
     );
     s.publish("9.2.1", "2026-02-10", None);
     s.publish("9.3.0", "2026-03-01", None);
-    let (code, out) = s.upgrade(&[]);
+    let (code, report, out) = s.report(&[]);
     assert_eq!(code, 3, "{out}");
+    assert_eq!(report["result"], "required_stop", "{report}");
+    assert_eq!(report["reached"], "9.2.1");
+    assert_eq!(report["target"], "9.3.0");
     assert!(
         out.ends_with("Next: commit this 9.2.1 step and deploy every cluster with `kix deploy <cluster>`, then run `kix upgrade` to continue to 9.3.0.\n"),
         "{out}"
     );
     assert_eq!(s.pinned(), "9.2.1");
     assert_eq!(s.state()["status"], "required-stop");
+}
+
+/// A program that runs an upgrade reads one document from stdout however the
+/// upgrade ends, with the same exit code as the text form.
+#[test]
+fn the_json_report_says_how_an_upgrade_ended() {
+    let s = Setup::new();
+    s.releases(vec![serde_json::json!({
+        "name": "move-data",
+        "kind": "silent",
+        "packages": ["db"],
+        "touchesData": true,
+        "body": "`db` keeps its data in a new volume.",
+    })]);
+
+    let (code, dry, _) = s.report(&["--dry-run"]);
+    assert_eq!((code, &dry["result"]), (0, &serde_json::json!("dry_run")));
+    assert_eq!(dry["target"], "9.3.0");
+    assert_eq!(s.pinned(), "9.1.0");
+
+    let (code, done, text) = s.report(&[]);
+    assert_eq!(code, 3, "{text}");
+    assert!(text.contains("Upgraded to Kix 9.3.0"), "{text}");
+    assert_eq!(done["result"], "needs_review", "{done}");
+    assert_eq!(done["input"], "kix");
+    assert_eq!(done["clusters"], serde_json::json!(["east", "west"]));
+    assert_eq!(done["from"], "9.1.0");
+    assert_eq!(done["target"], "9.3.0");
+    assert_eq!(done["reached"], "9.3.0");
+    assert_eq!(done.get("failed"), None);
+    let note = done["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["reference"] == "move-data")
+        .unwrap();
+    assert_eq!(note["kind"], "silent");
+    assert_eq!(note["touches_data"], true);
+    assert_eq!(note["release"], "9.3.0");
+
+    s.kix()
+        .args(["upgrade", "--acknowledge", "move-data"])
+        .assert()
+        .success();
+    let (code, again, _) = s.report(&[]);
+    assert_eq!(code, 0);
+    assert_eq!(again["result"], "nothing_to_do", "{again}");
+}
+
+/// The document of a failed upgrade names the version each cluster built
+/// with last and the version that failed.
+#[test]
+fn the_json_report_of_a_failed_upgrade_names_what_failed() {
+    let s = Setup::new();
+    s.releases(vec![]);
+    s.write("fake/fail-9.3.0-west", "");
+    let (code, report, text) = s.report(&[]);
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(report["result"], "build_failed", "{report}");
+    assert_eq!(report["reached"], "9.2.1");
+    assert_eq!(report["target"], "9.3.0");
+    assert_eq!(report["failed"]["version"], "9.3.0");
+    let clusters = report["failed"]["clusters"].as_array().unwrap();
+    assert_eq!(clusters.len(), 1, "{report}");
+    assert_eq!(clusters[0]["cluster"], "west");
+    assert!(
+        clusters[0]["error"].as_str().unwrap().contains("[K0001]"),
+        "{report}"
+    );
+
+    // A run that goes on from there reports the clusters and the version
+    // the first run started from.
+    std::fs::remove_file(s.project.join("fake/fail-9.3.0-west")).unwrap();
+    let (code, report, text) = s.report(&[]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(report["result"], "upgraded", "{report}");
+    assert_eq!(report["from"], "9.1.0");
+    assert_eq!(report["reached"], "9.3.0");
+    assert_eq!(report["clusters"], serde_json::json!(["east", "west"]));
+    assert_eq!(report.get("failed"), None);
+
+    // An upgrade that does not start prints the document too.
+    let (code, report, text) = s.report(&["--to", "nonsense"]);
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(report["result"], "error", "{report}");
+    let message = report["message"].as_str().unwrap();
+    assert!(message.contains("Invalid `--to` value"), "{message}");
+    assert!(text.contains(message), "{text}");
 }
 
 #[test]

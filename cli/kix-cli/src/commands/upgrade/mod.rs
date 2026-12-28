@@ -5,6 +5,18 @@
 //! project at that step, handed over as `select` does. From another version
 //! it reads only the cluster list and an exported manifest directory.
 
+/// Print a line of the run for a person: to stdout, or to stderr when stdout
+/// carries the [`UpgradeReport`]. Unlike [`say!`](crate::say), `-q` does not
+/// hide it.
+macro_rules! tell {
+    () => {
+        crate::output::progress_text("\n")
+    };
+    ($($arg:tt)*) => {
+        crate::output::progress_text(&format!("{}\n", format_args!($($arg)*)))
+    };
+}
+
 mod acknowledge;
 mod choose;
 mod compare;
@@ -16,6 +28,7 @@ mod pin;
 mod plan;
 mod preview;
 mod relocate;
+mod report;
 mod route;
 mod run;
 mod search;
@@ -28,6 +41,7 @@ use miette::{Result, miette};
 
 use crate::cli::{GlobalArgs, UpgradeArgs};
 use crate::exit::Exit;
+use crate::output;
 use acknowledge::acknowledge;
 pub use acknowledge::{Unacknowledged, check_deploy};
 use choose::{NothingToCompare, check_acknowledged, choose, conclude, pin_only, reset_moved_tag};
@@ -36,9 +50,10 @@ use kix::flake_lock::INPUT;
 use kix::version::Version;
 use preview::dry_run;
 use relocate::relocate;
+pub use report::UpgradeReport;
 use route::plan_route;
 use run::{Run, work_dir};
-use state::{Status, UpgradeState};
+use state::UpgradeState;
 use subject::Subject;
 use target::Decision;
 
@@ -48,13 +63,18 @@ const EXIT_BUILD_FAILED: Exit = Exit::UpgradeBuildFailed;
 const EXIT_NEEDS_PERSON: Exit = Exit::UpgradeNeedsPerson;
 
 pub fn run(args: &UpgradeArgs, global: &GlobalArgs) -> Result<Exit> {
-    upgrade(args, global).or_else(Halt::end)
+    let mut report = UpgradeReport::new();
+    let end = upgrade(args, global, &mut report);
+    report.ended(&end);
+    let exit = end.or_else(Halt::end);
+    output::result(&report)?;
+    exit
 }
 
 /// Run `kix upgrade`: work out what the command moves, then move an input
 /// to a newer release ([`upgrade_input`]) or a cluster to another input
 /// ([`relocate`]).
-fn upgrade(args: &UpgradeArgs, global: &GlobalArgs) -> Flow<Exit> {
+fn upgrade(args: &UpgradeArgs, global: &GlobalArgs, report: &mut UpgradeReport) -> Flow<Exit> {
     let verbose = global.verbose > 0;
     let Some(dir) = super::project_dir(&global.flake).filter(|d| d.is_dir()) else {
         return Err(refused(format!(
@@ -67,14 +87,13 @@ fn upgrade(args: &UpgradeArgs, global: &GlobalArgs) -> Flow<Exit> {
         return Ok(Exit::Success);
     }
     let subject = Subject::resolve(&dir, args)?;
+    report.subject(&subject);
     let config = kix::project::ProjectConfig::read(Some(&dir), None).map_err(|e| miette!("{e}"))?;
     let previous = UpgradeState::read(&dir).map_err(|e| miette!("{e}"))?;
-    // A run that a build failure, a flake.nix edit, or an interruption
-    // stopped goes on from where it was.
-    let resume = previous
-        .clone()
-        .filter(|s| matches!(s.status, Status::FixNeeded | Status::EditNeeded));
-    if let Some(unfinished) = resume.as_ref().filter(|s| !subject.wrote(s)) {
+    if let Some(unfinished) = previous
+        .as_ref()
+        .filter(|s| s.unfinished() && !subject.wrote(s))
+    {
         let other = subject::command_of(unfinished);
         return Err(refused(format!(
             "Cannot run `{}`: an earlier `{other}` run to Kix {} has not finished (recorded in kix-upgrade.json).\nNo project files were modified.\nNext: run `{other}` to finish that upgrade, or delete kix-upgrade.json to discard its saved state.",
@@ -89,17 +108,12 @@ fn upgrade(args: &UpgradeArgs, global: &GlobalArgs) -> Flow<Exit> {
             args,
             config.upgrade_min_age,
             previous.as_ref(),
-            resume.as_ref(),
             verbose,
+            report,
         ),
-        Subject::Cluster { .. } => relocate(
-            &dir,
-            subject,
-            args,
-            previous.as_ref(),
-            resume.as_ref(),
-            verbose,
-        ),
+        Subject::Cluster { .. } => {
+            relocate(&dir, subject, args, previous.as_ref(), verbose, report)
+        }
     }
 }
 
@@ -114,12 +128,13 @@ fn upgrade_input(
     args: &UpgradeArgs,
     min_age: Option<u32>,
     previous: Option<&UpgradeState>,
-    resume: Option<&UpgradeState>,
     verbose: bool,
+    report: &mut UpgradeReport,
 ) -> Flow<Exit> {
     let Subject::Input { name, clusters } = subject.clone() else {
         unreachable!("only an input moves to a newer release");
     };
+    let resume = previous.filter(|s| s.unfinished());
     let command = subject.command();
     // The first lock of an input keeps the tag flake.nix names. After that,
     // an input moves to the version `kix` is on. `--to` overrides both.
@@ -137,6 +152,7 @@ fn upgrade_input(
         (None, _) => Some(version_of_kix(&dir, &name, &command)?),
     };
     let chosen = choose(&dir, &name, to.as_deref(), min_age, resume)?;
+    report.versions(chosen.pinned.as_ref(), None);
     if resume.is_none() && !args.dry_run {
         check_acknowledged(previous, &chosen.decision, &subject.command())?;
     }
@@ -146,8 +162,9 @@ fn upgrade_input(
         requested,
     } = chosen.decision.clone()
     else {
-        return conclude(&dir, &name, &command, chosen, args.dry_run);
+        return conclude(&dir, &name, &command, chosen, args.dry_run, report);
     };
+    report.versions(Some(&from), Some(&target));
     // The upgrade builds the baseline with the version the lock pins, so a
     // tag a person moved in flake.nix goes back to it first.
     if resume.is_none() && !args.dry_run {
@@ -161,12 +178,14 @@ fn upgrade_input(
             &target,
             args.dry_run,
             NothingToCompare::NoClusters,
+            report,
         )?;
         return Ok(Exit::Success);
     }
     let route = plan_route(&chosen, from, target, requested)?;
+    report.route(&route);
     if args.dry_run {
-        dry_run(&subject, &route, args, verbose);
+        dry_run(&subject, &route, args, verbose, report);
         return Ok(Exit::Success);
     }
 
@@ -180,6 +199,7 @@ fn upgrade_input(
         pinned: chosen.pinned.unwrap_or_else(|| route.from.clone()),
         state: None,
         verbose,
+        report,
     };
     run.baseline(resume, &route)?;
     run.begin(resume, &route)?;

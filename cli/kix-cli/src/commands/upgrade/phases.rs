@@ -20,7 +20,7 @@ use super::state::{self, Status, UpgradeState};
 use super::subject::Subject;
 
 /// The phases of a run, in the order [`super::upgrade`] calls them.
-impl Run {
+impl Run<'_> {
     /// Build the project as it is, with the version the upgrade starts from.
     /// A resumed run reuses the builds the stopped run cached instead,
     /// because after the first pin the version it started from can no
@@ -41,7 +41,7 @@ impl Run {
             // Name the pin only when the project is on a step between the
             // two ends; otherwise the next lines say what Kix does first.
             if &self.pinned != from && &self.pinned != goal {
-                println!(
+                tell!(
                     "Resuming upgrade Kix {} -> {} (from {}, reusing {} baseline)",
                     from.release(),
                     goal.release(),
@@ -49,34 +49,34 @@ impl Run {
                     from.release()
                 );
             } else {
-                println!(
+                tell!(
                     "Resuming upgrade Kix {} -> {} (reusing {} baseline)",
                     from.release(),
                     goal.release(),
                     from.release()
                 );
             }
-            println!();
+            tell!();
             return Ok(());
         }
 
-        println!("Upgrading Kix {} -> {}", from.release(), goal.release());
+        tell!("Upgrading Kix {} -> {}", from.release(), goal.release());
         match &self.subject {
             Subject::Input { name, clusters } if clusters.is_some() => {
-                println!(
+                tell!(
                     "Input `{name}` in flake.nix, used by {}",
                     out::list(clusters.as_deref().unwrap_or_default())
                 );
             }
             Subject::Input { .. } => {}
             Subject::Cluster { cluster, from, to } => {
-                println!("Cluster `{cluster}`, from input `{from}` to input `{to}`");
+                tell!("Cluster `{cluster}`, from input `{from}` to input `{to}`");
             }
         }
         if !route.without_notes.is_empty() {
-            println!("{}", out::without_notes_line(&route.without_notes));
+            tell!("{}", out::without_notes_line(&route.without_notes));
         }
-        println!();
+        tell!();
         let from_kix = self.kix(from)?;
         let names = self.names(&from_kix).map_err(|e| miette!("{e}"))?;
         if names.is_empty() {
@@ -87,8 +87,9 @@ impl Run {
             )));
         }
         let built = self.build_all(&from_kix, from, &before);
+        self.report.clusters = Some(names);
         let failed: Vec<String> = built.failures.iter().map(|f| f.cluster.clone()).collect();
-        println!(
+        tell!(
             "{}",
             out::build_line(
                 built.clusters.len(),
@@ -101,23 +102,24 @@ impl Run {
         if failed.is_empty() {
             return Ok(());
         }
+        self.report.build_failed(from, &built.failures);
         print_failures(&built.failures);
-        println!();
+        tell!();
         if failed.len() == 1 {
-            println!(
+            tell!(
                 "Cannot start upgrade: cluster {} does not build with your current Kix {}.",
                 failed[0],
                 from.release()
             );
         } else {
-            println!(
+            tell!(
                 "Cannot start upgrade: clusters {} do not build with your current Kix {}.",
                 out::list(&failed),
                 from.release()
             );
         }
-        println!("No project files were modified.");
-        println!(
+        tell!("No project files were modified.");
+        tell!(
             "Next: fix the build on Kix {}, then run `{}` again.",
             from.release(),
             self.subject.command()
@@ -138,6 +140,10 @@ impl Run {
             None,
             &route.shipped,
         );
+        self.report.reached = resume.and_then(|s| {
+            let built = s.steps.iter().rev().find(|step| step.result == "ok")?;
+            Some(built.version.clone())
+        });
         self.state = Some(UpgradeState {
             schema: state::SCHEMA.into(),
             from: route.from.release(),
@@ -192,6 +198,7 @@ impl Run {
         failing: &Version,
         failures: &Failures,
     ) -> Halt {
+        self.report.build_failed(failing, failures);
         print_failures(failures);
         let previous_step = route
             .steps
@@ -215,9 +222,9 @@ impl Run {
         .filter(|a| a.record.kind == Kind::Error && plan::can_fail_build(&a.record))
         .collect();
         print_matching(&matching, previous_step, failing);
-        println!();
+        tell!();
         for line in stopped_lines(&self.subject, failing, &route.goal, &route.steps) {
-            println!("{line}");
+            tell!("{line}");
         }
         self.state_mut().status = Status::FixNeeded;
         if let Err(halt) = self.save() {
@@ -255,13 +262,13 @@ pub(super) fn packages_in_use(builds: &[PathBuf]) -> Option<BTreeSet<String>> {
 /// Print each failed cluster's error, and where its full output is.
 fn print_failures(failures: &Failures) {
     for f in failures {
-        println!();
-        println!("  Cluster {}:", f.cluster);
+        tell!();
+        tell!("  Cluster {}:", f.cluster);
         for line in out::excerpt(&f.output) {
-            println!("    {line}");
+            tell!("    {line}");
         }
         if let Some(log) = &f.log {
-            println!("    Full build log: {}", log.display());
+            tell!("    Full build log: {}", log.display());
         }
     }
 }
@@ -275,24 +282,24 @@ fn print_matching(matching: &[Applying], previous: &Version, failing: &Version) 
     }
     let releases: BTreeSet<&Version> = matching.iter().map(|a| &a.release).collect();
     let several = releases.len() > 1;
-    println!();
+    tell!();
     match (matching.len(), several) {
-        (1, _) => println!(
+        (1, _) => tell!(
             "  Config change required in Kix {}:",
             matching[0].release.release()
         ),
-        (_, false) => println!(
+        (_, false) => tell!(
             "  Config changes required in Kix {}:",
             matching[0].release.release()
         ),
-        _ => println!(
+        _ => tell!(
             "  Config changes required (Kix {} -> {}):",
             previous.release(),
             failing.release()
         ),
     }
     if matching.iter().any(|a| a.names_package_in_use()) {
-        println!("    * package used in this project");
+        tell!("    * package used in this project");
     }
     for a in matching {
         let gutter = if a.names_package_in_use() {
@@ -309,7 +316,7 @@ fn print_matching(matching: &[Applying], previous: &Version, failing: &Version) 
         }
         head.push(':');
         for line in out::wrap(&head, 6, &a.record.body) {
-            println!("{line}");
+            tell!("{line}");
         }
     }
 }

@@ -20,7 +20,7 @@ use super::{compare, out, search};
 use crate::exit::Exit;
 use kix::flake_lock::INPUT;
 
-impl Run {
+impl Run<'_> {
     /// Compare the builds, print the release notes and what a person should
     /// review, save the final state, and return how the run ends.
     pub(super) fn finish(&mut self, route: &Route) -> Flow<Exit> {
@@ -32,6 +32,7 @@ impl Run {
         let in_use = packages_in_use(&[self.work.join("before"), self.work.join(goal.release())]);
         let applying = &plan::applying(&route.records, from, goal, in_use.as_ref(), &route.shipped);
         state.data_changes = data_changes(applying);
+        self.report.notes(applying);
         state.package_ids_in_use = in_use.map(|p| p.into_iter().collect());
         let report = report_changes(
             &self.work.join("before"),
@@ -43,13 +44,13 @@ impl Run {
 
         let notes = out::notes(applying, false, from, goal);
         if !notes.is_empty() {
-            println!();
-            println!("Release notes for this upgrade:");
+            tell!();
+            tell!("Release notes for this upgrade:");
             if let Some(legend) = out::legend(applying) {
-                println!("{legend}");
+                tell!("{legend}");
             }
             for line in notes {
-                println!("{line}");
+                tell!("{line}");
             }
         }
         state.cli_hits = cli_hits(&self.dir, applying);
@@ -73,9 +74,10 @@ impl Run {
             silent: silent(applying).next().is_some(),
             unacknowledged: !state.unacknowledged().is_empty(),
         });
+        self.report.finished(state.status);
         state.write(&self.dir).map_err(|e| miette!("{e}"))?;
 
-        println!();
+        tell!();
         let upgraded = match &self.subject {
             Subject::Input { name, .. } if name == INPUT => {
                 format!("Upgraded to Kix {}", goal.release())
@@ -89,7 +91,7 @@ impl Run {
             ),
         };
         if state.status == Status::Done {
-            println!("{upgraded}. Ready to deploy.");
+            tell!("{upgraded}. Ready to deploy.");
             return Ok(Exit::Success);
         }
         if let Some((r, _)) = &route.stop {
@@ -110,12 +112,12 @@ impl Run {
                 ),
             ]);
         }
-        println!("{upgraded}, but review before deploying:");
+        tell!("{upgraded}, but review before deploying:");
         for line in out::numbered(&items) {
-            println!("{line}");
+            tell!("{line}");
         }
         if route.stop.is_some() {
-            println!(
+            tell!(
                 "Next: commit this {} step and deploy every cluster with `kix deploy <cluster>`, then run `{}` to continue to {}.",
                 goal.release(),
                 self.subject.command(),
@@ -196,16 +198,16 @@ fn report_changes(before: &Path, after: &Path, from: &Version, to: &Version) -> 
             .or_default()
             .push(cluster.clone());
     }
-    println!();
-    println!("Manifest changes ({} -> {}):", from.release(), to.release());
+    tell!();
+    tell!("Manifest changes ({} -> {}):", from.release(), to.release());
     let (same, changed): (Vec<_>, Vec<_>) = groups.iter().partition(|(lines, _)| lines.is_empty());
     for (_, clusters) in same {
-        println!("  {}: no objects changed", out::list(clusters));
+        tell!("  {}: no objects changed", out::list(clusters));
     }
     for (lines, clusters) in changed {
-        println!("  {}:", out::list(clusters));
+        tell!("  {}:", out::list(clusters));
         for line in lines {
-            println!("    {line}");
+            tell!("    {line}");
         }
     }
     Ok(report)
@@ -258,18 +260,18 @@ fn cli_hits(dir: &Path, applying: &[Applying]) -> Vec<state::CliHit> {
         return Vec::new();
     }
     let Some(files) = search::tracked(dir) else {
-        println!();
-        println!(
+        tell!();
+        tell!(
             "Note: skipped searching project files for changed commands or flags (not a git repository)."
         );
         return Vec::new();
     };
     let hits = search::search(dir, &files, &needles);
     if !hits.is_empty() {
-        println!();
-        println!("Project files matching changed commands or flags:");
+        tell!();
+        tell!("Project files matching changed commands or flags:");
         for hit in &hits {
-            println!("  {}:{}: {}", hit.file, hit.line, hit.text);
+            tell!("  {}:{}: {}", hit.file, hit.line, hit.text);
         }
     }
     hits

@@ -26,7 +26,7 @@ impl Halt {
     pub fn end(self) -> miette::Result<Exit> {
         match self {
             Halt::Refused(text) => {
-                println!("{text}");
+                tell!("{text}");
                 Ok(Exit::Failure)
             }
             Halt::Stopped(exit) => Ok(exit),
