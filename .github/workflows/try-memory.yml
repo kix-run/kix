@@ -1,7 +1,7 @@
 name: Try Rook on kind
 on:
   push:
-    branches: [try-ceph-memory]
+    branches: [try-ceph-limits]
 permissions:
   contents: read
 jobs:
@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        line: [ceph-umbrella, ceph-tentacle, ceph-squid]
+        line: [ceph-umbrella]
         os: [ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -69,10 +69,15 @@ jobs:
           (while true; do rados bench -p "$pool" 60 write -b 65536 -t 8 --no-hints 2>&1 | grep -E "Total writes|rror" | sed "s/^/LOAD /"; sleep 2; done) &
           load=$!
           trap 'kill $load || true' EXIT
-          for l in 1Gi 512Mi 384Mi 256Mi 192Mi 160Mi 128Mi; do
-            limit "$l"
-            sleep 200
-            look "$l"
-            pods --no-headers | awk -v l="$l" '{print "STATE", l, $1, $2, $3, $4}'
-            [ "$l" != 1Gi ] || { sleep 240; look "$l-later"; }
+          for t in 1 2 3; do
+            sleep 150
+            look "own-limits-$t"
+            pods --no-headers | awk -v l="own-limits-$t" '{print "STATE", l, $1, $2, $3, $4}'
           done
+          # New pods, with the load running.
+          pods -o name | xargs kubectl -n ceph delete
+          sleep 200
+          look restarted
+          pods --no-headers | awk '{print "STATE restarted", $1, $2, $3, $4}'
+          kubectl get pods -A --no-headers | awk '$5 != "0" {print "RESTARTS", $0}'
+          kubectl -n ceph get cephcluster -o json | jq -c '.items[] | "HEALTH \(.status.ceph.health)", .spec.resources.exporter, .spec.resources.crashcollector'
