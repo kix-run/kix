@@ -23,3 +23,4 @@ repair that part.
 - Hit again 2026-12-22 while upgrading ClickHouse from 26.8.67.13 to 26.8.72.6.
   The first deploy left replica 1 without `events.events`. The next deploy
   created it there with its own UUID.
+- Hit again 2026-12-28 while upgrading clickhouse-operator from 0.28.0 to 0.28.1. The first deploy, at 0.28.0, left replica 1 without the `events` database.

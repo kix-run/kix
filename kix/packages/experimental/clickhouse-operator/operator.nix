@@ -8,7 +8,7 @@
 # configuration tree under /etc/clickhouse-operator, so both get the same
 # mounts.
 #
-# RBAC is transcribed from the upstream ClusterRole (chart 0.28.0,
+# RBAC is transcribed from the upstream ClusterRole (chart 0.28.1,
 # templates/generated/ClusterRole-clickhouse-operator-kube-system.yaml), with
 # the custom resource rules derived from kinds.nix. The backup rules and the
 # Lease Role are left out with the backup kinds (see kinds.nix). It is cluster-wide: the
@@ -382,17 +382,6 @@ let
         (core.endpoints |> watch)
         (discovery.endpointslices |> watch)
         (core.events |> allow [ "create" ])
-        # The volumes behind an installation's claims.
-        (
-          core.persistentvolumes
-          |> allow [
-            "get"
-            "list"
-            "patch"
-            "update"
-            "watch"
-          ]
-        )
         # The operator labels operand pods and deletes one to restart a
         # host. It never creates a pod; the StatefulSets do.
         (
