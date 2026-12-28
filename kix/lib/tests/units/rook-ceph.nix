@@ -553,8 +553,8 @@ in
       nextPatch = passes (ceph {
         images."20.2".tag = "v20.2.1-20260301";
       });
-      otherSeries = refuses [ "\"v19.2.7\"" "`release` is \"20.2\"" ] (ceph {
-        images."20.2".tag = "v19.2.7";
+      otherSeries = refuses [ "\"v19.2.8\"" "`release` is \"20.2\"" ] (ceph {
+        images."20.2".tag = "v19.2.8";
       });
       unreadableTag = refuses [ "\"latest\"" "such as \"v20.2.4\"" ] (ceph {
         images."20.2".tag = "latest";
@@ -1511,7 +1511,7 @@ in
           ];
     in
     got == [
-      { "CephCluster/ceph" = "19.2.7"; }
+      { "CephCluster/ceph" = "19.2.8"; }
       { "CephCluster/ceph" = "20.2.4"; }
     ]
     || throw "rook-ceph-data-version: ${builtins.toJSON got}";
