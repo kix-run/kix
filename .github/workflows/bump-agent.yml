@@ -305,10 +305,13 @@ jobs:
           fetch
           ( while sleep 120; do fetch || true; done ) &
           refresher=$!
+          # Only the loop above needs the variables that request a token, so
+          # the agents start without them.
+          agent=(env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL claude)
           set +e
           date +%s > "$RUNNER_TEMP/maker.start"
           timeout --kill-after=60 "${MINUTES}m" \
-            claude -p --model "$MODEL" --dangerously-skip-permissions \
+            "${agent[@]}" -p --model "$MODEL" --dangerously-skip-permissions \
               --output-format stream-json --verbose \
               < "$RUNNER_TEMP/brief.md" > "$RUNNER_TEMP/transcript.jsonl"
           status=$?
@@ -333,7 +336,7 @@ jobs:
             fetch
             date +%s > "$RUNNER_TEMP/reviewer.start"
             timeout --kill-after=60 "${REVIEW_MINUTES}m" \
-              claude -p --model opus --dangerously-skip-permissions \
+              "${agent[@]}" -p --model opus --dangerously-skip-permissions \
                 --output-format stream-json --verbose \
                 < "$RUNNER_TEMP/review.md" > "$RUNNER_TEMP/review-transcript.jsonl"
             review=$?
