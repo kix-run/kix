@@ -11,6 +11,7 @@ use miette::miette;
 use super::halt::{Flow, Halt, refused};
 use super::out::{self, Failed};
 use super::pin::{self, edit_message};
+use super::report::UpgradeReport;
 use super::state::{Status, Step, UpgradeState};
 use super::subject::Subject;
 use super::subprocess::{clusters, new_command_line, run_kix};
@@ -40,7 +41,7 @@ pub(super) struct Built {
 pub(super) type Outcome = std::result::Result<Version, (Version, Failures)>;
 
 /// One `kix upgrade` run: what it installed, and where it builds.
-pub(super) struct Run {
+pub(super) struct Run<'r> {
     /// What the run moves: an input, or a cluster.
     pub(super) subject: Subject,
     pub(super) dir: PathBuf,
@@ -55,9 +56,10 @@ pub(super) struct Run {
     /// What `kix-upgrade.json` holds, once the steps begin.
     pub(super) state: Option<UpgradeState>,
     pub(super) verbose: bool,
+    pub(super) report: &'r mut UpgradeReport,
 }
 
-impl Run {
+impl Run<'_> {
     pub(super) fn state(&self) -> &UpgradeState {
         self.state.as_ref().expect("the steps run with a state")
     }
@@ -101,12 +103,12 @@ impl Run {
                 )));
             }
             Err(e) => {
-                println!("Installing Kix {}... failed", version.release());
+                tell!("Installing Kix {}... failed", version.release());
                 return Err(miette!("{e}").into());
             }
         };
         if installed.downloaded {
-            println!("Installing Kix {}... ok", version.release());
+            tell!("Installing Kix {}... ok", version.release());
             self.installed_here.push(installed.install.clone());
         }
         Ok(installed.install.bin())
@@ -116,11 +118,13 @@ impl Run {
     /// installed, and return the halt that exits with `code`.
     fn stop(&mut self, status: Status, message: &str, code: Exit) -> Halt {
         self.state_mut().status = status;
+        self.report.finished(status);
+        self.report.message = Some(message.to_string());
         if let Err(halt) = self.save() {
             return halt;
         }
-        println!();
-        println!("{message}");
+        tell!();
+        tell!("{message}");
         let (from, pinned) = (self.from.clone(), self.pinned.clone());
         self.prune(&from, &pinned);
         Halt::Stopped(code)
@@ -181,7 +185,7 @@ impl Run {
                     } else {
                         format!("input `{input}`")
                     };
-                    println!(
+                    tell!(
                         "Pinned {pinned} to Kix {} (updated {})",
                         version.release(),
                         out::list(&files)
@@ -222,7 +226,7 @@ impl Run {
             );
             return Err(self.stop(Status::EditNeeded, &message, EXIT_NEEDS_PERSON));
         }
-        println!(
+        tell!(
             "Moved cluster `{cluster}` to input `{to}` on Kix {} (updated kix.toml)",
             version.release()
         );
@@ -258,6 +262,9 @@ impl Run {
         self.pinned = version.clone();
         let out_dir = self.work.join(version.release());
         let built = self.build_all(&kix, version, &out_dir);
+        if !built.clusters.is_empty() {
+            self.report.clusters = Some(built.clusters.clone());
+        }
         let failed: Vec<String> = built.failures.iter().map(|f| f.cluster.clone()).collect();
         let how = if failed.is_empty() {
             None
@@ -266,12 +273,13 @@ impl Run {
         } else {
             Some(Failed::Count(&failed, built.clusters.len()))
         };
-        println!(
+        tell!(
             "{}",
             out::build_line(built.clusters.len(), version, false, None, how)
         );
         if built.failures.is_empty() {
             self.finish_step("ok", &Vec::new())?;
+            self.report.reached = Some(version.release());
             Ok(Ok(()))
         } else {
             self.finish_step("failed", &built.failures)?;
@@ -288,7 +296,7 @@ impl Run {
             Err(failures) if single => Ok(Err((goal.clone(), failures))),
             Err(_) => {
                 let plan: Vec<String> = steps.iter().map(Version::release).collect();
-                println!(
+                tell!(
                     "Stepping one minor release at a time ({}):",
                     plan.join(" -> ")
                 );
@@ -387,10 +395,10 @@ impl Run {
             match installs::remove_tree(&i.dir) {
                 Ok(()) if self.verbose => {
                     if first {
-                        println!();
+                        tell!();
                         first = false;
                     }
-                    println!("Removed temporary Kix {}.", i.version.release())
+                    tell!("Removed temporary Kix {}.", i.version.release())
                 }
                 Ok(()) => {}
                 Err(e) => {

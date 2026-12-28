@@ -1,0 +1,234 @@
+{
+  "$defs": {
+    "Failed": {
+      "description": "The build that stopped the upgrade.",
+      "properties": {
+        "clusters": {
+          "items": {
+            "$ref": "#/$defs/FailedCluster"
+          },
+          "type": "array"
+        },
+        "version": {
+          "description": "The version of Kix the clusters did not build with.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "clusters"
+      ],
+      "type": "object"
+    },
+    "FailedCluster": {
+      "description": "A cluster that did not build.",
+      "properties": {
+        "cluster": {
+          "description": "The cluster, or `(cluster list)` when Kix could not list the\nproject's clusters with this version.",
+          "type": "string"
+        },
+        "error": {
+          "description": "What the build printed.",
+          "type": "string"
+        },
+        "log": {
+          "description": "The file on this machine that holds `error`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "cluster",
+        "error"
+      ],
+      "type": "object"
+    },
+    "Note": {
+      "description": "A release note of the upgrade.",
+      "properties": {
+        "body": {
+          "description": "The text of the note, in Markdown.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "`error` (Kix stops with an error until the project changes),\n`silent` (the result differs without an error), `note`, `security`,\n`added`, `changed`, or `fixed`.",
+          "type": "string"
+        },
+        "packages": {
+          "description": "The packages the note is about. Empty when it is not about particular\npackages.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reference": {
+          "description": "The note's id, such as `K0001`, or its name when it has none.",
+          "type": "string"
+        },
+        "release": {
+          "description": "The release that made the change.",
+          "type": "string"
+        },
+        "touches_data": {
+          "description": "Whether the change moves stored data or reads it in another way.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "reference",
+        "release",
+        "kind",
+        "touches_data",
+        "packages",
+        "body"
+      ],
+      "type": "object"
+    },
+    "UpgradeResult": {
+      "description": "How an upgrade ended.",
+      "oneOf": [
+        {
+          "const": "upgraded",
+          "description": "The project is on `target`. Every cluster built, and Kix found\nnothing for a person to review.",
+          "type": "string"
+        },
+        {
+          "const": "needs_review",
+          "description": "The project is on `target` and every cluster built. A person should\nreview what changed before a deploy.",
+          "type": "string"
+        },
+        {
+          "const": "required_stop",
+          "description": "The project is on `reached`, and every cluster must be deployed with\nthat version before the upgrade can go on to `target`.",
+          "type": "string"
+        },
+        {
+          "const": "build_failed",
+          "description": "A cluster did not build. `failed` says which, and with which version.\nThe project is pinned to that version, except when it did not build\nwith `from` either: then no file changed.",
+          "type": "string"
+        },
+        {
+          "const": "edit_needed",
+          "description": "The upgrade waits for an edit in the project that Kix could not make.\n`message` says which.",
+          "type": "string"
+        },
+        {
+          "const": "not_compared",
+          "description": "Kix changed the project and had no builds to compare, such as for a\nproject that pinned no version of Kix before.",
+          "type": "string"
+        },
+        {
+          "const": "nothing_to_do",
+          "description": "The project already is where the command would move it.",
+          "type": "string"
+        },
+        {
+          "const": "dry_run",
+          "description": "`--dry-run`: no file changed.",
+          "type": "string"
+        },
+        {
+          "const": "error",
+          "description": "The upgrade did not start or could not go on. `message` says why.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "What `kix upgrade -o json` prints.",
+  "properties": {
+    "cluster": {
+      "description": "The cluster the upgrade moves to another input. `null` for the\nupgrade of an input.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "clusters": {
+      "description": "The clusters the upgrade moves. `null` when Kix did not list them,\nsuch as in a dry run or when there was nothing to do.",
+      "items": {
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "failed": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Failed"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The build that stopped the upgrade. Set for `build_failed`."
+    },
+    "from": {
+      "description": "The version of Kix the project was on when the upgrade started.\n`null` when it pinned none, or the upgrade stopped before it knew.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "input": {
+      "description": "The input of flake.nix the upgrade moves, or the input the cluster\nmoves to. `null` when the upgrade stopped before it knew.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "message": {
+      "description": "Why the upgrade did not go on. Set for `error` and `edit_needed`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "notes": {
+      "description": "The release notes from `from` up to `target`, or up to the release a\nrequired stop ends the upgrade at. Oldest release first. Once every\ncluster built, notes that are only about packages no cluster installs\nare left out, unless the builds do not say which packages they\ninstall.",
+      "items": {
+        "$ref": "#/$defs/Note"
+      },
+      "type": "array"
+    },
+    "reached": {
+      "description": "The newest version after `from` that every cluster built with. `null`\nwhen there is none.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "result": {
+      "$ref": "#/$defs/UpgradeResult"
+    },
+    "schema_version": {
+      "description": "A date string, which changes only when the document changes in a way\nthat is not backward compatible.",
+      "type": "string"
+    },
+    "target": {
+      "description": "The version of Kix the upgrade was asked to reach, or the one Kix\nchose when it was not asked for one. `null` when the upgrade stopped\nbefore it knew.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "result",
+    "input",
+    "cluster",
+    "clusters",
+    "from",
+    "target",
+    "reached",
+    "notes"
+  ],
+  "title": "UpgradeReport",
+  "type": "object"
+}

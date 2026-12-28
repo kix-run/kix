@@ -80,7 +80,7 @@ fn output_mode(cli: &Cli) -> output::Mode {
     // Route progress output to stderr when stdout carries a structured plan
     // document or JSON deploy log.
     let document = match &cli.command {
-        Command::Plan(_) => format != OutputFormat::Text,
+        Command::Plan(_) | Command::Upgrade(_) => format != OutputFormat::Text,
         Command::Deploy(args) if args.dry_run => format != OutputFormat::Text,
         Command::Deploy(args) => !args.operator && args.log_format == cli::LogFormat::Json,
         _ => false,
@@ -233,6 +233,8 @@ mod output_mode_tests {
     /// text, and the deploy log.
     #[test]
     fn progress_goes_to_stderr_only_beside_a_document() {
+        assert!(mode(&["kix", "upgrade", "-o", "json"]).progress_on_stderr);
+        assert!(!mode(&["kix", "upgrade"]).progress_on_stderr);
         assert!(mode(&["kix", "plan", "c", "-o", "json"]).progress_on_stderr);
         assert!(mode(&["kix", "plan", "c", "-o", "markdown"]).progress_on_stderr);
         assert!(!mode(&["kix", "plan", "c"]).progress_on_stderr);

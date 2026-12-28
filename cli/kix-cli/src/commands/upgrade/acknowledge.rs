@@ -53,12 +53,12 @@ pub(super) fn acknowledge(dir: &Path, refs: &[String]) -> Flow<()> {
         .map(|d| d.reference.as_str())
         .collect();
     match remaining.len() {
-        0 => println!("Acknowledged {acked} in kix-upgrade.json. You can now run `kix deploy`."),
-        1 => println!(
+        0 => tell!("Acknowledged {acked} in kix-upgrade.json. You can now run `kix deploy`."),
+        1 => tell!(
             "Acknowledged {acked} in kix-upgrade.json. 1 data migration still requires `--acknowledge` before `kix deploy`: {}.",
             remaining[0]
         ),
-        n => println!(
+        n => tell!(
             "Acknowledged {acked} in kix-upgrade.json. {n} data migrations still require `--acknowledge` before `kix deploy`: {}.",
             out::list(&remaining)
         ),

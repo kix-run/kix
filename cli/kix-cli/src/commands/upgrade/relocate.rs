@@ -13,6 +13,7 @@ use miette::miette;
 use super::choose::{Chosen, check_acknowledged};
 use super::halt::{Flow, refused};
 use super::preview::dry_run;
+use super::report::{UpgradeReport, UpgradeResult};
 use super::route::plan_route;
 use super::run::{Run, work_dir};
 use super::state::UpgradeState;
@@ -27,14 +28,15 @@ pub(super) fn relocate(
     subject: Subject,
     args: &UpgradeArgs,
     previous: Option<&UpgradeState>,
-    resume: Option<&UpgradeState>,
     verbose: bool,
+    report: &mut UpgradeReport,
 ) -> Flow<Exit> {
     let Subject::Cluster { cluster, from, to } = &subject else {
         unreachable!("only a cluster is moved between inputs");
     };
+    let resume = previous.filter(|s| s.unfinished());
     if from == to && resume.is_none() {
-        println!("Cluster `{cluster}` already uses input `{to}`. Nothing to move.");
+        tell!("Cluster `{cluster}` already uses input `{to}`. Nothing to move.");
         return Ok(Exit::Success);
     }
     let to_version = release_of(dir, to)?;
@@ -50,6 +52,7 @@ pub(super) fn relocate(
         })?),
         None => release_of(dir, from)?,
     };
+    report.versions(from_version.as_ref(), to_version.as_ref());
     let (Some(from_version), Some(to_version)) = (&from_version, &to_version) else {
         let why = match (&from_version, &to_version) {
             (None, None) => format!(
@@ -63,7 +66,7 @@ pub(super) fn relocate(
             ),
             (Some(_), Some(_)) => unreachable!(),
         };
-        return edit_only(dir, &subject, args.dry_run, &why);
+        return edit_only(dir, &subject, args.dry_run, &why, report);
     };
     let (from_version, to_version) = (from_version.clone(), to_version.clone());
     if to_version < from_version {
@@ -83,6 +86,7 @@ pub(super) fn relocate(
                 "Inputs `{from}` and `{to}` both pin Kix {}, so the cluster's version of Kix does not change.",
                 to_version.release()
             ),
+            report,
         );
     }
     let decision = Decision::Proceed {
@@ -110,6 +114,7 @@ pub(super) fn relocate(
         to_version.clone(),
         to_version.release(),
     )?;
+    report.route(&route);
     if let Some((stop, _)) = &route.stop {
         return Err(refused(format!(
             "Cannot move cluster `{cluster}` directly from Kix {} (input `{from}`) to Kix {} (input `{to}`): Kix {stop} must be deployed to `{cluster}` first.\nNo project files were modified.\nNext: run `kix upgrade {from} --to {stop}`, deploy `{cluster}` with `kix deploy {cluster}`, then run `{}` again.",
@@ -123,7 +128,7 @@ pub(super) fn relocate(
     // pins a version between the two.
     route.steps = vec![route.goal.clone()];
     if args.dry_run {
-        dry_run(&subject, &route, args, verbose);
+        dry_run(&subject, &route, args, verbose, report);
         return Ok(Exit::Success);
     }
     let mut run = Run {
@@ -136,6 +141,7 @@ pub(super) fn relocate(
         state: None,
         verbose,
         subject,
+        report,
     };
     run.baseline(resume, &route)?;
     run.begin(resume, &route)?;
@@ -147,21 +153,27 @@ pub(super) fn relocate(
 
 /// List the cluster under its new input without building, and say `why`
 /// there is nothing to compare. With `dry_run`, change nothing.
-fn edit_only(dir: &Path, subject: &Subject, dry_run: bool, why: &str) -> Flow<Exit> {
+fn edit_only(
+    dir: &Path,
+    subject: &Subject,
+    dry_run: bool,
+    why: &str,
+    report: &mut UpgradeReport,
+) -> Flow<Exit> {
     let Subject::Cluster { cluster, to, .. } = subject else {
         unreachable!("only a cluster is moved between inputs");
     };
     if dry_run {
-        println!(
+        tell!(
             "`{}` would move cluster `{cluster}` to input `{to}` in kix.toml (dry run, no files changed). {why}",
             subject.command()
         );
+        report.result = UpgradeResult::DryRun;
         return Ok(Exit::Success);
     }
     kix::versions::move_cluster(dir, cluster, to).map_err(|e| refused(e.to_string()))?;
-    println!("Moved cluster `{cluster}` to input `{to}` (updated kix.toml). {why}");
-    println!(
-        "Commit kix.toml, and run `kix plan {cluster}` before deploying to preview any changes."
-    );
+    report.result = UpgradeResult::NotCompared;
+    tell!("Moved cluster `{cluster}` to input `{to}` (updated kix.toml). {why}");
+    tell!("Commit kix.toml, and run `kix plan {cluster}` before deploying to preview any changes.");
     Ok(Exit::Success)
 }

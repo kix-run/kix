@@ -6,6 +6,7 @@ use kix::version::Version;
 
 use super::out;
 use super::plan::{self, Applying};
+use super::report::{UpgradeReport, UpgradeResult};
 use super::route::Route;
 use super::subject::Subject;
 use crate::cli::UpgradeArgs;
@@ -13,9 +14,16 @@ use crate::cli::UpgradeArgs;
 /// Print what the upgrade of `subject` along `route` would do, changing
 /// nothing. A dry run builds nothing, so it does not know which packages the
 /// clusters install. It lists every record and marks none.
-pub(super) fn dry_run(subject: &Subject, route: &Route, args: &UpgradeArgs, verbose: bool) {
+pub(super) fn dry_run(
+    subject: &Subject,
+    route: &Route,
+    args: &UpgradeArgs,
+    verbose: bool,
+    report: &mut UpgradeReport,
+) {
     let from = &route.from;
     let applying = plan::applying(&route.records, from, &route.goal, None, &route.shipped);
+    report.result = UpgradeResult::DryRun;
     preview(&Preview {
         from,
         target: &route.target,
@@ -46,19 +54,19 @@ struct Preview<'a> {
 
 fn preview(p: &Preview) {
     let (from, target) = (p.from.release(), p.target.release());
-    println!("Kix {from} -> {target} (dry run, no files changed)");
+    tell!("Kix {from} -> {target} (dry run, no files changed)");
     if let Some((stop, until)) = p.stop {
-        println!();
-        println!(
+        tell!();
+        tell!(
             "Kix {} must be deployed to every cluster before upgrading further, so this upgrade will stop at Kix {} on the way to {target}.",
             stop.release(),
             until.release()
         );
     }
     if !p.without_notes.is_empty() {
-        println!();
+        tell!();
         for line in out::without_notes_paragraph(p.without_notes) {
-            println!("{line}");
+            tell!("{line}");
         }
     }
     let listed = out::listed(p.applying).len();
@@ -69,22 +77,22 @@ fn preview(p: &Preview) {
         } else {
             format!("{listed} changes")
         };
-        println!();
-        println!("{changes} between {from} and {target}:");
-        println!(
+        tell!();
+        tell!("{changes} between {from} and {target}:");
+        tell!(
             "  (`--dry-run` does not build clusters; `kix upgrade` marks notes for packages you use with `*`)"
         );
-        println!();
+        tell!();
     } else if p.without_notes.is_empty() {
-        println!();
-        println!("No breaking, security, or upgrade notes between {from} and {target}.");
+        tell!();
+        tell!("No breaking, security, or upgrade notes between {from} and {target}.");
     }
     if !notes.is_empty() {
         if listed == 0 {
-            println!();
+            tell!();
         }
         for line in notes {
-            println!("{line}");
+            tell!("{line}");
         }
     }
     if p.verbose {
@@ -95,13 +103,13 @@ fn preview(p: &Preview) {
             .count();
         let versions: Vec<String> = p.steps.iter().map(Version::release).collect();
         let versions = out::list(&versions);
-        println!();
+        tell!();
         match to_install {
-            0 => println!("Stepping plan if direct jump fails: {versions} (all installed)."),
-            1 => println!(
+            0 => tell!("Stepping plan if direct jump fails: {versions} (all installed)."),
+            1 => tell!(
                 "Stepping plan if direct jump fails: {versions} (1 version would be installed)."
             ),
-            n => println!(
+            n => tell!(
                 "Stepping plan if direct jump fails: {versions} ({n} versions would be installed)."
             ),
         }
@@ -114,16 +122,16 @@ fn preview(p: &Preview) {
         .filter(|a| a.record.kind == Kind::Error && plan::can_fail_build(&a.record))
         .map(Applying::reference)
         .collect();
-    println!();
+    tell!();
     match config.as_slice() {
         [] => {}
-        [one] => println!(
+        [one] => tell!(
             "If [{one}] affects your clusters, `kix upgrade` will stop at the failing release so you can update your config."
         ),
-        many => println!(
+        many => tell!(
             "If any config change above ([{}]) affects your clusters, `kix upgrade` will stop at each failing release so you can update your config.",
             many.join("], [")
         ),
     }
-    println!("Next: run `{}`.", p.command);
+    tell!("Next: run `{}`.", p.command);
 }

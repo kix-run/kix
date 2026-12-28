@@ -122,6 +122,8 @@ format_modes! {
     SelfCmd,
     Doctor,
     Upgrade,
+    /// `kix upgrade --acknowledge`.
+    UpgradeAcknowledge,
     Bundle,
     Inspect,
     /// `kix inspect` with a flag that prints one part.
@@ -151,7 +153,7 @@ impl FormatMode {
             M::Deploy => TEXT,
             M::DeployDryRun => &[Text, Markdown],
             M::DeploySavedPlanDryRun => DATA,
-            M::History | M::Status | M::List | M::Pin | M::Inspect => DATA,
+            M::History | M::Status | M::List | M::Pin | M::Inspect | M::Upgrade => DATA,
             M::InspectPart => &[Json, Yaml],
             M::ComplianceSbom | M::ComplianceAttest => &[Json, Yaml],
             M::Rollback
@@ -159,7 +161,7 @@ impl FormatMode {
             | M::Completions
             | M::SelfCmd
             | M::Doctor
-            | M::Upgrade
+            | M::UpgradeAcknowledge
             | M::Bundle
             | M::InspectUnpack
             | M::Gc
@@ -193,7 +195,7 @@ impl FormatMode {
             M::Completions => "completions",
             M::SelfCmd => "self",
             M::Doctor => "doctor",
-            M::Upgrade => "upgrade",
+            M::Upgrade | M::UpgradeAcknowledge => "upgrade",
             M::Bundle => "bundle",
             M::Inspect | M::InspectPart | M::InspectUnpack => "inspect",
             M::Gc => "gc",
@@ -211,6 +213,7 @@ impl FormatMode {
         match self {
             FormatMode::PlanReadOnly => Some("--read-only"),
             FormatMode::DeployDryRun => Some("--dry-run"),
+            FormatMode::UpgradeAcknowledge => Some("--acknowledge"),
             FormatMode::DeploySavedPlanDryRun => Some("--plan FILE --dry-run"),
             _ => None,
         }
@@ -307,6 +310,7 @@ impl Command {
             Command::Completions(_) => M::Completions,
             Command::SelfCmd(_) => M::SelfCmd,
             Command::Doctor => M::Doctor,
+            Command::Upgrade(args) if !args.acknowledge.is_empty() => M::UpgradeAcknowledge,
             Command::Upgrade(_) => M::Upgrade,
             Command::Bundle(_) => M::Bundle,
             Command::Inspect(args) if args.part.unpack.is_some() => M::InspectUnpack,

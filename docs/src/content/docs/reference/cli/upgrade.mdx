@@ -26,7 +26,7 @@ in the same change.
 ## Synopsis
 
 ```text
-kix upgrade [NAME] [--to <VERSION or INPUT>] [--dry-run]
+kix upgrade [NAME] [--to <VERSION or INPUT>] [--dry-run] [-o text|json|yaml]
 kix upgrade --acknowledge <ID>...
 ```
 
@@ -440,6 +440,62 @@ Another `kix upgrade` also refuses until each change is acknowledged.
 This check reads `kix-upgrade.json`, so it protects only a project that was
 upgraded with `kix upgrade` and kept the file. A project whose pins were
 moved by hand gets no refusal. Commit `kix-upgrade.json` with the upgrade.
+
+## JSON output
+
+`kix upgrade -o json` (or `-o yaml`) is for a program that runs the upgrade. It
+prints one document on stdout when the run ends, also when the upgrade fails.
+Everything else goes to stderr. A command line that Kix refuses, such as an
+unknown flag, prints no document. The exit status is the same as
+without `-o`. The JSON Schema is `cli/kix-cli/schema/upgrade.schema.json`.
+
+```json
+{
+  "schema_version": "2026-12-28",
+  "result": "needs_review",
+  "input": "kix",
+  "cluster": null,
+  "clusters": ["prod", "staging"],
+  "from": "0.15.0",
+  "target": "0.16.0",
+  "reached": "0.16.0",
+  "notes": [
+    {
+      "reference": "move-data",
+      "release": "0.16.0",
+      "kind": "silent",
+      "touches_data": true,
+      "packages": ["experimental/example"],
+      "body": "`example` keeps its data in a new volume."
+    }
+  ]
+}
+```
+
+| Key | Content |
+| --- | --- |
+| `result` | How the upgrade ended. See the next table. |
+| `message` | Why the upgrade did not go on. Set for `error` and `edit_needed`, and omitted otherwise. |
+| `input`, `cluster` | The flake input the upgrade moves, or the cluster it moves and the input it moves to. `cluster` is `null` for the upgrade of an input. |
+| `clusters` | The clusters the upgrade moves. `null` when Kix did not list them, such as in a dry run or when there was nothing to do. |
+| `from`, `target` | The version the project was on, and the version the upgrade was asked to reach (or the one Kix chose without `--to`). `null` when the project pinned no version, or when the upgrade stopped before Kix knew it. |
+| `reached` | The newest version after `from` that every cluster built with, or `null`. It is older than `target` when the upgrade stopped on the way. |
+| `failed` | `{ version, clusters }`: the version that did not build, and `{ cluster, error, log }` for each cluster that failed with it. `cluster` is `(cluster list)` when Kix could not list the clusters with that version. `log` is a file on the machine that ran the upgrade. Set for `build_failed`. |
+| `notes` | The [release notes](#release-notes) that apply, oldest release first. `kind` is `error`, `silent`, `note`, `security`, `added`, `changed`, or `fixed`. `touches_data` is `true` for a change to stored data. Once every cluster built, notes about packages that no cluster installs are left out, unless the builds do not say which packages they install. |
+
+| `result` | Meaning | Exit status |
+| --- | --- | --- |
+| `upgraded` | Every cluster built, and there is nothing to review. | `0` |
+| `needs_review` | Every cluster built. Review what changed before you deploy. | `3` |
+| `required_stop` | The project is on `reached`. Deploy every cluster with it, then run the upgrade again to continue to `target`. | `3` |
+| `edit_needed` | The upgrade waits for an edit in a project file that Kix could not make. `message` names the edit. Make it, then run the upgrade again. | `3` |
+| `build_failed` | A cluster did not build. | `1` |
+| `error` | The upgrade did not start or could not go on. | `1` |
+| `not_compared` | Kix moved the pin or the cluster and had no builds to compare. | `0` |
+| `nothing_to_do` | The project already is on `target` or a newer version, or the cluster already uses the input. | `0` |
+| `dry_run` | `--dry-run` changed nothing. | `0` |
+
+A program must skip keys it does not know. `--acknowledge` prints only text.
 
 ## `kix-upgrade.json`
 

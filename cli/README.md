@@ -686,6 +686,10 @@ alone and changes no decision.
   `kix`, `&&`, `||`, `|`, or `;` (shell continuations joined). An entry
   with no flag is a needle only for an `error` or `silent` record. An entry
   that starts with neither `kix` nor `-` matches as a whole word.
+- `report.rs`: `UpgradeReport`, what `-o json` and `-o yaml` print
+  (`schema/upgrade.schema.json`). `run` makes one, the phases fill it, and
+  `run` prints it however the run ends. The `tell!` macro sends every line
+  for a person to stderr then.
 - `state.rs`: `kix-upgrade.json` (`kix.run/upgrade/v1`). The run writes it
   before the first pin (`fix-needed`, the step `started`) and after each
   step, so a project left part of the way always has one. A state that is

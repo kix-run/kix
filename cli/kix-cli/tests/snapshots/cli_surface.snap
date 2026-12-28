@@ -387,6 +387,7 @@ kix upgrade <name>
 kix upgrade --to <value>
 kix upgrade --dry-run
 kix upgrade --acknowledge <value>
+kix upgrade --output -o <value> [text|json|yaml]
 kix upgrade --verbose -v
 kix upgrade --quiet -q
 kix upgrade --no-color

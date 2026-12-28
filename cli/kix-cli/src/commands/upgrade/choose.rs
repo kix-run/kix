@@ -9,6 +9,7 @@ use miette::miette;
 
 use super::halt::{Flow, refused};
 use super::pin::edit_message;
+use super::report::{UpgradeReport, UpgradeResult};
 use super::state::{self, UpgradeState};
 use super::subject::input_command;
 use super::target::{self, Decision};
@@ -123,6 +124,7 @@ pub(super) fn conclude(
     command: &str,
     chosen: Chosen,
     dry_run: bool,
+    report: &mut UpgradeReport,
 ) -> Flow<Exit> {
     let Chosen {
         decision,
@@ -141,17 +143,22 @@ pub(super) fn conclude(
                 &v,
                 dry_run,
                 NothingToCompare::NoRelease,
+                report,
             )?;
             return Ok(Exit::Success);
         }
         Decision::NothingToDo { from, target, to } => {
-            println!(
+            report.versions(Some(&from), Some(&target));
+            tell!(
                 "{}",
                 nothing_to_upgrade(&from, &target, to.as_ref(), min_age)
             );
             return Ok(Exit::Success);
         }
-        Decision::RefuseOlder { pinned, target } => older_message(&pinned, &target),
+        Decision::RefuseOlder { pinned, target } => {
+            report.versions(Some(&pinned), Some(&target));
+            older_message(&pinned, &target)
+        }
         Decision::ResumeNotNewer { from, target } => format!(
             "Cannot resume upgrade from Kix {from}: target Kix {target} is not newer than {from}.\nNo project files were modified.\nNext: pass a version newer than {from} with `--to`, or delete kix-upgrade.json to start a new upgrade.",
             from = from.release(),
@@ -275,7 +282,7 @@ pub(super) fn reset_moved_tag(dir: &Path, input: &str) -> Flow<()> {
             input_command(input)
         )));
     }
-    println!(
+    tell!(
         "flake.nix asked for Kix {}, but flake.lock pins Kix {}. Kix set flake.nix back to {} to upgrade from there.",
         asked.release(),
         locked.release(),
@@ -365,19 +372,22 @@ pub(super) fn pin_only(
     version: &Version,
     dry_run: bool,
     why: NothingToCompare,
+    report: &mut UpgradeReport,
 ) -> Flow<()> {
     let release = version.release();
+    report.target = Some(release.clone());
     let target = if input == kix::flake_lock::INPUT {
         format!("the Kix library to {release}")
     } else {
         format!("input `{input}` to Kix {release}")
     };
     if dry_run {
-        println!(
+        tell!(
             "{} `{command} --to {release}` would pin {target} in flake.nix and flake.lock (dry run, no files changed).",
             why.before(input)
         );
-        println!("Next: run `{command} --to {release}`.");
+        tell!("Next: run `{command} --to {release}`.");
+        report.result = UpgradeResult::DryRun;
         return Ok(());
     }
     let pinned = pin::prepare(dir, input, None, version)
@@ -385,14 +395,15 @@ pub(super) fn pin_only(
     match pinned {
         Ok(files) if files.is_empty() => {
             if input == kix::flake_lock::INPUT {
-                println!("flake.nix and flake.lock already pin Kix {release}.");
+                tell!("flake.nix and flake.lock already pin Kix {release}.");
             } else {
-                println!("Input `{input}` already pins Kix {release} in flake.nix and flake.lock.");
+                tell!("Input `{input}` already pins Kix {release} in flake.nix and flake.lock.");
             }
             Ok(())
         }
         Ok(files) => {
-            println!(
+            report.result = UpgradeResult::NotCompared;
+            tell!(
                 "Pinned {target} (updated {}). {}",
                 out::list(&files),
                 why.after(input)
@@ -401,7 +412,7 @@ pub(super) fn pin_only(
             if modified(dir, kix::project::FILE) {
                 commit.push(kix::project::FILE.to_string());
             }
-            println!("Commit {}.", out::and_list(&commit));
+            tell!("Commit {}.", out::and_list(&commit));
             Ok(())
         }
         Err(pin::PinError::Edit(edit)) => Err(refused(edit_message(

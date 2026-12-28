@@ -139,6 +139,12 @@ impl UpgradeState {
         std::fs::write(&path, text).map_err(|e| format!("could not write {}: {e}", path.display()))
     }
 
+    /// Return whether a build failure, an edit a person must make, or an
+    /// interruption stopped the run, so that the next one goes on from it.
+    pub fn unfinished(&self) -> bool {
+        matches!(self.status, Status::FixNeeded | Status::EditNeeded)
+    }
+
     /// Return the data changes no one has acknowledged.
     pub fn unacknowledged(&self) -> Vec<&DataChange> {
         self.data_changes
