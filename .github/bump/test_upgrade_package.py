@@ -46,6 +46,19 @@ class Passed(unittest.TestCase):
         for part in ("Going back FAILS", "No data was written", "change to a.nix"):
             self.assertIn(part, text)
 
+    def test_a_deploy_that_kix_stops_is_a_way_back_that_fails(self):
+        stops = result(back=False)
+        stops["steps"][2] |= {"deploy": "failed", "error": "[K3398] too old\nexit 1"}
+        self.assertTrue(up.passed(stops))
+        self.assertIn("the deploy stops: [K3398] too old", up.summary(stops))
+        self.assertNotIn("repairs", up.summary(stops))
+
+    def test_the_error_with_an_id_is_kept_although_advice_follows(self):
+        log = "Connecting\n\n[K3398] Deploy stopped: old\nNothing was applied.\n"
+        log += "\n".join(f"  - advice {i}" for i in range(9))
+        self.assertTrue(up.why_stopped(log).startswith("[K3398] Deploy stopped"))
+        self.assertEqual(up.why_stopped("a timeout\nexit 1"), "")
+
 
 class Risk(unittest.TestCase):
     def risk(self, old, new, text="{ }"):

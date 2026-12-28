@@ -119,6 +119,13 @@ def built(tree, cluster):
     return hashlib.sha256(done.stdout.encode()).hexdigest(), None
 
 
+def why_stopped(log):
+    """Return the last Kix error with an id, and the four lines after it."""
+    lines = [x for x in log.splitlines() if x.strip()]
+    found = [i for i, x in enumerate(lines) if re.match(r"\W*\[K\d{4}\]", x)]
+    return "\n".join(x.strip()[:300] for x in lines[found[-1] :][:5]) if found else ""
+
+
 def not_done(pod):
     return pod["status"].get("phase") != "Succeeded"
 
@@ -203,7 +210,7 @@ class Test:
         step = {"step": name, "deploy": "passed" if passed else "failed"}
         step |= {"command": shlex.join(deploy), "log": str(log), "data": []}
         if not passed:
-            step["error"] = last
+            step["error"] = why_stopped(log.read_text()) or last
         elif wrong := self.settle():
             passed = False
             step["error"] = f"15 minutes after the deploy:\n{wrong}"
@@ -370,6 +377,14 @@ def of(result, name):
     return {s["step"]: s["passed"] for s in result["steps"]}.get(name)
 
 
+def stopped(result, name):
+    """Return the error of a step whose deploy did not finish, or None."""
+    for step in result["steps"]:
+        if step["step"] == name and step.get("deploy") == "failed":
+            return step["error"].splitlines()[0]
+    return None
+
+
 def passed(result):
     """Say whether the upgrade works. Only going back may fail."""
     works = of(result, "old") and of(result, "upgrade")
@@ -383,6 +398,8 @@ def summary(result):
         parts.append("Going back was not tried.")
     elif back:
         parts.append("Going back works.")
+    elif stop := stopped(result, "going back"):
+        parts.append(f"Going back FAILS, because the deploy stops: {stop}")
     elif of(result, "upgrade again"):
         parts.append("Going back FAILS, and upgrading again repairs the cluster.")
     else:

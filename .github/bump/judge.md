@@ -37,6 +37,7 @@ When the package cannot run on kind at all, test the software itself, such as in
 - **Does it work?** Your test decides.
 - **Is every claim of a test true?** When a record or a comment says that something was tested, your own test must show it. If it does not, run that test yourself. If it fails, or if you cannot run it, the claim is a finding.
 - **Is it complete?** Go through upstream's breaking and notable changes one by one. The package must handle each one that applies to what it deploys.
+- **Is a security hole closed?** Compare upstream's fix with the new version, and check that the feature it changed still works. Do not use the hole, on any version: everything you run and write is public. In your verdict, name the advisory and say how you know that the fix is in the new version, and not how the hole is used.
 - **Do users learn what they need?** The change records name each thing a user must do, in the right order, and each step works. A user who must act, or who cannot go back by deploying the previous version, has a `silent` record, with `touches-data = true` when stored data changes.
 - **Is anything in it that does not belong there?** Every changed file serves this update.
 

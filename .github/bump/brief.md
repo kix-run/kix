@@ -64,6 +64,8 @@ scripts/upgrade-package.py test <key> ${BASE} --name ${CLUSTER} --kubeconfig ${K
 - When the script cannot test this package, do the same four steps yourself, with the cluster's own script or, when the package cannot run on kind, in plain containers. Write data before the upgrade and read it after each step. A second agent then tests the update again.
 - Run it again after a change to what the package deploys. `check-bump` refuses a result from before such a change.
 
+Do not use a security hole that the update closes, on any version, because everything you run and write is public. Compare upstream's fix with the new version, and check that the feature it changed still works.
+
 Say in your report and in the records only what a test showed. Whoever reads them sees the result beside your sentences.
 
 ## Done means
