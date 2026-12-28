@@ -43,9 +43,9 @@ let
   # generic condition check would wait forever. Rides the typed chain into
   # every CR as Kix's readiness annotation, which `kix deploy` evaluates.
   #
-  # UNVERIFIED on a live cluster: whether the operator moves status.status
-  # back to InProgress on a spec change before the previous generation's
-  # Completed can be read as the new one's verdict.
+  # The operator writes status.observedGeneration when a reconcile finishes,
+  # and `kix deploy` reads that field by default. So a Completed left from
+  # the previous spec does not count as ready after a spec change.
   operandReadiness = {
     path = "/status/status";
     equals = "Completed";
