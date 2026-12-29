@@ -98,6 +98,12 @@
 # stackgres-operator are instantiated automatically. valkey must run in
 # n8n's namespace, because the pods read its password Secret.
 #
+# The first person to open n8n becomes its owner. Create the owner before
+# you add the route: deploy with
+# `partsOverlays = [ (_: _: _: { route = null; }) ];` on the instance, and open
+# n8n through `kubectl port-forward -n <namespace> svc/<instance> 5678`.
+# Then remove the overlay.
+#
 # Workflows reach `world` on any port (`meta.network.intents`). Under an
 # enforcer's default deny, a workflow that calls a Service inside the
 # cluster is blocked until that Service admits n8n's pods: add a
