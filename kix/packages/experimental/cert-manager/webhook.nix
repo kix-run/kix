@@ -144,20 +144,17 @@ in
     name = "${name}-webhook-apiserver-ingress";
     operandOf = null;
     selector = self.webhookDeployment.out.selector;
-    ingress =
-      (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-        intents.webhook.ingress = [
+    intents.ingress = [
+      {
+        from = "apiserver";
+        ports = [
           {
-            from = "apiserver";
-            ports = [
-              {
-                port = securePort;
-                protocol = "TCP";
-              }
-            ];
+            port = securePort;
+            protocol = "TCP";
           }
         ];
-      }).ingressRules;
+      }
+    ];
   };
 
   webhookDeployment =

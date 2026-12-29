@@ -273,14 +273,11 @@ in
         name = "${name}-runner-egress";
         operandOf = self.autoscalingRunnerSet;
         selector = arc.out.operandSelectors.runner name;
-        egress =
-          (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-            intents.runner.egress = [
-              { to = "dns"; }
-              { to = "world"; }
-            ]
-            ++ lib.optional (config.rules != [ ]) { to = "apiserver"; };
-          }).egressRules;
+        intents.egress = [
+          { to = "dns"; }
+          { to = "world"; }
+        ]
+        ++ lib.optional (config.rules != [ ]) { to = "apiserver"; };
       };
 
       root = {

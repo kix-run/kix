@@ -354,18 +354,11 @@ in
 
         operandPolicy =
           suffix: labels: intents:
-          let
-            translated = scope.networkPolicyEnforcer.netpol.translateIntentRules {
-              intents.operand = intents;
-            };
-          in
           kix.operandPolicy {
-            inherit scope;
+            inherit scope intents;
             name = "${name}-${suffix}";
             operandOf = self.deployment;
             selector = labels;
-            egress = translated.egressRules;
-            ingress = translated.ingressRules;
           };
         fromCluster = ports: {
           ingress = [ ({ from = "all-pods"; } // lib.optionalAttrs (ports != null) { inherit ports; }) ];

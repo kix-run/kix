@@ -827,7 +827,7 @@ in
           service = self.deployment |> kix.service.fromWorkload { inherit name; } |> scope.mkResource;
 
           internetEgress = egressPolicy "internet-egress" {
-            egressIntents = [
+            intents.egress = [
               {
                 to = "internet";
                 ports = [ (if config.uptimeMonitoring then tcp 1 // { endPort = 65535; } else tcp 443) ];

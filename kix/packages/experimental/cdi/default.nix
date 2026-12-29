@@ -351,17 +351,10 @@ in
       # are read only when an enforcer exists.
       operandPolicy =
         suffix: selector: intents:
-        let
-          translated = scope.networkPolicyEnforcer.netpol.translateIntentRules {
-            intents.operand = intents;
-          };
-        in
         kix.operandPolicy {
-          inherit scope selector;
+          inherit scope selector intents;
           name = "${name}-${suffix}";
           operandOf = self.deployment;
-          egress = translated.egressRules;
-          ingress = translated.ingressRules;
         };
 
       # Return the arguments kix.operandPolicy takes from the caller of the
@@ -382,21 +375,15 @@ in
           egress,
           operandOf ? null,
         }@args:
-        let
-          netpol = consumerScope.networkPolicyEnforcer.netpol;
-          translated = netpol.translateIntentRules {
-            intents.importer.egress = [ { to = "dns"; } ] ++ egress;
-          };
-        in
         kix.operandPolicy (
           operandArgs "mkImporterPolicy" args
           // {
             scope = consumerScope;
             inherit name;
             selector = operandSelectors.importer;
-            egress = translated.egressRules;
+            intents.egress = [ { to = "dns"; } ] ++ egress;
             ingress = [
-              (netpol.mkCallerIngressRule {
+              (consumerScope.networkPolicyEnforcer.netpol.mkCallerIngressRule {
                 callerSelector = operandSelectors.deployment;
                 callerNamespace = ns;
                 ports = [ (tcp 8443) ];

@@ -481,16 +481,10 @@ in
           inherit port;
           protocol = "TCP";
         };
-        worldEgress =
-          ports:
-          (netpol.translateIntentRules {
-            intents.operand.egress = [
-              {
-                to = "world";
-                ports = map tcp ports;
-              }
-            ];
-          }).egressRules;
+        worldEgress = port: {
+          to = "world";
+          ports = [ (tcp port) ];
+        };
         storagePort = if backupsOn then sgObjectStorage.out.worldEgressPort else null;
         operatorNamespace = (scope.forService stackgresOperator).namespaceName;
         patroniPorts = map tcp [
@@ -572,13 +566,13 @@ in
               netpol.dnsEgressRule
               netpol.apiServerEgressRule
             ]
-            ++ self'.egress
-            ++ lib.optionals (extensions != [ ]) (worldEgress [ 443 ])
-            ++ lib.optionals (storagePort != null) (worldEgress [ storagePort ])
+            ++ self'.egress;
             # The operator creates the pods, so the netpol plugin does not
             # add their cloud credential egress.
-            ++ (netpol.translateIntentRules { intents.identity = identityMetadata.networkIntents; })
-              .egressRules;
+            intents.egress =
+              lib.optional (extensions != [ ]) (worldEgress 443)
+              ++ lib.optional (storagePort != null) (worldEgress storagePort)
+              ++ identityMetadata.networkIntents.egress;
           };
           operandIngress = kix.operandPolicy {
             inherit scope;

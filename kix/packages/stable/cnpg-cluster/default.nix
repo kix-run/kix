@@ -1085,8 +1085,7 @@ in
           name = "${name}-cloud-identity-egress";
           operandOf = self.cluster;
           selector = instanceSelector;
-          egress =
-            (netpol.translateIntentRules { intents.identity = identityMetadata.networkIntents; }).egressRules;
+          intents = identityMetadata.networkIntents;
         };
         operandEgress = kix.operandPolicy {
           inherit scope;

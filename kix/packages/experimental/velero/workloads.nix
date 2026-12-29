@@ -669,9 +669,8 @@ in
           [
             netpol.dnsEgressRule
             netpol.apiServerEgressRule
-          ]
-          ++ (netpol.translateIntentRules { intents.identity = identityMetadata.networkIntents; })
-            .egressRules;
+          ];
+        intents = identityMetadata.networkIntents;
       };
 
   # Egress outside the cluster for every pod of the instance.

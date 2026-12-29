@@ -299,20 +299,17 @@ in
     name = "${webhookServiceName}-apiserver-ingress";
     operandOf = null;
     selector = webhookLabels;
-    ingress =
-      (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-        intents.webhook.ingress = [
+    intents.ingress = [
+      {
+        from = "apiserver";
+        ports = [
           {
-            from = "apiserver";
-            ports = [
-              {
-                port = webhookPort;
-                protocol = "TCP";
-              }
-            ];
+            port = webhookPort;
+            protocol = "TCP";
           }
         ];
-      }).ingressRules;
+      }
+    ];
   };
 
   # Also the webhook's metrics Service, so no second Service selects its pods.

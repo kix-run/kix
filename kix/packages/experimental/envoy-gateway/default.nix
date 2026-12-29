@@ -1168,27 +1168,24 @@ in
               name = "${name}-proxy-ingress";
               operandOf = "gateway.networking.k8s.io/Gateway/${name}";
               selector = proxySelector;
-              ingress =
-                (netpol.translateIntentRules {
-                  # `"all-pods"` in clientSources admits the nodes too (NodePort
-                  # and load balancer traffic SNATed from a node), so it maps
-                  # to the `cluster` entity.
-                  intents.front-door.ingress = map (
-                    source:
+              # `"all-pods"` in clientSources admits the nodes too (NodePort
+              # and load balancer traffic SNATed from a node), so it maps
+              # to the `cluster` entity.
+              intents.ingress = map (
+                source:
+                {
+                  ports = frontDoorPorts;
+                }
+                // (
+                  if source == "all-pods" then
                     {
-                      ports = frontDoorPorts;
+                      from = "world";
+                      entities = [ "cluster" ];
                     }
-                    // (
-                      if source == "all-pods" then
-                        {
-                          from = "world";
-                          entities = [ "cluster" ];
-                        }
-                      else
-                        { from = source; }
-                    )
-                  ) config.clientSources;
-                }).ingressRules;
+                  else
+                    { from = source; }
+                )
+              ) config.clientSources;
             };
 
         # HTTPRoutes name their backends at runtime, on any port, so the
@@ -1202,39 +1199,35 @@ in
           name = "${name}-proxy-egress";
           operandOf = "gateway.networking.k8s.io/Gateway/${name}";
           selector = proxySelector;
+          intents.egress = lib.optional (config.backendPods == null) { to = "pods"; };
           egress = [
             netpol.dnsEgressRule
           ]
-          ++ (
-            if config.backendPods == null then
-              (netpol.translateIntentRules {
-                intents.backends.egress = [ { to = "pods"; } ];
-              }).egressRules
-            else
-              [
-                (netpol.mkServiceEgressRule {
-                  selector = controller.controlPlane.podSelector;
-                  inherit (controller) namespace;
-                  sourceNamespace = ns;
-                  inherit (controller.controlPlane) ports;
-                })
-              ]
-              ++ map (
-                {
-                  namespace,
-                  podSelector,
-                  ports,
-                }:
-                netpol.mkServiceEgressRule {
-                  selector = podSelector;
-                  inherit namespace;
-                  sourceNamespace = ns;
-                  ports = map (port: {
-                    inherit port;
-                    protocol = "TCP";
-                  }) ports;
-                }
-              ) (lib.unique config.backendPods)
+          ++ lib.optionals (config.backendPods != null) (
+            [
+              (netpol.mkServiceEgressRule {
+                selector = controller.controlPlane.podSelector;
+                inherit (controller) namespace;
+                sourceNamespace = ns;
+                inherit (controller.controlPlane) ports;
+              })
+            ]
+            ++ map (
+              {
+                namespace,
+                podSelector,
+                ports,
+              }:
+              netpol.mkServiceEgressRule {
+                selector = podSelector;
+                inherit namespace;
+                sourceNamespace = ns;
+                ports = map (port: {
+                  inherit port;
+                  protocol = "TCP";
+                }) ports;
+              }
+            ) (lib.unique config.backendPods)
           );
         };
 
