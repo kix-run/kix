@@ -382,16 +382,10 @@ in
                 namespace = consumerScope.namespaceName;
               };
               locked = [
-                [ "sourcePVC" ]
-                [ "trigger" ]
-                [
-                  "restic"
-                  "repository"
-                ]
-                [
-                  "restic"
-                  "copyMethod"
-                ]
+                "sourcePVC"
+                "trigger"
+                "restic.repository"
+                "restic.copyMethod"
               ];
             } base extraSpec;
             base = {

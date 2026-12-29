@@ -155,27 +155,11 @@ in
       kix.mergeGuarded {
         inherit scope option;
         locked = [
-          [ "data_dir" ]
-          [
-            "sources"
-            "internal_metrics"
-            "type"
-          ]
-          [
-            "sinks"
-            "metrics"
-            "type"
-          ]
-          [
-            "sinks"
-            "metrics"
-            "inputs"
-          ]
-          [
-            "sinks"
-            "metrics"
-            "address"
-          ]
+          "data_dir"
+          "sources.internal_metrics.type"
+          "sinks.metrics.type"
+          "sinks.metrics.inputs"
+          "sinks.metrics.address"
           [
             "sinks"
             sink

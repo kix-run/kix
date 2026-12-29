@@ -269,20 +269,20 @@ in
       spec = kix.mergeGuarded {
         inherit scope;
         locked = [
-          [ "image" ]
-          [ "version" ]
-          [ "imagePullPolicy" ]
-          [ "replicas" ]
-          [ "resources" ]
-          [ "topologySpreadConstraints" ]
-          [ "serviceAccountName" ]
-          [ "serviceName" ]
-          [ "storage" ]
-          [ "configSecret" ]
+          "image"
+          "version"
+          "imagePullPolicy"
+          "replicas"
+          "resources"
+          "topologySpreadConstraints"
+          "serviceAccountName"
+          "serviceName"
+          "storage"
+          "configSecret"
           # The operator then ignores configSecret.
-          [ "alertmanagerConfiguration" ]
+          "alertmanagerConfiguration"
         ]
-        ++ lib.optional (priorityClass != null) [ "priorityClassName" ];
+        ++ lib.optional (priorityClass != null) "priorityClassName";
       } baseSpec config.extraSpec;
 
       # The final spread, checked as Kix checks the StatefulSets it renders.

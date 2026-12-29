@@ -80,7 +80,7 @@ let
   locked =
     map
       (path: {
-        path = [ path ];
+        inherit path;
         use = "copies";
       })
       [
@@ -88,31 +88,18 @@ let
         "dataPools"
       ]
     ++ [
-      [ "preserveFilesystemOnDelete" ]
+      "preserveFilesystemOnDelete"
       {
-        path = [
-          "metadataServer"
-          "activeCount"
-        ];
+        path = "metadataServer.activeCount";
         use = "metadataServers.active";
       }
-      [
-        "metadataServer"
-        "activeStandby"
-      ]
+      "metadataServer.activeStandby"
       {
-        path = [
-          "metadataServer"
-          "resources"
-        ];
+        path = "metadataServer.resources";
         use = "metadataServers.resources";
       }
     ]
-    ++ lib.optional (kix.availability.atLeast "node" availability) [
-      "metadataServer"
-      "placement"
-      "topologySpreadConstraints"
-    ];
+    ++ lib.optional (kix.availability.atLeast "node" availability) "metadataServer.placement.topologySpreadConstraints";
 in
 {
   meta = {

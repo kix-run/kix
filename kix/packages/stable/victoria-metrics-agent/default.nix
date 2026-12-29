@@ -245,7 +245,7 @@ in
         };
         spec = kix.mergeGuarded {
           inherit scope;
-          locked = map lib.toList [
+          locked = [
             "remoteWrite"
             "scrapeInterval"
             "image"

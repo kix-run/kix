@@ -373,53 +373,25 @@ in
       settings = lib.optionalAttrs on { inherit ruler; };
       locked = lib.optionals on (
         map path [
-          [
-            "ruler"
-            "storage"
-          ]
-          [
-            "ruler"
-            "rule_path"
-          ]
-          [
-            "ruler"
-            "wal"
-            "dir"
-          ]
+          "ruler.storage"
+          "ruler.rule_path"
+          "ruler.wal.dir"
           # With it on, the ruler reads `ruler_storage` and misses these files.
-          [
-            "storage_config"
-            "use_thanos_objstore"
-          ]
+          "storage_config.use_thanos_objstore"
         ]
         ++ lib.optionals (builtins.isString alertmanagerUrl) [
           {
-            path = [
-              "ruler"
-              "alertmanager_url"
-            ];
+            path = "ruler.alertmanager_url";
             use = "deps.alertmanager";
           }
           {
-            path = [
-              "ruler"
-              "enable_alertmanager_discovery"
-            ];
+            path = "ruler.enable_alertmanager_discovery";
             use = "deps.alertmanager";
           }
         ]
-        ++ lib.optional recording (path [
-          "ruler"
-          "remote_write"
-          "enabled"
-        ])
+        ++ lib.optional recording (path "ruler.remote_write.enabled")
         ++ lib.optional (remoteWriteUrl != null) {
-          path = [
-            "ruler"
-            "remote_write"
-            "clients"
-            "prometheusServer"
-          ];
+          path = "ruler.remote_write.clients.prometheusServer";
           use = "deps.prometheusServer";
         }
       );

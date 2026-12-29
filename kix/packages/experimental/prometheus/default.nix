@@ -264,18 +264,18 @@ in
       spec = kix.mergeGuarded {
         inherit scope;
         locked = [
-          [ "image" ]
-          [ "version" ]
-          [ "imagePullPolicy" ]
-          [ "replicas" ]
-          [ "resources" ]
-          [ "topologySpreadConstraints" ]
-          [ "serviceAccountName" ]
-          [ "serviceName" ]
-          [ "storage" ]
+          "image"
+          "version"
+          "imagePullPolicy"
+          "replicas"
+          "resources"
+          "topologySpreadConstraints"
+          "serviceAccountName"
+          "serviceName"
+          "storage"
         ]
-        ++ lib.optional (alertmanager != null) [ "alerting" ]
-        ++ lib.optional (priorityClass != null) [ "priorityClassName" ];
+        ++ lib.optional (alertmanager != null) "alerting"
+        ++ lib.optional (priorityClass != null) "priorityClassName";
       } baseSpec config.extraSpec;
 
       # The spread as the operator renders it for shard 0, checked as Kix

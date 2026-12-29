@@ -552,8 +552,8 @@ in
             inherit scope;
             option = "monitors.${key}.endpoint";
             locked = [
-              [ "port" ]
-              [ "path" ]
+              "port"
+              "path"
             ];
           } base config.monitors.${key}.endpoint;
 

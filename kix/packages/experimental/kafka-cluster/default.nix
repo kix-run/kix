@@ -636,12 +636,12 @@ in
                       group = "${role}s";
                     in
                     [
-                      [ "roles" ]
+                      "roles"
                     ]
                     ++
                       map
                         (field: {
-                          path = [ field ];
+                          path = field;
                           use = "${group}.${field}";
                         })
                         [
@@ -731,42 +731,35 @@ in
             kix.mergeGuarded
               {
                 inherit scope;
-                locked =
-                  map (lib.splitString ".") [
-                    "clientsCa.generateCertificateAuthority"
-                    "clientsCa.type"
-                    "entityOperator.topicOperator.watchedNamespace"
-                    "entityOperator.userOperator.secretPrefix"
-                    "entityOperator.userOperator.watchedNamespace"
-                    "kafka.authorization"
-                    "kafka.brokerRackInitImage"
-                    "kafka.image"
-                    "kafka.jmxOptions"
-                    "kafka.rack"
-                    "kafka.template.clusterCaCert"
-                    "kafka.tieredStorage"
-                    "kafkaExporter"
-                  ]
-                  ++
-                    lib.mapAttrsToList
-                      (path: use: {
-                        path = lib.splitString "." path;
-                        inherit use;
-                      })
-                      {
-                        "clusterCa" = "clusterCa";
-                        "entityOperator.topicOperator.resources" = "topicOperator.resources";
-                        "entityOperator.userOperator.resources" = "userOperator.resources";
-                        "kafka.config" = "brokerConfig";
-                        "kafka.metadataVersion" = "metadataVersion";
-                        "kafka.metricsConfig" = "metrics.enabled";
-                        "kafka.version" = "version";
-                        "maintenanceTimeWindows" = "maintenanceWindows";
-                        ${if rebalancing then "cruiseControl.resources" else "cruiseControl"} =
-                          if rebalancing then "rebalancing.resources" else "rebalancing.enabled";
-                        ${if metricsOn then "extraMetrics.resources" else "extraMetrics"} =
-                          if metricsOn then "metrics.resources" else "metrics.enabled";
-                      };
+                locked = [
+                  "clientsCa.generateCertificateAuthority"
+                  "clientsCa.type"
+                  "entityOperator.topicOperator.watchedNamespace"
+                  "entityOperator.userOperator.secretPrefix"
+                  "entityOperator.userOperator.watchedNamespace"
+                  "kafka.authorization"
+                  "kafka.brokerRackInitImage"
+                  "kafka.image"
+                  "kafka.jmxOptions"
+                  "kafka.rack"
+                  "kafka.template.clusterCaCert"
+                  "kafka.tieredStorage"
+                  "kafkaExporter"
+                ]
+                ++ lib.mapAttrsToList (path: use: { inherit path use; }) {
+                  "clusterCa" = "clusterCa";
+                  "entityOperator.topicOperator.resources" = "topicOperator.resources";
+                  "entityOperator.userOperator.resources" = "userOperator.resources";
+                  "kafka.config" = "brokerConfig";
+                  "kafka.metadataVersion" = "metadataVersion";
+                  "kafka.metricsConfig" = "metrics.enabled";
+                  "kafka.version" = "version";
+                  "maintenanceTimeWindows" = "maintenanceWindows";
+                  ${if rebalancing then "cruiseControl.resources" else "cruiseControl"} =
+                    if rebalancing then "rebalancing.resources" else "rebalancing.enabled";
+                  ${if metricsOn then "extraMetrics.resources" else "extraMetrics"} =
+                    if metricsOn then "metrics.resources" else "metrics.enabled";
+                };
               }
               (
                 {

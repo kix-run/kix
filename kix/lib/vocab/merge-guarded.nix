@@ -6,6 +6,13 @@ let
   inherit (import ../core/error.nix { inherit lib; }) failOf;
   reservations = import ./reservations.nix { inherit lib; };
 
+  causeFields = [
+    "reason"
+    "from"
+    "fix"
+    "id"
+  ];
+
   # Merge `overrides` into `base` with `lib.recursiveUpdate`, failing if
   # `overrides` touches any attribute path in `locked` or replaces a parent of
   # a locked path with a non-attrset value. `option` is the instance option
@@ -13,9 +20,16 @@ let
   # `overrides` comes from somewhere else, such as an argument of a function
   # the package publishes in `out`. `object` names the Kubernetes object the
   # merge builds, `{ kind; name; namespace ? null; }`, when the instance
-  # builds several from one option. A `locked` entry is a path, or
-  # `{ path; use; }` when another option of the package sets that path: the
-  # error then names `use` as the option to change instead.
+  # builds several from one option.
+  #
+  # A `locked` entry is a path, or an attribute set with `path`. A path is
+  # text such as "spec.replicas", or a list when a name in it has a dot. The
+  # set may also have:
+  #   use              the option that sets this path, which the error names as
+  #                    the one to change instead
+  #   reason or from   why the package keeps the path, or where its value comes
+  #                    from, in place of "which this package sets itself"
+  #   fix, id          the fix, and the id of a change record
   mergeGuarded =
     {
       scope ? null,
@@ -52,25 +66,44 @@ let
             if value == null then "null" else "<${builtins.typeOf value}>"
           }`)";
 
-      entries = map (e: if builtins.isList e then { path = e; } else e) locked;
+      toPath = p: if builtins.isString p then lib.splitString "." p else p;
+      entries = map (
+        e: if builtins.isAttrs e then e // { path = toPath e.path; } else { path = toPath e; }
+      ) locked;
       hits = builtins.filter (e: e.shown != null) (map (e: e // { shown = describe e.path; }) entries);
-      touched = map (e: e.shown) hits;
-    in
-    if touched != [ ] then
-      scopeFail (
-        reservations.refusal {
-          inherit option;
-          subject = if option == null then "The overrides set" else "${option} overrides";
-          shown = touched;
-          cause = "this package sets itself.";
-          also = map (e: "To change ${lib.concatStringsSep "." e.path}, set ${e.use} instead.") (
-            builtins.filter (e: e ? use) hits
-          );
-        }
+      # Entries that give the same cause share one problem.
+      causes = lib.groupBy (
+        e: builtins.toJSON (lib.getAttrs (builtins.filter (f: e ? ${f}) causeFields) e)
+      ) hits;
+      problems = lib.mapAttrsToList (
+        _: group:
+        let
+          entry = builtins.head group;
+        in
+        reservations.refusal (
+          {
+            inherit option;
+            subject = if option == null then "The overrides set" else "${option} overrides";
+            shown = map (e: e.shown) group;
+            cause =
+              if entry ? reason || entry ? from then
+                reservations.causeOf entry (builtins.length group)
+              else
+                "this package sets itself.";
+            also = map (e: "To change ${lib.concatStringsSep "." e.path}, set ${e.use} instead.") (
+              builtins.filter (e: e ? use) group
+            );
+          }
+          // lib.optionalAttrs (entry ? fix) { inherit (entry) fix; }
+          // lib.optionalAttrs (entry ? id) { inherit (entry) id; }
+        )
         // {
           inherit object;
         }
-      )
+      ) causes;
+    in
+    if problems != [ ] then
+      scopeFail (if builtins.length problems == 1 then builtins.head problems else problems)
     else
       builtins.seq scopeFail (lib.recursiveUpdate base overrides);
 in

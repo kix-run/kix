@@ -214,25 +214,10 @@ in
           inherit scope;
           sink = "clickhouse";
           locked = [
-            [
-              "secret"
-              "credentials"
-            ]
-            [
-              "sinks"
-              "clickhouse"
-              "database"
-            ]
-            [
-              "sinks"
-              "clickhouse"
-              "table"
-            ]
-            [
-              "sinks"
-              "clickhouse"
-              "auth"
-            ]
+            "secret.credentials"
+            "sinks.clickhouse.database"
+            "sinks.clickhouse.table"
+            "sinks.clickhouse.auth"
           ];
         } builtinSettings config.settings;
       in

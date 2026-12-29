@@ -92,7 +92,7 @@ let
   locked =
     map
       (path: {
-        path = [ path ];
+        inherit path;
         use = "copies";
       })
       [
@@ -100,45 +100,23 @@ let
         "dataPool"
       ]
     ++ [
-      [ "preservePoolsOnDelete" ]
-      [ "sharedPools" ]
-      [ "zone" ]
-      [
-        "gateway"
-        "port"
-      ]
-      [
-        "gateway"
-        "securePort"
-      ]
-      [
-        "gateway"
-        "hostNetwork"
-      ]
-      [
-        "gateway"
-        "externalRgwEndpoints"
-      ]
+      "preservePoolsOnDelete"
+      "sharedPools"
+      "zone"
+      "gateway.port"
+      "gateway.securePort"
+      "gateway.hostNetwork"
+      "gateway.externalRgwEndpoints"
       {
-        path = [
-          "gateway"
-          "instances"
-        ];
+        path = "gateway.instances";
         use = "gateways.count";
       }
       {
-        path = [
-          "gateway"
-          "resources"
-        ];
+        path = "gateway.resources";
         use = "gateways.resources";
       }
     ]
-    ++ lib.optional (kix.availability.atLeast "node" availability) [
-      "gateway"
-      "placement"
-      "topologySpreadConstraints"
-    ];
+    ++ lib.optional (kix.availability.atLeast "node" availability) "gateway.placement.topologySpreadConstraints";
 in
 {
   meta = {

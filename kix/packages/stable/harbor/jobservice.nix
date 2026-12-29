@@ -105,25 +105,14 @@ let
         inherit scope;
         option = "jobservice.settings";
         locked = [
-          [ "protocol" ]
-          [ "port" ]
-          [
-            "worker_pool"
-            "backend"
-          ]
+          "protocol"
+          "port"
+          "worker_pool.backend"
           # The exporter reads job queues under this namespace.
-          [
-            "worker_pool"
-            "redis_pool"
-            "namespace"
-          ]
-          [
-            "worker_pool"
-            "redis_pool"
-            "redis_url"
-          ]
-          [ "job_loggers" ]
-          [ "metric" ]
+          "worker_pool.redis_pool.namespace"
+          "worker_pool.redis_pool.redis_url"
+          "job_loggers"
+          "metric"
         ];
       }
       {

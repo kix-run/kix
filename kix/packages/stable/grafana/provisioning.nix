@@ -267,36 +267,19 @@ let
       inherit scope;
       option = "settings";
       locked = [
-        [ "paths" ]
-        [
-          "server"
-          "http_port"
-        ]
-        [
-          "security"
-          "admin_user"
-        ]
-        [
-          "security"
-          "admin_password"
-        ]
+        "paths"
+        "server.http_port"
+        "security.admin_user"
+        "security.admin_password"
       ]
-      ++ lib.optional (secretKey != null) [
-        "security"
-        "secret_key"
-      ]
+      ++ lib.optional (secretKey != null) "security.secret_key"
       ++ lib.optionals oidcOn (
         map (k: [
           "auth.generic_oauth"
           k
         ]) oidcKeys
       )
-      ++ lib.optionals (relay != null) (
-        map (k: [
-          "smtp"
-          k
-        ]) smtpKeys
-      );
+      ++ lib.optionals (relay != null) (map (k: "smtp.${k}") smtpKeys);
     } defaultIni config.settings
   );
 

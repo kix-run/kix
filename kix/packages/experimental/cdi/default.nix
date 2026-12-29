@@ -643,21 +643,12 @@ in
         spec = kix.mergeGuarded {
           inherit scope;
           locked = [
-            [
-              "infra"
-              "apiServerReplicas"
-            ]
-            [
-              "infra"
-              "deploymentReplicas"
-            ]
-            [
-              "infra"
-              "uploadProxyReplicas"
-            ]
-            [ "imagePullPolicy" ]
+            "infra.apiServerReplicas"
+            "infra.deploymentReplicas"
+            "infra.uploadProxyReplicas"
+            "imagePullPolicy"
           ]
-          ++ lib.optional (priorityClass != null) [ "priorityClass" ];
+          ++ lib.optional (priorityClass != null) "priorityClass";
         } baseSpec config.extraSpec;
       };
 

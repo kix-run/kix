@@ -138,8 +138,18 @@ let
   evalCaughtFull = helpers.loadCaughtFull ../../eval {
     inherit lib k8s;
     self = ../../../..;
-    kixlib = helpers.loadCaughtFull ../../vocab { inherit lib; };
+    kixlib = caughtLib // {
+      # A caught refusal is a value, so the checks after the merge still run.
+      # They need the built-in settings beside it.
+      mergeGuarded =
+        args: base: overrides:
+        let
+          merged = caughtLib.mergeGuarded args base overrides;
+        in
+        if merged ? thrown then base // merged else merged;
+    };
   };
+  caughtLib = helpers.loadCaughtFull ../../vocab { inherit lib; };
   refusalOf =
     args:
     let

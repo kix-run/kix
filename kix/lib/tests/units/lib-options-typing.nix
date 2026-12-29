@@ -1242,6 +1242,35 @@ in
             }
           ];
         } { } { b.c = "x"; }).thrown;
+      # Entries with the same cause share a record, also when one null replaces
+      # the parent of both.
+      reasonRefusal =
+        (compose.mergeGuarded
+          {
+            scope = caughtScope;
+            option = "settings";
+            locked = [
+              "plain"
+            ]
+            ++
+              map
+                (key: {
+                  path = "s3.${key}";
+                  reason = "it would land in the ConfigMap.";
+                  fix = "Use deps.s3Bucket.";
+                  id = "K0002";
+                })
+                [
+                  "key"
+                  "secret"
+                ];
+          }
+          { }
+          {
+            plain = 1;
+            s3 = null;
+          }
+        ).thrown;
       objectRefusal =
         (compose.mergeGuarded {
           scope = caughtScope;
@@ -1299,6 +1328,23 @@ in
             fix = "Remove it from settings. To change b.c, set pathOption instead. ${overlayHint}";
           }
         ];
+        reason = [
+          {
+            instance = "ns/inst";
+            package = "pkg";
+            option = "settings";
+            message = "settings overrides s3.key (replaced by `s3 = null`), s3.secret (replaced by `s3 = null`), which this package does not accept: it would land in the ConfigMap.";
+            fix = "Use deps.s3Bucket. ${overlayHint}";
+            id = "K0002";
+          }
+          {
+            instance = "ns/inst";
+            package = "pkg";
+            option = "settings";
+            message = "settings overrides plain, which this package sets itself.";
+            fix = "Remove it from settings. ${overlayHint}";
+          }
+        ];
         object = [
           {
             instance = "ns/inst";
@@ -1318,6 +1364,7 @@ in
         env = records envRefusal;
         guarded = records guardedRefusal;
         use = records useRefusal;
+        reason = records reasonRefusal;
         object = records objectRefusal;
         classesOption = (builtins.head (records classesRefusal)).option or null;
       };
