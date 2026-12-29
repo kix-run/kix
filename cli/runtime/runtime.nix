@@ -3,8 +3,9 @@
 # checks.
 #
 # `kix` compiles in the names and versions from programs.json and refuses a
-# runtime whose manifest lists others. Evaluating this file fails when the two
-# disagree, so a version change edits both files.
+# runtime whose manifest lists others. Evaluating this file fails when
+# programs.json disagrees with releases.json or kix/lib/helm-versions.json.
+# .github/bump/runtime_programs.py changes them together.
 #
 # Each program here also needs a `Tool` variant in cli/kix-core/src/runtime.rs
 # before Kix can run it.
@@ -20,9 +21,6 @@ let
 
   compiledIn = lib.importJSON ../kix-core/runtime/programs.json;
   helmVersions = lib.importJSON ../../kix/lib/helm-versions.json;
-
-  kubectlVersion = "1.38.0";
-  sopsVersion = "3.13.3";
 
   # Upstream names for each target platform.
   upstream =
@@ -45,33 +43,15 @@ let
     }
     .${system} or (throw "The Kix runtime has no build for ${system}.");
 
-  # The SHA-256 of each upstream release file, from the checksum file each
-  # project publishes beside it. Helm's live in kix/lib/helm-versions.json,
-  # which the Kix library reads too.
-  hashes = {
-    "kubectl-1.38.0" = {
-      x86_64-linux = "sha256-GSYWnnzGtNtBFX6lRPtSPvK/YQYC0mhYOeVij+qcbN0=";
-      aarch64-linux = "sha256-Iht+F+dVaKa2X4xz6MLbU5J4TACDMouD6cgOYDgX7uA=";
-      aarch64-darwin = "sha256-amhNNd+IBKY2ERRDgLkYy8wIdKMW8MQZF/uxwWeyuXg=";
-    };
-    "kubectl-1.38.0-LICENSE" = "sha256-z8d0m5b2O9McPEK1xHG/dWgUBT6EfBDz6wA0F7xSPTA=";
-    "sops-3.13.3" = {
-      x86_64-linux = "sha256-5b7DNGqHOukdhxVQ8+aYwarZYq/0YqCA5A8l/eF/72s=";
-      aarch64-linux = "sha256-U7CrrNOO8bEqZtbBAJVmkbnO/OAY2R+B5z3fdDi5TXc=";
-      aarch64-darwin = "sha256-uXwNQ0qrV33EAxDo0i/55F7vTIBjirl42q6bRoHFkoY=";
-    };
-    "sops-3.13.3-LICENSE" = "sha256-HyVuytGSiAUQ6ErWBHTqt1iSGHhLmlC8fO7jTCuR8dU=";
-  };
+  # The version of kubectl and sops, with the SHA-256 of each file from the
+  # checksum file that the project publishes beside it. Helm's are in
+  # kix/lib/helm-versions.json, which the Kix library reads too.
+  releases = lib.importJSON ./releases.json;
 
   hashOf =
-    key:
-    let
-      entry = hashes.${key} or (throw "cli/runtime/runtime.nix has no hash for ${key}.");
-    in
-    if builtins.isString entry then
-      entry
-    else
-      entry.${system} or (throw "cli/runtime/runtime.nix has no hash for ${key} on ${system}.");
+    name:
+    releases.${name}.hashes.${system}
+      or (throw "cli/runtime/releases.json has no hash for ${name} on ${system}.");
 
   helm =
     release:
@@ -111,10 +91,10 @@ let
 
   kubectl =
     let
-      version = kubectlVersion;
+      inherit (releases.kubectl) version;
       binary = pkgs.fetchurl {
         url = "https://dl.k8s.io/release/v${version}/bin/${upstream.kubectl}/kubectl";
-        hash = hashOf "kubectl-${version}";
+        hash = hashOf "kubectl";
       };
     in
     {
@@ -137,7 +117,7 @@ let
             (pkgs.fetchurl {
               name = "kubernetes-${version}-LICENSE";
               url = "https://raw.githubusercontent.com/kubernetes/kubernetes/v${version}/LICENSE";
-              hash = hashOf "kubectl-${version}-LICENSE";
+              hash = releases.kubectl.licenceHash;
             })
           ];
         }
@@ -146,10 +126,10 @@ let
 
   sops =
     let
-      version = sopsVersion;
+      inherit (releases.sops) version;
       binary = pkgs.fetchurl {
         url = "https://github.com/getsops/sops/releases/download/v${version}/sops-v${version}.${upstream.sops}";
-        hash = hashOf "sops-${version}";
+        hash = hashOf "sops";
       };
     in
     {
@@ -172,7 +152,7 @@ let
             (pkgs.fetchurl {
               name = "sops-${version}-LICENSE";
               url = "https://raw.githubusercontent.com/getsops/sops/v${version}/LICENSE";
-              hash = hashOf "sops-${version}-LICENSE";
+              hash = releases.sops.licenceHash;
             })
           ];
         }

@@ -54,6 +54,7 @@ CLUSTERS = [
     "cnpg",
     "monitoring-native",
     "external-secrets",
+    "helm",
 ]
 
 SURFACE_SNAPSHOT = "cli/kix-cli/tests/snapshots/cli_surface.snap"

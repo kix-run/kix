@@ -10,7 +10,7 @@ registry for the newest version that FOLLOW allows. When it finds one, it
 writes the tag and the digest to PINS and one change record for all of them to
 RECORD. When nothing is newer, it writes nothing.
 
-`bump-library-images.yml` runs it once a week, because each change makes every
+`bump-weekly.yml` runs it once a week, because each change makes every
 health check and webhook check of a user run again.
 
 It needs crane on PATH, and runs in the root of the repository. It fails when

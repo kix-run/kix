@@ -11,8 +11,8 @@ The updates of one day go through a chain of workflows:
     bump-merge.yml   merges it once its checks pass
     nightly.yml      publishes main
 
-Once a week, bump-library-images.yml adds a pull request with the images that
-the library itself runs.
+Once a week, bump-weekly.yml adds a pull request with the images and programs
+that Kix itself pins.
 
 bump-chain.yml runs this script each time one of them ends, and once an hour
 in case an event was lost. The script reads what is running and which pull
@@ -30,12 +30,14 @@ app, to run the checks of an update again on a newer main.
 """
 
 import datetime
+import json
 import os
 import sys
 from dataclasses import dataclass, field
 
 import batch
 import detect
+import runtime_programs
 
 LONGEST = datetime.timedelta(hours=3)
 # A batch that cannot be built must not be started again for ever.
@@ -104,7 +106,7 @@ def next_step(s):
     return "nightly", "no update is left to wait for"
 
 
-def problems(s, detects, agents, nightlies, images=(), reason=detect.reason):
+def problems(s, detects, agents, nightlies, weekly=(), reason=detect.reason):
     """Return what went wrong, one line of Markdown for each problem.
 
     Each argument after `s` lists workflow runs, newest first. Only the
@@ -161,12 +163,26 @@ def problems(s, detects, agents, nightlies, images=(), reason=detect.reason):
         out.append(
             f"The last nightly was not published. [Its run]({nightlies[0]['html_url']}) says why."
         )
-    if images and ended_badly(images[0]):
+    if weekly and ended_badly(weekly[0]):
         out.append(
-            "The images that the library runs were not updated. "
-            f"[The run]({images[0]['html_url']}) says why. The next one is a week later."
+            "The images and programs that Kix pins were not updated. "
+            f"[The run]({weekly[0]['html_url']}) says why. The next one is a week later."
         )
     return out
+
+
+def new_helm():
+    """Return a line for each minor version of Helm that Kix does not ship yet."""
+    helm = json.loads(runtime_programs.HELM.read_text())
+    return [
+        f"Helm {v} is out, and nothing updates Kix to it by itself, because a new minor "
+        "version can change what charts render. Raise it in "
+        f"`{runtime_programs.HELM}` and `{runtime_programs.PROGRAMS}`, and compare what "
+        "the test clusters render before and after."
+        for v in runtime_programs.new_helm_minors(
+            runtime_programs.tags("helm/helm"), helm
+        )
+    ]
 
 
 def dropped(s, closed, agents):
@@ -341,8 +357,9 @@ def read():
     s.publishing = s.publishing or any(
         detect.state(r) in detect.RUNNING for r in builds
     )
-    images = runs("bump-library-images.yml")
-    found = problems(s, detects, agents, builds, images) + dropped(s, closed, agents)
+    weekly = runs("bump-weekly.yml")
+    found = problems(s, detects, agents, builds, weekly) + dropped(s, closed, agents)
+    found += new_helm()
     return s, found, failed
 
 
