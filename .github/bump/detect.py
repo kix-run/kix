@@ -54,6 +54,9 @@ REFUSED_STEP = "Stop because the Claude API refused the run"
 # The step that fails when an agent decided against the version.
 STAYS_STEP = "Keep the current version"
 RUNNING = {"queued", "in_progress", "waiting", "pending", "requested"}
+# GitHub can lose a run: it stays "queued" without a job, and can be neither
+# cancelled nor deleted. No bump runs this long.
+LOST = datetime.timedelta(hours=12)
 FAILED = {"failure", "timed_out", "startup_failure"}
 # How often an update to one version may fail. bump-agent.yml counts the tries
 # and starts the next one itself. The number is in its `retry` job too.
@@ -269,6 +272,15 @@ def folder(package):
     return f"kix/packages/{level or 'stable'}/{name}"
 
 
+def state(run, now=None):
+    """Return a run's status, its conclusion once it has ended, or "lost"."""
+    if run["status"] not in RUNNING:
+        return run["conclusion"]
+    began = datetime.datetime.fromisoformat(run["created_at"])
+    lost = (now or datetime.datetime.now(datetime.UTC)) - began > LOST
+    return "lost" if lost else run["status"]
+
+
 def handled():
     """Return what the bump workflow already did, as four values.
 
@@ -294,8 +306,7 @@ def handled():
     runs = {}
     for run in pages(f"repos/{REPO}/actions/workflows/{WORKFLOW}/runs", limit=3):
         if m := TITLE.match(run.get("display_title") or ""):
-            state = run["status"] if run["status"] != "completed" else run["conclusion"]
-            entry = (state, run["id"], int(m[3] or 1))
+            entry = (state(run), run["id"], int(m[3] or 1))
             runs.setdefault((m[1], m[2]), []).append(entry)
     return targets, open_dirs, closed, runs
 

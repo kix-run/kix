@@ -282,11 +282,11 @@ def read():
     detects = [r for r in runs("bump-detect.yml") if r["display_title"] != LIST_ONLY]
     if detects:
         s.detected = when(detects[0]["created_at"])
-        s.detecting = detects[0]["status"] in detect.RUNNING
+        s.detecting = detect.state(detects[0]) in detect.RUNNING
     agents = runs("bump-agent.yml")
-    s.agents = sum(r["status"] in detect.RUNNING for r in agents)
+    s.agents = sum(detect.state(r) in detect.RUNNING for r in agents)
     batches = runs("bump-batch.yml")
-    s.batching = any(r["status"] in detect.RUNNING for r in batches)
+    s.batching = any(detect.state(r) in detect.RUNNING for r in batches)
     s.failed_batches = sum(
         r["conclusion"] in {"failure", "timed_out"}
         and s.detected is not None
@@ -328,9 +328,11 @@ def read():
     ]
     if nightlies:
         s.nightly = when(nightlies[0]["created_at"])
-        s.publishing = nightlies[0]["status"] in detect.RUNNING
+        s.publishing = detect.state(nightlies[0]) in detect.RUNNING
     builds = runs("cli-tests.yml", "&branch=nightly")
-    s.publishing = s.publishing or any(r["status"] in detect.RUNNING for r in builds)
+    s.publishing = s.publishing or any(
+        detect.state(r) in detect.RUNNING for r in builds
+    )
     found = problems(s, detects, agents, builds) + dropped(s, closed, agents)
     return s, found, failed
 

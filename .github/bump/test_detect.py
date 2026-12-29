@@ -297,6 +297,18 @@ class OnePerFolderTest(unittest.TestCase):
         self.assertEqual(self.names(free), ["clickhouse"])
         self.assertEqual(self.names(held), ["clickhouse-operator"])
 
+    def test_a_run_that_github_lost_does_not_count_as_running(self):
+        now = datetime.datetime(2026, 1, 2, tzinfo=datetime.UTC)
+        run = {"status": "queued", "conclusion": None}
+        for began, state in (
+            ("2026-01-01T20:00:00Z", "queued"),
+            ("2026-01-01T11:00:00Z", "lost"),
+        ):
+            self.assertEqual(detect.state(run | {"created_at": began}, now), state)
+        ended = {"status": "completed", "conclusion": "failure"}
+        self.assertEqual(detect.state(ended | {"created_at": began}, now), "failure")
+        self.assertEqual(detect.next_try([("lost", 1, 1)]), (1, None))
+
     def test_a_running_bump_holds_every_folder_it_may_change(self):
         sources = {
             "clickhouse": {
