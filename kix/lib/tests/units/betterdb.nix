@@ -558,7 +558,8 @@ in
     )
     || throw "betterdb bootstrapAdmin: ${builtins.toJSON env}";
 
-  # TRUST_PROXY is set only when the UI is routed, and env can override it.
+  # TRUST_PROXY is set only when the UI is routed, lists the private ranges
+  # behind a Gateway, and env can override it.
   betterdb-trust-proxy-when-routed =
     let
       host = "betterdb.example.com";
@@ -571,9 +572,27 @@ in
           env.TRUST_PROXY = "10.0.0.0/8";
         };
       });
+      behindGateway = envOf (mkCluster [
+        {
+          instances.monitoring.betterdb = {
+            package = betterdbPackage;
+            config.ingress.host = host;
+          };
+          instances.monitoring.database.package = databaseStub;
+          instances.edge.gateway.package = eval.mkImport {
+            out.gatewayRef = {
+              name = "public";
+              namespace = "edge";
+            };
+          };
+        }
+        (secretsIn "monitoring")
+        (managedValkey { })
+      ]);
     in
     (
       routed.TRUST_PROXY == "true"
+      && behindGateway.TRUST_PROXY == "loopback,linklocal,uniquelocal"
       && !((envOf base) ? TRUST_PROXY)
       && overridden.TRUST_PROXY == "10.0.0.0/8"
     )

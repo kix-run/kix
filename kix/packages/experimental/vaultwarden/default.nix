@@ -56,9 +56,11 @@
 # sync. Going back means restoring a backup of the database and the data
 # volume taken before the upgrade, then deploying the older package with
 # `kix deploy --accept-migrations`. Since 1.38.0, ENFORCE_SINGLE_ORG_WITH_RESET_PW_POLICY defaults to true. Since
-# 1.37.0, Vaultwarden trusts the client IP header (IP_HEADER, default
-# X-Real-IP) only from private addresses. Set IP_HEADER_TRUSTED_PROXIES in
-# `env` when a proxy reaches it from a public address. Vaultwarden logs an
+# 1.37.0, Vaultwarden trusts the client IP header (IP_HEADER, which the
+# package sets to X-Forwarded-For) only from private addresses, and takes the
+# last address in it that is not private. When a proxy or a CDN with a public
+# address is in front, set IP_HEADER_TRUSTED_PROXIES in `env` to its ranges
+# and the cluster's private ones. Vaultwarden logs an
 # error and uses its own default when a value in `env` has the wrong type. The
 # build refuses such a value for SIGNUPS_ALLOWED only, where Vaultwarden's
 # default is less safe than the package's. A value that fails validation, such
@@ -332,6 +334,10 @@ in
                               SIGNUPS_ALLOWED = "false";
                               INVITATIONS_ALLOWED = "true";
                               SHOW_PASSWORD_HINT = "false";
+                              # Every controller sets this header. A Gateway's
+                              # proxies send no X-Real-IP, which is
+                              # Vaultwarden's own default.
+                              IP_HEADER = "X-Forwarded-For";
                             };
                             owned = [
                               {
