@@ -1,5 +1,5 @@
-# promtool unit tests for the cnpg-cluster and cnpg-operator alert rules
-# test-cnpg.nix renders.
+# promtool unit tests for the cnpg-cluster, cnpg-operator, and cert-manager
+# alert rules test-cnpg.nix renders.
 # The rules-cluster-cnpg check runs them from the rendered rules, so each
 # rule_files entry is <namespace>/<file> in the cluster's manifests. `pg`
 # has one instance and backups; `pg-replicated` has two instances and no
@@ -8,6 +8,7 @@ rule_files:
   - data/pg-alerts-prometheusrule.yaml
   - data/pg-replicated-alerts-prometheusrule.yaml
   - cnpg-system/cnpg-operator-alerts-prometheusrule.yaml
+  - cert-manager/cert-manager-alerts-prometheusrule.yaml
 evaluation_interval: 1m
 tests:
   # Every instance of pg reports PostgreSQL down while the instance manager
@@ -600,3 +601,24 @@ tests:
       - eval_time: 35m
         alertname: CNPGOperatorReconcileErrors
         exp_alerts: []
+  # One certificate should have been renewed at minute 10. The other was
+  # never issued, so cert-manager reports 0 as its renewal time.
+  - interval: 1m
+    input_series:
+      - series: 'certmanager_certificate_renewal_timestamp_seconds{namespace="cert-manager",service="cert-manager",exported_namespace="web",name="late"}'
+        values: '600x100'
+      - series: 'certmanager_certificate_renewal_timestamp_seconds{namespace="cert-manager",service="cert-manager",exported_namespace="web",name="never-issued"}'
+        values: '0x100'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: CertManagerCertificateRenewalOverdue
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: cert-manager
+              service: cert-manager
+              exported_namespace: web
+              name: late
+            exp_annotations:
+              summary: A certificate is more than an hour past its renewal time
+              description: Certificate web/late has been past its renewal time for over an hour. Run kubectl describe certificate on it and check its CertificateRequests and Orders.

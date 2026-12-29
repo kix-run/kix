@@ -162,7 +162,7 @@ in
             interval = lib.mkOption {
               type = lib.types.nullOr lib.types.str;
               default = null;
-              example = "5m";
+              example = "2m";
               description = "Time between two probes. `null` takes `metrics.interval`. Prometheus treats a series as gone when its last sample is older than 5 minutes, so keep it below that.";
             };
           };

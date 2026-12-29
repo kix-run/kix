@@ -444,8 +444,10 @@ in
             summary = "The cert-manager controller has not been scraped for 10 minutes";
             description = "Prometheus has no reachable cert-manager controller target in namespace ${scope.namespaceName}. While the controller is down, certificates are not renewed. Check Deployment ${scope.namespaceName}/${self.controllerDeployment.out.name} and its Prometheus target.";
           };
+          # The renewal time is 0 until the certificate is issued once, and
+          # CertManagerCertificateNotReady reports that.
           CertManagerCertificateRenewalOverdue = {
-            expr = "time() - certmanager_certificate_renewal_timestamp_seconds{${selector}} > 0";
+            expr = "time() - (certmanager_certificate_renewal_timestamp_seconds{${selector}} > 0) > 0";
             "for" = "1h";
             severity = "warning";
             summary = "A certificate is more than an hour past its renewal time";

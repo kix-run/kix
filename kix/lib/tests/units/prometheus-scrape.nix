@@ -1023,6 +1023,11 @@ in
             port = "9093";
             protocol = "TCP";
           }
+          # The operator's config-reloader sidecar.
+          {
+            port = "8080";
+            protocol = "TCP";
+          }
         ]
     )
     || throw "alertmanager ingress: ${show ingress}";

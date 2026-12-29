@@ -412,6 +412,14 @@ in
               targetPort = webPort;
               protocol = "TCP";
             }
+            # The operator's config-reloader sidecar, whose metrics say
+            # whether the last change was applied.
+            {
+              name = "reloader-web";
+              port = 8080;
+              targetPort = 8080;
+              protocol = "TCP";
+            }
           ];
         };
       };
@@ -425,14 +433,19 @@ in
               # ServiceMonitor matches.
               selector.matchLabels = self.service.out.selector;
               namespaceSelector.matchNames = [ ns ];
-              endpoints = [
-                (
-                  {
-                    port = "web";
-                  }
-                  // lib.optionalAttrs (config.metrics.interval != null) { inherit (config.metrics) interval; }
-                )
-              ];
+              endpoints =
+                map
+                  (
+                    port:
+                    {
+                      inherit port;
+                    }
+                    // lib.optionalAttrs (config.metrics.interval != null) { inherit (config.metrics) interval; }
+                  )
+                  [
+                    "web"
+                    "reloader-web"
+                  ];
             };
           }
         else

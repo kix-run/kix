@@ -41,6 +41,10 @@
 # (TLS client certificates for etcd, intervals, relabelings), and the
 # instance's `partsOverlays`.
 #
+# `NodeSystemdServiceFailed` and `NodeSystemdServiceCrashlooping` need
+# node_exporter's systemd collector, which the node-exporter package leaves
+# off, so they do not fire with it.
+#
 # Turning a component's monitor off also leaves out the rule groups that
 # read only its series (`KubeSchedulerDown`, `KubeControllerManagerDown`,
 # `KubeProxyDown`, and the etcd group), which would otherwise fire on the

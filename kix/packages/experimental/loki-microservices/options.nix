@@ -206,7 +206,7 @@ in
   queryFrontend = component {
     what = "query frontend";
     replicas = twoReplicas;
-    # The results cache takes up to 100 MB of memory
+    # The five results caches take up to 50 MB of memory each
     # (`query_range.results_cache.cache.embedded_cache.max_size_mb`).
     requests = {
       cpu = "50m";

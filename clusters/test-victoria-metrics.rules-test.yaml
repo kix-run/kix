@@ -10,8 +10,7 @@ rule_files:
   - monitoring-system/vm-operator-alerts-vmrule.yaml
 evaluation_interval: 1m
 tests:
-  # Every vmstorage target is down and vminsert reports nothing: both down
-  # alerts fire, one through `up == 0` and one through absent().
+  # vminsert reports nothing, so its alert fires through absent().
   - interval: 1m
     input_series:
       - series: 'up{namespace="monitoring-system",job="vmstorage-vm-cluster",pod="vmstorage-vm-cluster-0"}'
@@ -21,16 +20,6 @@ tests:
       - series: 'up{namespace="monitoring-system",job="vmstorage-vm-cluster",pod="vmstorage-vm-cluster-2"}'
         values: '0x15'
     alert_rule_test:
-      - eval_time: 11m
-        alertname: VMStorageDown
-        exp_alerts:
-          - exp_labels:
-              severity: critical
-              namespace: monitoring-system
-              job: vmstorage-vm-cluster
-            exp_annotations:
-              summary: "Every vmstorage node of a VictoriaMetrics cluster is down."
-              description: "No vmstorage of victoria-metrics-cluster monitoring-system/vm-cluster has answered a scrape for 10 minutes, so the cluster accepts no new samples. When this fires with many absent() alerts at once, the write path is the cause. Check the vmstorage-vm-cluster pods."
       - eval_time: 11m
         alertname: VMInsertDown
         exp_alerts:
@@ -63,9 +52,6 @@ tests:
             exp_annotations:
               summary: "Enough vmstorage nodes are down that some samples have no live copy."
               description: "Only 1 of 3 vmstorage nodes of monitoring-system/vm-cluster are up, with replication factor 2. Queries for some series return partial results, and losing the down nodes' disks loses those samples. Bring the vmstorage-vm-cluster pods back."
-      - eval_time: 11m
-        alertname: VMStorageDown
-        exp_alerts: []
       - eval_time: 11m
         alertname: VMInsertDown
         exp_alerts: []
@@ -164,9 +150,6 @@ tests:
         values: '5x40'
     alert_rule_test:
       - eval_time: 20m
-        alertname: VMStorageDown
-        exp_alerts: []
-      - eval_time: 20m
         alertname: VMInsertDown
         exp_alerts: []
       - eval_time: 20m
@@ -197,7 +180,7 @@ tests:
               job: vmagent-vm-agent
             exp_annotations:
               summary: "No vmagent replica is scraping."
-              description: "No replica of vmagent monitoring-system/vm-agent has a fresh `up` sample for 10 minutes, so no target in the cluster is being scraped and stored. If the vmagent pods are running, vminsert or vmstorage is not accepting writes. Check the vmagent-vm-agent pods, then VMInsertDown and VMStorageDown."
+              description: "No replica of vmagent monitoring-system/vm-agent has a fresh `up` sample for 10 minutes, so no target in the cluster is being scraped and stored. If the vmagent pods are running, vminsert is not accepting writes. Check the vmagent-vm-agent pods, then VMInsertDown."
   # vmagent drops queued and rejected data, retries writes, and one replica
   # failed to reload its scrape configuration.
   - interval: 1m
