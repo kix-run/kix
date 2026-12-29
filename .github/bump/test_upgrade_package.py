@@ -93,6 +93,40 @@ class Passed(unittest.TestCase):
         self.assertNotIn("CVE-2026-10002", other)
 
 
+class Advisories(unittest.TestCase):
+    def fixed(self, old, new, *patched, ids=(), cve=None):
+        found = {
+            "ghsa_id": "GHSA-aaaa-bbbb-cccc",
+            "cve_id": cve,
+            "vulnerabilities": [{"patched_versions": x} for x in patched],
+        }
+        return up.fixed_in(found, up.numbers(old), up.numbers(new), ids)
+
+    def test_fixed_between_the_two_versions(self):
+        self.assertEqual(self.fixed("2.15.0", "3.0.0", "3.0.0"), ([3, 0, 0], True))
+        self.assertIsNone(self.fixed("2.15.0", "3.0.0", "2.15.0"))
+        self.assertIsNone(self.fixed("2.15.0", "3.0.0", None, ""))
+
+    def test_the_target_line_gets_its_fix_later(self):
+        """13.3.4 has the fix, and 13.4.0 came out before it."""
+        fixed = self.fixed("13.3.2", "13.4.0", "13.3.4, 13.4.1")
+        self.assertEqual(fixed, ([13, 4, 1], False))
+
+    def test_the_notes_name_an_advisory_without_a_version(self):
+        fixed = self.fixed("9.2.1", "9.2.2", "", cve="CVE-2026-1", ids={"CVE-2026-1"})
+        self.assertEqual(fixed, ([9, 2, 2], True))
+        self.assertIsNone(self.fixed("9.2.1", "9.2.2", "", ids={"CVE-2026-1"}))
+
+    def test_what_stands_before_the_version_in_a_tag(self):
+        for tag, new, prefix in (
+            ("n8n@3.7.6", "3.7.6", "n8n@"),
+            ("v3.0.0", "3.0.0", "v"),
+            ("9.2.2", "9.2.2", ""),
+            ("REL_17_2", "17.2", "REL_"),
+        ):
+            self.assertEqual(up.tag_prefix(Namespace(tag=tag, new=new)), prefix)
+
+
 class Wait(unittest.TestCase):
     def test_it_returns_when_the_process_ends_and_prints_the_end_of_its_log(self):
         with tempfile.TemporaryDirectory() as folder:

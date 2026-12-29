@@ -7,8 +7,9 @@ It uses only the standard library, and `git`, `nix`, `kind`, and `kubectl`.
     upgrade-package.py read <package folder> <old version> <new version>
                        --git <url> --tag <new tag> [--old-tag <tag>] [--out <folder>]
 
-`read` prints at most two pages: the security advisories and titles in
-upstream's notes, the files that changed in groups, the changed fields of the
+`read` prints about two pages: the published advisories that the update fixes
+or does not fix, the lines of upstream's notes that often matter, the changes
+that upstream marks as breaking, the files that changed in groups, the changed fields of the
 package's vendored definitions, and what to check again in the package. The
 full texts are in the folder, and each part names its file.
 
@@ -21,6 +22,12 @@ two steps and reads all of it at each later one. The result is `result.json`
 in the folder. Going back can be impossible for a package, so a failure there
 is a result and not a failed test. A step passes when the deploy passed, every
 pod has been ready and unchanged for 90 seconds, and the data is right.
+
+A step with the new version also fails when a container was killed for memory,
+which a pod that is ready again hides. Restarts and containers that use more
+than 80% of their memory limit are only named. `new-warnings.txt` in the
+folder has the kinds of warnings in the pods' logs that the old version did
+not print.
 
 `--only-old` stops after the first step. A later call goes on from there.
 `--with` applies a patch to HEAD for the test, such as one that lets another
@@ -717,6 +724,19 @@ def github(path):
         return json.load(response)
 
 
+def tag_prefix(args):
+    """Return what stands before the version in the tag, such as v or n8n@."""
+    for sign in "._-":
+        if (version := args.new.replace(".", sign)) in args.tag:
+            return args.tag[: args.tag.index(version)]
+    sys.exit(f"the tag {args.tag} does not hold the version {args.new}")
+
+
+def github_name(url):
+    found = re.match(r"https://github\.com/([^/]+/[^/]+?)(\.git)?/?$", url)
+    return found and found[1]
+
+
 def show(title, lines, file, most=12, width=150):
     """Print the start of a list. The file holds all of it."""
     file.write_text("\n".join(lines) + "\n")
@@ -745,20 +765,69 @@ def security_ids(notes, target):
             f"{target} may lack these fixes. Name one in a change record only when "
             f"upstream's advisory or the code at {target} shows the fix."
         )
+    return own
+
+
+def fixed_in(advisory, old, new, ids=()):
+    """Return the version that fixes an advisory, and whether it is in reach.
+
+    `ids` holds what the target's notes call fixed: some projects publish an
+    advisory without the version that fixes it.
+
+    The answer is None for an advisory that says nothing about this update. A
+    fix on an older line counts only when no version of the target's own line
+    is named, since an older line can get its fix after the target came out.
+    """
+    if {advisory["ghsa_id"], advisory["cve_id"]} & set(ids):
+        return new, True
+    fixes = [
+        numbers(v)
+        for x in advisory["vulnerabilities"]
+        for v in re.findall(r"\d+(?:\.\d+)+", x.get("patched_versions") or "")
+    ]
+    own = [f for f in fixes if f[:2] == new[:2]]
+    if own:
+        first = min(own)
+        return (first, first <= new) if first > old else None
+    reached = [f for f in fixes if old < f <= new]
+    return (min(reached), True) if reached else None
+
+
+def read_advisories(args, out):
+    if not (repository := github_name(args.git)):
+        return
+    old, new = numbers(args.old), numbers(args.new)
+    listed = github(f"{repository}/security-advisories?state=published&per_page=100")
+    fixed, missing, texts = [], [], []
+    for a in listed:
+        if not (found := fixed_in(a, old, new, getattr(args, "ids", ()))):
+            continue
+        version, reached = ".".join(map(str, found[0])), found[1]
+        text = a["description"] or ""
+        ids = " ".join(filter(None, [a["ghsa_id"], a["cve_id"]]))
+        line = f"{ids} {a['severity']}, fixed in {version}: {a['summary']}"
+        if re.search(r"^#+ .*(workaround|mitigation)", text, re.I | re.M):
+            line += " (has a part on workarounds)"
+        (fixed if reached else missing).append(line)
+        texts.append(f"# {line}\n\n{text}")
+    file = out / "advisories.md"
+    show("Upstream's advisories that this update fixes", fixed, file, 20, 220)
+    if missing:
+        show(f"Advisories that {args.new} does NOT fix", missing, file, 20, 220)
+    file.write_text("\n\n".join(texts) + "\n")
 
 
 def read_notes(args, out):
-    found = re.match(r"https://github\.com/([^/]+/[^/]+?)(\.git)?/?$", args.git)
-    if not found:
+    if not (repository := github_name(args.git)):
         print("\nUpstream is not on GitHub. Look for its notes in the changed files.")
         return
-    repository, old, new = found[1], numbers(args.old), numbers(args.new)
-    prefix = re.match(r"\D*", args.tag)[0]
+    old, new = numbers(args.old), numbers(args.new)
+    prefix = tag_prefix(args)
     releases = [
         r
         for page in (1, 2)
         for r in github(f"{repository}/releases?per_page=100&page={page}")
-        if r["tag_name"].startswith(prefix)
+        if re.match(re.escape(prefix) + r"\d", r["tag_name"])
         and not r["prerelease"]
         and old < numbers(r["tag_name"].removeprefix(prefix)) <= new
     ]
@@ -770,7 +839,7 @@ def read_notes(args, out):
     )
     versions = [r["tag_name"].removeprefix(prefix) for r in releases]
     texts = [r["body"] or "" for r in releases]
-    security_ids(dict(zip(versions, texts)), args.new)
+    args.ids = security_ids(dict(zip(versions, texts)), args.new)
     strong = (
         r"break|remov|deprecat|migrat|default|require|rename|no longer|must|security"
     )
@@ -794,6 +863,10 @@ def read_notes(args, out):
     telling = re.compile(
         r"\w+ (\w+(\(.*?\))?!:|feat)|.*(break|remov|default|migrat)", re.I
     )
+    marked = re.compile(r"\w+(\([^)]*\))?!:|\bbreaking\b", re.I)
+    breaking = [x for x in items + titles if marked.search(x)]
+    if breaking:
+        show("MARKED breaking by upstream", breaking, out / "marked.txt", 25)
     titles.sort(key=lambda t: 2 if dull.match(t) else 0 if telling.match(t) else 1)
     show("Commits, dull ones last", titles, out / "commits.txt", most=6)
 
@@ -1028,7 +1101,13 @@ def read(args):
     print(f"# {Path(args.package).name}: {args.old} to {args.new}")
     print(f"The full texts are in {out}")
     failed = False
-    for part in (read_notes, read_definitions, read_files, read_package):
+    for part in (
+        read_notes,
+        read_advisories,
+        read_definitions,
+        read_files,
+        read_package,
+    ):
         try:
             part(args, out)
         except (Exception, SystemExit) as error:
