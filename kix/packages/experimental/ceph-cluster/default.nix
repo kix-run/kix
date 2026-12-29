@@ -621,16 +621,6 @@ in
             else
               dep;
 
-        saSubject = account: {
-          kind = "ServiceAccount";
-          name = account.out.name;
-          namespace = ns;
-        };
-        operatorSubject = {
-          kind = "ServiceAccount";
-          name = operator.serviceAccount.out.name;
-          namespace = operatorNamespace;
-        };
         # Rook gives its pods these fixed names
         # (deploy/examples/common-second-cluster.yaml upstream).
         mkServiceAccount =
@@ -927,29 +917,25 @@ in
         # Rook's operator manages this namespace through the first role; the
         # others belong to the cluster's own pods.
         operatorRole = scope.rbac.mkRoleSet scope {
-          subjects = [ operatorSubject ];
+          subjects = [ operator.serviceAccount ];
           roles."rook-ceph-cluster-mgmt" = rulesOf ./rbac/clusterrole-rook-ceph-cluster-mgmt.json;
         };
-        cmdReporterRole = mkRole "rook-ceph-cmd-reporter" ./rbac/role-rook-ceph-cmd-reporter.json (
-          saSubject self.serviceAccounts.cmd-reporter
-        );
-        managerRole = mkRole "rook-ceph-mgr" ./rbac/role-rook-ceph-mgr.json (
-          saSubject self.serviceAccounts.mgr
-        );
-        osdRole = mkRole "rook-ceph-osd" ./rbac/role-rook-ceph-osd.json (
-          saSubject self.serviceAccounts.osd
-        );
+        cmdReporterRole =
+          mkRole "rook-ceph-cmd-reporter" ./rbac/role-rook-ceph-cmd-reporter.json
+            self.serviceAccounts.cmd-reporter;
+        managerRole = mkRole "rook-ceph-mgr" ./rbac/role-rook-ceph-mgr.json self.serviceAccounts.mgr;
+        osdRole = mkRole "rook-ceph-osd" ./rbac/role-rook-ceph-osd.json self.serviceAccounts.osd;
         # The manager reads the operator's settings in its namespace.
         managerSystemRole = operatorScope.rbac.mkRoleSet operatorScope {
-          subjects = [ (saSubject self.serviceAccounts.mgr) ];
+          subjects = [ self.serviceAccounts.mgr ];
           roles."${ns}-ceph-mgr-system" = rulesOf ./rbac/clusterrole-rook-ceph-mgr-system.json;
         };
         clusterRoles = scope.rbac.mkClusterRoleSet scope {
-          subjects = [ (saSubject self.serviceAccounts.mgr) ];
+          subjects = [ self.serviceAccounts.mgr ];
           roles."${ns}-ceph-mgr-cluster" = rulesOf ./rbac/clusterrole-rook-ceph-mgr-cluster.json;
         };
         osdClusterRole = scope.rbac.mkClusterRoleSet scope {
-          subjects = [ (saSubject self.serviceAccounts.osd) ];
+          subjects = [ self.serviceAccounts.osd ];
           roles."${ns}-ceph-osd" = rulesOf ./rbac/clusterrole-rook-ceph-osd.json;
         };
 

@@ -4,6 +4,7 @@
 
 let
   inherit (import ../core/kind-decl.nix { inherit lib; }) crdVersionsOf;
+  inherit (import ./checksums.nix { inherit lib; }) checksums;
   inherit (import ./container-env.nix { inherit lib; }) mkEnvVars;
   inherit (import ./mounts.nix { inherit lib; }) mount withMounts;
   imageRef = (import ./image.nix { inherit lib; }).ref;
@@ -138,11 +139,9 @@ in
             labels = allLabels;
             # A Job's pod template is immutable, so a deploy replaces the Job
             # when one of these hashes changes.
-            annotations =
-              lib.mapAttrs' (part: r: lib.nameValuePair "checksum/${part}" r.out.contentHash) (rerunOn ctx)
-              // {
-                "checksum/crd" = lib.concatMapStringsSep "-" (t: t.crd.out.contentHash) tried;
-              };
+            annotations = checksums (rerunOn ctx) // {
+              "checksum/crd" = lib.concatMapStringsSep "-" (t: t.crd.out.contentHash) tried;
+            };
           };
           spec = {
             restartPolicy = "OnFailure";

@@ -183,13 +183,7 @@ in
         # The Lease name is fixed in the binary (cmd/snapshot-controller).
         leaseName = "snapshot-controller-leader";
 
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = scope.namespaceName;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
 
         # The controller parses flags with Go's flag package
         # (cmd/snapshot-controller/main.go upstream).

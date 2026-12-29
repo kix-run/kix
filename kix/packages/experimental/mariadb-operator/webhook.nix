@@ -10,7 +10,6 @@
   labelsFor,
   podSecurityContext,
   containerSecurityContext,
-  subjectsFor,
   metricsServiceFor,
   hasMetrics,
 }:
@@ -112,7 +111,7 @@ in
   # needs list and watch on every Secret, and it watches both kinds of webhook
   # configuration. It patches only the one the package renders.
   certControllerClusterRole = mkClusterRoleSet scope {
-    subjects = subjectsFor self.certControllerServiceAccount;
+    subjects = [ self.certControllerServiceAccount ];
     roles.${certControllerName} = grant [
       (admission.mutatingwebhookconfigurations |> watch)
       (admission.validatingwebhookconfigurations |> watch)
@@ -128,7 +127,7 @@ in
   };
 
   certControllerRole = mkRoleSet scope {
-    subjects = subjectsFor self.certControllerServiceAccount;
+    subjects = [ self.certControllerServiceAccount ];
     roles.${certControllerName} = grant [
       # Create cannot be limited by name.
       (core.secrets |> allow [ "create" ])
@@ -300,20 +299,17 @@ in
     name = "${webhookServiceName}-apiserver-ingress";
     operandOf = null;
     selector = webhookLabels;
-    ingress =
-      (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-        intents.webhook.ingress = [
+    intents.ingress = [
+      {
+        from = "apiserver";
+        ports = [
           {
-            from = "apiserver";
-            ports = [
-              {
-                port = webhookPort;
-                protocol = "TCP";
-              }
-            ];
+            port = webhookPort;
+            protocol = "TCP";
           }
         ];
-      }).ingressRules;
+      }
+    ];
   };
 
   # Also the webhook's metrics Service, so no second Service selects its pods.

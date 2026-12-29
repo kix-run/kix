@@ -476,13 +476,7 @@ in
           "cnpg.io/podRole" = "instance";
         };
 
-        storageClass =
-          if config.storage.storageClass != null then
-            config.storage.storageClass
-          else if storageClasses != null then
-            storageClasses.out.storageClassName
-          else
-            null;
+        storageClass = kix.storage.classNameFor config.storage.storageClass storageClasses;
 
         spread = lib.optionals (config.instances > 1) (
           kix.availability.spreadConstraints {
@@ -1091,8 +1085,7 @@ in
           name = "${name}-cloud-identity-egress";
           operandOf = self.cluster;
           selector = instanceSelector;
-          egress =
-            (netpol.translateIntentRules { intents.identity = identityMetadata.networkIntents; }).egressRules;
+          intents = identityMetadata.networkIntents;
         };
         operandEgress = kix.operandPolicy {
           inherit scope;

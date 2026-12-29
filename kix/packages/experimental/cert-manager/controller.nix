@@ -65,16 +65,8 @@ let
   coord = group "coordination.k8s.io" [ "leases" ];
   ocp = group "route.openshift.io" [ ];
 
-  mkControllerSubject = sa: [
-    {
-      kind = "ServiceAccount";
-      name = sa.out.name;
-      namespace = ns;
-    }
-  ];
-
   controllerClusterRoles = mkClusterRoleSet scope {
-    subjects = mkControllerSubject self.controllerServiceAccount;
+    subjects = [ self.controllerServiceAccount ];
     inherit labels;
     roles = {
 
@@ -224,7 +216,7 @@ let
   };
 
   controllerLeaderElection = mkRoleSet scope {
-    subjects = mkControllerSubject self.controllerServiceAccount;
+    subjects = [ self.controllerServiceAccount ];
     inherit labels;
     roles = {
       "${name}:leaderelection" = grant [

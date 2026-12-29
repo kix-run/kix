@@ -218,13 +218,6 @@ let
     }
     |> scope.mkResource;
 
-  subjectsFor = serviceAccount: [
-    {
-      kind = "ServiceAccount";
-      name = serviceAccount.out.name;
-      namespace = ns;
-    }
-  ];
 in
 {
   meta = {
@@ -332,7 +325,6 @@ in
         labelsFor
         podSecurityContext
         containerSecurityContext
-        subjectsFor
         metricsServiceFor
         hasMetrics
         ;
@@ -404,12 +396,12 @@ in
         # Upstream's chart also binds system:auth-delegator, whose two rules
         # this role already contains.
         clusterRole = scope.rbac.mkClusterRoleSet scope {
-          subjects = subjectsFor self.serviceAccount;
+          subjects = [ self.serviceAccount ];
           roles.${name} = (scope.rbac.vendored ./rbac/clusterrole-manager-role.json).rules;
         };
 
         leaderElectionRole = scope.rbac.mkRoleSet scope {
-          subjects = subjectsFor self.serviceAccount;
+          subjects = [ self.serviceAccount ];
           roles."${name}-leader-election" = (scope.rbac.vendored ./rbac/role-leader-election-role.json).rules;
         };
 

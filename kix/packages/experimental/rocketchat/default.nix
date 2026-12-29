@@ -529,11 +529,11 @@ in
                 # Rocket.Chat reads these once at start. A Secret that Kix
                 # does not build has no hash. The administrator's login has
                 # no entry, because it only matters on the first start.
-                template.metadata.annotations = lib.filterAttrs (_: v: v != null) {
-                  "checksum/database" = db.credentials.out.contentHash or null;
-                  "checksum/database-ca" = if self.databaseCa == null then null else self.databaseCa.out.contentHash;
-                  "checksum/smtp" = if relayLogin == null then null else relayLogin.out.contentHash or null;
-                  "checksum/s3" = if bucket == null then null else bucket.credentials.out.contentHash or null;
+                template.metadata.annotations = kix.checksums {
+                  database = db.credentials;
+                  database-ca = self.databaseCa;
+                  smtp = relayLogin;
+                  s3 = if bucket == null then null else bucket.credentials;
                 };
                 template.spec = {
                   automountServiceAccountToken = false;

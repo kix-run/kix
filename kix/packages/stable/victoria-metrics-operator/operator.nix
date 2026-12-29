@@ -21,7 +21,6 @@
 }:
 let
   name = scope.instanceName;
-  ns = scope.namespaceName;
 
   labels = {
     "app.kubernetes.io/name" = "victoria-metrics-operator";
@@ -108,16 +107,8 @@ let
   discovery = group "discovery.k8s.io" [ "endpointslices" ];
   coord = group "coordination.k8s.io" [ "leases" ];
 
-  mkSubject = sa: [
-    {
-      kind = "ServiceAccount";
-      name = sa.out.name;
-      namespace = ns;
-    }
-  ];
-
   operatorClusterRoles = mkClusterRoleSet scope {
-    subjects = mkSubject self.operatorServiceAccount;
+    subjects = [ self.operatorServiceAccount ];
     labels = labels;
     roles = {
       "${name}" =
@@ -218,7 +209,7 @@ let
 
   # Namespace-scoped RBAC for leader election.
   operatorLeaderElection = mkRoleSet scope {
-    subjects = mkSubject self.operatorServiceAccount;
+    subjects = [ self.operatorServiceAccount ];
     labels = labels;
     roles = {
       "${name}:leader-election" = grant [

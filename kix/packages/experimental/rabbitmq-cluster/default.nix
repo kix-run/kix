@@ -471,13 +471,7 @@ in
 
         operandSelector = operator.operandSelectors.cluster name;
 
-        storageClass =
-          if config.storage.storageClass != null then
-            config.storage.storageClass
-          else if storageClasses != null then
-            storageClasses.out.storageClassName
-          else
-            null;
+        storageClass = kix.storage.classNameFor config.storage.storageClass storageClasses;
 
         spread = lib.optionals (config.replicas > 1) (
           kix.availability.spreadConstraints {

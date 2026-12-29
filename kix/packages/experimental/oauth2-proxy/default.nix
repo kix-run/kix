@@ -365,9 +365,9 @@ in
             template = {
               # The proxy reads both secrets at start. A Secret that Kix does
               # not build has no hash.
-              metadata.annotations = lib.filterAttrs (_: v: v != null) {
-                "checksum/oidc-client" = client.credentials.out.contentHash or null;
-                "checksum/cookie-secret" = cookie.out.contentHash or null;
+              metadata.annotations = kix.checksums {
+                oidc-client = client.credentials;
+                cookie-secret = cookie;
               };
               spec = {
                 automountServiceAccountToken = false;

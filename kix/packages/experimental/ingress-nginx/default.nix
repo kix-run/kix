@@ -517,20 +517,8 @@ in
           } config.env
         );
 
-        controllerSubjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = scope.namespaceName;
-          }
-        ];
-        admissionSubjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.admissionServiceAccount.out.name;
-            namespace = scope.namespaceName;
-          }
-        ];
+        controllerSubjects = [ self.serviceAccount ];
+        admissionSubjects = [ self.admissionServiceAccount ];
 
         # Each role set is read by its fixed keys below, so no role name can
         # replace another part.

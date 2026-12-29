@@ -332,9 +332,7 @@ in
                 inherit labels;
                 # The Job reaches the replica set over the network, so this
                 # runs it again when the replica set changes.
-                annotations = lib.filterAttrs (_: v: v != null) {
-                  "checksum/server" = server.contentHash or null;
-                };
+                annotations = kix.checksums { server = mongodb; };
               };
               spec = {
                 restartPolicy = "OnFailure";

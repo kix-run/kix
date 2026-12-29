@@ -511,13 +511,7 @@ in
             sleep 2
           done
         '';
-        checkSubjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.webhookCheckServiceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        checkSubjects = [ self.webhookCheckServiceAccount ];
 
         manage = allow [
           "get"
@@ -640,13 +634,7 @@ in
         };
 
         clusterRole = mkClusterRoleSet scope {
-          subjects = [
-            {
-              kind = "ServiceAccount";
-              name = self.serviceAccount.out.name;
-              namespace = ns;
-            }
-          ];
+          subjects = [ self.serviceAccount ];
           roles.${name} = rules;
         };
 

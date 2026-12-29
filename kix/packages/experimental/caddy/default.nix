@@ -219,9 +219,7 @@ in
 
       # A Kix-built Secret has a content hash. A changed Caddyfile then
       # rolls the pods, since Caddy reads it only at start.
-      configAnnotations = lib.optionalAttrs (caddyfileSecret.out ? contentHash) {
-        "checksum/caddyfile" = caddyfileSecret.out.contentHash;
-      };
+      configAnnotations = kix.checksums { caddyfile = caddyfileSecret; };
 
       # Pods on several nodes can mount the claim only when it is
       # ReadWriteMany. Any other claim limits Caddy to one pod.

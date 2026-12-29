@@ -43,7 +43,6 @@ let
     ca
     dbCredentials
     valkeySecret
-    checksumOf
     reloadOn
     sslmode
     dbLoginEnv
@@ -55,7 +54,6 @@ let
     jobserviceUrl
     redisUrl
     redisPasswordEnv
-    valkeyChecksum
     componentEnv
     componentSelector
     coreSelector
@@ -234,14 +232,14 @@ in
         replicas = config.core.replicas;
         revisionHistoryLimit = 5;
         selector.matchLabels = coreSelector;
-        template.metadata.annotations = {
-          "checksum/config" = self.coreConfigMap.out.contentHash;
-        }
-        // checksumOf "harbor-secrets" secrets
-        // checksumOf "ca-bundle" ca
-        // checksumOf "database-credentials" dbCredentials
-        // valkeyChecksum
-        // checksumOf "oidc-client" oidcCredentials;
+        template.metadata.annotations = kix.checksums {
+          config = self.coreConfigMap;
+          harbor-secrets = secrets;
+          ca-bundle = ca;
+          database-credentials = dbCredentials;
+          valkey-password = valkeySecret;
+          oidc-client = oidcCredentials;
+        };
         template.spec = harborPodDefaults // {
           containers = [
             {

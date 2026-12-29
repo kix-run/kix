@@ -102,7 +102,6 @@ let
   release = "1.33.0";
 
   name = scope.instanceName;
-  ns = scope.namespaceName;
 
   vendored = file: (builtins.fromJSON (builtins.readFile ./crds/${file})).spec;
 
@@ -204,13 +203,7 @@ in
       let
         inherit (scope.rbac) mkClusterRoleSet mkRoleSet;
 
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
 
         env = kix.mkEnvVars (
           kix.mergeEnv {

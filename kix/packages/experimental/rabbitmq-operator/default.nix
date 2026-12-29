@@ -266,13 +266,7 @@ in
 
         certCrds = certManager.out.crds;
 
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
 
         webhookEntry = type: {
           name = "${if type == "mutate" then "m" else "v"}rabbitmqcluster-v1beta1.kb.io";

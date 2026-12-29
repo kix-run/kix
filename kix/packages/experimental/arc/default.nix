@@ -352,13 +352,7 @@ in
       let
         hasMetrics = config.metrics.enabled && prometheus != null;
 
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
         clusterRbac = scope.rbac.mkClusterRoleSet scope {
           inherit subjects;
           roles.${name} = clusterRules;
@@ -434,14 +428,11 @@ in
           name = "${name}-listener-egress";
           operandOf = self.deployment;
           selector = listenerSelector;
-          egress =
-            (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-              intents.listener.egress = [
-                { to = "dns"; }
-                { to = "apiserver"; }
-              ]
-              ++ githubEgress;
-            }).egressRules;
+          intents.egress = [
+            { to = "dns"; }
+            { to = "apiserver"; }
+          ]
+          ++ githubEgress;
         };
 
         runnerSet = import ./runner-set.nix {

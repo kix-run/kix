@@ -222,13 +222,7 @@ in
           } config.env
         );
 
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
 
         podLabels = scope.selectorLabels;
 

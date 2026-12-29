@@ -550,15 +550,11 @@ in
         # The containers read these Secrets as env, which a running pod never
         # re-reads. A `secret-ref` has no hash, because its data lives
         # outside Kix; it rolls through reloader's `withReloadOn`.
-        depHash =
-          n: d:
-          lib.optionalAttrs (d.out ? contentHash) {
-            "checksum/${n}" = d.out.contentHash;
-          };
-        podAnnotations =
-          depHash "database" database.out.credentials
-          // depHash "encryption-key" ek
-          // lib.optionalAttrs valkeyAuth (depHash "valkey-password" redis.out.credentials);
+        podAnnotations = kix.checksums {
+          database = database.out.credentials;
+          encryption-key = ek;
+          valkey-password = if valkeyAuth then redis.out.credentials else null;
+        };
 
         # The broker accepts connections from 127.0.0.1 only, so a random
         # token per pod authenticates the sidecar without a Secret. The init

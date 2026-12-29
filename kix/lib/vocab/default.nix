@@ -54,6 +54,7 @@ let
     providedLoadBalancerClass = markers.mkProvidedLoadBalancerClass;
 
     inherit (mounts) mount withMounts withMountsOn;
+    inherit (import ./checksums.nix { inherit lib; }) checksums;
     options = import ./options.nix { inherit lib; };
     healthCheck = import ./health-check.nix { inherit lib; };
     webhookCheck = import ./webhook-check.nix { inherit lib; };
@@ -76,9 +77,10 @@ let
       toleration = toleration.type;
     };
     storage = {
-      # Render StorageClasses from `kix.types.storageClass` values and pick the
-      # default class for consumers that do not name one (`vocab/storage-class.nix`).
-      inherit (storageClass) mkClasses;
+      # Render StorageClasses from `kix.types.storageClass` values, pick the
+      # default class for consumers that do not name one, and choose the class
+      # of a package's claims (`vocab/storage-class.nix`).
+      inherit (storageClass) mkClasses classNameFor;
       # Check and render a CSI driver's VolumeSnapshotClasses from
       # `kix.types.volumeSnapshotClass` values (`vocab/snapshot-class.nix`).
       inherit (snapshotClass) snapshotClassProblems mkSnapshotClasses;

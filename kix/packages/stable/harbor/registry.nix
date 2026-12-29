@@ -45,14 +45,12 @@ let
     ca
     redisServer
     valkeySecret
-    checksumOf
     reloadOn
     redisAuth
     redisSentinel
     redisTls
     redisAddr
     redisPasswordRef
-    valkeyChecksum
     caTrust
     componentSelector
     componentLabels
@@ -459,13 +457,13 @@ in
         # Two pods on one claim cannot run at once; pods on a bucket can.
         strategy.type = if onBucket then "RollingUpdate" else "Recreate";
         selector.matchLabels = componentSelector "registry";
-        template.metadata.annotations = {
-          "checksum/config" = self.registryConfigMap.out.contentHash;
-        }
-        // checksumOf "harbor-secrets" secrets
-        // checksumOf "ca-bundle" ca
-        // valkeyChecksum
-        // checksumOf "s3-credentials" credentials;
+        template.metadata.annotations = kix.checksums {
+          config = self.registryConfigMap;
+          harbor-secrets = secrets;
+          ca-bundle = ca;
+          valkey-password = valkeySecret;
+          s3-credentials = credentials;
+        };
         template.spec = harborPodDefaults // {
           securityContext = harborPodDefaults.securityContext // {
             fsGroupChangePolicy = "OnRootMismatch";

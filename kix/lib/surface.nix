@@ -56,6 +56,7 @@ let
     argValues = packages;
     availability = packages;
     checkSecretKeys = packages;
+    checksums = packages;
     contracts = packages;
     durations = packages;
     endpoints = packages;

@@ -476,13 +476,7 @@ in
           ];
         };
 
-        storageClassName =
-          if config.storage.storageClassName != null then
-            config.storage.storageClassName
-          else if storageClasses != null then
-            storageClasses.out.storageClassName
-          else
-            null;
+        storageClassName = kix.storage.classNameFor config.storage.storageClassName storageClasses;
 
         memoryLimit = config.resources.limits.memory or null;
 
@@ -686,13 +680,11 @@ in
               podManagementPolicy = "Parallel";
               selector.matchLabels = scope.selectorLabels;
               template = {
-                metadata.annotations = {
-                  "checksum/configMap" = self.configMap.out.contentHash;
-                }
                 # A secret-ref has no contentHash, so a rotation of that
                 # Secret does not roll the pods.
-                // lib.optionalAttrs (auth.out ? contentHash) {
-                  "checksum/natsAuth" = auth.out.contentHash;
+                metadata.annotations = kix.checksums {
+                  inherit (self) configMap;
+                  natsAuth = auth;
                 };
                 spec = {
                   automountServiceAccountToken = false;

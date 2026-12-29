@@ -256,13 +256,7 @@ in
         ];
         coordination = group "coordination.k8s.io" [ "leases" ];
 
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = scope.namespaceName;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
 
         leaderElection = "leader election keeps one replica active, and the leader-election Role only grants access to Lease \"${name}\" in namespace \"${scope.namespaceName}\".";
         metricsServer = "the probes and the ServiceMonitor connect to the HTTPS server on 0.0.0.0:${toString metricsPort}.";

@@ -381,13 +381,7 @@ in
         # Upstream's examples/standard/cluster-role.yaml without tokenreviews
         # and subjectaccessreviews, which only `--auth-filter` uses.
         clusterRoles = mkClusterRoleSet scope {
-          subjects = [
-            {
-              kind = "ServiceAccount";
-              name = self.serviceAccount.out.name;
-              namespace = scope.namespaceName;
-            }
-          ];
+          subjects = [ self.serviceAccount ];
           labels = scope.selectorLabels;
           roles = {
             "${name}" = grant (

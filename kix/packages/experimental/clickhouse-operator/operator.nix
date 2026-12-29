@@ -27,7 +27,6 @@
 }:
 let
   name = scope.instanceName;
-  ns = scope.namespaceName;
 
   labels = {
     "app.kubernetes.io/name" = "clickhouse-operator";
@@ -360,13 +359,7 @@ let
   ];
 
   operatorClusterRoles = mkClusterRoleSet scope {
-    subjects = [
-      {
-        kind = "ServiceAccount";
-        name = self.operatorServiceAccount.out.name;
-        namespace = ns;
-      }
-    ];
+    subjects = [ self.operatorServiceAccount ];
     inherit labels;
     roles.${name} = grant (
       kindRules

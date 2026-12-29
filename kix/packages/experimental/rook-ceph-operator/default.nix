@@ -305,11 +305,6 @@ in
           class:
           lib.optionalAttrs (allowed == null || builtins.elem ns allowed) { priorityClassName = class; };
 
-        saSubject = account: {
-          kind = "ServiceAccount";
-          name = account.out.name;
-          namespace = ns;
-        };
         mkServiceAccount =
           accountName:
           scope.mkResource {
@@ -371,35 +366,35 @@ in
         );
 
         clusterRole = scope.rbac.mkClusterRoleSet scope {
-          subjects = [ (saSubject self.serviceAccount) ];
+          subjects = [ self.serviceAccount ];
           roles = {
             "${name}-global" = rulesOf ./rbac/clusterrole-rook-ceph-global.json;
             "${name}-system" = rulesOf ./rbac/clusterrole-rook-ceph-system.json;
           };
         };
         role = scope.rbac.mkRoleSet scope {
-          subjects = [ (saSubject self.serviceAccount) ];
+          subjects = [ self.serviceAccount ];
           roles."${name}-system" = rulesOf ./rbac/role-rook-ceph-system.json;
         };
         csiOperatorClusterRole = scope.rbac.mkClusterRoleSet scope {
-          subjects = [ (saSubject self.csiOperatorServiceAccount) ];
+          subjects = [ self.csiOperatorServiceAccount ];
           roles."${name}-csi-manager" = rulesOf ./rbac/clusterrole-ceph-csi-manager-role.json;
         };
         csiOperatorRole = scope.rbac.mkRoleSet scope {
-          subjects = [ (saSubject self.csiOperatorServiceAccount) ];
+          subjects = [ self.csiOperatorServiceAccount ];
           roles."${name}-csi-leader-election" = rulesOf ./rbac/role-ceph-csi-leader-election-role.json;
         };
         driverClusterRoles = lib.mapAttrs (
           key: account:
           scope.rbac.mkClusterRoleSet scope {
-            subjects = [ (saSubject account) ];
+            subjects = [ account ];
             roles."${name}-csi-${key}" = rulesOf (./rbac + "/clusterrole-ceph-csi-${key}-cr.json");
           }
         ) self.driverServiceAccounts;
         driverRoles = lib.mapAttrs (
           key: account:
           scope.rbac.mkRoleSet scope {
-            subjects = [ (saSubject account) ];
+            subjects = [ account ];
             roles."${name}-csi-${key}" = rulesOf (./rbac + "/role-ceph-csi-${key}-r.json");
           }
         ) self.driverServiceAccounts;

@@ -442,13 +442,7 @@ in
         };
       }
       // scope.rbac.mkClusterRoleSet scope {
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = scope.namespaceName;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
         roles.${scope.instanceName} = grant [
           (
             [

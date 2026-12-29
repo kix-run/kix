@@ -57,14 +57,6 @@ rec {
     readOnlyRootFilesystem = true;
   };
 
-  subjectsFor = sa: [
-    {
-      kind = "ServiceAccount";
-      name = sa.out.name;
-      namespace = ns;
-    }
-  ];
-
   # Read the `controllerCredentials` dependency. The controller calls the
   # cloud that each store names, so only a store knows the cloud, and the
   # package publishes the identity's cloud as `out.identityCloud`. Upstream

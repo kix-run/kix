@@ -274,13 +274,7 @@ in
 
         image = kix.image.ref config.image;
 
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = scope.namespaceName;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
 
         snapshotCrd = snapshotController.out.crds.VolumeSnapshot;
 

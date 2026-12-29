@@ -522,13 +522,7 @@ in
               fix = "Remove extraSpec.tls.mode to require TLS, or set it to \"preferTLS\" to accept connections without TLS too.";
             };
 
-        storageClass =
-          if config.storage.storageClass != null then
-            config.storage.storageClass
-          else if storageClasses != null then
-            storageClasses.out.storageClassName
-          else
-            null;
+        storageClass = kix.storage.classNameFor config.storage.storageClass storageClasses;
 
         bk = config.backup;
         backupOn = bk != null;
@@ -1250,9 +1244,7 @@ in
                 template = {
                   metadata = {
                     labels = exporterLabels;
-                    annotations = lib.filterAttrs (_: v: v != null) {
-                      "checksum/system-users" = users.out.contentHash or null;
-                    };
+                    annotations = kix.checksums { system-users = users; };
                   };
                   spec = {
                     automountServiceAccountToken = false;

@@ -181,9 +181,7 @@ in
                   fix = "Set replicas to 1 or higher, omit replicas to use the default, or remove this instance to stop the tunnel.";
                 };
             selector.matchLabels = scope.selectorLabels;
-            template.metadata.annotations = lib.optionalAttrs kixBuilt {
-              "checksum/tunnel-token" = token.out.contentHash;
-            };
+            template.metadata.annotations = kix.checksums { tunnel-token = token; };
             template.spec = {
               automountServiceAccountToken = false;
               # Matches cloudflared's `--grace-period` default of 30s, the
