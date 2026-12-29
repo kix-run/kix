@@ -141,7 +141,7 @@ root = {
 | `root` field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `resource` | resource | Required | Primary resource of the package. Must also be assigned to a named attribute in `build` (for example, `service = ...; root = self.service;`). |
-| `requires` | list of resources | `[ ]` | Additional resources that must be ready before the package instance is considered ready. An entry can be null, for a part that the package leaves out. Any other value that is not a resource fails the build with `[K1631]`. |
+| `requires` | list of resources | `[ ]` | Additional resources that must be ready before the package instance is considered ready. An entry can also be a dependency, or null for a part that the package leaves out. Any other value fails the build with `[K1631]`. |
 | `postHooks` | list of resources | `[ ]` | Post-deployment resources (such as `kix.healthCheck` jobs) that run after `root.resource` and `requires` are ready. Takes the same entries as `requires`. |
 | `out` | attrset | `{ }` | Extra fields merged onto `root.resource.out` and promoted to the top level of the dependency object passed to consumers. |
 

@@ -57,8 +57,8 @@ let
   );
 in
 {
-  # A null `requires` entry is skipped, as `mkResource` skips it. A required resource's checksum annotation is named after its
-  # kind and name.
+  # A null `requires` entry is skipped, as `mkResource` skips it. A required
+  # resource's checksum annotation is named after its kind and name.
   lib-health-check-requires-names-checksums =
     let
       annotations = job.spec.template.metadata.annotations;

@@ -381,8 +381,8 @@ in
           requires = [
             self.csiController
             self.csiNode
-          ]
-          ++ lib.optional (self.nodeLabels != null) self.nodeLabels;
+            self.nodeLabels
+          ];
         };
 
         key = c.poolKey poolEncryptionKey;

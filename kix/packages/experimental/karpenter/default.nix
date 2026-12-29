@@ -616,7 +616,10 @@ in
 
         root = {
           resource = self.deployment;
-          requires = [ self.adminRole ] ++ lib.optional (self.metricsService != null) self.metricsService;
+          requires = [
+            self.adminRole
+            self.metricsService
+          ];
           out = {
             crds = {
               NodePool = self.crds.nodePools;

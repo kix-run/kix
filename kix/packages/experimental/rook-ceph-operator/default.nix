@@ -888,7 +888,7 @@ in
             self.csiOperator
           ]
           ++ builtins.attrValues self.driverResources
-          ++ lib.optional (self.metricsService != null) self.metricsService;
+          ++ [ self.metricsService ];
           out = {
             crds = {
               CephCluster = self.crds.cephClusters;
