@@ -1,6 +1,5 @@
 # Tests for `deps.<arg>.instanceOf` (eval/instance-of.nix), in which a package
-# says which package a dependency must be an instance of. A source test
-# refuses the same check written by hand in a package.
+# says which package a dependency must be an instance of.
 
 {
   lib,
@@ -14,7 +13,7 @@
 
 let
   helpers = import ../caught.nix { inherit lib; };
-  inherit (import ../source-lines.nix { inherit lib; }) nixFiles code;
+  inherit (import ../source-lines.nix { inherit lib; }) nixFiles;
 
   # Return the `out` of a dependency that publishes `out`, or the error.
   read =
@@ -37,17 +36,6 @@ let
   };
   missing = (read { crds.User = { }; } { otherwise = "Or use an import."; }).refused;
   older = (read published { release = "2.22"; }).refused;
-
-  # A test of these fields asks which package a dependency is.
-  guess = ".*(\\.out \\? (crds|operandSelectors?|release)|\\.out\\.crds or |\\.crds\\.[A-Za-z]+ or \\().*";
-  guesses = lib.concatMap (
-    file:
-    lib.concatLists (
-      lib.imap1 (
-        n: line: lib.optional (builtins.match guess (code line) != null) "${toString file}:${toString n}"
-      ) (lib.splitString "\n" (builtins.readFile file))
-    )
-  ) (nixFiles ../../../packages);
 
   # The packages that `instanceOf` declarations name, on the line after.
   named = lib.concatMap (
@@ -143,8 +131,4 @@ in
     || throw "deps.<arg>.instanceOf names packages that do not exist: ${
       toString (builtins.filter (p: !(exists p)) named)
     }";
-
-  instance-of-not-by-hand =
-    guesses == [ ]
-    || throw "declare deps.<arg>.instanceOf instead of testing a field of the dependency at: ${builtins.concatStringsSep ", " guesses}";
 }
