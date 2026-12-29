@@ -1223,19 +1223,6 @@ fn observed_generation<'a>(
     }
 }
 
-/// Return the generation that `obj`'s status reports: in the field its
-/// declared readiness names, or in `status.observedGeneration` for an object
-/// with no declaration.
-pub(super) fn status_observed_generation(obj: &DynamicObject) -> Option<i64> {
-    let field = declared_readiness(obj)
-        .map(|rule| rule.generation)
-        .unwrap_or_default();
-    match observed_generation(&obj.data, &field, None) {
-        Observed::At(generation) => Some(generation),
-        Observed::Unreported | Observed::Missing(_) => None,
-    }
-}
-
 /// Format the suffix appended to a readiness message when the status
 /// predates `generation`, or when the declared generation field is absent.
 fn stale_note(generation: Option<i64>, observed: Observed<'_>) -> String {

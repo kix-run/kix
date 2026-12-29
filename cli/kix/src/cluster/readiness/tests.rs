@@ -3040,18 +3040,36 @@ fn declared_failure_follows_the_generation_field() {
     assert!(declared_failure(&obj(2), gk("VirtualMachine"), None).is_none());
 }
 
-// The progress fingerprint tracks the declared field, so a controller that
-// catches up counts as progress.
+// The status counts as progress wherever it changes, except for its times.
 #[test]
-fn progress_fingerprint_follows_the_generation_field() {
-    let behind = running_vm(3, 2, json!([]));
-    let current = running_vm(3, 3, json!([]));
-    let fp = |obj: &DynamicObject| progress_fingerprint(obj, gk("VirtualMachine"), &[]);
-    assert!(fp(&behind).contains("og=2"), "got: {}", fp(&behind));
-    assert!(fp(&current).contains("og=3"));
+fn progress_fingerprint_follows_the_status_without_its_times() {
+    let fp = |status: Value| {
+        let obj = make_obj(json!({"metadata": {"name": "demo"}, "status": status}));
+        progress_fingerprint(&obj, gk("Gizmo"), &[])
+    };
+    let before = fp(json!({
+        "phase": "Running",
+        "lastSeen": "2026-12-29T10:35:00Z",
+        "conditions": [{"type": "Synced", "lastTransitionTime": "2026-12-29T10:35:00Z"}],
+        "checks": ["2026-12-29T10:35:00.123456789+01:00"],
+    }));
+    let later = fp(json!({
+        "phase": "Running",
+        "lastSeen": "2026-12-29T10:36:00Z",
+        "conditions": [{"type": "Synced", "lastTransitionTime": "2026-12-29T10:36:00Z"}],
+        "checks": ["2026-12-29T10:36:00.123456789+01:00"],
+    }));
+    assert_eq!(before, later);
+    let moved = fp(json!({
+        "phase": "Running",
+        "updated": 1,
+        "conditions": [{"type": "Synced"}],
+        "checks": [],
+    }));
+    assert_ne!(before, moved);
 }
 
-mod pending_restart_waits {
+mod custom_resource_waits {
     use super::*;
     use crate::cluster::fake_api::{FakeApi, TWO_VERSION_GROUP};
 
@@ -3149,6 +3167,96 @@ mod pending_restart_waits {
             panic!("expected a timeout, got {result:?}");
         };
         assert!(message.contains("observed generation 2 of 3"), "{message}");
+    }
+
+    /// Change the status of `demo` at each of these seconds after now.
+    fn change_status_at(
+        api: &FakeApi,
+        seconds: impl IntoIterator<Item = u64>,
+        change: impl Fn(u64, &mut Value) + Send + 'static,
+    ) {
+        let api = api.clone();
+        let seconds: Vec<u64> = seconds.into_iter().collect();
+        tokio::spawn(async move {
+            let start = tokio::time::Instant::now();
+            for at in seconds {
+                tokio::time::sleep_until(start + Duration::from_secs(at)).await;
+                api.patch_object("Gizmo", "demo", |g| change(at, &mut g["status"]));
+            }
+        });
+    }
+
+    /// An operator that replaces two replicas one after the other keeps the
+    /// compared word and the observed generation until both are done, which
+    /// takes longer than the idle budget. It counts each finished replica in
+    /// another field.
+    #[tokio::test(start_paused = true)]
+    async fn a_rolling_update_that_counts_its_replicas_is_not_idle() {
+        let mut updating = gizmo(
+            7,
+            json!({"status": "InProgress", "observedGeneration": 6, "hosts": 2}),
+        );
+        updating["metadata"]["annotations"][keys::READINESS] =
+            json!(r#"{"path":"/status/status","equals":"Completed"}"#);
+        let api = FakeApi::new([updating]);
+        change_status_at(&api, [125, 230], |at, status| {
+            if at == 125 {
+                status["hostsCompleted"] = json!(1);
+            } else {
+                *status = json!({
+                    "status": "Completed",
+                    "observedGeneration": 7,
+                    "hosts": 2,
+                    "hostsCompleted": 2,
+                });
+            }
+        });
+        let started = tokio::time::Instant::now();
+        assert_eq!(wait(&api).await, ReadinessResult::Ready);
+        assert!(started.elapsed() > DEFAULT_TIMEOUT);
+    }
+
+    /// Return how a wait for a Gizmo ends when its controller writes `value`
+    /// to its status every ten seconds and never gets further.
+    async fn wait_while_status_ticks(value: fn(u64) -> Value) -> (Duration, String) {
+        let api = FakeApi::new([gizmo(
+            3,
+            json!({"printableStatus": "Starting", "desiredGeneration": 3}),
+        )]);
+        change_status_at(&api, (0..600).step_by(10), move |at, status| {
+            status["tick"] = value(at);
+        });
+        match wait(&api).await {
+            ReadinessResult::TimedOut { elapsed, message } => (elapsed, message),
+            other => panic!("expected a timeout, got {other:?}"),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_status_whose_time_alone_changes_is_idle() {
+        let (elapsed, message) = wait_while_status_ticks(|at| {
+            json!(format!("2026-12-29T10:{:02}:{:02}Z", at / 60, at % 60))
+        })
+        .await;
+        // The first write adds the field, so the idle budget may start one
+        // poll late.
+        assert!(
+            elapsed <= DEFAULT_TIMEOUT + Duration::from_secs(4),
+            "{elapsed:?}"
+        );
+        assert!(message.contains("no readiness progress for"), "{message}");
+    }
+
+    /// A counter that never stops keeps the wait from being idle, so the
+    /// total limit ends it.
+    #[tokio::test(start_paused = true)]
+    async fn a_status_that_never_settles_ends_at_the_total_limit() {
+        let (elapsed, message) = wait_while_status_ticks(|at| json!(at)).await;
+        assert_eq!(elapsed.as_secs(), 300);
+        assert!(
+            message.contains("still not ready after 300s in total"),
+            "{message}"
+        );
     }
 }
 

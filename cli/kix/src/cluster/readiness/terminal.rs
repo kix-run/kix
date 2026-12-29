@@ -9,7 +9,7 @@ use kube::{
 };
 use serde_json::Value;
 
-use super::declared::{readiness_message, status_observed_generation};
+use super::declared::readiness_message;
 use super::identity::{classify_pod_identity, identity_env};
 use crate::manifest::kinds::{self, GroupKind};
 
@@ -1202,12 +1202,16 @@ pub(super) fn statefulset_held_pods(sts: &DynamicObject, pods: &[Value]) -> Opti
 /// forward progress and resets the idle timer. Kix declares a no-progress
 /// timeout only if the fingerprint remains unchanged for the full idle budget.
 ///
-/// Includes the readiness message (which encodes per-kind counters), the
-/// observed generation (`status.observedGeneration`, or the field a declared
-/// readiness names), and aggregated pod state: phase counts, total restart
-/// count, and distinct waiting reasons. Excludes timestamps and other
-/// frequently changing fields so controller reconcile loops do not register as
-/// forward progress on their own.
+/// Includes the readiness message, the object's status without its times
+/// ([`without_times`]), and aggregated pod state: phase counts, total restart
+/// count, and distinct waiting reasons. The whole status counts because the
+/// field a readiness rule compares can hold one word, such as `InProgress`,
+/// for a rolling update of many pods, while the controller counts the
+/// finished pods in another field.
+///
+/// A status can also change without progress, such as a retry counter. It
+/// then keeps the idle timer from running out, and the total limit
+/// ([`super::total_limit`]) ends the wait.
 pub(super) fn progress_fingerprint(
     obj: &DynamicObject,
     kind: GroupKind<'_>,
@@ -1215,11 +1219,11 @@ pub(super) fn progress_fingerprint(
 ) -> String {
     use std::collections::BTreeMap;
 
-    let mut parts: Vec<String> = Vec::with_capacity(4);
+    let mut parts: Vec<String> = Vec::with_capacity(5);
     parts.push(readiness_message(obj, kind));
 
-    if let Some(g) = status_observed_generation(obj) {
-        parts.push(format!("og={g}"));
+    if let Some(status) = obj.data.get("status") {
+        parts.push(format!("status={}", without_times(status)));
     }
 
     if !pods.is_empty() {
@@ -1269,4 +1273,26 @@ pub(super) fn progress_fingerprint(
     }
 
     parts.join("|")
+}
+
+/// Return `status` without the strings that are an RFC 3339 time. A
+/// controller that only writes when it last looked made no progress.
+fn without_times(status: &Value) -> Value {
+    let is_time = |v: &Value| {
+        v.as_str()
+            .is_some_and(|s| chrono::DateTime::parse_from_rfc3339(s).is_ok())
+    };
+    match status {
+        Value::Object(fields) => fields
+            .iter()
+            .filter(|(_, v)| !is_time(v))
+            .map(|(k, v)| (k.clone(), without_times(v)))
+            .collect(),
+        Value::Array(items) => items
+            .iter()
+            .filter(|v| !is_time(v))
+            .map(without_times)
+            .collect(),
+        other => other.clone(),
+    }
 }
