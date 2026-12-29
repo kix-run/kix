@@ -1,4 +1,4 @@
-# External Secrets Operator admission webhook, cert-controller, and webhook check Job.
+# External Secrets Operator admission webhook and cert-controller.
 
 {
   self,

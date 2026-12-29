@@ -12,8 +12,9 @@ in
 {
   # Return a list of `{ crd; spec; }`. The Job creates one custom resource of
   # each `crd` with a server-side dry run, so the API server stores nothing.
-  # A dry run succeeds only when the API server can call the webhooks of the
-  # kind and trusts their certificate.
+  # While a webhook with `failurePolicy: Fail` does not answer, the dry run
+  # fails. A webhook with `failurePolicy: Ignore`, or one the operator has not
+  # registered yet, does not make it fail.
   objects,
   # Return what the answer of the webhooks depends on, by name: the workload,
   # the Service, and the webhook configurations. The Job runs again when one
@@ -44,6 +45,25 @@ let
   # ConfigMap and the role need no CRD, and the Job depends on it through a
   # checksum.
   plain = builtins.unsafeDiscardStringContext;
+  wanted = objects ctx;
+  kinds = map (o: o.crd.manifest.spec.names.kind) wanted;
+  problem =
+    if wanted == [ ] then
+      "returns no custom resource"
+    else if lib.any (o: o.crd.manifest.kind != "CustomResourceDefinition") wanted then
+      "has a `crd` that scope.mkCRD did not build, so the Job cannot read its names"
+    else if lib.unique kinds != kinds then
+      "returns two custom resources of one kind"
+    else
+      null;
+  checked =
+    if problem != null then
+      scope.fail {
+        message = "`objects` of kix.webhookCheck ${problem}.";
+        fix = "Return one `{ crd; spec; }` for each kind that the webhooks handle, with a `crd` from scope.mkCRD.";
+      }
+    else
+      wanted;
   tried = map (
     { crd, spec }:
     let
@@ -66,7 +86,7 @@ let
         // lib.optionalAttrs (!clusterScoped) { namespace = scope.namespaceName; };
       };
     }
-  ) (objects ctx);
+  ) checked;
 
   mkRoles =
     if lib.any (t: t.clusterScoped) tried then

@@ -1,5 +1,5 @@
-# The admission webhook of mariadb-operator, the cert-controller that issues
-# its certificate, and the Job that checks the webhook answers.
+# The admission webhook of mariadb-operator, and the cert-controller that
+# issues its certificate.
 
 {
   group,

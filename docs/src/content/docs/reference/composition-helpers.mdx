@@ -465,7 +465,9 @@ Like every Job Kix builds, the finished Job stays on the cluster until a later b
 
 ## webhookCheck
 
-`kix.webhookCheck` is a composable `build` list entry for an operator with admission webhooks. It returns the Job `webhookCheck`, named `"${scope.instanceName}-webhook-check"`, and the parts the Job needs: `webhookCheckServiceAccount`, `webhookCheckRole`, and `webhookCheckManifest`. The Job creates one custom resource of each kind in `objects` with `kubectl create --dry-run=server`, so the API server stores nothing. The command succeeds only when the API server can call the webhooks of that kind and trusts their certificate. Until then, the container restarts with a growing delay, for about 15 minutes.
+`kix.webhookCheck` is a composable `build` list entry for an operator with admission webhooks. It returns the Job `webhookCheck`, named `"${scope.instanceName}-webhook-check"`, and the parts the Job needs: `webhookCheckServiceAccount`, `webhookCheckRole`, and `webhookCheckManifest`. The Job creates one custom resource of each kind in `objects` with `kubectl create --dry-run=server`, so the API server stores nothing. The command fails while the API server cannot call a webhook of that kind, or does not trust its certificate. The container then restarts with a growing delay, for about 15 minutes.
+
+The Job proves this only for a webhook with `failurePolicy: Fail` whose configuration the package applies itself. The API server skips a webhook with `failurePolicy: Ignore` that does not answer, and it does not know about a webhook that the operator registers later. For such an operator, write a Job that checks what the webhook changes in the object, as `stackgres-operator` does.
 
 Pass the Job in [`crRequires`](/docs/reference/secrets-crds-and-rbac/#wait-for-an-admission-webhook-crrequires) on every CRD the webhooks handle, and in the `postHooks` of `root`, so that it also runs when the cluster has no custom resource of the operator.
 
@@ -511,8 +513,8 @@ build = [
 
 | Argument | Type | Default | Description |
 | --- | --- | --- | --- |
-| `objects` | `({ self, config, deps }: list of { crd; spec; })` | Required | Custom resources that the Job tries to create. `crd` is a CRD of the package built with `scope.mkCRD`, and `spec` is the smallest spec the webhooks accept. |
-| `rerunOn` | `({ self, config, deps }: attrset of resources)` | Required | Resources the answer depends on: the workload that serves the webhooks, its Service, and the webhook configurations. The Job runs again when one of them, or a CRD of `objects`, changes. Each name becomes a `checksum/<name>` annotation on the Job's pod template. |
+| `objects` | `({ self, config, deps }: list of { crd; spec; })` | Required | Custom resources that the Job tries to create. `crd` is a CRD of the package built with `scope.mkCRD`, and `spec` is the smallest spec the webhooks accept. List each kind once. |
+| `rerunOn` | `({ self, config, deps }: attrset of resources)` | Required | Resources the answer depends on: the workload that serves the webhooks, its Service, and the webhook configurations. The Job runs again when one of them, or a CRD of `objects`, changes. Each name becomes a `checksum/<name>` annotation on the Job's pod template. The name `crd` is taken. |
 | `requires` | `({ self, config, deps }: list)` | `_: [ ]` | Extra resources the Job must wait for. |
 | `labels` | attrset or `null` | `null` (uses `app.kubernetes.io/name = "<instance>-webhook-check"`) | Labels of the parts and of the Job's pod. |
 
