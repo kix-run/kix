@@ -30,6 +30,9 @@
 #     used by the victoria-metrics-{cluster,agent,alert} packages
 #   out.mkVMServiceScrape / mkVMPodScrape / mkVMNodeScrape / mkVMRule / mkVMProbe
 #     native scrape/rule CRs
+#   out.mkKubeletScrapes
+#     the parts that scrape every kubelet, for prometheus-default-rules
+#     (prometheus-operator answers the same name)
 #   out.version the operator version `image.tag` names
 #
 # Alerts (a VMRule `<instance>-alerts`, which vmalert evaluates and a
@@ -51,6 +54,7 @@
 let
   release = "v0.76.0";
   inherit (import ./kinds.nix) promCompatDefs;
+  inherit (import ./monitor-fields.nix { inherit lib; }) kubeletScrapes;
 
   # Removed options and what replaces each. They stay declared, hidden, so
   # that setting one fails with the replacement.
@@ -308,6 +312,7 @@ in
             mkVMServiceScrape = self.crds.vmServiceScrapes.out.mkCR;
             mkVMPodScrape = self.crds.vmPodScrapes.out.mkCR;
             mkVMNodeScrape = self.crds.vmNodeScrapes.out.mkCR;
+            mkKubeletScrapes = kubeletScrapes self.crds.vmNodeScrapes.out.mkCR;
             mkVMRule = self.crds.vmRules.out.mkCR;
             mkVMProbe = self.crds.vmProbes.out.mkCR;
             # Kinds marked indexer-floor-only in kinds.nix (VMScrapeConfig,
