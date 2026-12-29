@@ -368,12 +368,12 @@ rec {
   };
 
   # Options read by `kix.webhookCheck` for operators with admission webhooks.
-  webhookCheck.image = image {
-    repository = "registry.k8s.io/kubectl";
-    tag = "v1.37.1";
-    digest = "sha256:b7cab618e281b1ee7484e7b706a96e2135fbb6e072c2a573a7dab4e87d7f2385";
-    description = "Image of the webhook-check Job. Its entrypoint must be kubectl.";
-  };
+  webhookCheck.image = image (
+    (lib.importJSON ./images/pins.json).kubectl
+    // {
+      description = "Image of the webhook-check Job. Its entrypoint must be kubectl.";
+    }
+  );
 
   # Options read by `kix.healthCheck` for packages that define a post-deploy
   # probe.
