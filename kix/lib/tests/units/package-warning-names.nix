@@ -6,19 +6,14 @@
 
 {
   lib,
-  k8s,
   mkCluster,
   kixlib,
+  failedOf,
   ...
 }:
 
 let
   helpers = import ../caught.nix { inherit lib; };
-  evalCaught = helpers.loadCaught ../../eval {
-    inherit lib k8s;
-    self = ../../../..;
-    kixlib = helpers.loadCaught ../../vocab { inherit lib; };
-  };
   errors = import ../../core/error.nix { inherit lib; };
   registry = import ../../rules/registry.nix { inherit lib; };
   sourceLines = import ../source-lines.nix { inherit lib; };
@@ -93,12 +88,6 @@ let
   # The names of the warnings the instance `a/shop` raised.
   ownOf = cluster: builtins.filter (w: (w.instance or null) == "a/shop") cluster.diagnostics.warnings;
   rulesOf = cluster: map (w: w.rule) (ownOf cluster);
-  failedOf =
-    modules:
-    (evalCaught.buildCluster {
-      name = "test";
-      inherit modules;
-    }).diagnostics.failedAssertions;
   textOf = a: "${a.message} ${a.fix or ""}";
   # True when the cluster fails the build with an assertion whose text
   # holds every string in `needles`.

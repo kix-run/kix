@@ -21,6 +21,9 @@
   alertRulesOf,
   allSelect,
   prometheusStub,
+  cilium,
+  failedMessages,
+  sourceUrls,
   ...
 }:
 
@@ -28,37 +31,7 @@ let
   operatorPackage = import ../../../packages/experimental/rabbitmq-operator;
   clusterPackage = import ../../../packages/experimental/rabbitmq-cluster;
   certManagerPackage = import ../../../packages/experimental/cert-manager;
-  ciliumPackage = import ../../../packages/experimental/cilium;
 
-  # A package's failed assertion messages for `config`, evaluated against
-  # its options. Throws lose their message in tryEval, so the tests read
-  # message text from assertions and check build throws with evalFails.
-  failedMessages =
-    {
-      package,
-      instanceName,
-      namespaceName ? "messaging",
-      config ? { },
-    }:
-    let
-      attrs = eval.callPackagePhase1 {
-        inherit package;
-        scope = { inherit instanceName namespaceName; };
-      };
-      evaluated = eval.evaluateInstanceConfig {
-        packageOptions = attrs.options;
-        instCfg.config.imports = [ config ];
-        inherit namespaceName instanceName;
-      };
-    in
-    map (a: a.message) (
-      builtins.filter (a: !a.assertion) (
-        attrs.assertions {
-          config = evaluated;
-          deps = { };
-        }
-      )
-    );
   says = fragment: messages: builtins.any (m: lib.hasInfix fragment m) messages;
   clusterMessages =
     config:
@@ -143,19 +116,6 @@ let
   dependsOn = m: m.metadata.annotations.${kixKeys.dependsOn} or "";
   withPrometheus.instances.monitoring.prometheus.package = prometheusStub;
 
-  # Cilium as the enforcer, as the environment's CNI.
-  cilium = {
-    cluster.roles.cni = {
-      binding = "shadowable";
-      provider = "cilium (environment)";
-    };
-    networkPolicy.enable = true;
-    instances.net.cilium.package = ciliumPackage;
-    instances.net.platform-cilium.package = eval.mkImport {
-      roles = [ "cni" ];
-      out.helmChartConfig = null;
-    };
-  };
 in
 {
   # Every RabbitmqCluster waits for the webhook check, and the check is a
@@ -272,13 +232,6 @@ in
   # The vendored definition and roles come from the package's release.
   rabbitmq-operator-sources-match-release =
     let
-      urls =
-        file:
-        builtins.filter (l: l != "" && !lib.hasPrefix "#" l) (
-          map (l: builtins.head (lib.splitString " " (lib.trim l))) (
-            lib.splitString "\n" (builtins.readFile file)
-          )
-        );
       release =
         (operatorPackage {
           scope = {
@@ -291,7 +244,7 @@ in
         }).meta.version;
       dir = ../../../packages/experimental/rabbitmq-operator;
       stray = builtins.filter (u: !(lib.hasInfix "/v${release}/" u)) (
-        urls (dir + "/crds/sources.txt") ++ urls (dir + "/rbac/sources.txt")
+        sourceUrls (dir + "/crds/sources.txt") ++ sourceUrls (dir + "/rbac/sources.txt")
       );
     in
     stray == [ ] || throw "sources.txt URLs not at ${release}: ${builtins.toJSON stray}";

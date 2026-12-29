@@ -6,20 +6,13 @@
   eval,
   mkCluster,
   evalFails,
+  evalCaught,
   ...
 }:
 
 let
   inherit (import ../../core/kubernetes.nix) window minimum;
 
-  # The evaluator loaded so that a failed assertion does not stop the
-  # build, which leaves `diagnostics.failedAssertions` readable.
-  evalCaught = (import ../caught.nix { inherit lib; }).loadCaught ../../eval {
-    inherit lib;
-    k8s = import ../../core { inherit lib; };
-    self = ../../../..;
-    kixlib = (import ../caught.nix { inherit lib; }).loadCaught ../../vocab { inherit lib; };
-  };
   failedOn =
     k8sVersion:
     (evalCaught.buildCluster {
@@ -57,6 +50,7 @@ let
   ranges = {
     "stable/kube-state-metrics" = {
       refuses = [ "1.24" ];
+      noReason = true;
       warns = [
         "1.35"
         "1.36.4"
@@ -65,6 +59,7 @@ let
     };
     "stable/victoria-metrics-operator" = {
       refuses = [ "1.24" ];
+      noReason = true;
       accepts = [
         "1.25"
         "1.37"
@@ -72,6 +67,7 @@ let
     };
     "stable/cnpg-operator" = {
       refuses = [ "1.30" ];
+      noReason = true;
       warns = [
         "1.31"
         "1.34"
@@ -143,6 +139,7 @@ let
     };
     "experimental/envoy-gateway-controller" = {
       refuses = [ "1.33" ];
+      noReason = true;
       warns = [ "1.38" ];
       accepts = [
         "1.34"
@@ -178,7 +175,10 @@ let
       ];
     };
     "experimental/metrics-server" = {
-      warns = [ "1.33" ];
+      warns = [
+        "1.30"
+        "1.33"
+      ];
       accepts = [
         "1.34"
         "1.37"
@@ -196,6 +196,7 @@ let
     };
     "experimental/stackgres-operator" = {
       refuses = [ "1.24" ];
+      noReason = true;
       warns = [ "1.38" ];
       accepts = [
         "1.25"
@@ -206,7 +207,7 @@ let
       refuses = [ "1.24" ];
       accepts = [
         "1.25"
-        "1.37"
+        "1.40"
       ];
     };
     "experimental/traefik" = {
@@ -275,7 +276,7 @@ let
       refuses = [ "1.24" ];
       accepts = [
         "1.25"
-        "1.37"
+        "1.40"
       ];
     };
     "experimental/keycloak" = {
@@ -310,7 +311,7 @@ let
       id = "K1269";
       accepts = [
         "1.25"
-        "1.37"
+        "1.40"
       ];
     };
     "experimental/prometheus-operator" = {
@@ -318,7 +319,7 @@ let
       id = "K5992";
       accepts = [
         "1.29"
-        "1.37"
+        "1.40"
       ];
     };
     "experimental/percona-mongodb-operator" = {
@@ -360,7 +361,7 @@ let
       refuses = [ "1.24" ];
       accepts = [
         "1.25"
-        "1.37"
+        "1.40"
       ];
     };
     "experimental/clickhouse-logs" = {
@@ -387,6 +388,59 @@ let
         "1.37"
       ];
     };
+    "stable/harbor" = {
+      refuses = [ "1.19" ];
+      id = "K5312";
+      accepts = [
+        "1.20"
+        "1.38"
+      ];
+    };
+    "experimental/external-dns" = {
+      refuses = [ "1.20" ];
+      id = "K3140";
+      accepts = [
+        "1.21"
+        "1.40"
+      ];
+    };
+    "experimental/rabbitmq-operator" = {
+      refuses = [ "1.30" ];
+      id = "K5618";
+      accepts = [
+        "1.31"
+        "1.37"
+      ];
+    };
+    "experimental/volsync" = {
+      refuses = [ "1.26" ];
+      accepts = [
+        "1.27"
+        "1.38"
+      ];
+    };
+    "experimental/zfs-localpv" = {
+      refuses = [ "1.22" ];
+      accepts = [
+        "1.23"
+        "1.37.0"
+      ];
+    };
+    "experimental/loki" = {
+      refuses = [ "1.24" ];
+      id = "K0459";
+      accepts = [
+        "1.25"
+        "1.37"
+      ];
+    };
+    "experimental/cnpg-barman-cloud" = {
+      refuses = [ "1.30" ];
+      accepts = [
+        "1.31"
+        "1.40"
+      ];
+    };
   };
 
   rangeProblems =
@@ -403,7 +457,12 @@ let
           resolutionIndex.byKey = { };
         };
       refusalsAt = v: map (a: a.message) (builtins.filter (a: !a.assertion) (result v).assertions);
-      warningsAt = v: (result v).warnings;
+      warningsAt = v: map (w: w.message) (result v).warnings;
+      k8s = (metaAt path).k8s;
+      reason = k8s.reason or "";
+      source = k8s.supported.source or "";
+      # Return whether one of `messages` holds `text`, which must not be empty.
+      states = text: messages: text != "" && builtins.any (lib.hasInfix text) messages;
       problem = v: what: {
         ${if v == null then "unset" else v} =
           "${what}: refusals ${builtins.toJSON (refusalsAt v)}, warnings ${builtins.toJSON (warningsAt v)}";
@@ -413,14 +472,16 @@ let
       map (
         v:
         lib.optionalAttrs (
-          refusalsAt v == [ ] || (want ? id && !(builtins.any (lib.hasInfix "[${want.id}]") (refusalsAt v)))
-        ) (problem v "expected a refusal")
+          refusalsAt v == [ ]
+          || (!(want.noReason or false) && !(states reason (refusalsAt v)))
+          || (want ? id && !(builtins.any (lib.hasInfix "[${want.id}]") (refusalsAt v)))
+        ) (problem v "expected a refusal that gives the package's reason")
       ) (want.refuses or [ ])
       ++ map (
         v:
-        lib.optionalAttrs (refusalsAt v != [ ] || builtins.length (warningsAt v) != 1) (
-          problem v "expected one warning"
-        )
+        lib.optionalAttrs (
+          refusalsAt v != [ ] || builtins.length (warningsAt v) != 1 || !(states source (warningsAt v))
+        ) (problem v "expected one warning that gives the package's source")
       ) (want.warns or [ ])
       ++ map (
         v: lib.optionalAttrs (refusalsAt v != [ ] || warningsAt v != [ ]) (problem v "expected neither")

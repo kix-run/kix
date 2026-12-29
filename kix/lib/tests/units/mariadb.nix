@@ -21,6 +21,9 @@
   alertRulesOf,
   allSelect,
   prometheusStub,
+  cilium,
+  failedMessages,
+  sourceUrls,
   ...
 }:
 
@@ -28,41 +31,11 @@ let
   operatorPackage = import ../../../packages/experimental/mariadb-operator;
   clusterPackage = import ../../../packages/experimental/mariadb-cluster;
   databasePackage = import ../../../packages/experimental/mariadb-database;
-  ciliumPackage = import ../../../packages/experimental/cilium;
   secretPackage = import ../../../packages/stable/secret;
   secretRefPackage = import ../../../packages/stable/secret-ref;
 
   contract = kixlib.contracts.experimental.mysqlDatabase;
 
-  # A package's failed assertion messages for `config`, evaluated against
-  # its options. Build throws lose their message in tryEval, so those are
-  # checked with evalFails.
-  failedMessages =
-    {
-      package,
-      instanceName,
-      namespaceName ? "data",
-      config ? { },
-    }:
-    let
-      attrs = eval.callPackagePhase1 {
-        inherit package;
-        scope = { inherit instanceName namespaceName; };
-      };
-      evaluated = eval.evaluateInstanceConfig {
-        packageOptions = attrs.options;
-        instCfg.config.imports = [ config ];
-        inherit namespaceName instanceName;
-      };
-    in
-    map (a: a.message) (
-      builtins.filter (a: !a.assertion) (
-        attrs.assertions {
-          config = evaluated;
-          deps = { };
-        }
-      )
-    );
   says = fragment: messages: builtins.any (m: lib.hasInfix fragment m) messages;
 
   # The operator and a MariaDB `mariadb` in `data` with its passwords. `bucket`
@@ -177,20 +150,6 @@ let
   withPrometheus.instances.monitoring.prometheus.package = prometheusStub;
   atZone = lib.recursiveUpdate multiZone { cluster.availability.default = "zone"; };
 
-  # Cilium as the enforcer, as the environment's CNI.
-  cilium = {
-    cluster.roles.cni = {
-      binding = "shadowable";
-      provider = "cilium (environment)";
-    };
-    networkPolicy.enable = true;
-    instances.net.cilium.package = ciliumPackage;
-    instances.net.platform-cilium.package = eval.mkImport {
-      roles = [ "cni" ];
-      out.helmChartConfig = null;
-    };
-  };
-
   # What a kix.mkImport stand-in for a server elsewhere publishes.
   importOut = {
     host = "db.example.org";
@@ -246,13 +205,6 @@ in
   # The vendored definitions and roles come from the package's release.
   mariadb-operator-sources-match-release =
     let
-      urls =
-        file:
-        builtins.filter (l: l != "" && !lib.hasPrefix "#" l) (
-          map (l: builtins.head (lib.splitString " " (lib.trim l))) (
-            lib.splitString "\n" (builtins.readFile file)
-          )
-        );
       release =
         (operatorPackage {
           scope = {
@@ -265,7 +217,7 @@ in
         }).meta.version;
       dir = ../../../packages/experimental/mariadb-operator;
       stray = builtins.filter (u: !(lib.hasInfix "/${release}/" u)) (
-        urls (dir + "/crds/sources.txt") ++ urls (dir + "/rbac/sources.txt")
+        sourceUrls (dir + "/crds/sources.txt") ++ sourceUrls (dir + "/rbac/sources.txt")
       );
     in
     stray == [ ] || throw "sources.txt URLs not at ${release}: ${builtins.toJSON stray}";

@@ -22,6 +22,8 @@
   alertRulesOf,
   allSelect,
   prometheusStub,
+  failedMessages,
+  sourceUrls,
   ...
 }:
 
@@ -41,35 +43,6 @@ let
   flavor = name: import (../../flavors + "/${name}.nix");
   ci = kixlib.cloudIdentity;
 
-  # A package's failed assertion messages for `config`, evaluated against
-  # its options. Throws lose their message in tryEval, so the tests read
-  # message text from assertions and check build throws with evalFails.
-  failedMessages =
-    {
-      package,
-      instanceName,
-      namespaceName ? "data",
-      config ? { },
-    }:
-    let
-      attrs = eval.callPackagePhase1 {
-        inherit package;
-        scope = { inherit instanceName namespaceName; };
-      };
-      evaluated = eval.evaluateInstanceConfig {
-        packageOptions = attrs.options;
-        instCfg.config.imports = [ config ];
-        inherit namespaceName instanceName;
-      };
-    in
-    map (a: a.message) (
-      builtins.filter (a: !a.assertion) (
-        attrs.assertions {
-          config = evaluated;
-          deps = { };
-        }
-      )
-    );
   says = fragment: messages: builtins.any (m: lib.hasInfix fragment m) messages;
 
   # A package's `assertions` or `warnings` (`kind`) for `config`, with
@@ -485,13 +458,6 @@ in
   # release.
   cnpg-operator-sources-match-release =
     let
-      urls =
-        file:
-        builtins.filter (l: l != "" && !lib.hasPrefix "#" l) (
-          map (l: builtins.head (lib.splitString " " (lib.trim l))) (
-            lib.splitString "\n" (builtins.readFile file)
-          )
-        );
       release =
         (operatorPackage {
           scope = {
@@ -504,7 +470,7 @@ in
         }).meta.version;
       dir = ../../../packages/stable/cnpg-operator;
       stray = builtins.filter (u: !(lib.hasInfix "/v${release}/" u)) (
-        urls (dir + "/crds/sources.txt") ++ urls (dir + "/rbac/sources.txt")
+        sourceUrls (dir + "/crds/sources.txt") ++ sourceUrls (dir + "/rbac/sources.txt")
       );
     in
     stray == [ ] || throw "sources.txt URLs not at ${release}: ${builtins.toJSON stray}";
@@ -2359,13 +2325,6 @@ in
   # The vendored definition and roles come from the package's release.
   cnpg-barman-cloud-sources-match-release =
     let
-      urls =
-        file:
-        builtins.filter (l: l != "" && !lib.hasPrefix "#" l) (
-          map (l: builtins.head (lib.splitString " " (lib.trim l))) (
-            lib.splitString "\n" (builtins.readFile file)
-          )
-        );
       release =
         (barmanPackage {
           scope = {
@@ -2378,7 +2337,7 @@ in
         }).meta.version;
       dir = ../../../packages/experimental/cnpg-barman-cloud;
       stray = builtins.filter (u: !(lib.hasInfix "/${release}/" u)) (
-        urls (dir + "/crds/sources.txt") ++ urls (dir + "/rbac/sources.txt")
+        sourceUrls (dir + "/crds/sources.txt") ++ sourceUrls (dir + "/rbac/sources.txt")
       );
     in
     stray == [ ] || throw "sources.txt URLs not at ${release}: ${builtins.toJSON stray}";
@@ -2404,48 +2363,6 @@ in
     in
     (replicasAt "none" == 1 && replicasAt "pod" == 2 && replicasAt "node" == 2)
     || throw "cnpg-barman-cloud replicas: none ${toString (replicasAt "none")}, node ${toString (replicasAt "node")}";
-
-  # A cluster that declares a Kubernetes version below the plugin's minimum
-  # is refused. Upstream states no maximum, so a later version passes. The
-  # meta check is called directly, because a failed meta assertion fails the
-  # cluster before its messages can be read.
-  cnpg-barman-cloud-k8s-range =
-    let
-      metaLib = import ../../meta.nix { inherit lib; };
-      meta =
-        (barmanPackage {
-          inherit lib;
-          kix = kixlib;
-          scope = {
-            instanceName = "cnpg-barman-cloud";
-            namespaceName = "cnpg-system";
-          };
-          availability = "none";
-        }).meta;
-      refusals =
-        k8sVersion:
-        map (a: a.message) (
-          builtins.filter (a: !a.assertion) (
-            (metaLib.checkMetaStatic {
-              packageMeta = meta;
-              instanceName = "cnpg-barman-cloud";
-              namespaceName = "cnpg-system";
-              clusterConfig = { inherit k8sVersion; };
-              resolvedDepMeta = { };
-              resolutionIndex.byKey = { };
-            }).assertions
-          )
-        );
-      refused = v: says "supports Kubernetes 1.31 and later" (refusals v);
-    in
-    (
-      refused "1.30.4"
-      && refusals "1.31" == [ ]
-      && refusals "1.36.2" == [ ]
-      && refusals "1.40" == [ ]
-      && refusals null == [ ]
-    )
-    || throw "cnpg-barman-cloud k8s range: 1.30.4 ${builtins.toJSON (refusals "1.30.4")}, 1.31 ${builtins.toJSON (refusals "1.31")}, 1.40 ${builtins.toJSON (refusals "1.40")}";
 
   # A cnpg-database on a pooler creates its role and database on the
   # pooler's Cluster and hands consumers the pooler's Service. The Pooler

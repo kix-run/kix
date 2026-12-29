@@ -8,19 +8,11 @@
   evalFails,
   manifests,
   storageClassImport,
+  evalCaught,
   ...
 }:
 
 let
-  # The evaluator loaded so that a failed assertion does not stop the
-  # build, which leaves `diagnostics.failedAssertions` readable.
-  helpers = import ../caught.nix { inherit lib; };
-  evalCaught = helpers.loadCaught ../../eval {
-    inherit lib;
-    k8s = import ../../core { inherit lib; };
-    self = ../../../..;
-    kixlib = helpers.loadCaught ../../vocab { inherit lib; };
-  };
   # Return a cluster with one Grafana, and the instances of `beside` next to
   # it.
   clusterWith = clusterFrom evalCaught;

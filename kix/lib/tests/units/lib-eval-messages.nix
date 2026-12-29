@@ -13,6 +13,7 @@
   mkCmPackage,
   ofKind,
   byName,
+  mkClusterCaught,
   ...
 }:
 
@@ -25,20 +26,6 @@ let
     resolve = import ../../eval/resolve.nix { inherit lib kixlib; };
     roles = import ../../eval/roles.nix { inherit lib; };
   };
-
-  # The evaluator loaded so that a failed assertion does not stop the
-  # build, which leaves `diagnostics.failedAssertions` readable.
-  evalCaught = helpers.loadCaught ../../eval {
-    inherit lib k8s;
-    self = ../../../..;
-    kixlib = helpers.loadCaught ../../vocab { inherit lib; };
-  };
-  mkClusterCaught =
-    modules:
-    evalCaught.buildCluster {
-      name = "test";
-      inherit modules;
-    };
 
   # The evaluator loaded so that `kix.fail` and `scope.fail` return
   # `{ thrown = <full text>; }`, whose first line names the instance.

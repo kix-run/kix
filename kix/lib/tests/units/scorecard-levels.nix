@@ -6,23 +6,17 @@
 
 {
   lib,
-  k8s,
   mkCluster,
   manifests,
   containerBase,
   publicKix,
   kixlib,
   evalFails,
+  evalCaught,
   ...
 }:
 
 let
-  helpers = import ../caught.nix { inherit lib; };
-  evalCaught = helpers.loadCaught ../../eval {
-    inherit lib k8s;
-    self = ../../../..;
-    kixlib = helpers.loadCaught ../../vocab { inherit lib; };
-  };
   scorecard = import ../../scorecard.nix { inherit lib; };
   rules = import ../../rules { inherit lib; };
 

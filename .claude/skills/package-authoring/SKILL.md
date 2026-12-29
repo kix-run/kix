@@ -891,7 +891,9 @@ Mandatory:
    the key `<pkg>`. A cluster kept in a directory, such as
    `clusters/test-<pkg>/kind.nix`, needs a line under `clusters` there.
 5. `kix/lib/tests/units/<pkg>.nix`: names `<topic>-<what>`, helpers as in
-   `kix/lib/tests/units/keycloak.nix:9-23`. Each `evalFails` has a positive
+   `kix/lib/tests/units/keycloak.nix:9-23`. Take what `unitHelpers` in
+   `kix/lib/tests/default.nix` offers, such as `failedMessages`,
+   `evalCaught`, and `cilium`, instead of writing it again. Each `evalFails` has a positive
    control (T2). Two instances in two namespaces (Na2, Na10) and each
    optional dependency absent (D15) are evaluated here with `mkCluster`, so
    they are committed, not a scratch run.

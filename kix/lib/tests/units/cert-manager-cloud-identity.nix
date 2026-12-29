@@ -13,6 +13,7 @@
   ofKind,
   byName,
   evalFails,
+  failedOf,
   ...
 }:
 
@@ -22,22 +23,6 @@ let
   issuerPackage = import ../../../packages/experimental/cluster-issuer;
   secretRefPackage = import ../../../packages/stable/secret-ref;
   ci = kixlib.cloudIdentity;
-
-  helpers = import ../caught.nix { inherit lib; };
-  # The evaluator loaded so that a failed assertion does not stop the
-  # build, which leaves `diagnostics.failedAssertions` readable.
-  evalCaught = helpers.loadCaught ../../eval {
-    inherit lib k8s;
-    self = ../../../..;
-    kixlib = helpers.loadCaught ../../vocab { inherit lib; };
-  };
-  k8s = import ../../core { inherit lib; };
-  failedOf =
-    modules:
-    (evalCaught.buildCluster {
-      name = "test";
-      inherit modules;
-    }).diagnostics.failedAssertions;
 
   roleArn = "arn:aws:iam::111122223333:role/cert-manager";
   clientId = "00000000-0000-0000-0000-000000000000";

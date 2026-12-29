@@ -23,6 +23,7 @@
   netpolOn,
   multiZone,
   kixKeys,
+  sourceUrls,
   ...
 }:
 
@@ -1468,15 +1469,8 @@ in
         };
       release = (attrsOf packages.rook-ceph-operator).meta.version;
       csiRelease = (attrsOf packages.rook-ceph-operator).options.csiOperator.image.tag.default;
-      urls =
-        file:
-        builtins.filter (l: l != "" && !lib.hasPrefix "#" l) (
-          map (l: builtins.head (lib.splitString " " (lib.trim l))) (
-            lib.splitString "\n" (builtins.readFile file)
-          )
-        );
       folder = ../../../packages/experimental;
-      sources = lib.concatMap urls [
+      sources = lib.concatMap sourceUrls [
         (folder + "/rook-ceph-operator/crds/sources.txt")
         (folder + "/rook-ceph-operator/rbac/sources.txt")
         (folder + "/ceph-cluster/rbac/sources.txt")

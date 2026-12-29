@@ -18,7 +18,6 @@
   alertRulesOf,
   allSelect,
   prometheusStub,
-  kixlib,
   ...
 }:
 
@@ -1014,39 +1013,4 @@ in
       && rulesOf { config.metrics.enabled = false; } == null
     )
     || throw "tailscale alerts: ${builtins.toJSON (builtins.attrNames rules)}";
-
-  # A cluster that declares a Kubernetes version below the package's floor
-  # is refused with the reason, and the range has no upper bound. The meta
-  # check is called directly, because a failed meta assertion fails the
-  # cluster before its messages can be read.
-  tailscale-k8s-range =
-    let
-      metaLib = import ../../meta.nix { inherit lib; };
-      meta =
-        (tailscalePackage {
-          inherit lib;
-          kix = kixlib;
-          scope = {
-            instanceName = "tailscale";
-            namespaceName = "tailscale";
-          };
-        }).meta;
-      refusals =
-        k8sVersion:
-        map (a: a.message) (
-          builtins.filter (a: !a.assertion) (
-            (metaLib.checkMetaStatic {
-              packageMeta = meta;
-              instanceName = "tailscale";
-              namespaceName = "tailscale";
-              clusterConfig = { inherit k8sVersion; };
-              resolvedDepMeta = { };
-              resolutionIndex.byKey = { };
-            }).assertions
-          )
-        );
-      refused = v: builtins.any (lib.hasInfix "need Kubernetes 1.25") (refusals v);
-    in
-    (refused "1.24" && refusals "1.25" == [ ] && refusals "1.40.2" == [ ] && refusals null == [ ])
-    || throw "tailscale k8s range: 1.24 ${builtins.toJSON (refusals "1.24")}, 1.25 ${builtins.toJSON (refusals "1.25")}, 1.40.2 ${builtins.toJSON (refusals "1.40.2")}";
 }

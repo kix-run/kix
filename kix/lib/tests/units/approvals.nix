@@ -13,18 +13,11 @@
   byName,
   ofKind,
   containerBase,
+  evalCaught,
   ...
 }:
 
 let
-  # The evaluator loaded so that a failed assertion does not stop the
-  # build, which leaves `diagnostics.failedAssertions` readable.
-  evalCaught = (import ../caught.nix { inherit lib; }).loadCaught ../../eval {
-    inherit lib;
-    k8s = import ../../core { inherit lib; };
-    self = ../../../..;
-    kixlib = (import ../caught.nix { inherit lib; }).loadCaught ../../vocab { inherit lib; };
-  };
 
   container = containerBase // {
     name = "agent";
