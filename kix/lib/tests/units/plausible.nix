@@ -497,6 +497,7 @@ in
       && (envOf replicate).CLICKHOUSE_DATABASE == "plausible_events"
       && (envOf replicate) ? CLICKHOUSE_PASSWORD
       && (envOf replicate).REPLICAS == "2"
+      && (envOf replicate).CLICKHOUSE_REPLICA_HOSTS == (envOf migrate).CLICKHOUSE_REPLICA_HOSTS
       && builtins.elem "replica" (mountsOf migrate)
       && builtins.elem "replica" (mountsOf replicate)
       && builtins.elem "replica" (volumesOf two)

@@ -26,6 +26,7 @@ on every replica. Environment:
   CLICKHOUSE_USER      the user, which Plausible's dictionaries log in as
   CLICKHOUSE_PASSWORD  its password
   REPLICAS             how many replicas the server has
+  CLICKHOUSE_REPLICA_HOSTS  the address of each replica
 """
 
 import os
@@ -48,24 +49,56 @@ ZK_PATH = "/clickhouse/{cluster}/tables/{shard}/{database}/%s"
 SUFFIX = "__kix_replicated"
 
 
-def query(sql, fmt=None, **settings):
+def query(sql, fmt=None, host=HOST, timeout=300, **settings):
     body = sql + (f" FORMAT {fmt}" if fmt else "")
     params = urllib.parse.urlencode({"database": DATABASE, **settings})
     request = urllib.request.Request(
-        f"http://{HOST}:{PORT}/?{params}",
+        f"http://{host}:{PORT}/?{params}",
         data=body.encode(),
         headers={"X-ClickHouse-User": USER, "X-ClickHouse-Key": PASSWORD},
     )
     try:
-        with urllib.request.urlopen(request, timeout=300) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.read().decode()
     except urllib.error.HTTPError as e:
-        sys.exit(f"replicate: {e.read().decode().strip()}\nin: {sql}")
+        sys.exit(f"replicate: {host}: {e.read().decode().strip()}\nin: {sql}")
 
 
 def rows(sql, **settings):
     out = query(sql, "TSVRaw", **settings)
     return [line.split("\t") for line in out.splitlines() if line]
+
+
+def stop_at_empty_server(tables):
+    """Stop if a server lacks a table that Keeper lists for it.
+
+    A server that lost its volume comes back without tables. Keeper still
+    lists it as a replica, and ClickHouse then refuses to create them. Only a
+    person can tell whether that server's data is really gone.
+    """
+    for host in os.environ["CLICKHOUSE_REPLICA_HOSTS"].split():
+        try:
+            found = rows(
+                f"SELECT name FROM system.tables WHERE database = {literal(DATABASE)}",
+                host=host,
+                timeout=10,
+                database="system",
+            )
+        except OSError as e:
+            print(
+                f"replicate: {host} does not answer, so its tables are not checked: {e}"
+            )
+            continue
+        missing = sorted(tables - {name for (name,) in found})
+        if missing:
+            [[replica]] = rows(
+                "SELECT getMacro('replica')", host=host, database="system"
+            )
+            sys.exit(
+                f"replicate: {host} lacks {len(missing)} tables that Keeper lists for it: {', '.join(missing)}\n"
+                f"If that server lost its volume, run this on {HOST}, which has them. The next start then creates them, and the data is copied:\n"
+                f"SYSTEM DROP REPLICA {literal(replica)} FROM DATABASE {quote(DATABASE)}"
+            )
 
 
 def quote(name):
@@ -173,6 +206,10 @@ def main():
     incomplete = rows(
         f"SELECT table FROM system.replicas WHERE database = {db} AND total_replicas < {replicas}"
     )
+    complete = rows(
+        f"SELECT table FROM system.replicas WHERE database = {db} AND total_replicas >= {replicas}"
+    )
+    stop_at_empty_server({table for (table,) in complete})
     if not incomplete:
         print(f"replicate: {DATABASE} is replicated on all {replicas} replicas")
         return

@@ -47,6 +47,28 @@
 # 26.8.78.4, because the older server does not start while one exists. On
 # amd64 nodes, 26.6 and later need a CPU with AVX2.
 #
+# After a lost volume, or to go back to a backup of the volumes:
+#
+# - One replica lost its volume. It comes back without tables, and Keeper
+#   still lists it, so creating its replicated tables fails with
+#   REPLICA_ALREADY_EXISTS. Ask it for its name with
+#   `SELECT getMacro('replica')`. On a replica that has the data, run
+#   `SYSTEM DROP REPLICA '<name>' FROM DATABASE <database>`. Then create the
+#   tables on the empty one, and it copies the data.
+# - No replica has good data. Put back the volume of one replica only, and
+#   start Keeper and the other replicas with empty volumes, Keeper first.
+#   The tables are then read-only. Run `SYSTEM RESTORE REPLICA <table>` for
+#   each, then create the tables on the other replicas.
+#
+# Do not put back the volumes of several replicas and Keeper together.
+# Copies made at different moments do not fit, and when a server starts
+# before Keeper it does not notice: replicas keep different rows, and
+# writes fail. A server that finds no Keeper at its start tries again once a
+# minute, and until then answers NOT_INITIALIZED.
+#
+# A replica with an empty volume also lacks the databases and users that
+# `clickhouse-database` made. Delete that Job and deploy again.
+#
 # Object storage is not modelled. A serverConfig that adds an S3 disk, and
 # especially one that turns on allow_remote_fs_zero_copy_replication (off
 # by default), is at the cluster's own risk: zero-copy replication has a

@@ -87,8 +87,11 @@
 # SQL functions on the other replicas, which fetch the data. It runs on
 # every start, does nothing once every table is on every replica, and
 # leaves a replica that is down to run its statements from ClickHouse's DDL
-# queue when it returns. Later migrations, Plausible's own, take the ON
-# CLUSTER path. The server itself uses the load-balanced Service.
+# queue when it returns. When a replica answers but lacks tables that Keeper
+# lists for it, as after a lost volume, the step stops and names the command
+# to run (clickhouse-cluster's header has the background). Later
+# migrations, Plausible's own, take the ON CLUSTER path. The server itself
+# uses the load-balanced Service.
 #
 # A changed password or key restarts the pod. A `secret-ref` has no content
 # hash, so a Secret written outside Kix does not restart it.
@@ -599,6 +602,7 @@ in
                 CLICKHOUSE_PORT = ch.ports.http;
                 CLICKHOUSE_DATABASE = ch.database;
                 REPLICAS = ch.replicas;
+                CLICKHOUSE_REPLICA_HOSTS = lib.concatStringsSep " " ch.replicaHosts;
               }
             );
           resources = {
