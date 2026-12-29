@@ -266,7 +266,8 @@
       # test. Kix's own dependency bookkeeping is stripped first because it
       # records upstream hashes that legitimately differ between providers.
       # So are the server's own hash and the list of its replicas, which the
-      # bootstrap Job reads.
+      # bootstrap Job reads, and the hash of the hostname in the name of the
+      # Job's ConfigMap.
       clickhouseSwap = lib.genAttrs systems (system: {
         clickhouse-swap =
           let
@@ -276,13 +277,14 @@
           pkgs.runCommand "clickhouse-swap" { } ''
             normalise() {
               mkdir -p "$2"
-              for f in "$1"/app/*.yaml "$1"/db/*bootstrap*.yaml; do
+              for f in "$1"/app/*.yaml "$1"/db/*bootstrap*.yaml "$1"/db/clickhouse-user-*.yaml; do
                 sed -E \
+                  -e 's/(clickhouse-user-events)-[0-9a-f]{8}/\1-HOST_HASH/g' \
                   -e 's/(clickhouse-)?ch\.db\.svc\.cluster\.local/CLICKHOUSE_HOST/g' \
                   -e '/kix\.run\/(depends-on|inverse-deps|identity-hash|closure-hash|rerun-hash)/d' \
                   -e '/checksum\/server:/d; s/annotations: \{\}/annotations:/' \
                   -e '/name: CH_REPLICA_HOSTS$/{n;d}' \
-                  "$f" > "$2/$(basename "$f")"
+                  "$f" > "$2/$(basename "$f" | sed -E 's/^(clickhouse-user-events)-[0-9a-f]{8}/\1/')"
               done
             }
             normalise ${built "bare"} bare

@@ -776,6 +776,55 @@ in
       }
     }";
 
+  # Two instances for one user on a server are refused, and two users on one
+  # database are not.
+  clickhouse-database-one-instance-per-user =
+    let
+      withUsers =
+        users:
+        bare {
+          modules = [
+            (
+              { ref, ... }:
+              {
+                instances.apps =
+                  lib.mapAttrs (_: user: {
+                    package = databasePackage;
+                    deps = {
+                      clickhouse = ref.db.ch;
+                      password = ref.apps.password;
+                    };
+                    config = {
+                      inherit user;
+                      database = "app";
+                    };
+                  }) users
+                  // {
+                    password = {
+                      package = secretPackage;
+                      config = {
+                        source = ./clickhouse.nix;
+                        keys = [ "password" ];
+                      };
+                    };
+                  };
+              }
+            )
+          ];
+        };
+    in
+    (
+      evalFails (withUsers {
+        one = "app";
+        two = "app";
+      })
+      && !evalFails (withUsers {
+        one = "app";
+        two = "app_reader";
+      })
+    )
+    || throw "clickhouse-database: a second instance for the same user must be refused";
+
   # A password from a secret-ref holding `username` and `password` is the
   # credentials Secret. The package renders no Secret of its own, and the
   # Job reads the password from `<instance>-<namespace>-bootstrap-password`
