@@ -359,6 +359,7 @@ in
           );
 
         # Copies them once. A restart of the node runs this again in the same pod.
+        # `sync`, or a power loss could leave the mark and lose the files.
         filesContainer = {
           name = "files";
           image = kix.image.ref config.image;
@@ -366,7 +367,7 @@ in
           command = [
             "sh"
             "-c"
-            "[ -e /opt/valkey/copied ] || { cp -f /files/* /opt/valkey/ && touch /opt/valkey/copied; }"
+            "[ -e /opt/valkey/copied ] || { cp -f /files/* /opt/valkey/ && sync /opt/valkey/* && touch /opt/valkey/copied; }"
           ];
           inherit (config) resources;
           securityContext = hardening;
