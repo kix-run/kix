@@ -436,6 +436,10 @@ in
       && !(evalFails (clusterWith {
         config.extraSpec.global.localService.forceEnableLocalService = true;
       }))
+      # A null block sets no Service name.
+      && !(evalFails (clusterWith {
+        config.extraSpec.global.localService = null;
+      }))
       && !(evalFails (clusterWith {
         config.extraSpec.features.clusterChecks.useClusterChecksRunners = false;
       }))

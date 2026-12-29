@@ -374,8 +374,6 @@ in
             "datasource.url"
             "remoteWrite.url"
             "remoteRead.url"
-          ]
-          ++ [
             "notifiers"
             "image"
             "replicaCount"

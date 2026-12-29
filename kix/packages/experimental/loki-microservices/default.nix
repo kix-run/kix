@@ -401,30 +401,25 @@ let
         # Without sharding every ruler evaluates every rule, so each alert
         # is sent and each recorded series written once per ruler.
         // lib.optionalAttrs rulerSharded { ruler.enable_sharding = true; };
-        locked =
-          map (path: { inherit path; }) [
-            # The Services, the ring policy, and the addresses above use
-            # port 9095.
-            "server.grpc_listen_port"
-            "index_gateway.mode"
-            "common.compactor_grpc_address"
-            "common.compactor_address"
-            "frontend.tail_proxy_url"
-            "frontend.scheduler_address"
-            "frontend.downstream_url"
-            "frontend_worker.scheduler_address"
-            "frontend_worker.frontend_address"
-            "storage_config.tsdb_shipper.index_gateway_client.server_address"
-          ]
-          ++ [
-            {
-              path = "pattern_ingester.enabled";
-              use = "patternIngester.enabled";
-            }
-          ]
-          ++ lib.optional rulerSharded {
-            path = "ruler.enable_sharding";
-          };
+        locked = [
+          # The Services, the ring policy, and the addresses above use
+          # port 9095.
+          "server.grpc_listen_port"
+          "index_gateway.mode"
+          "common.compactor_grpc_address"
+          "common.compactor_address"
+          "frontend.tail_proxy_url"
+          "frontend.scheduler_address"
+          "frontend.downstream_url"
+          "frontend_worker.scheduler_address"
+          "frontend_worker.frontend_address"
+          "storage_config.tsdb_shipper.index_gateway_client.server_address"
+          {
+            path = "pattern_ingester.enabled";
+            use = "patternIngester.enabled";
+          }
+        ]
+        ++ lib.optional rulerSharded "ruler.enable_sharding";
       };
       merged = mergeSettings {
         inherit config bucket;

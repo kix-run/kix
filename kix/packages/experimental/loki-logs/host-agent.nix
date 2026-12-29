@@ -66,19 +66,11 @@ rec {
       k:
       if builtins.isAttrs k then
         {
-          path = [
-            "sources"
-            source
-            k.key
-          ];
+          path = "sources.${source}.${k.key}";
           inherit (k) use;
         }
       else
-        [
-          "sources"
-          source
-          k
-        ]
+        "sources.${source}.${k}"
     ) ([ "type" ] ++ keys);
 
   settingsOption =

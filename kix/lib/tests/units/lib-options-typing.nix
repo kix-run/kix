@@ -1242,8 +1242,7 @@ in
             }
           ];
         } { } { b.c = "x"; }).thrown;
-      # Entries with the same cause share a record, also when one null replaces
-      # the parent of both.
+      # Entries with the same cause share a record.
       reasonRefusal =
         (compose.mergeGuarded
           {
@@ -1268,9 +1267,44 @@ in
           { }
           {
             plain = 1;
-            s3 = null;
+            s3 = {
+              key = "a";
+              secret = "b";
+            };
           }
         ).thrown;
+      # A null parent of a path with `reason` sets nothing there. It is refused
+      # when it removes a value of the package.
+      ofNullParent =
+        base:
+        compose.mergeGuarded {
+          scope = caughtScope;
+          option = "settings";
+          locked = [
+            {
+              path = "s3.key";
+              reason = "it would land in the ConfigMap.";
+              fix = "Use deps.s3Bucket.";
+            }
+          ];
+        } base { s3 = null; };
+      invalidRefusal =
+        (compose.mergeGuarded {
+          scope = caughtScope;
+          locked = [
+            "metadata.labels.app.kubernetes.io/name"
+            {
+              path = "a";
+              reson = "x";
+            }
+            {
+              path = "a";
+              reason = "x";
+              from = "y";
+            }
+            { reason = "x"; }
+          ];
+        } { } { }).thrown;
       objectRefusal =
         (compose.mergeGuarded {
           scope = caughtScope;
@@ -1333,7 +1367,7 @@ in
             instance = "ns/inst";
             package = "pkg";
             option = "settings";
-            message = "settings overrides s3.key (replaced by `s3 = null`), s3.secret (replaced by `s3 = null`), which this package does not accept: it would land in the ConfigMap.";
+            message = "settings overrides s3.key, s3.secret, which this package does not accept: it would land in the ConfigMap.";
             fix = "Use deps.s3Bucket. ${overlayHint}";
             id = "K0002";
           }
@@ -1359,6 +1393,19 @@ in
           }
         ];
         classesOption = "classes";
+        nullParent = [
+          "settings overrides s3.key (replaced by `s3 = null`), which this package sets itself."
+        ];
+        nullParentWithoutValue = {
+          s3 = null;
+        };
+        invalid = [
+          "it holds a name with a slash."
+          "it sets unknown attribute `reson`."
+          "it sets both `reason` and `from`."
+          "it is missing `path`."
+        ];
+        invalidIds = [ "K6004" ];
       };
       got = {
         env = records envRefusal;
@@ -1367,6 +1414,10 @@ in
         reason = records reasonRefusal;
         object = records objectRefusal;
         classesOption = (builtins.head (records classesRefusal)).option or null;
+        nullParent = map (r: r.message) (records (ofNullParent { s3.key = "x"; }).thrown);
+        nullParentWithoutValue = ofNullParent { };
+        invalid = map (r: "it ${lib.last (lib.splitString ": it " r.message)}") (records invalidRefusal);
+        invalidIds = lib.unique (map (r: r.id) (records invalidRefusal));
       };
     in
     got == expected || throw "helper refusal records: ${builtins.toJSON got}";

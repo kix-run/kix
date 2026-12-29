@@ -742,9 +742,9 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `mergeArgs`, owned flags stated once with their values | `cert-manager/controller.nix`:397-416 |
 | `mergeArgs`, refused flags from owned env groups | keycloak:473-499 |
 | `mergeArgs` with `defaults` that `extraArgs` can override | node-exporter:115-150; a default kept first, `victoria-metrics-operator/operator.nix`:303-317 |
-| `mergeArgs` with `parser = "go"`, `parser = "paerser"`, and `families` | loki:694, conditional `families` `loki/config.nix`:366-384 and `loki/rules.nix`:428-449; traefik:442, 506-509 |
+| `mergeArgs` with `parser = "go"`, `parser = "paerser"`, and `families` | loki:785, conditional `families` `loki/config.nix`:330-347 and `loki/rules.nix`:400-411; traefik:442, 506-509 |
 | `mergeArgs` with `parser = "component-base"` | descheduler:269-272 |
-| `mergeArgs` with a flag and its value as two words, written as a list item of `flags` | `clickhouse-logs/vector-agent.nix`:223-239; several values, spegel:307-309 |
+| `mergeArgs` with a flag and its value as two words, written as a list item of `flags` | `clickhouse-logs/vector-agent.nix`:199-215; several values, spegel:307-309 |
 | `mergeArgs` on an attribute set of flags | victoria-metrics-agent:189-210 |
 | `argValues` to read what `extraArgs` gives a flag | external-dns:471; reloader:107-111 |
 | `argValues` with `boolean = true` for a boolean flag | `prometheus-operator/operator.nix`:20-45 |
@@ -759,7 +759,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `accept` on a builder call, per container, with pinned version in `reason` | `cert-manager/cainjector.nix`:172-178; multiple containers, `mayastor/node.nix`:80-91 |
 | `accept` on `importChart` (`"<Kind>/<name>"`), guarded so it covers only the expected finding | cilium:439-457, 463-473 |
 | `accept` matching an upstream manifest, naming both the pinned version and that manifest | coredns:470-476 |
-| Ceilings: package-wide, per builder | tempo:266; valkey:596, `harbor/registry.nix`:248, `harbor/jobservice.nix`:337 |
+| Ceilings: package-wide, per builder | tempo:265; valkey:646, `harbor/registry.nix`:451, `harbor/jobservice.nix`:329 |
 | `kix.expose`, `exposure.urlOrNull` | metabase:214, 409 |
 | Metrics toggle that does not restart the workload | metabase:191-196, 258-268; keycloak header 30-35 |
 | `kix.monitor` with alerts | openbao:418-425; clickhouse:672-675 and `alerts.nix` |

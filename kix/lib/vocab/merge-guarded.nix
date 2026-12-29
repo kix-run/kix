@@ -6,12 +6,25 @@ let
   inherit (import ../core/error.nix { inherit lib; }) failOf;
   reservations = import ./reservations.nix { inherit lib; };
 
-  causeFields = [
-    "reason"
-    "from"
-    "fix"
-    "id"
-  ];
+  # Return what is wrong with `entry` of a `locked` list, as a phrase that
+  # follows "it", or null.
+  lockedProblem =
+    entry:
+    if builtins.isString entry then
+      # A name with a slash, such as a label, has dots too, so the split
+      # would lock a path that does not exist.
+      if lib.hasInfix "/" entry then "holds a name with a slash" else null
+    else if builtins.isList entry then
+      null
+    else if !(builtins.isAttrs entry) then
+      "has type ${builtins.typeOf entry}"
+    else if !(entry ? path) then
+      "is missing `path`"
+    else
+      let
+        ofFields = reservations.fieldProblem [ "path" "use" ] entry;
+      in
+      if ofFields != null then ofFields else lockedProblem entry.path;
 
   # Merge `overrides` into `base` with `lib.recursiveUpdate`, failing if
   # `overrides` touches any attribute path in `locked` or replaces a parent of
@@ -30,6 +43,8 @@ let
   #   reason or from   why the package keeps the path, or where its value comes
   #                    from, in place of "which this package sets itself"
   #   fix, id          the fix, and the id of a change record
+  # A null parent sets nothing at a path with `reason`, so it is refused only
+  # when it removes a value of `base`.
   mergeGuarded =
     {
       scope ? null,
@@ -66,14 +81,52 @@ let
             if value == null then "null" else "<${builtins.typeOf value}>"
           }`)";
 
+      invalid = builtins.concatMap (
+        entry:
+        let
+          problem = lockedProblem entry;
+        in
+        lib.optional (problem != null) (
+          reservations.invalidEntry {
+            helper = "mergeGuarded";
+            inherit entry problem;
+            fix = "Write each `locked` entry as text such as \"spec.replicas\", as a list of names when a name has a dot, or as an attribute set with `path` and only the optional attributes `use`, `reason` or `from` (never both), `fix`, and `id`.";
+          }
+          // {
+            id = "K6004";
+          }
+        )
+      ) locked;
+
       toPath = p: if builtins.isString p then lib.splitString "." p else p;
       entries = map (
         e: if builtins.isAttrs e then e // { path = toPath e.path; } else { path = toPath e; }
       ) locked;
-      hits = builtins.filter (e: e.shown != null) (map (e: e // { shown = describe e.path; }) entries);
+      # `reason` and `fix` are about a value at the path, so they do not
+      # apply when an override replaces its parent.
+      hits = builtins.concatMap (
+        e:
+        let
+          shown = describe e.path;
+        in
+        if shown == null then
+          [ ]
+        else if !(e ? reason) || lib.hasAttrByPath e.path overrides then
+          [ (e // { inherit shown; }) ]
+        else
+          lib.optional (lib.hasAttrByPath e.path base) (
+            removeAttrs e [
+              "reason"
+              "fix"
+            ]
+            // {
+              inherit shown;
+            }
+          )
+      ) entries;
       # Entries that give the same cause share one problem.
       causes = lib.groupBy (
-        e: builtins.toJSON (lib.getAttrs (builtins.filter (f: e ? ${f}) causeFields) e)
+        e: builtins.toJSON (lib.getAttrs (builtins.filter (f: e ? ${f}) reservations.commonFields) e)
       ) hits;
       problems = lib.mapAttrsToList (
         _: group:
@@ -102,7 +155,9 @@ let
         }
       ) causes;
     in
-    if problems != [ ] then
+    if invalid != [ ] then
+      scopeFail invalid
+    else if problems != [ ] then
       scopeFail (if builtins.length problems == 1 then builtins.head problems else problems)
     else
       builtins.seq scopeFail (lib.recursiveUpdate base overrides);

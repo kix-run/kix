@@ -893,6 +893,10 @@ in
       inlineKey = refusalOf (withBucket {
         settings.common.storage.s3.secret_access_key = "inline";
       });
+      # A null block sets no key, so the address of the bucket refuses it.
+      nullBlock = refusalOf (withBucket {
+        settings.common.storage.s3 = null;
+      });
       inlineAddress = refusalOf (withBucket {
         settings.common.storage.s3.endpoint = "https://x.example.net";
       });
@@ -908,6 +912,8 @@ in
       && lib.hasInfix "retention.period" oldRetention.fix
       && lib.hasInfix "credentials" inlineKey.fix
       && lib.hasInfix "AWS_SECRET_ACCESS_KEY" inlineKey.message
+      && lib.hasInfix "come from deps.s3Bucket" nullBlock.message
+      && !(lib.hasInfix "credentials" nullBlock.message)
       && lib.hasInfix "deps.s3Bucket" inlineAddress.fix
     )
     || throw "loki refusal texts: ${

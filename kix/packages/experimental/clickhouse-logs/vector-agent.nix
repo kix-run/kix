@@ -160,16 +160,8 @@ in
           "sinks.metrics.type"
           "sinks.metrics.inputs"
           "sinks.metrics.address"
-          [
-            "sinks"
-            sink
-            "type"
-          ]
-          [
-            "sinks"
-            sink
-            "endpoint"
-          ]
+          "sinks.${sink}.type"
+          "sinks.${sink}.endpoint"
         ]
         ++ locked;
       } base user

@@ -22,9 +22,9 @@ let
   opensLock = matches " *[A-Za-z]*[lL]ocked[A-Za-z]* =.*";
   # A path on one line: `[ "a" ]`, `path = [ "a" "b" ];`, or
   # `++ lib.optional x [ "a" ]`.
-  inlinePath = matches " *(path = |.*lib\\.optional .*)?\\[( ${word})+ ](;|\\))*";
+  inlinePath = matches " *(path = |.*lib\\.optional [^\"+]*)?\\[( ${word})+ ](;|\\))*";
   # The first line of a path over several lines.
-  opensPath = matches " *(path = |.*lib\\.optional .*)?\\[";
+  opensPath = matches " *(path = |.*lib\\.optional [^\"+]*)?\\[";
   # The `[` of a list of paths rather than of one path.
   opensList = matches ".*(=|\\)|\\+\\+|then|else|in)";
 
@@ -102,6 +102,7 @@ let
       "g"
       "h"
     ];
+    locked = lib.optional x "auth" ++ [ "url" ];
     other = [
       [ "i" ]
     ];
