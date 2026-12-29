@@ -11,9 +11,8 @@
 # Dependencies:
 #   grafanaAdmin (required)      Secret with keys `admin-user` and
 #                                `admin-password`. The sidecars use it to tell
-#                                Grafana to reload. A `secret` change restarts
-#                                the pod; a `secret-ref` has no content hash,
-#                                so a rotated password takes effect on restart.
+#                                Grafana to reload. See "The administrator's
+#                                password" to change it.
 #   storage (optional)           Claim for /var/lib/grafana (SQLite database
 #                                and plugins). Defaults to an emptyDir.
 #   prometheusServer (optional)  Default Prometheus datasource (`out.serviceUrl`).
@@ -50,6 +49,18 @@
 #       config.keys = [ "admin-user" "admin-password" ];
 #     };
 #   };
+#
+# The administrator's password: Grafana reads it from the Secret only when it
+# creates its database. With `storage`, a changed password also has to go into
+# that database, or the old one stays valid and the sidecars cannot make
+# Grafana reload. Change the Secret, wait until the pod runs with it (a
+# `secret` change restarts the pod, a `secret-ref` has no content hash and
+# needs `kubectl rollout restart`), and run:
+#
+#   kubectl exec -n <namespace> deploy/<instance> -c grafana -- sh -c \
+#     'printenv GF_SECURITY_ADMIN_PASSWORD |
+#      grafana cli --config /etc/grafana/grafana.ini \
+#        admin reset-admin-password --password-from-stdin'
 #
 # Wired datasources have fixed default uids (`prometheus`, `alertmanager`,
 # `loki`, and `tempo`) so dashboards can reference them portably. The

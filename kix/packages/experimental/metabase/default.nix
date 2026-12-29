@@ -45,6 +45,12 @@
 #     };
 #   };
 #
+# The first person to open Metabase becomes its administrator. Create the administrator before
+# you add the route: deploy with
+# `partsOverlays = [ (_: _: _: { route = null; }) ];` on the instance, and open
+# Metabase through `kubectl port-forward -n <namespace> svc/<instance> 3000`.
+# Then remove the overlay.
+#
 # The encryption key cannot change after the first start without Metabase's
 # `rotate-encryption-key` command: the stored data-source credentials would
 # no longer decrypt.
