@@ -483,6 +483,10 @@ references.
 
 ## Writing the package
 
+Before you copy a block from another package, move it into the library
+(`kix/lib/vocab/`) in the same pull request, and use it in both packages. If
+you cannot, write a housekeeping entry that names both places.
+
 ### Header
 
 The header is the package's contract for a reader who will not open the code
