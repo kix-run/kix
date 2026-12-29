@@ -1251,8 +1251,9 @@ in
     || throw "envoy-gateway listener certificates: ${builtins.toJSON (map (m: m.spec) certs)}";
 
   # clientTrafficPolicy, backendTrafficPolicy, and securityPolicy each
-  # render a policy that targets the Gateway, which waits for them. None
-  # renders when unset, and a target of the user's own is refused.
+  # render a policy that targets the Gateway, which waits for them. No
+  # SecurityPolicy renders when unset, and a target of the user's own is
+  # refused.
   envoy-gateway-policies-target-the-gateway =
     let
       cluster = clusterWith {
@@ -1307,8 +1308,6 @@ in
       && lib.hasInfix (gatewayHashOf cluster "clientTrafficPolicy") (dependsOn gateway)
       && lib.hasInfix (gatewayHashOf cluster "backendTrafficPolicy") (dependsOn gateway)
       && builtins.length (ofKind "ClientTrafficPolicy" ms) == 1
-      && ofKind "ClientTrafficPolicy" plain == [ ]
-      && ofKind "BackendTrafficPolicy" plain == [ ]
       && ofKind "SecurityPolicy" plain == [ ]
       && evalFails (clusterWith {
         config.securityPolicy.targetRefs = [ ];
@@ -1321,6 +1320,72 @@ in
       })
     )
     || throw "envoy-gateway policies: ${builtins.toJSON { inherit ctp btp sp; }}";
+
+  # A Gateway without settings has no limit on a request, an hour on
+  # silence, and 60 seconds for the headers. A cluster's own value replaces
+  # only its own field, and the policies of single listeners hold the limit
+  # for headers too. `null` leaves out the Gateway's policy.
+  envoy-gateway-default-time-limits =
+    let
+      specOf =
+        kind: name: config:
+        removeAttrs
+          (byName name (
+            ofKind kind (msWith {
+              inherit config;
+            })
+          )).spec
+          [ "targetRefs" ];
+      client = specOf "ClientTrafficPolicy" "gw";
+      backend = specOf "BackendTrafficPolicy" "gw";
+      onListener = specOf "ClientTrafficPolicy" "gw-listener-http";
+      headers = limit: { timeout.http.requestHeadersReceivedTimeout = limit; };
+      idle = limit: { timeout.http.streamIdleTimeout = limit; };
+      request = limit: { timeout.http.requestTimeout = limit; };
+      both = headersLimit: idleLimit: lib.recursiveUpdate (headers headersLimit) (idle idleLimit);
+      own.path.disableMergeSlashes = true;
+      found = {
+        client = client { };
+        backend = backend { };
+        clientChanged = client { clientTrafficPolicy = headers "10s"; };
+        # Envoy Gateway prefers the limit on silence in the
+        # BackendTrafficPolicy, so none may be there beside a cluster's own.
+        clientIdle = client { clientTrafficPolicy = idle "2h"; };
+        backendBesideClientIdle = backend { clientTrafficPolicy = idle "2h"; };
+        backendChanged = backend { backendTrafficPolicy = request "15s"; };
+        backendOther = backend { backendTrafficPolicy = idle "60s"; };
+        listener = onListener { listenerClientTrafficPolicies.http = own; };
+        listenerChanged = onListener { listenerClientTrafficPolicies.http = own // headers "5s"; };
+        listenerOnly = onListener {
+          clientTrafficPolicy = null;
+          listenerClientTrafficPolicies.http = own;
+        };
+        off = lib.concatMap (kind: ofKind kind without) [
+          "ClientTrafficPolicy"
+          "BackendTrafficPolicy"
+        ];
+      };
+      without = msWith {
+        config = {
+          clientTrafficPolicy = null;
+          backendTrafficPolicy = null;
+        };
+      };
+    in
+    found == {
+      client = both "60s" "1h";
+      backend = request "0s";
+      clientChanged = both "10s" "1h";
+      clientIdle = both "60s" "2h";
+      backendBesideClientIdle = request "0s";
+      backendChanged = request "15s";
+      backendOther = lib.recursiveUpdate (request "0s") (idle "60s");
+      listener = own // both "60s" "1h";
+      listenerChanged = own // both "5s" "1h";
+      listenerOnly = own // both "60s" "1h";
+      off = [ ];
+    }
+    || throw "envoy-gateway time limits: ${builtins.toJSON found}";
 
   # A deploy waits until the controller accepts each policy, and stops at
   # once only when another policy has the target. The Gateway waits for no
@@ -1478,6 +1543,10 @@ in
       http = (policyOf "gw" differing).spec;
       gateway = byName "gw" (ofKind "Gateway" (manifests (clusterOf differing)));
       sectionNamesOf = spec: map (t: t.sectionName or null) spec.targetRefs;
+      defaultLimit.timeout.http = {
+        requestHeadersReceivedTimeout = "60s";
+        streamIdleTimeout = "1h";
+      };
     in
     (
       sectionNamesOf https == [
@@ -1486,7 +1555,7 @@ in
       ]
       && lib.all (t: t.kind == "Gateway" && t.name == "gw") https.targetRefs
       && sectionNamesOf http == [ null ]
-      && removeAttrs http [ "targetRefs" ] == gatewayPolicy
+      && removeAttrs http [ "targetRefs" ] == gatewayPolicy // defaultLimit
       &&
         https.headers == {
           withUnderscoresAction = "DropHeader";
@@ -1526,10 +1595,14 @@ in
       &&
         removeAttrs (policyOf "gw-https" { httpsClientTrafficPolicy.tls.minVersion = "1.3"; }).spec [
           "targetRefs"
-        ] == {
+        ] == defaultLimit
+        // {
           tls.minVersion = "1.3";
         }
-      && policyOf "gw" { httpsClientTrafficPolicy.tls.minVersion = "1.3"; } == null
+      &&
+        removeAttrs (policyOf "gw" { httpsClientTrafficPolicy.tls.minVersion = "1.3"; }).spec [
+          "targetRefs"
+        ] == defaultLimit
       && policyOf "gw-https" { clientTrafficPolicy = gatewayPolicy; } == null
       && evalFails (clusterOf {
         httpsClientTrafficPolicy.targetRefs = [ ];
@@ -1620,6 +1693,10 @@ in
           clientValidation.caCertificateRefs = [ { name = "admin-ca"; } ];
         };
         path.disableMergeSlashes = true;
+        timeout.http = {
+          requestHeadersReceivedTimeout = "60s";
+          streamIdleTimeout = "1h";
+        };
         headers.earlyRequestHeaders.set = [
           (set "X-Forwarded-Proto" "https")
           (set "x-via" "admin")
@@ -1630,6 +1707,10 @@ in
         removeAttrs internal [ "targetRefs" ] == {
           tls.minVersion = "1.3";
           path.escapedSlashesAction = "KeepUnchanged";
+          timeout.http = {
+            requestHeadersReceivedTimeout = "60s";
+            streamIdleTimeout = "1h";
+          };
           headers.earlyRequestHeaders.set = [
             (set "X-Forwarded-Proto" "http")
             (set "X-Via" "gateway")

@@ -15,7 +15,7 @@
 #                        X-Forwarded-Host and X-Forwarded-Proto a client
 #                        sends. A second one for the HTTPS listeners sets
 #                        X-Forwarded-Proto to https. A BackendTrafficPolicy
-#                        lets a long answer complete. The proxies reach
+#                        ends a request after 30 seconds without data. The proxies reach
 #                        only the pods in the namespaces of its routes.
 #   internal/private     private. A ClusterIP Service at 10.96.200.10, no
 #                        clients from outside the cluster, and a
@@ -169,10 +169,7 @@ kix.buildCluster {
                 value = "https";
               }
             ];
-            backendTrafficPolicy.timeout.http = {
-              requestTimeout = "0s";
-              streamIdleTimeout = "30s";
-            };
+            backendTrafficPolicy.timeout.http.streamIdleTimeout = "30s";
           };
         };
 

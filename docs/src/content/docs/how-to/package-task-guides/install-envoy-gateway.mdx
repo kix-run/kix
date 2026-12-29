@@ -341,17 +341,15 @@ config = {
     ];
     http1.http10 = { };
   };
-  backendTrafficPolicy.timeout.http = {
-    requestTimeout = "0s";
-    streamIdleTimeout = "60s";
-  };
+  backendTrafficPolicy.timeout.http.streamIdleTimeout = "60s";
 };
 ```
 
-- **Long answers** (`timeout.http`): by default, Envoy ends a request after 15
-  seconds, even while the application is still sending its answer. These
-  values remove that limit and end a request after 60 seconds without data in
-  either direction.
+- **Requests without data** (`streamIdleTimeout`): by default, the package
+  ends a request after 1 hour without data in either direction. This value ends
+  it after 60 seconds, which can cut a request that is silent while the
+  application works. Like ingress-nginx, the `envoy-gateway` package sets no
+  limit on the whole request. To set one, use `requestTimeout`.
 - **Headers with an underscore** (`withUnderscoresAction`): by default, Envoy
   answers the whole request with status 400. `DropHeader` removes the header
   and passes the request on.

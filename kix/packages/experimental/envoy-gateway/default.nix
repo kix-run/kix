@@ -70,7 +70,10 @@
 # Gateway. The first holds the TLS minimum version, whose X-Forwarded-For
 # the Gateway believes, HTTP/2, and headers added to every response, such as
 # Strict-Transport-Security. The second holds the time limits of a request
-# to a backend, and the third a source-address allow-list.
+# to a backend, and the third a source-address allow-list. The package
+# renders the first two unless they are `null`. By default, a request has no
+# time limit but ends after an hour without data, and its headers must arrive
+# within 60 seconds.
 # `httpsClientTrafficPolicy` holds what differs on the HTTPS listeners, and
 # `listenerClientTrafficPolicies` what differs on one listener. The package
 # writes each merged over the wider ones, as a ClientTrafficPolicy of its
@@ -309,7 +312,7 @@ in
     };
 
     clientTrafficPolicy = lib.mkOption {
-      type = lib.types.attrsOf lib.types.anything;
+      type = lib.types.nullOr (lib.types.attrsOf lib.types.anything);
       default = { };
       example = lib.literalExpression ''
         {
@@ -326,9 +329,27 @@ in
       description = ''
         Envoy Gateway `ClientTrafficPolicy` `spec` fields
         (`gateway.envoyproxy.io/v1alpha1`) configuring how the proxies handle
-        client connections across all listeners. When non-empty, the package
-        creates a `ClientTrafficPolicy` attached to this `Gateway`. Kix rejects
-        `targetRef`, `targetRefs`, and `targetSelectors`.
+        client connections across all listeners. The package creates a
+        `ClientTrafficPolicy` attached to this `Gateway`, with the fields set
+        here on top of its default. Kix rejects `targetRef`, `targetRefs`, and
+        `targetSelectors`.
+
+        Set `null` if you created a `ClientTrafficPolicy` for the whole
+        Gateway yourself. The package then creates none, because Envoy Gateway
+        accepts only one.
+
+        By default, two time limits apply. The headers of a request must arrive
+        within 60 seconds (`timeout.http.requestHeadersReceivedTimeout`), and a
+        request ends after 1 hour without data in either direction
+        (`timeout.http.streamIdleTimeout`). `"0s"` removes a limit. An hour
+        leaves room for a request that is silent while the application works,
+        and is what Envoy Gateway itself uses beside a request timeout of up to
+        an hour. With `null`, set both in your own policy: without
+        `streamIdleTimeout`, a request without data never ends.
+
+        A `ClientTrafficPolicy` that you create for one listener replaces this
+        one there. Set `streamIdleTimeout` there too, or use
+        `listenerClientTrafficPolicies`, which keeps the settings of this one.
 
         Common settings: `clientIPDetection.xForwardedFor.trustedCIDRs` lists
         upstream proxy or CDN IP ranges whose `X-Forwarded-For` header the
@@ -415,12 +436,12 @@ in
     };
 
     backendTrafficPolicy = lib.mkOption {
-      type = lib.types.attrsOf lib.types.anything;
+      type = lib.types.nullOr (lib.types.attrsOf lib.types.anything);
       default = { };
       example = lib.literalExpression ''
         {
           timeout.http = {
-            requestTimeout = "0s";
+            requestTimeout = "30s";
             streamIdleTimeout = "60s";
           };
         }
@@ -429,18 +450,29 @@ in
         Envoy Gateway `BackendTrafficPolicy` `spec` fields
         (`gateway.envoyproxy.io/v1alpha1`) applied to every route on this
         `Gateway` unless overridden by a route-level policy, such as time
-        limits, retries, and load balancing. When non-empty, the package
-        creates a `BackendTrafficPolicy` attached to this `Gateway`. Kix
-        rejects `targetRef`, `targetRefs`, and `targetSelectors`.
+        limits, retries, and load balancing. The package creates a
+        `BackendTrafficPolicy` attached to this `Gateway`, with the fields set
+        here on top of its default. Kix rejects `targetRef`, `targetRefs`, and
+        `targetSelectors`.
 
-        Without a time limit here or on the route, Envoy ends a request after
-        15 seconds, even while the backend is still sending its answer.
-        `timeout.http.requestTimeout` changes that limit, and `"0s"` removes
-        it. `timeout.http.streamIdleTimeout` ends a request once no data has
-        passed in either direction for that long. The example gives the
-        limits ingress-nginx has by default: long answers complete, and a
-        request ends after 60 seconds of silence. A request timeout on a
-        route (`timeouts.request`) takes precedence over `requestTimeout`.
+        Set `null` if you created a `BackendTrafficPolicy` for the whole
+        Gateway yourself. The package then creates none, because Envoy Gateway
+        accepts only one.
+
+        By default, a request has no time limit, so slow answers and long
+        downloads complete. To set one, use `timeout.http.requestTimeout`,
+        such as `"30s"`. Envoy counts from the moment it has the whole request
+        until it has received the whole answer from the application. A request
+        timeout on a route (`timeouts.request`) takes precedence.
+
+        `timeout.http.streamIdleTimeout` ends a request once no data has
+        passed in either direction for that long. Here it takes precedence
+        over the value in `clientTrafficPolicy`, which is 1 hour by default.
+
+        A `BackendTrafficPolicy` that you create for one route or listener
+        replaces this one there, and Envoy's own limit of 15 seconds applies
+        again. Set `requestTimeout` in it too. In a policy for a route, you can
+        set `mergeType` instead, which keeps the settings of this one.
       '';
     };
 
@@ -824,6 +856,28 @@ in
             }
             spec;
 
+        # Envoy ends a request after 15 seconds when no policy or route sets a
+        # limit, which cuts slow answers and long downloads.
+        backendTraffic = policySpec "backendTrafficPolicy" (
+          lib.recursiveUpdate { timeout.http.requestTimeout = "0s"; } config.backendTrafficPolicy
+        );
+
+        # Envoy Gateway turns the limit on silence off together with the one on
+        # the request, unless a policy sets it (idleTimeout in
+        # internal/xds/translator/route.go). It is set here and not in the
+        # BackendTrafficPolicy, whose value would win over a cluster's own
+        # `streamIdleTimeout` in `clientTrafficPolicy`. The policies of single
+        # listeners start from these settings, also when the Gateway's own
+        # policy is `null`.
+        gatewayClientTraffic = policySpec "clientTrafficPolicy" (
+          lib.recursiveUpdate {
+            timeout.http = {
+              requestHeadersReceivedTimeout = "60s";
+              streamIdleTimeout = "1h";
+            };
+          } (lib.defaultTo { } config.clientTrafficPolicy)
+        );
+
         # Combine two sets of header changes (an Envoy Gateway
         # HTTPHeaderFilter). A header that `overrides` names loses its changes
         # in `base`, whatever the list or the case of the name, because Envoy
@@ -878,14 +932,11 @@ in
         # (ProcessClientTrafficPolicies in the same file).
         listenerClientTrafficSpec =
           listeners: overrides:
-          let
-            base = policySpec "clientTrafficPolicy" config.clientTrafficPolicy;
-          in
-          lib.foldl' mergeClientTraffic base overrides
+          lib.foldl' mergeClientTraffic gatewayClientTraffic overrides
           // {
             targetRefs = lib.concatMap (
               target: map (l: target // { sectionName = l.name; }) listeners
-            ) base.targetRefs;
+            ) gatewayClientTraffic.targetRefs;
           };
         httpsClientTraffic = policySpec "httpsClientTrafficPolicy" config.httpsClientTrafficPolicy;
 
@@ -1244,13 +1295,13 @@ in
         );
 
         clientTrafficPolicy =
-          if config.clientTrafficPolicy == { } then
+          if config.clientTrafficPolicy == null then
             null
           else
             scope.mkCR controller.crds.ClientTrafficPolicy {
               inherit name;
               labels = scope.selectorLabels;
-              spec = policySpec "clientTrafficPolicy" config.clientTrafficPolicy;
+              spec = gatewayClientTraffic;
             };
 
         httpsClientTrafficPolicy =
@@ -1297,13 +1348,13 @@ in
             );
 
         backendTrafficPolicy =
-          if config.backendTrafficPolicy == { } then
+          if config.backendTrafficPolicy == null then
             null
           else
             scope.mkCR controller.crds.BackendTrafficPolicy {
               inherit name;
               labels = scope.selectorLabels;
-              spec = policySpec "backendTrafficPolicy" config.backendTrafficPolicy;
+              spec = backendTraffic;
             };
 
         securityPolicy =
