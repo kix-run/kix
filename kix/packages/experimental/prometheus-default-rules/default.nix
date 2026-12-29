@@ -136,8 +136,9 @@ let
       selector.k8s-app = "kube-dns";
       port = 9153;
       endpoint.bearerTokenFile = saToken;
-      # CoreDNS runs as pods everywhere it runs at all.
-      fixedAddresses = false;
+      # The others run on the nodes' network, and some control planes do not
+      # run them as pods. CoreDNS always runs as pods on the pod network.
+      onNodes = false;
     };
     etcd = {
       component = "kube-etcd";
@@ -225,7 +226,11 @@ let
         type = lib.types.nullOr (lib.types.attrsOf lib.types.str);
         default = null;
         defaultText = lib.literalExpression (lib.generators.toPretty { } c.selector);
-        description = "Labels of the ${c.component} pods in kube-system that the bridge Service selects. A value replaces the default as a whole; null uses the default.";
+        description =
+          "Labels of the ${c.component} pods in kube-system that the bridge Service selects. A value replaces the default as a whole; null uses the default."
+          +
+            lib.optionalString (c.onNodes or true)
+              " The generated network policy opens the port on the nodes, or on the pods when Kix builds the workload with these labels.";
       };
       port = lib.mkOption {
         type = lib.types.port;
@@ -234,7 +239,7 @@ let
       };
       endpoint = endpointOption;
     }
-    // lib.optionalAttrs (c.fixedAddresses or true) {
+    // lib.optionalAttrs (c.onNodes or true) {
       endpoints = lib.mkOption {
         type = lib.types.listOf lib.types.nonEmptyStr;
         default = [ ];
@@ -592,6 +597,9 @@ in
             {
               "monitor-${key}" = mkMonitor {
                 name = "${name}-${c.component}";
+                annotations = lib.optionalAttrs ((c.onNodes or true) && fixed == [ ]) {
+                  ${kix.keys.scrapesNodePort} = toString cfg.port;
+                };
                 spec = {
                   jobLabel = "jobLabel";
                   namespaceSelector.matchNames = [ "kube-system" ];

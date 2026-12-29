@@ -141,6 +141,9 @@ rec {
     # same rules. The `noWidenedNetworkPolicy` scorecard rule reads it.
     networkPolicyWidened = key "network-policy-widened";
     monitorsExternalService = key "monitors-external-service";
+    # The port on a ServiceMonitor or VMServiceScrape whose targets run on the
+    # nodes' network and are no pods Kix builds.
+    scrapesNodePort = key "scrapes-node-port";
     role = key "role";
     dbCluster = key "db-cluster";
     autoInstantiated = key "auto-instantiated";

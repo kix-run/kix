@@ -29,6 +29,8 @@ let
 
     mkHostNetworkEgressRule = "{ ports } -> rule. egress to pods on the host network of any node, on these pod ports";
 
+    mkAddressEgressRules = "{ cidrs, ports } -> [ rule ]. egress to fixed addresses, which can be nodes of the cluster, on these ports";
+
     mkSelfRules = "{ selector } -> { egress, ingress }. peer-to-peer for StatefulSets";
 
     mkCallerIngressRule = "{ callerSelector, callerNamespace, ports } -> rule. ingress from pods matching callerSelector in callerNamespace (or any namespace when callerNamespace is null)";

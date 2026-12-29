@@ -1199,4 +1199,67 @@ in
       && !widening.node-range-pods.fixable
     )
     || throw "fixable field: ${builtins.toJSON findings}";
+
+  # The default rules read the kubelets and the control plane. A standard
+  # policy opens each port on the nodes, and a component with fixed
+  # addresses gets its own addresses. Without the node ranges the build stops,
+  # unless the monitors that need them are off.
+  netpol-standard-scrapes-components-on-nodes =
+    let
+      packages = ../../../packages/experimental;
+      cluster =
+        network: monitors:
+        gkeCluster [
+          {
+            cluster.network = {
+              apiServer.cidrs = [ "10.0.0.2/32" ];
+            }
+            // network;
+            instances.monitoring = {
+              prometheus-operator.package = import (packages + "/prometheus-operator");
+              prometheus.package = import (packages + "/prometheus");
+              default-rules = {
+                package = import (packages + "/prometheus-default-rules");
+                config.monitors = {
+                  coredns.enabled = false;
+                  etcd.endpoints = [ "10.0.0.10" ];
+                }
+                // monitors;
+              };
+            };
+          }
+        ];
+      nodeCidrs = [ "10.128.0.0/20" ];
+      off =
+        lib.genAttrs
+          [
+            "kubelet"
+            "kubeControllerManager"
+            "kubeScheduler"
+            "kubeProxy"
+          ]
+          (_: {
+            enabled = false;
+          });
+      policy = byName "prometheus-scrape-egress" (policiesOf (cluster { inherit nodeCidrs; } { }));
+      portsTo =
+        cidr:
+        lib.sort (a: b: a < b) (
+          map (r: (builtins.head r.ports).port) (
+            builtins.filter (r: r.to == [ { ipBlock = { inherit cidr; }; } ]) policy.spec.egress
+          )
+        );
+    in
+    (
+      portsTo "10.128.0.0/20" == [
+        10249
+        10250
+        10257
+        10259
+      ]
+      && portsTo "10.0.0.10/32" == [ 2381 ]
+      && evalFails (cluster { } { })
+      && policiesOf (cluster { } off) != [ ]
+    )
+    || throw "components on nodes: ${builtins.toJSON policy}";
 }

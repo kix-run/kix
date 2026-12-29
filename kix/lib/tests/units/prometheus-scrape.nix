@@ -302,6 +302,75 @@ let
       };
   };
 
+  # A Service without a selector, whose Endpoints object is written by hand.
+  # Its second subset has no address that is ready.
+  handwrittenEndpoints = {
+    meta.version = "test";
+    build =
+      {
+        self,
+        scope,
+        prometheus,
+        ...
+      }:
+      let
+        labels = scope.selectorLabels;
+      in
+      {
+        service = scope.mkResource {
+          apiVersion = "v1";
+          kind = "Service";
+          name = "outside";
+          inherit labels;
+          spec.ports = [
+            {
+              name = "metrics";
+              port = 9400;
+            }
+          ];
+        };
+        endpoints = scope.mkResource {
+          apiVersion = "v1";
+          kind = "Endpoints";
+          name = "outside";
+          extra.subsets = [
+            {
+              addresses = [ { ip = "10.0.0.20"; } ];
+              ports = [
+                {
+                  name = "metrics";
+                  port = 9400;
+                }
+              ];
+            }
+            {
+              notReadyAddresses = [ { ip = "10.0.0.21"; } ];
+              ports = [
+                {
+                  name = "metrics";
+                  port = 9401;
+                }
+              ];
+            }
+          ];
+        };
+        serviceMonitor = prometheus.out.mkServiceMonitor scope {
+          name = "outside";
+          spec = {
+            selector.matchLabels = labels;
+            endpoints = [ { port = "metrics"; } ];
+          };
+        };
+        root = {
+          resource = self.service;
+          requires = [
+            self.endpoints
+            self.serviceMonitor
+          ];
+        };
+      };
+  };
+
   # A Deployment whose pods carry `tier=api` beside the Service selector, a
   # ServiceMonitor over the Service, and an ingress policy with
   # `endpointSelector` that admits only the pods' peers.
@@ -970,6 +1039,123 @@ in
       && !(builtins.any (lib.hasInfix "scrape-svc-node-exporter") names)
     )
     || throw "host rules: ${show hostRules}; names: ${show names}";
+
+  # The kubelets and the control plane run on the nodes' network, in pods
+  # Kix does not build: a host rule on each port, and no policy that selects
+  # those pods. CoreDNS runs on the pod network. A component with fixed
+  # addresses gets a rule for them, with the port its Endpoints object names,
+  # and a subset with no address that is ready gets none.
+  prometheus-scrape-components-on-nodes =
+    let
+      cluster =
+        monitors:
+        clusterWith {
+          extra.instances = {
+            monitoring.default-rules = {
+              package = pkg "prometheus-default-rules";
+              config = { inherit monitors; };
+            };
+            # The bridge Services live in kube-system, which an instance
+            # there declares.
+            kube-system.placeholder = {
+              package = pkg "secret";
+              config.stringData.unused = "test-only";
+            };
+          };
+        };
+      portsOf = kind: c: lib.sort (a: b: a < b) (map portOf (rulesOf kind (egressRules c)));
+      portOf = r: lib.toInt (toString (builtins.head r.ports).port);
+      names = c: map (m: m.metadata.name) (cnpsOf c);
+      onNodes = cluster { };
+      byHand = clusterWith { extra.instances.outside.outside.package = handwrittenEndpoints; };
+      portName = {
+        instances.apps.named.package = {
+          meta.version = "test";
+          build =
+            {
+              self,
+              scope,
+              kix,
+              prometheus,
+              ...
+            }:
+            {
+              monitor = prometheus.out.mkServiceMonitor scope {
+                name = "named";
+                annotations.${kix.keys.scrapesNodePort} = "https-metrics";
+                spec = {
+                  selector.matchLabels.app = "named";
+                  endpoints = [ { port = "https-metrics"; } ];
+                };
+              };
+              root = self.monitor;
+            };
+        };
+      };
+      # A proxy for etcd's metrics on the pod network, which Kix builds.
+      proxied = clusterWith {
+        extra.instances = {
+          monitoring.default-rules = {
+            package = pkg "prometheus-default-rules";
+            config.monitors.etcd = {
+              port = 8080;
+              selector = {
+                "app.kubernetes.io/instance" = "etcd-proxy";
+                "app.kubernetes.io/name" = "etcd-proxy";
+              };
+            };
+          };
+          kube-system.etcd-proxy.package = scraped;
+        };
+      };
+      fixed = cluster {
+        etcd = {
+          endpoints = [
+            "10.0.0.10"
+            "fd00::10"
+          ];
+          port = 2382;
+        };
+        kubelet.enabled = false;
+        kubeProxy.port = 10299;
+      };
+    in
+    (
+      portsOf "host-network-egress" onNodes == [
+        2381
+        9100
+        10249
+        10250
+        10257
+        10259
+      ]
+      && rulesOf "address-egress" (egressRules onNodes) == [ ]
+      && (serviceRuleFor onNodes "k8s-app" "kube-dns").namespace == "kube-system"
+      && !(builtins.any (lib.hasInfix "kube-scheduler") (names onNodes))
+      && builtins.any (lib.hasInfix "scrape-svc-default-rules-coredns") (names onNodes)
+      &&
+        portsOf "host-network-egress" fixed == [
+          9100
+          10257
+          10259
+          10299
+        ]
+      &&
+        map (r: r.cidrs) (rulesOf "address-egress" (egressRules fixed)) == [
+          [
+            "10.0.0.10/32"
+            "fd00::10/128"
+          ]
+        ]
+      && portsOf "address-egress" fixed == [ 2382 ]
+      && !(builtins.any (lib.hasInfix "kube-etcd") (names fixed))
+      && (serviceRuleFor proxied "app.kubernetes.io/name" "etcd-proxy").namespace == "kube-system"
+      && !(builtins.elem 8080 (portsOf "host-network-egress" proxied))
+      && failsUnderDefaultDeny "its port https-metrics is a name" portName
+      && portsOf "address-egress" byHand == [ 9400 ]
+      && portsOf "host-network-egress" byHand == [ 9100 ]
+    )
+    || throw "proxied: ${show (egressRules proxied)}; by hand: ${show (egressRules byHand)}; components on nodes: ${show (egressRules onNodes)}; fixed: ${show (egressRules fixed)}; names: ${show (names onNodes)}";
 
   # A serviceMonitorSelector that the web monitor's labels do not satisfy
   # leaves it out; node-exporter's monitor carries no `team` label either.

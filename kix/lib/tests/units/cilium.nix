@@ -1093,4 +1093,41 @@ in
       && builtins.filter (n: lib.hasPrefix "k3s-" n) withoutNetpol == [ ]
     )
     || throw "k3s platform intents, missing ${builtins.toJSON missing}: ${builtins.toJSON cnps}";
+
+  # Cilium matches a node by its identity and any other address by CIDR, and
+  # refuses one rule with both.
+  cilium-address-egress-covers-nodes =
+    let
+      rules =
+        (import ../../../packages/experimental/cilium/netpol-rules.nix { inherit lib; }).mkRules
+          [ ];
+      toPorts = [
+        {
+          ports = [
+            {
+              port = "2381";
+              protocol = "TCP";
+            }
+          ];
+        }
+      ];
+      result = rules.mkAddressEgressRules {
+        cidrs = [ "10.0.0.10/32" ];
+        ports = [ { port = 2381; } ];
+      };
+    in
+    result == [
+      {
+        toCIDR = [ "10.0.0.10/32" ];
+        inherit toPorts;
+      }
+      {
+        toEntities = [
+          "host"
+          "remote-node"
+        ];
+        inherit toPorts;
+      }
+    ]
+    || throw "address egress: ${builtins.toJSON result}";
 }
