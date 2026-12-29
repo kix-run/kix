@@ -31,8 +31,11 @@ The data comes from `clusters/test-<cluster>.data.sh`, when that file exists.
     read <label>    exit with 0 only when all data with the label is intact.
 
     upgrade-package.py risk <old version> <new version> <package folder>...
+                       [--base <commit>]
 
 `risk` prints why an update needs that test, or nothing when it does not.
+With --base, it also reads the package as it was at that commit, so an update
+cannot change the answer.
 
     upgrade-package.py cannot-test <commit> <package folder>
 
@@ -410,10 +413,13 @@ def summary(result):
 
 # --- check -------------------------------------------------------------------
 
-KEEPS_DATA = re.compile(
-    r"volumeClaimTemplates|PersistentVolumeClaim|touches-data|dataVersion"
-    r"|\bstorage(\s*\?|\.size)|contracts(\.stable|\.experimental)?\.(postgres|mysql|clickhouse|redis|valkey)",
-    re.I,
+# A volume of its own, or a database that the software changes when it starts.
+STORES = re.compile(
+    r"^[^#\n]*(\bvolumeClaimTemplates?\b|\bpersistentVolumeClaim\b"
+    r'|\bkind = "PersistentVolumeClaim"'
+    r"|\bkix\.(mount\.pvc|storage\.classNameFor)\b"
+    r"|\bcontracts\.((stable|experimental)\.)?(postgres|mysql|mongodb|clickhouse|redis|valkey))",
+    re.M,
 )
 CLAIM = re.compile(
     r"\b(tested|verified|going back|go(es)? back|roll(s|ed|ing)? back|downgrad\w+"
@@ -424,6 +430,33 @@ CLAIM = re.compile(
 
 def numbers(version):
     return [int(n) for n in re.findall(r"\d+", version)]
+
+
+def matches(pattern, folders, commit=None):
+    files = [f for d in folders for f in Path(d).rglob("*.nix")]
+    texts = [f.read_text() for f in files]
+    if commit and folders:
+        paths = git("ls-tree", "-r", "--name-only", commit, "--", *map(str, folders))
+        names = [n for n in paths.splitlines() if n.endswith(".nix")]
+        texts += [git("show", f"{commit}:{n}") for n in names]
+    return any(re.search(pattern, text) for text in texts)
+
+
+def has_data_version(folders, commit=None):
+    """Return whether the package says which version its data has."""
+    return matches(r"\bdataVersion\b", folders, commit)
+
+
+def stores_data(folders, commit=None):
+    """Return whether the package stores data, now or at `commit`.
+
+    An update can rewrite the line that says so. With the commit before it,
+    the answer stays the same.
+    """
+    # An operator's package names the volumes that the operator gives to other
+    # pods. Its own pods keep nothing.
+    own = [d for d in folders if not str(d).rstrip("/").endswith("-operator")]
+    return has_data_version(folders, commit) or matches(STORES, own, commit)
 
 
 def risk(args):
@@ -437,8 +470,11 @@ def risk(args):
             if (folder / "crds").is_dir():
                 print(f"{folder} vendors definitions")
                 break
-            if any(KEEPS_DATA.search(f.read_text()) for f in folder.rglob("*.nix")):
-                print(f"{folder} keeps data")
+            if folder.name.endswith("-operator"):
+                print(f"{folder} runs an operator, which changes what it manages")
+                break
+            if stores_data([folder], args.base):
+                print(f"{folder} stores data")
                 break
     return 0
 
@@ -940,6 +976,7 @@ def main():
     for name in ("old", "new"):
         p.add_argument(name)
     p.add_argument("folders", nargs="+")
+    p.add_argument("--base")
     p = commands.add_parser("cannot-test")
     for name in ("commit", "folder"):
         p.add_argument(name)

@@ -4,10 +4,16 @@ Run from the repository root:
     python3 -m unittest discover -s .github/bump -p 'test_*.py'
 """
 
+import contextlib
+import io
+import json
+import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import judge
 
@@ -38,6 +44,67 @@ class WhyTest(unittest.TestCase):
         self.assertEqual(self.why(moved=["r.io/a"]), 1)
         self.assertEqual(self.why(report="Risk: risky."), 1)
         self.assertEqual(self.why(report=""), 1)
+
+
+class MainTest(unittest.TestCase):
+    """Run the commands in a repository with an update of one package."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder.name)
+        subprocess.run(["git", "init", "-q"], check=True)
+        Path("pkg").mkdir()
+        Path("changes").mkdir()
+        Path("changes/README.md").touch()
+        Path("report.md").write_text(ROUTINE)
+        Path("images.json").write_text("[]")
+
+    def commit(self, text):
+        Path("pkg/default.nix").write_text(text)
+        who = ["-c", "user.name=a", "-c", "user.email=a@example.com"]
+        subprocess.run(["git", "add", "-A"], check=True)
+        subprocess.run(["git", *who, "commit", "-qm", "a"], check=True)
+        return judge.git("rev-parse", "HEAD").strip()
+
+    def run_judge(self, *args):
+        out = io.StringIO()
+        with (
+            mock.patch.object(sys, "argv", ["judge.py", *args]),
+            contextlib.redirect_stdout(out),
+        ):
+            judge.main()
+        return json.loads(out.getvalue())
+
+    def why(self, base):
+        files = ["report.md", "images.json"]
+        return self.run_judge("why", "1.2.3", "1.2.4", base, *files, "pkg")
+
+    def test_why_reads_the_package_before_the_update_too(self):
+        base = self.commit("kix.mount.pvc storage { }")
+        self.commit("mount.pvc storage { }")
+        self.assertEqual(self.why(base), ["the package stores data"])
+
+    def test_why_reads_the_package_after_the_update(self):
+        base = self.commit("{ }")
+        self.commit("{ a = 1; }")
+        self.assertEqual(self.why(base), [])
+        self.commit("kix.mount.pvc storage { }")
+        self.assertEqual(self.why(base), ["the package stores data"])
+
+    def test_check_tells_stored_data_from_a_data_version(self):
+        base = self.commit("kix.mount.pvc storage { }")
+        self.commit("kix.mount.pvc { }")
+        Path("verdict.json").write_text(json.dumps(GOOD))
+        with (
+            mock.patch.object(judge, "limit", return_value="no nodes"),
+            mock.patch.object(judge, "records", return_value=[{"touches-data": True}]),
+        ):
+            minor = self.run_judge("check", ".", "a", "1.2.3", "1.3.0", base, "pkg")
+            patch = self.run_judge("check", ".", "a", "1.2.3", "1.2.4", base, "pkg")
+        self.assertEqual(minor["verdict"], "keep")
+        self.assertEqual(patch["verdict"], "repair")
 
 
 class NamedTest(unittest.TestCase):
@@ -87,8 +154,8 @@ class DeployedTest(unittest.TestCase):
 
 
 class JudgedTest(unittest.TestCase):
-    def verdict(self, verdict, evidence=True, headers=(), data=False):
-        return judge.judged(verdict, evidence, headers, data)["verdict"]
+    def verdict(self, verdict, evidence=True, headers=(), **more):
+        return judge.judged(verdict, evidence, headers, **more)["verdict"]
 
     def test_a_good_verdict_needs_the_records_of_the_test(self):
         self.assertEqual(self.verdict(GOOD), "good")
@@ -98,23 +165,23 @@ class JudgedTest(unittest.TestCase):
         def check(verdict=GOOD, evidence=False, **more):
             return judge.judged(verdict, evidence, [], limit="no account", **more)
 
-        out = check(data=False)
+        out = check()
         self.assertEqual(out["verdict"], "good")
         self.assertIn("no account", out["not_tested"][0])
-        self.assertEqual(check(data=False, step="major")["verdict"], "good")
-        self.assertEqual(check(data=True)["verdict"], "good")
-        out = check(data=True, step="minor")
+        self.assertEqual(check(step="major")["verdict"], "good")
+        self.assertEqual(check(stored=True)["verdict"], "good")
+        out = check(stored=True, step="minor")
         self.assertEqual(out["verdict"], "keep")
         self.assertIn("no account", out["findings"][0])
         # The records count when there are some.
-        out = check(evidence=True, data=True, step="minor")
+        out = check(evidence=True, stored=True, step="minor")
         self.assertEqual((out["verdict"], out["not_tested"]), ("good", []))
-        self.assertEqual(check({"verdict": "repair"}, data=False)["verdict"], "repair")
+        self.assertEqual(check({"verdict": "repair"})["verdict"], "repair")
 
     def test_stored_data_that_changes_needs_a_data_version(self):
         changed = [{"touches-data": True}]
-        self.assertEqual(self.verdict(GOOD, headers=changed), "repair")
-        self.assertEqual(self.verdict(GOOD, headers=changed, data=True), "good")
+        self.assertEqual(self.verdict(GOOD, headers=changed, stored=True), "repair")
+        self.assertEqual(self.verdict(GOOD, headers=changed, versioned=True), "good")
 
     def test_no_verdict_is_not_good(self):
         for verdict in (None, [], {}, {"verdict": "GOOD"}, {"verdict": ["good"]}):

@@ -1069,8 +1069,8 @@ prints `check-bump: PASS` and the upgrade deploy below has run.
 `scripts/upgrade-package.py` does the fixed parts. `read` prints a summary of
 what changed upstream and collects the full texts in a folder. `risk` says
 whether the update needs the whole upgrade test: the package vendors
-definitions or keeps data, or the version crosses a major or more than one
-minor release. `test` runs that test. Its header has the options. `cannot-test` says why
+definitions, runs an operator, or stores data, or the version crosses a major
+or more than one minor release. `test` runs that test. Its header has the options. `cannot-test` says why
 the script cannot test a package: a `kind-limit`, or no cluster with a
 `.kind.json` except those with their own `script`. The bump workflow then asks
 for no result and lets the judge test the update, so give a new package an
@@ -1179,10 +1179,11 @@ ordinary kind cluster when it can run on one.
   Cover every upstream breaking change that requires users to act or
   changes where their data goes. For updates not reported as routine, the
   bump workflow runs a second agent to check and correct records against
-  upstream (`.github/bump/review.md`). A judge then tests a risky update
-  again, and each update of a package that sets a `dataVersion` or crosses
-  a major version (`.github/bump/judge.md`). An update that the judge sends
-  back is repaired and judged again, up to three tries in all.
+  upstream (`.github/bump/review.md`). A judge then tests the update again
+  when it is risky, crosses a major version, or changes a package that stores
+  data (`.github/bump/judge.md`, and `stores_data` in
+  `scripts/upgrade-package.py`). An update that the judge sends back is repaired
+  and judged again, up to three tries in all.
 
 ### Files outside the package
 
