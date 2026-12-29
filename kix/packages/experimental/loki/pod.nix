@@ -36,6 +36,7 @@ in
       config,
       clusterConfig,
       storageClasses,
+      priorityClass,
       # From config.nix.
       ownedFlags,
       # What renderConfig returned: `bucket`, `merged`, `runtime`,
@@ -204,6 +205,7 @@ in
               spec = {
                 serviceAccount = self.serviceAccount;
                 automountServiceAccountToken = false;
+                ${if priorityClass != null then "priorityClassName" else null} = priorityClass.out.name;
                 terminationGracePeriodSeconds = gracePeriod;
                 securityContext = {
                   runAsNonRoot = true;
