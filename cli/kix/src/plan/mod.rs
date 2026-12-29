@@ -43,7 +43,8 @@ pub(crate) use diff::partition_retired;
 pub use diff::{diff_graphs, diff_sent};
 pub use planner::{
     CheckedPlan, Connected, Differences, OldSide, Planned, Planner, Replanned, Settle, Start,
-    Target, TargetChecks, Unproven, Work, import_markers, keep_held, keep_shared, kinds_leaving,
+    Target, TargetChecks, TargetError, Unproven, Work, check_grant, check_target, import_markers,
+    keep_held, keep_shared, kinds_leaving,
 };
 #[cfg(test)]
 use redact::LAST_APPLIED;
@@ -177,19 +178,9 @@ pub enum PlanError {
     /// The records an older Kix wrote cannot be given revisions.
     #[error("{0}")]
     Conversion(Box<crate::cluster::revision::convert::Refusal>),
-    /// The build is bound to another Kubernetes cluster, names none while
-    /// this one accepts only builds that name it, or would deploy a cluster
-    /// that Kix 0.6 named `cluster` under a new name.
-    #[error("{0}")]
-    Binding(Box<crate::cluster::binding::BindingError>),
-    /// The build was checked against a Kubernetes version this cluster
-    /// does not run.
-    #[error("{0}")]
-    KubernetesVersion(Box<crate::cluster::kubernetes_version::VersionError>),
-    /// The build is a consumer's, and deploys what its platform does not
-    /// grant it now.
-    #[error("{0}")]
-    Grant(Box<crate::cluster::platform_grant::GrantError>),
+    /// The build may not go to this Kubernetes cluster.
+    #[error(transparent)]
+    Target(#[from] TargetError),
     #[error("{0}")]
     Discovery(Box<FetchError>),
     #[error("{0}")]
