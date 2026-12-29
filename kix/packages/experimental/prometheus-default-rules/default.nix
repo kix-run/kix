@@ -8,9 +8,8 @@
 # kube-scheduler, and kube-proxy. A component that runs as pods in
 # kube-system gets a headless "bridge" Service there that selects them (or,
 # with `monitors.<component>.endpoints`, lists fixed addresses), because a
-# ServiceMonitor selects Services. The kubelet monitor reads the Service the
-# operator maintains (`prometheusOperator.out.kubeletService`). With the
-# VictoriaMetrics operator, VMNodeScrapes read the kubelets instead.
+# ServiceMonitor selects Services. How the kubelets are scraped is up to the
+# operator's package (`prometheusOperator.out.mkKubeletScrapes`).
 #
 # The rules name their targets by `job` label, the name of the scraped
 # Service, and some by namespace. The package fills them in from its
@@ -76,10 +75,6 @@
 }:
 let
   name = scope.instanceName;
-
-  inherit (import ../../stable/victoria-metrics-operator/monitor-fields.nix { inherit lib; })
-    renameEndpoint
-    ;
 
   saToken = "/var/run/secrets/kubernetes.io/serviceaccount/token";
   saCa = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt";
@@ -449,8 +444,6 @@ in
       let
         mkRule = prometheusOperator.out.mkPrometheusRule scope;
         mkMonitor = prometheusOperator.out.mkServiceMonitor scope;
-        isPrometheusOperator = prometheusOperator.out ? kubeletService;
-        isVictoriaMetrics = prometheusOperator.out ? mkVMRule;
         kubeSystem = scope.forNamespace "kube-system";
 
         # Rule text names Services by plain strings; the values below
@@ -459,11 +452,12 @@ in
         plain = s: builtins.unsafeDiscardStringContext (toString s);
         jobOf = dep: fallback: if dep == null then fallback else plain dep.out.name;
         # A provider that does not publish its namespace (an import, or
-        # VictoriaMetrics answering `prometheusServer`) runs none of the
-        # programs these rules watch, so its group is left out.
+        # VictoriaMetrics) runs none of the programs these rules watch, so its
+        # group is left out.
         named = dep: dep != null && dep.out ? namespace;
         promTarget = named prometheusServer;
         amTarget = named alertmanager;
+        operatorTarget = named prometheusOperator;
         jobInNamespace = dep: ''job=\"${plain dep.out.name}\",namespace=\"${plain dep.out.namespace}\"'';
 
         # The chart's release (`prometheus`) and namespace are baked into the
@@ -478,7 +472,7 @@ in
                 ''job=\"kube-state-metrics\"''
                 ''job=\"node-exporter\"''
               ]
-              ++ lib.optional isPrometheusOperator (chartJob "operator")
+              ++ lib.optional operatorTarget (chartJob "operator")
               ++ lib.optional promTarget (chartJob "prometheus")
               ++ lib.optional amTarget (chartJob "alertmanager")
             )
@@ -488,7 +482,7 @@ in
                 ''job=\"${jobOf kubeStateMetrics "kube-state-metrics"}\"''
                 ''job=\"${jobOf nodeExporter "node-exporter"}\"''
               ]
-              ++ lib.optional isPrometheusOperator (jobInNamespace prometheusOperator)
+              ++ lib.optional operatorTarget (jobInNamespace prometheusOperator)
               ++ lib.optional promTarget (jobInNamespace prometheusServer)
               ++ lib.optional amTarget (jobInNamespace alertmanager)
             );
@@ -511,7 +505,7 @@ in
 
         # victoria-metrics-alert has a Watchdog, and a second one would send the
         # same alert twice.
-        wanted = rule: !(isVictoriaMetrics && (rule.alert or null) == "Watchdog");
+        wanted = rule: !(prometheusOperator.out ? mkVMRule && (rule.alert or null) == "Watchdog");
 
         ruleFromFile =
           file:
@@ -531,7 +525,7 @@ in
           {
             alertmanager = amTarget;
             prometheus = promTarget;
-            prometheusOperator = isPrometheusOperator;
+            prometheusOperator = operatorTarget;
           }
           .${group} or true;
         groupsOn = lib.filterAttrs (
@@ -645,94 +639,21 @@ in
           };
           relabelings = metricsPathLabel;
         };
-        # The kubelet's metrics paths, with what is particular to each.
-        kubeletPaths = {
-          metrics.metricRelabelings = kubeletDrops;
+        kubeletEndpoints = [
+          { metricRelabelings = kubeletDrops; }
+        ]
+        ++ lib.optional config.monitors.kubelet.cAdvisor.enabled {
+          path = "/metrics/cadvisor";
+          metricRelabelings = cAdvisorDrops;
         }
-        // lib.optionalAttrs config.monitors.kubelet.cAdvisor.enabled {
-          cadvisor = {
-            path = "/metrics/cadvisor";
-            metricRelabelings = cAdvisorDrops;
-          };
-        }
-        // lib.optionalAttrs config.monitors.kubelet.probes.enabled {
-          probes.path = "/metrics/probes";
-        };
-
-        kubeletMonitors =
-          if isPrometheusOperator then
-            let
-              kubelet = prometheusOperator.out.kubeletService;
-              endpointAt =
-                path:
-                endpointFor "kubelet" (
-                  kubeletEndpoint
-                  // {
-                    port = "https-metrics";
-                    honorTimestamps = true;
-                  }
-                  // lib.optionalAttrs (path == "cadvisor") {
-                    interval = "10s";
-                    trackTimestampsStaleness = true;
-                  }
-                  // kubeletPaths.${path}
-                );
-            in
-            {
-              # The Service the operator keeps over every node's kubelet; Kix
-              # renders no Service with these labels.
-              monitor-kubelet = mkMonitor {
-                name = "${name}-kubelet";
-                annotations.${kix.keys.monitorsExternalService} = "true";
-                spec = {
-                  attachMetadata.node = false;
-                  jobLabel = "k8s-app";
-                  namespaceSelector.matchNames = [ kubelet.namespace ];
-                  selector.matchLabels = kubelet.labels;
-                  endpoints = map endpointAt (
-                    builtins.filter (path: kubeletPaths ? ${path}) [
-                      "metrics"
-                      "cadvisor"
-                      "probes"
-                    ]
-                  );
-                };
-              };
-            }
-          else if prometheusOperator.out ? mkVMNodeScrape then
-            # The VictoriaMetrics operator keeps no such Service. A
-            # VMNodeScrape reads one path of every node, and gets the labels
-            # the rules expect of the Service's targets.
-            lib.mapAttrs' (
-              path: particular:
-              lib.nameValuePair "monitor-kubelet-${path}" (
-                prometheusOperator.out.mkVMNodeScrape scope {
-                  name = "${name}-kubelet-${path}";
-                  spec = renameEndpoint (
-                    endpointFor "kubelet" (
-                      kubeletEndpoint
-                      // {
-                        port = "10250";
-                        relabelings =
-                          kubeletEndpoint.relabelings
-                          ++ lib.mapAttrsToList (targetLabel: replacement: { inherit targetLabel replacement; }) {
-                            job = "kubelet";
-                            namespace = "kube-system";
-                          };
-                      }
-                      // particular
-                    )
-                  );
-                }
-              )
-            ) kubeletPaths
-          else
-            scope.fail {
-              option = "monitors.kubelet.enabled";
-              dependency = "prometheusOperator";
-              message = "monitors.kubelet needs the kubelet Service that prometheus-operator keeps, or the VMNodeScrape of victoria-metrics-operator, and deps.prometheusOperator gives neither.";
-              fix = "Set monitors.kubelet.enabled = false when something else scrapes the kubelets, or point deps.prometheusOperator at the operator's own instance.";
-            };
+        ++ lib.optional config.monitors.kubelet.probes.enabled { path = "/metrics/probes"; };
+        mkKubeletScrapes =
+          prometheusOperator.out.mkKubeletScrapes or (scope.fail {
+            option = "monitors.kubelet.enabled";
+            dependency = "prometheusOperator";
+            message = "monitors.kubelet needs an operator package that says how to scrape the kubelets (out.mkKubeletScrapes), and deps.prometheusOperator does not.";
+            fix = "Set monitors.kubelet.enabled = false when something else scrapes the kubelets, or point deps.prometheusOperator at the operator's own instance.";
+          });
       in
       rules
       // lib.concatMapAttrs bridgedParts bridged
@@ -764,7 +685,14 @@ in
           };
         };
       }
-      // lib.optionalAttrs (monitorOn "kubelet") kubeletMonitors
+      // lib.optionalAttrs (monitorOn "kubelet") (
+        lib.mapAttrs' (part: lib.nameValuePair "monitor-${part}") (
+          mkKubeletScrapes scope {
+            inherit name;
+            endpoints = map (path: endpointFor "kubelet" (kubeletEndpoint // path)) kubeletEndpoints;
+          }
+        )
+      )
     )
     (
       { self, ... }:

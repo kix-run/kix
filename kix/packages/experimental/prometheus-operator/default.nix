@@ -42,6 +42,11 @@
 #                                a resource, as a function of its name.
 #   kubeletService               { namespace; name; labels; } of the kubelet
 #                                Service the operator maintains.
+#   mkKubeletScrapes             `scope: { name, endpoints }:` the resources that
+#                                scrape every kubelet. An endpoint is one of a
+#                                ServiceMonitor, without `port`.
+#                                victoria-metrics-operator answers the same
+#                                name.
 #   name, namespace              the operator's, which are also its metrics
 #                                Service's (the `job` label of its series).
 #   extraImages                  the config-reloader image.
@@ -238,6 +243,36 @@ in
             mkPrometheusRule = self.crds.prometheusRules.out.mkCR;
             mkProbe = self.crds.probes.out.mkCR;
             inherit operandSelectors kubeletService;
+            mkKubeletScrapes =
+              consumerScope:
+              { name, endpoints }:
+              {
+                kubelet = self.crds.serviceMonitors.out.mkCR consumerScope {
+                  name = "${name}-kubelet";
+                  # Kix renders no Service with these labels.
+                  annotations.${kix.keys.monitorsExternalService} = "true";
+                  spec = {
+                    attachMetadata.node = false;
+                    jobLabel = "k8s-app";
+                    namespaceSelector.matchNames = [ kubeletService.namespace ];
+                    selector.matchLabels = kubeletService.labels;
+                    endpoints = map (
+                      endpoint:
+                      {
+                        port = "https-metrics";
+                        honorTimestamps = true;
+                      }
+                      # kube-prometheus-stack sets these two for cAdvisor.
+                      # The VMNodeScrape of VictoriaMetrics gets neither.
+                      // lib.optionalAttrs (endpoint.path or null == "/metrics/cadvisor") {
+                        interval = "10s";
+                        trackTimestampsStaleness = true;
+                      }
+                      // endpoint
+                    ) endpoints;
+                  };
+                };
+              };
             namespace = scope.namespaceName;
             version = kix.image.version config.image;
             extraImages = [ (kix.image.ref config.operandImages.prometheus-config-reloader) ];
