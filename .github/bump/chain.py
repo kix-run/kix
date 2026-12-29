@@ -171,16 +171,25 @@ def problems(s, detects, agents, nightlies, weekly=(), reason=detect.reason):
     return out
 
 
-def new_helm():
-    """Return a line for each minor version of Helm that Kix does not ship yet."""
+def new_programs():
+    """Return a line for each version of Helm or sops that nothing updates Kix to."""
     helm = json.loads(runtime_programs.HELM.read_text())
+    sops = json.loads(runtime_programs.RELEASES.read_text())["sops"]["version"]
     return [
         f"Helm {v} is out, and nothing updates Kix to it by itself, because a new minor "
         "version can change what charts render. Raise it in "
         f"`{runtime_programs.HELM}` and `{runtime_programs.PROGRAMS}`, and compare what "
         "the test clusters render before and after."
-        for v in runtime_programs.new_helm_minors(
-            runtime_programs.tags("helm/helm"), helm
+        for v in runtime_programs.left_out(
+            runtime_programs.tags("helm/helm"), [h["version"] for h in helm.values()], 2
+        )
+    ] + [
+        f"sops {v} is out, and nothing updates Kix to it by itself, because sops decrypts "
+        f"every secret of a deploy. Raise it in `{runtime_programs.RELEASES}` and "
+        f"`{runtime_programs.PROGRAMS}`, and check that it decrypts the files in "
+        "`clusters/dev-secrets/`."
+        for v in runtime_programs.left_out(
+            runtime_programs.tags("getsops/sops"), [sops], 1
         )
     ]
 
@@ -359,7 +368,7 @@ def read():
     )
     weekly = runs("bump-weekly.yml")
     found = problems(s, detects, agents, builds, weekly) + dropped(s, closed, agents)
-    found += new_helm()
+    found += new_programs()
     return s, found, failed
 
 

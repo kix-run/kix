@@ -3,10 +3,11 @@
 
 Usage: runtime_programs.py
 
-kubectl and sops move to the newest release. Each major version of Helm that
-Kix ships moves to the newest patch release of its minor version. A new minor
-version of Helm can change what charts render, so a person or an agent has to
-compare that. `chain.py` names it in its issue (`new_helm_minors`).
+kubectl moves to the newest release, because Kix applies nothing with it. sops
+stays on its major version, because it decrypts every secret of a deploy. Each
+major version of Helm that Kix ships stays on its minor version, because a new
+one can change what charts render. A person or an agent has to try the versions
+that this leaves out. `chain.py` names them in its issue (`left_out`).
 
 The script takes each hash from the checksum file that the project publishes
 beside its release. It writes the versions to PROGRAMS, RELEASES, and HELM,
@@ -70,24 +71,27 @@ def newest(found, pinned, pattern=TAG):
     return newer[0].removeprefix("v") if newer else pinned
 
 
-def same_minor(pinned):
-    """Return the pattern for the releases with the minor version of `pinned`."""
-    return rf"^v({re.escape(pinned.rpartition('.')[0])}\.\d+)$"
+def same(numbers, pinned):
+    """Return the pattern for the releases that share the first `numbers` of `pinned`."""
+    kept = ".".join(pinned.split(".")[:numbers])
+    return rf"^v({re.escape(kept)}(?:\.\d+){{{3 - numbers}}})$"
 
 
-def new_helm_minors(found, helm):
-    """Return the newest Helm version of each minor or major that Kix lacks.
+def left_out(found, shipped, numbers):
+    """Return the newest version for each major version that `same` leaves out.
 
-    `found` is the list of Helm's release tags, and `helm` the content of HELM.
+    `found` is the list of release tags, and `shipped` the versions Kix ships.
     """
-    shipped = {version(f"v{h['version']}", TAG) for h in helm.values()}
+    shipped = {version(f"v{v}", TAG) for v in shipped}
     newest_of = {}
     for v in (version(t, TAG) for t in found):
         if v and v > max((s for s in shipped if s[0] <= v[0]), default=v):
             newest_of[v[0]] = max(v, newest_of.get(v[0], v))
-    pinned = {s[:2] for s in shipped}
+    pinned = {s[:numbers] for s in shipped}
     return [
-        ".".join(map(str, v)) for v in sorted(newest_of.values()) if v[:2] not in pinned
+        ".".join(map(str, v))
+        for v in sorted(newest_of.values())
+        if v[:numbers] not in pinned
     ]
 
 
@@ -167,18 +171,18 @@ def main():
     releases = json.loads(RELEASES.read_text())
     before = json.dumps([helm, releases])
 
-    for name, repository, make in (
-        ("kubectl", "kubernetes/kubernetes", kubectl),
-        ("sops", "getsops/sops", sops),
+    for name, repository, make, pattern in (
+        ("kubectl", "kubernetes/kubernetes", kubectl, TAG),
+        ("sops", "getsops/sops", sops, same(1, releases["sops"]["version"])),
     ):
         pinned = releases[name]
-        v = newest(tags(repository), pinned["version"])
+        v = newest(tags(repository), pinned["version"], pattern)
         if v != pinned["version"]:
             print(f"{name}: {pinned['version']} to {v}")
             releases[name] = make(v, pinned["hashes"])
     found = tags("helm/helm")
     for major, pinned in helm.items():
-        v = newest(found, pinned["version"], same_minor(pinned["version"]))
+        v = newest(found, pinned["version"], same(2, pinned["version"]))
         if v != pinned["version"]:
             print(f"helm: {pinned['version']} to {v}")
             helm[major] = helm_release(v, pinned["sha256"])
