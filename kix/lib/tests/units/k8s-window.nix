@@ -557,9 +557,9 @@ lib.mapAttrs' (
     || throw "k8s-window-cluster-warnings: 1.36 ${builtins.toJSON (messagesOn "1.36")}, 1.37 ${builtins.toJSON (messagesOn "1.37")}, 1.38 ${builtins.toJSON (messagesOn "1.38")}";
 
   # kube-state-metrics turns off the collectors whose API the cluster's
-  # Kubernetes does not serve, and its ClusterRole drops the same kinds. On
-  # a version that serves them all, and with no version, it passes no
-  # `--resources` and keeps upstream's default.
+  # Kubernetes does not serve, and its ClusterRole drops the same kinds. With no
+  # version it leaves out the newest kinds. On a version that serves them
+  # all, it passes no `--resources` and keeps upstream's default.
   k8s-window-kube-state-metrics-collectors =
     let
       objectsOn =
@@ -587,9 +587,9 @@ lib.mapAttrs' (
     in
     (
       resourcesFlag "1.36" == null
-      && resourcesFlag null == null
+      && resourcesFlag null == resourcesFlag "1.35"
       && builtins.elem mutating (granted "1.36")
-      && builtins.elem mutating (granted null)
+      && !(builtins.elem mutating (granted null))
       && !(builtins.elem mutating (resourcesFlag "1.35"))
       && builtins.elem validating (resourcesFlag "1.35")
       && builtins.elem "pods" (resourcesFlag "1.35")
