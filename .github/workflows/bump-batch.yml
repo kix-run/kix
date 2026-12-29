@@ -231,8 +231,8 @@ jobs:
               | api PATCH "pulls/$BATCH" > /dev/null
             echo "Updated #$BATCH"
           else
-            number=$(jq -n --arg title "$title" --rawfile body "$RUNNER_TEMP/body.md" \
+            opened=$(jq -n --arg title "$title" --rawfile body "$RUNNER_TEMP/body.md" \
                 '{title: $title, head: "bump/batch", base: "main", body: $body}' \
-              | api POST pulls | jq -r .number)
-            echo "Opened #$number"
+              | api POST pulls)
+            echo "Opened #$(jq -r .number <<<"$opened")"
           fi

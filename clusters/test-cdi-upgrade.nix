@@ -11,9 +11,7 @@
 # pod runs the new images, that both DataVolumes and their claims survive,
 # and that a new import still completes. It needs no /dev/kvm.
 #
-# Bring up: kind create cluster --name <name> --kubeconfig <file> --config <config>
-#           where the config sets networking.disableDefaultCNI = true
-# Deploy:   kix deploy cdi-upgrade --context kind-<name> -y
+# Kind:     scripts/kind-for-test.sh cdi-upgrade
 
 { kix, packages }:
 

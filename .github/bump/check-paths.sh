@@ -41,6 +41,8 @@ while IFS= read -r -d '' path; do
   done
   [ "$ok" = 1 ] || refused+=("$path")
 done < <(git diff -z --name-only --no-renames "$base" HEAD)
+# Stop here when `git diff` failed, since its list is then empty.
+wait "$!"
 
 if [ "${#refused[@]}" -gt 0 ]; then
   echo "check-paths: the bump changes files a version bump may not touch:"
