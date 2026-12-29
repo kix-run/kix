@@ -218,6 +218,7 @@ in
           MB_ANON_TRACKING_ENABLED = "true";
           JAVA_OPTS = "-Xmx3g";
           MB_SITE_URL = "https://bi.example.org";
+          MB_SESSION_SECRET_KEY = "a-key-of-its-own";
         };
       });
       dropped = envOf (clusterWith {
@@ -228,9 +229,11 @@ in
       base.MB_ANON_TRACKING_ENABLED == "false"
       && base.JAVA_OPTS == "-XX:MaxRAMPercentage=50"
       && !(base ? MB_SITE_URL)
+      && base.MB_SESSION_SECRET_KEY == base.MB_ENCRYPTION_SECRET_KEY
       && over.MB_ANON_TRACKING_ENABLED == "true"
       && over.JAVA_OPTS == "-Xmx3g"
       && over.MB_SITE_URL == "https://bi.example.org"
+      && over.MB_SESSION_SECRET_KEY == "a-key-of-its-own"
       && !(dropped ? JAVA_OPTS)
     )
     || throw "metabase env defaults: base ${builtins.toJSON base}, over ${builtins.toJSON over}";

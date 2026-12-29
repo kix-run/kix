@@ -18,7 +18,9 @@
 #                             must already have citext.
 #   encryptionKey (required)  a secret with key `key`, at least 16
 #                             characters, that encrypts the data-source
-#                             credentials Metabase stores. A `secret`, or a
+#                             credentials Metabase stores, and signs its
+#                             sessions unless `env.MB_SESSION_SECRET_KEY`
+#                             names another key. A `secret`, or a
 #                             `secret-ref` for a Secret that ESO, Vault, or
 #                             Infisical writes.
 #   prometheus (optional)     adds the metrics port to the Service and a
@@ -175,7 +177,7 @@ in
       };
     };
     env = kix.options.env // {
-      description = "Extra environment variables for Metabase settings the package does not set: a string, a `fieldRef` source, or a `secretKeyRef` source naming a Secret managed outside Kix with `kix.untrackedRef`. The database and encryptionKey dependencies are wired by the package. `JAVA_OPTS` replaces the heap setting and `MB_SITE_URL` the routed URL; null removes either. `MB_ANON_TRACKING_ENABLED` defaults to \"false\".";
+      description = "Extra environment variables for Metabase settings the package does not set: a string, a `fieldRef` source, or a `secretKeyRef` source naming a Secret managed outside Kix with `kix.untrackedRef`. The database and encryptionKey dependencies are wired by the package. `JAVA_OPTS` replaces the heap setting and `MB_SITE_URL` the routed URL; null removes either. `MB_ANON_TRACKING_ENABLED` defaults to \"false\", and `MB_SESSION_SECRET_KEY` to the encryption key.";
     };
     ingress = kix.options.ingress;
     metrics = kix.options.monitor;
@@ -225,6 +227,9 @@ in
               JAVA_OPTS = if hasMemoryLimit then "-XX:MaxRAMPercentage=50" else null;
               # Metabase sends anonymous usage statistics unless this is false.
               MB_ANON_TRACKING_ENABLED = "false";
+              # Metabase signs its session keys with this one. It needs 16
+              # characters or more, as the encryption key does.
+              MB_SESSION_SECRET_KEY = ek.out.keyRef "key";
             };
             owned = [
               {
