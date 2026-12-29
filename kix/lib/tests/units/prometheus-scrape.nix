@@ -971,6 +971,76 @@ in
     )
     || throw "host rules: ${show hostRules}; names: ${show names}";
 
+  # The kubelets and the control plane run on the nodes' network, in pods
+  # Kix does not build: a host rule on each port, and no policy that selects
+  # those pods. CoreDNS runs on the pod network. A component with fixed
+  # addresses gets a rule for them, with the port its Endpoints object names.
+  prometheus-scrape-components-on-nodes =
+    let
+      cluster =
+        monitors:
+        clusterWith {
+          extra.instances = {
+            monitoring.default-rules = {
+              package = pkg "prometheus-default-rules";
+              config = { inherit monitors; };
+            };
+            # The bridge Services live in kube-system, which an instance
+            # there declares.
+            kube-system.placeholder = {
+              package = pkg "secret";
+              config.stringData.unused = "test-only";
+            };
+          };
+        };
+      portsOf = kind: c: lib.sort (a: b: a < b) (map portOf (rulesOf kind (egressRules c)));
+      portOf = r: lib.toInt (toString (builtins.head r.ports).port);
+      names = c: map (m: m.metadata.name) (cnpsOf c);
+      onNodes = cluster { };
+      fixed = cluster {
+        etcd = {
+          endpoints = [
+            "10.0.0.10"
+            "fd00::10"
+          ];
+          port = 2382;
+        };
+        kubelet.enabled = false;
+        kubeProxy.port = 10299;
+      };
+    in
+    (
+      portsOf "host-network-egress" onNodes == [
+        2381
+        9100
+        10249
+        10250
+        10257
+        10259
+      ]
+      && rulesOf "address-egress" (egressRules onNodes) == [ ]
+      && (serviceRuleFor onNodes "k8s-app" "kube-dns").namespace == "kube-system"
+      && !(builtins.any (lib.hasInfix "kube-scheduler") (names onNodes))
+      && builtins.any (lib.hasInfix "scrape-svc-default-rules-coredns") (names onNodes)
+      &&
+        portsOf "host-network-egress" fixed == [
+          9100
+          10257
+          10259
+          10299
+        ]
+      &&
+        map (r: r.cidrs) (rulesOf "address-egress" (egressRules fixed)) == [
+          [
+            "10.0.0.10/32"
+            "fd00::10/128"
+          ]
+        ]
+      && portsOf "address-egress" fixed == [ 2382 ]
+      && !(builtins.any (lib.hasInfix "kube-etcd") (names fixed))
+    )
+    || throw "components on nodes: ${show (egressRules onNodes)}; fixed: ${show (egressRules fixed)}; names: ${show (names onNodes)}";
+
   # A serviceMonitorSelector that the web monitor's labels do not satisfy
   # leaves it out; node-exporter's monitor carries no `team` label either.
   prometheus-scrape-honours-monitor-selector =

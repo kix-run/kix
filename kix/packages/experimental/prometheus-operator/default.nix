@@ -250,7 +250,10 @@ in
                 kubelet = self.crds.serviceMonitors.out.mkCR consumerScope {
                   name = "${name}-kubelet";
                   # Kix renders no Service with these labels.
-                  annotations.${kix.keys.monitorsExternalService} = "true";
+                  annotations = {
+                    ${kix.keys.monitorsExternalService} = "true";
+                    ${kix.keys.scrapesNodePort} = "10250";
+                  };
                   spec = {
                     attachMetadata.node = false;
                     jobLabel = "k8s-app";

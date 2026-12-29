@@ -136,8 +136,9 @@ let
       selector.k8s-app = "kube-dns";
       port = 9153;
       endpoint.bearerTokenFile = saToken;
-      # CoreDNS runs as pods everywhere it runs at all.
-      fixedAddresses = false;
+      # The others run on the nodes' network, and some control planes do not
+      # run them as pods. CoreDNS always runs as pods on the pod network.
+      onNodes = false;
     };
     etcd = {
       component = "kube-etcd";
@@ -234,7 +235,7 @@ let
       };
       endpoint = endpointOption;
     }
-    // lib.optionalAttrs (c.fixedAddresses or true) {
+    // lib.optionalAttrs (c.onNodes or true) {
       endpoints = lib.mkOption {
         type = lib.types.listOf lib.types.nonEmptyStr;
         default = [ ];
@@ -592,6 +593,9 @@ in
             {
               "monitor-${key}" = mkMonitor {
                 name = "${name}-${c.component}";
+                annotations = lib.optionalAttrs ((c.onNodes or true) && fixed == [ ]) {
+                  ${kix.keys.scrapesNodePort} = toString cfg.port;
+                };
                 spec = {
                   jobLabel = "jobLabel";
                   namespaceSelector.matchNames = [ "kube-system" ];

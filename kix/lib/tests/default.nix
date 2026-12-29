@@ -872,6 +872,7 @@ let
             }:
             rule "service-egress" { inherit selector namespace ports; };
           mkHostNetworkEgressRule = { ports }: rule "host-network-egress" { inherit ports; };
+          mkAddressEgressRules = { cidrs, ports }: [ (rule "address-egress" { inherit cidrs ports; }) ];
           mkSelfRules =
             { selector }:
             {

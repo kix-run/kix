@@ -229,6 +229,19 @@ let
       }
       // lib.optionalAttrs (cp != [ ]) { toPorts = [ { ports = cp; } ]; };
 
+    # Egress to fixed addresses. By default `toCIDR` does not match a node of
+    # the cluster, which has the `host` or `remote-node` identity, and Cilium
+    # refuses one rule that holds both.
+    mkAddressEgressRules =
+      { cidrs, ports }:
+      [
+        {
+          toCIDR = cidrs;
+          toPorts = [ { ports = portsToCilium ports; } ];
+        }
+        (mkHostNetworkEgressRule { inherit ports; })
+      ];
+
     # Self-communication rules for StatefulSet peer traffic.
     mkSelfRules =
       { selector }:

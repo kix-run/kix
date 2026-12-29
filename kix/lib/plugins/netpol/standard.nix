@@ -327,9 +327,10 @@ let
           }
         else if nodeCidrs == [ ] then
           fail {
+            id = "K6305";
             clusterOption = "cluster.network.nodeCidrs";
             message = "A network policy rule in this cluster names the nodes (`host`, `remote-node`, `cluster`, or a target on the host network), and `cluster.network.nodeCidrs` is empty. A standard NetworkPolicy (${platform.provider}) can only match the nodes by address.";
-            fix = "Set `cluster.network.nodeCidrs` to the address ranges of the cluster's nodes, such as the node subnets.";
+            fix = "Set `cluster.network.nodeCidrs` to the address ranges of the cluster's nodes, such as the node subnets. Or turn off what needs the rule. For the scrapes of `prometheus-default-rules`, set `monitors.<component>.enabled = false` for `kubelet`, `etcd`, `kubeControllerManager`, `kubeScheduler`, and `kubeProxy`.";
           }
         else
           null;
@@ -531,6 +532,17 @@ let
             inherit (nodes) peers widened;
             ports = portsOf ports;
           };
+
+      # Egress to fixed addresses. An ipBlock matches a node as well.
+      mkAddressEgressRules =
+        { cidrs, ports }:
+        [
+          (mkRule {
+            direction = "egress";
+            peers = map (c: { ipBlock.cidr = c; }) cidrs;
+            ports = portsOf ports;
+          })
+        ];
 
       # Peer traffic between the pods of one workload.
       mkSelfRules =
@@ -740,6 +752,7 @@ let
         mkExternalEgressRule
         mkServiceEgressRule
         mkHostNetworkEgressRule
+        mkAddressEgressRules
         mkSelfRules
         mkCallerIngressRule
         mkNamespaceIngressRule

@@ -716,8 +716,8 @@ in
           namespace = "kube-system";
         }
       ) (ofKind "VMNodeScrape" (manifests relabelled))
-      && map portsOf (nodeEgress cluster) == [ [ 10250 ] ]
-      && nodeEgress noPort == [ ]
+      && builtins.elem [ 10250 ] (map portsOf (nodeEgress cluster))
+      && !(builtins.elem [ 10250 ] (map portsOf (nodeEgress noPort)))
       && !(builtins.any (lib.hasInfix "VMNodeScrape") (warningsOf cluster))
       && builtins.elem "default-rules-kubernetes-apps" rules
       && !(builtins.elem "default-rules-prometheus-operator" rules)
