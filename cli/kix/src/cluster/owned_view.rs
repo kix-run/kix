@@ -586,9 +586,6 @@ mod tests {
         }
     }
 
-    /// Verify that only Kix's `Apply` fieldset survives in the view, excluding
-    /// Kix's `Update` bookkeeping patch, controller-owned fields, and unowned
-    /// server defaults.
     fn web(command: &[&str], args: &[&str], env: Value) -> Value {
         json!({
             "apiVersion": "apps/v1", "kind": "Deployment",
@@ -705,6 +702,9 @@ mod tests {
         assert!(!text.contains("made-up-1"), "{text}");
     }
 
+    /// Verify that only Kix's `Apply` fieldset survives in the view, excluding
+    /// Kix's `Update` bookkeeping patch, controller-owned fields, and unowned
+    /// server defaults.
     #[test]
     fn kix_owned_view_keeps_only_the_applied_fieldset() {
         let f_identity = format!("f:{}", keys::IDENTITY_HASH);
