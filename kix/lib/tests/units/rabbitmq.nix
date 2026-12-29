@@ -348,8 +348,12 @@ in
       && one.spec.replicas == 1
       && one.spec.persistence.storage == "10Gi"
       &&
-        one.spec.rabbitmq.additionalConfig
-        == "log.console.level = info\nvm_memory_high_watermark.relative = 0.6\n"
+        one.spec.rabbitmq.additionalConfig == ''
+          log.console.level = info
+          quorum_queue.continuous_membership_reconciliation.enabled = true
+          quorum_queue.continuous_membership_reconciliation.target_group_size = 3
+          vm_memory_high_watermark.relative = 0.6
+        ''
       && one.metadata.annotations."rabbitmq.com/disable-default-topology-spread-constraints" == "true"
       && !(one.spec ? override)
       && pdbsIn oneAll == [ ]

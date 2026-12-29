@@ -514,8 +514,18 @@ in
           tagVersion == null
           || lib.versionOlder "${builtins.elemAt tagVersion 0}.${builtins.elemAt tagVersion 1}" "4.1";
 
+        # A quorum queue made on a single node keeps its one copy when nodes
+        # join, and the operator lets no pod stop while a queue has too few,
+        # for up to seven days. With this, RabbitMQ gives such a queue a copy
+        # on each new node, up to three. A single node has it too: set only
+        # when `replicas` is raised, it would first need that node to stop.
+        growQueues = {
+          "quorum_queue.continuous_membership_reconciliation.enabled" = true;
+          "quorum_queue.continuous_membership_reconciliation.target_group_size" = 3;
+        };
+
         additionalConfig = lib.concatStrings (
-          lib.mapAttrsToList (k: v: "${k} = ${renderValue v}\n") config.settings
+          lib.mapAttrsToList (k: v: "${k} = ${renderValue v}\n") (growQueues // config.settings)
         );
 
         baseSpec = {
@@ -525,8 +535,6 @@ in
             storage = toString config.storage.size;
           }
           // lib.optionalAttrs (storageClass != null) { storageClassName = storageClass; };
-        }
-        // lib.optionalAttrs (additionalConfig != "") {
           rabbitmq.additionalConfig = additionalConfig;
         }
         // lib.optionalAttrs (spread != [ ]) {
