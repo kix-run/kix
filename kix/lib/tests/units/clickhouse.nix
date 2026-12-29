@@ -181,6 +181,28 @@ in
     )
     || throw "clickhouse-keeper: an even replica count rendered, or an odd one was refused";
 
+  # The servers and Keepers run as the image's user, with no Kubernetes token.
+  clickhouse-pods-run-as-101 =
+    let
+      podOf =
+        kind:
+        (builtins.head
+          (builtins.head (ofKind kind (manifests (replicated { })))).spec.templates.podTemplates
+        ).spec;
+      pods = map podOf [
+        "ClickHouseInstallation"
+        "ClickHouseKeeperInstallation"
+      ];
+    in
+    lib.all (
+      pod:
+      pod.securityContext.runAsUser == 101
+      && pod.securityContext.fsGroup == 101
+      && !pod.automountServiceAccountToken
+      && (builtins.head pod.containers).securityContext.capabilities.drop == [ "ALL" ]
+    ) pods
+    || throw "pods: ${builtins.toJSON pods}";
+
   # At `node` each Keeper replica gets a node of its own, through the hard
   # hostname spread and no anti-affinity rule of its own, and the operator's
   # budget lets one replica go at a time. One replica gets no spread.
