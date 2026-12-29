@@ -107,7 +107,10 @@
 # Upgrades: a new version of Kix can bring a new Rook release and a new version
 # of Ceph within the series in `release`. It does not change the series. To move
 # to a newer series, change `release` in a deploy of its own, after the deploy
-# with the new Kix is done and Ceph is healthy. To take the two steps of a Kix
+# with the new Kix is done and Ceph is healthy. Do not move a cluster with a
+# ceph-object-store from Ceph 19.2.9 to 20.2.6, which cannot read the format
+# in which 19.2.9 marks the data of copied S3 objects. Copying those objects
+# again then fails. Move it to "21.2" instead. To take the two steps of a Kix
 # upgrade apart, set `images."<series>"` to the running version first. Rook
 # replaces monitors, managers, OSDs, metadata servers, and gateways in that
 # order, one at a time. It does not start while Ceph reports HEALTH_ERR, and
