@@ -406,7 +406,11 @@ in
         };
       }
     )
-    (kix.expose { service = "service"; })
+    (kix.expose {
+      service = "service";
+      # A question can run longer than Envoy's default of 15 seconds.
+      timeouts.request = "0s";
+    })
     (kix.monitor { service = "service"; })
   ];
 }

@@ -138,6 +138,11 @@
 # directly and forge that address to escape the rate limit; set
 # `env.TRUST_PROXY` to the controller's addresses there.
 #
+# BetterDB keeps its history for ever by default, so the database grows until
+# its volume is full. `env.LOCAL_RETENTION_DAYS` sets a limit on a new
+# instance. On one that has run before, set it in the UI under Settings, Data
+# Retention, which deletes the older history.
+#
 # BetterDB runs one replica. Its pollers, anomaly baselines, and MONITOR
 # capture sessions live in each process, with no leader election, so a
 # second pod polls the same Valkey again and keeps its own history

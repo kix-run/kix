@@ -434,6 +434,10 @@ in
         };
       }
     )
-    (kix.expose { service = "service"; })
+    (kix.expose {
+      service = "service";
+      # An attachment can take longer than Envoy's default of 15 seconds.
+      timeouts.request = "0s";
+    })
   ];
 }

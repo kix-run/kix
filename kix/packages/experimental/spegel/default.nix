@@ -69,6 +69,10 @@
 #
 # Limits: the pods run as root, which the containerd socket needs, and
 # mount host paths, so a cluster approves them in `approve`.
+# On its first start on a node, Spegel moves what is in the registry config
+# directory to `_backup` there, such as a private registry's CA or a mirror
+# that the node's own setup wrote. Each later start deletes whatever was added
+# since, so keep such settings elsewhere.
 # Removing the instance leaves the `hosts.toml` files on the nodes;
 # containerd then gets connection refused from the mirrors and pulls from
 # the upstream registry. The pods run at the built-in system-node-critical

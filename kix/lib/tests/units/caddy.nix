@@ -191,6 +191,10 @@ in
         node = maximumOf (clusterAt "node" { } { });
         set = maximumOf (clusterAt "node" { hpa.maxReplicas = 4; } { });
         minimumOverZones = evalFails (clusterAt "zone" { hpa.minReplicas = 4; } { });
+        minimumFollowsReplicas =
+          (byName "caddy" (
+            ofKind "HorizontalPodAutoscaler" (manifests (clusterAt "node" { replicas = 5; } { }))
+          )).spec.minReplicas;
       };
     in
     got == {
@@ -199,6 +203,7 @@ in
       node = 10;
       set = 4;
       minimumOverZones = true;
+      minimumFollowsReplicas = 5;
     }
     || throw "caddy maxReplicas: ${builtins.toJSON got}";
 }
