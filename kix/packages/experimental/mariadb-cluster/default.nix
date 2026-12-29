@@ -492,7 +492,10 @@ in
 
   deps.mariadbOperator.instanceOf = {
     package = "experimental.mariadb-operator";
-    reads = [ "crds.MariaDB" ];
+    reads = [
+      "crds.MariaDB"
+      "operandSelectors.cluster"
+    ];
   };
 
   options = import ./options.nix { inherit lib kix availability; };

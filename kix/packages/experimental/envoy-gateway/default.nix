@@ -190,7 +190,15 @@ in
 
   deps.envoyGateway.instanceOf = {
     package = "experimental.envoy-gateway-controller";
-    reads = [ "crds.EnvoyProxy" ];
+    reads = [
+      "crds.EnvoyProxy"
+      "controlPlane"
+      "gatewayClassName"
+      "infraManagerRules"
+      "proxyImage"
+      "proxyLabels"
+      "serviceAccount"
+    ];
     otherwise = "If another instance answers `envoyGateway`, remove that alias from it. If Envoy Gateway is installed outside Kix, replace this `envoy-gateway` instance with a `kix.mkImport { out.gatewayRef = { name = \"<gateway>\"; namespace = \"<namespace>\"; }; }` instance with `aliases = [ \"gateway\" ];`.";
   };
 
@@ -640,8 +648,7 @@ in
 
         # Without an instance, the refusal carries the change record's id,
         # because every cluster that used this package before the
-        # controller moved out of it arrives here. A `kix.mkImport`
-        # answering envoyGateway has none of the fields.
+        # controller moved out of it arrives here.
         controller =
           let
             out = envoyGateway.out or { };

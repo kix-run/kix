@@ -369,6 +369,7 @@ together.
 | `default.nix` | Wiring of the eval files into `buildCluster`. |
 | `cluster.nix` | `buildCluster`: the passes, hooks, diagnostics, and Activation. |
 | `checks/` | The cluster checks, one file each. |
+| `instance-of.nix` | `checkInstanceOf`: `deps.<arg>.instanceOf`. |
 | `instance.nix` | `packageInputs` and `evaluateInstance`. |
 | `resolve.nix` | The resolution index, `resolveArg`, phase 1, config injections. |
 | `auto.nix` | Auto-instantiation. |

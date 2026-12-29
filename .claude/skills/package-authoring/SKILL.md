@@ -315,6 +315,10 @@ the defaults fails there.
   (`kix/contracts/stable/postgresDatabase.nix:1-8`, D22), and acts on it where the
   program needs telling: `tls = true` means TLS in the connection settings
   (keycloak's `KC_DB_URL_PROPERTIES`, plausible's `sslmode=require`).
+- A dependency that only one package can serve, such as an operator, is
+  declared with `deps.<x>.instanceOf = { package; reads; }`. List every field
+  of `out` that the package reads and that such an instance may lack, so that
+  a wrong instance gets one clear error (`cnpg-cluster`, `kafka-user`).
 - A facade with no contract file (clickhouse-database) is held through
   `deps.<x>.assertions` on the `out` fields the consumer needs
   (clickhouse-logs:104-115, plausible:241-288).
@@ -748,7 +752,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `mergeArgs` on an attribute set of flags | victoria-metrics-agent:189-210 |
 | `argValues` to read what `extraArgs` gives a flag | external-dns:471; reloader:107-111 |
 | `argValues` with `boolean = true` for a boolean flag | `prometheus-operator/operator.nix`:20-45 |
-| `mergeGuarded` on `settings` or `extraSpec` | tempo:411; cnpg-cluster:588, 771, 930 |
+| `mergeGuarded` on `settings` or `extraSpec` | tempo:411; cnpg-cluster:581, 764, 923 |
 | Migrations at start: Recreate, deadline from `startupSeconds`, probes | metabase:131-134, 294-298, 326-331 |
 | Config injection into a dependency | metabase:147-151; stackgres-database:123-131; cnpg-database:385-396 |
 | PostgreSQL extension requests with version ranges (`requestExtensions`) | immich:133-145, 222 |
@@ -775,14 +779,14 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | Migrations in an init container sharing the server's env and mounts (`kix.withMountsOn [ "migrate" "plausible" ]`) | plausible:685-690, 759; optional init container sharing only a mount, vaultwarden:287, 416 |
 | One volume written by an init container and read by the main containers (two mount records, one `readOnly`) | n8n:545-556, 729-730 |
 | Literal credentials refused in `env` | plausible:363-386 |
-| Config-derived egress (a port read from config) through `kix.operandPolicy`, setting `operandOf` to the resource that creates the pods (or `null` when a pod template in the build matches `selector`) | cnpg-cluster:460-476, 736-754 |
+| Config-derived egress (a port read from config) through `kix.operandPolicy`, setting `operandOf` to the resource that creates the pods (or `null` when a pod template in the build matches `selector`) | cnpg-cluster:460-475, 729-747 |
 | A step after the migrations on one replica of a dependency: an init container running a sibling script from a ConfigMap, with a checksum annotation | plausible:581-634, 670-671, 710, 763-772; `plausible/replicate.py` |
 | One alias, two implementations, a contract file | `kix/contracts/experimental/clickhouse.nix`; clickhouse:119, clickhouse-cluster:107 |
 | Credentials dependency accepting either a Secret or a cloud identity (`kix.cloudIdentity.use` and `credentials.bind`) | external-dns:176-183, 632-639; `providers.nix` (`cloud`) |
-| Cloud identity when one package owns the ServiceAccount and another chooses the cloud (`kix.cloudIdentity.useIdentity`, `ambientProblem`, `out.identityCloud`, `out.ambientCloud`) | `cert-manager/common.nix`:44-58, `cert-manager/controller.nix`:18, 256, cert-manager:405 (`useIdentity`, `out.identityCloud`); cluster-issuer:141-192, 368-389 (`ambientProblem` per solver without credential fields), 394-402 (`use` with `cloud = null` and `identityGoesTo`); `kix/lib/tests/units/cloud-identity.nix` (`holderPackage`, `callerPackage`, `storagePackage`, `databasePackage`); publishing `out.ambientCloud` from an upstream spec field: stackgres-object-storage:139-159, 347-369, 453; `useIdentity` and `annotationsFor` for an operator-created ServiceAccount, locked in `extraSpec`: stackgres-cluster:205-210, 292-324, 383-399 |
+| Cloud identity when one package owns the ServiceAccount and another chooses the cloud (`kix.cloudIdentity.useIdentity`, `ambientProblem`, `out.identityCloud`, `out.ambientCloud`) | `cert-manager/common.nix`:44-58, `cert-manager/controller.nix`:18, 256, cert-manager:405 (`useIdentity`, `out.identityCloud`); cluster-issuer:141-192, 372-393 (`ambientProblem` per solver without credential fields), 394-402 (`use` with `cloud = null` and `identityGoesTo`); `kix/lib/tests/units/cloud-identity.nix` (`holderPackage`, `callerPackage`, `storagePackage`, `databasePackage`); publishing `out.ambientCloud` from an upstream spec field: stackgres-object-storage:139-159, 346-368, 445; `useIdentity` and `annotationsFor` for an operator-created ServiceAccount, locked in `extraSpec`: stackgres-cluster:205-210, 284-316, 375-391 |
 | IAM policies a cloud role needs: vendored from upstream in `iam/` (crd-vendoring skill), filled in with the instance's names, and published as `out.iamPolicies` | `karpenter/iam.nix`, `aws-load-balancer-controller/iam.nix` |
 | Ingress controller whose load balancer runs outside the cluster (`out.externalRouter`, read by `kix.expose`), and a load balancer provider that serves one class (`meta.loadBalancerClass`) | `aws-load-balancer-controller` |
-| Cloud identity on a ServiceAccount created by an operator (`kix.cloudIdentity.annotationsFor`, written to the custom resource and locked against `extraSpec`) | cnpg-cluster:343-371, 612-619 |
+| Cloud identity on a ServiceAccount created by an operator (`kix.cloudIdentity.annotationsFor`, written to the custom resource and locked against `extraSpec`) | cnpg-cluster:343-371, 605-612 |
 
 Always declare a cloud identity dependency on the package that owns the
 ServiceAccount, because a ServiceAccount carries a single identity:

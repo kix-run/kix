@@ -191,7 +191,10 @@ rec {
   # `deps.cephCluster.instanceOf` of a package that calls `use`.
   instanceOf = {
     package = "experimental.ceph-cluster";
-    reads = [ "domains" ];
+    reads = [
+      "domains"
+      "crds.CephBlockPool"
+    ];
   };
 
   # Return the ceph-cluster's `out` with this instance's number of `copies`,

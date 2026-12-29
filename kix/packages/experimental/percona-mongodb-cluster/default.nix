@@ -403,9 +403,18 @@ in
       }
     ];
 
+  deps.certManager.instanceOf = {
+    package = "experimental.cert-manager";
+    reads = [ "crds.Issuer" ];
+    otherwise = "For a cert-manager that Kix does not run, add { group = \"cert-manager.io\"; kind = \"Issuer\"; plural = \"issuers\"; version = \"v1\"; holdsData = false; } to the crds list of its kix.mkImport.";
+  };
+
   deps.perconaMongodbOperator.instanceOf = {
     package = "experimental.percona-mongodb-operator";
-    reads = [ "crds.PerconaServerMongoDB" ];
+    reads = [
+      "crds.PerconaServerMongoDB"
+      "operandSelectors.replset"
+    ];
   };
 
   options = import ./options.nix { inherit lib kix availability; };
@@ -496,13 +505,6 @@ in
               message = "The certificateAuthority dependency is the Secret \"${ca.out.name}\", but the operator reads the CA only from a Secret named \"${caSecretName}\". Without that Secret, the operator makes its own CA, and applications refuse the members' certificates.";
               fix = "Name the Secret \"${caSecretName}\". For a packages.secret, that is the name of its instance: instances.${ns}.${caSecretName}.";
             };
-
-        issuerDefinition =
-          certManager.out.crds.Issuer or (scope.fail {
-            dependency = "certManager";
-            message = "deps.certManager has no out.crds.Issuer, so Kix cannot create the Issuer that signs the members' certificates.";
-            fix = "Point deps.certManager at a packages.experimental.cert-manager instance: deps.certManager = ref.<namespace>.<instance>. For a cert-manager that Kix does not run, add { group = \"cert-manager.io\"; kind = \"Issuer\"; plural = \"issuers\"; version = \"v1\"; holdsData = false; } to the crds list of its kix.mkImport.";
-          });
 
         tlsMode = config.extraSpec.tls.mode or "requireTLS";
         _tlsModeCheck =
@@ -1110,7 +1112,7 @@ in
           if certManager == null then
             null
           else
-            scope.mkCR issuerDefinition {
+            scope.mkCR certManager.out.crds.Issuer {
               name = "${name}-ca";
               spec.ca.secretName = self.caSecret.out.name;
             };

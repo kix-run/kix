@@ -282,7 +282,11 @@ in
 
   deps.datadogOperator.instanceOf = {
     package = "experimental.datadog-operator";
-    reads = [ "crds.DatadogAgent" ];
+    reads = [
+      "crds.DatadogAgent"
+      "operandSelectors.agent"
+      "operandSelectors.clusterAgent"
+    ];
     release = operatorRelease;
   };
 

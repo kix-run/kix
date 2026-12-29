@@ -39,7 +39,7 @@ let
   older = (read published { release = "2.22"; }).refused;
 
   # A test of these fields asks which package a dependency is.
-  guess = ".*(\\.out \\? (crds|operandSelectors?|release)|\\.out\\.crds or ).*";
+  guess = ".*(\\.out \\? (crds|operandSelectors?|release)|\\.out\\.crds or |\\.crds\\.[A-Za-z]+ or \\().*";
   guesses = lib.concatMap (
     file:
     lib.concatLists (
@@ -48,6 +48,26 @@ let
       ) (lib.splitString "\n" (builtins.readFile file))
     )
   ) (nixFiles ../../../packages);
+
+  # The packages that `instanceOf` declarations name, on the line after.
+  named = lib.concatMap (
+    file:
+    map builtins.head (
+      builtins.filter builtins.isList (
+        builtins.split "instanceOf = \\{\n *package = \"([^\"]*)\";" (builtins.readFile file)
+      )
+    )
+  ) (nixFiles ../../../packages);
+  exists =
+    package:
+    builtins.pathExists (
+      ../../../packages
+      + "/${
+        lib.replaceStrings [ "." ] [ "/" ] (
+          if lib.hasInfix "." package then package else "stable.${package}"
+        )
+      }"
+    );
 
   consumer = {
     meta.version = "test";
@@ -116,6 +136,13 @@ in
       })
     )
     || throw "deps.<arg>.instanceOf is not applied when a cluster is built";
+
+  # The error tells the user to use this package, so it has to exist.
+  instance-of-names-a-package =
+    (builtins.length named > 30 && builtins.all exists named)
+    || throw "deps.<arg>.instanceOf names packages that do not exist: ${
+      toString (builtins.filter (p: !(exists p)) named)
+    }";
 
   instance-of-not-by-hand =
     guesses == [ ]

@@ -256,7 +256,11 @@ in
 
   deps.certManager.instanceOf = {
     package = "experimental.cert-manager";
-    reads = [ "crds.Certificate" ];
+    reads = [
+      "crds.Certificate"
+      "crds.Issuer"
+    ];
+    otherwise = "An import that declares the Certificate and Issuer CRDs in its crds works too.";
   };
 
   options = {

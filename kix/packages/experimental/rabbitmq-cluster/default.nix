@@ -330,7 +330,10 @@ in
 
   deps.rabbitmqOperator.instanceOf = {
     package = "experimental.rabbitmq-operator";
-    reads = [ "crds.RabbitmqCluster" ];
+    reads = [
+      "crds.RabbitmqCluster"
+      "operandSelectors.cluster"
+    ];
     release = supportedRelease;
   };
 

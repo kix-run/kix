@@ -191,7 +191,11 @@ in
 
   deps.mariadbOperator.instanceOf = {
     package = "experimental.mariadb-operator";
-    reads = [ "crds.Grant" ];
+    reads = [
+      "crds.Grant"
+      "crds.Database"
+      "crds.User"
+    ];
   };
 
   options = {

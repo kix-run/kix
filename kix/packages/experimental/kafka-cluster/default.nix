@@ -472,7 +472,10 @@ in
 
   deps.strimziKafkaOperator.instanceOf = {
     package = "experimental.strimzi-kafka-operator";
-    reads = [ "crds.Kafka" ];
+    reads = [
+      "crds.Kafka"
+      "operandSelectors.pool"
+    ];
   };
 
   options = import ./options.nix { inherit lib kix availability; };

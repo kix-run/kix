@@ -322,7 +322,11 @@ in
 
   deps.certManager.instanceOf = {
     package = "experimental.cert-manager";
-    reads = [ "clusterIssuerSpecSchema" ];
+    reads = [
+      "clusterIssuerSpecSchema"
+      "clusterResourceNamespace"
+      "crds.ClusterIssuer"
+    ];
     otherwise = "For a cert-manager installed outside Kix, declare the existing ClusterIssuer as a kix.mkImport { out.withCert = ...; } instance with aliases = [ \"clusterIssuer\" ] instead.";
   };
 

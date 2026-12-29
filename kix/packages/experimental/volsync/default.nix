@@ -212,6 +212,12 @@ in
       })
     ];
 
+  deps.snapshotController.instanceOf = {
+    package = "experimental.snapshot-controller";
+    reads = [ "crds.VolumeSnapshot" ];
+    otherwise = "An import that claims the snapshotController role and declares the VolumeSnapshot CRD in its crds works too.";
+  };
+
   options = {
     image = kix.options.image {
       repository = "quay.io/backube/volsync";
@@ -276,11 +282,7 @@ in
           }
         ];
 
-        snapshotCrd =
-          snapshotController.out.crds.VolumeSnapshot or (scope.fail {
-            message = "the snapshotController dependency has no out.crds.VolumeSnapshot.";
-            fix = "Wire a snapshot-controller instance, or an import that claims the snapshotController role with its crds.";
-          });
+        snapshotCrd = snapshotController.out.crds.VolumeSnapshot;
 
         # The manager registers Go flags and parses them with pflag
         # (cmd/main.go upstream).
