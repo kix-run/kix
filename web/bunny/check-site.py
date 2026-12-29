@@ -12,6 +12,9 @@ seconds after a publish.
 byte for byte against URL (for example, https://kix.run).
 --stage DIR fetches every file in DIR from BASE_URL (requesting each index.html
 at its folder URL) and compares it byte for byte with the local file.
+A 502, 503, 504, or lost connection does not show what the site serves, so the
+script asks for that URL up to three more times. A wrong answer counts as a
+failure at once.
 Exits with status 1 if any check fails.
 """
 
@@ -27,6 +30,8 @@ import urllib.parse
 
 MD = "text/markdown"
 HTML = "text/html,application/xhtml+xml,*/*;q=0.8"
+# Seconds to wait before asking again for a URL that gave no answer.
+RETRY_WAITS = (5, 15, 30)
 PAGES_DEFAULT_HEADERS = {
     "access-control-allow-origin": "*",
     "referrer-policy": "strict-origin-when-cross-origin",
@@ -34,7 +39,30 @@ PAGES_DEFAULT_HEADERS = {
 }
 
 
+def is_no_answer(status):
+    """Return whether a request ended without the site's own answer.
+
+    `status` is an HTTP status, or the name of a connection error.
+    """
+    return isinstance(status, str) or status in (502, 503, 504)
+
+
 def get(base, path, accept=None):
+    for wait in RETRY_WAITS:
+        try:
+            result = get_once(base, path, accept)
+        except (OSError, http.client.HTTPException) as e:
+            status = type(e).__name__
+        else:
+            status = result[0]
+            if not is_no_answer(status):
+                return result
+        print(f"{status} {path}, asking again in {wait}s")
+        time.sleep(wait)
+    return get_once(base, path, accept)
+
+
+def get_once(base, path, accept):
     conn = http.client.HTTPSConnection(urllib.parse.urlsplit(base).netloc, timeout=30)
     headers = {"User-Agent": "kix-site-check"}
     if accept is not None:
@@ -222,13 +250,28 @@ def compare_stage(base, stage, connections):
         except (OSError, http.client.HTTPException) as e:
             local.conn = None
             return rel, type(e).__name__, False
-        want = hashlib.sha256(open(os.path.join(stage, rel), "rb").read()).digest()
+        with open(os.path.join(stage, rel), "rb") as f:
+            want = hashlib.sha256(f.read()).digest()
         return rel, r.status, hashlib.sha256(body).digest() == want
 
+    bad, ask = [], files
     with concurrent.futures.ThreadPoolExecutor(connections) as ex:
-        bad = [
-            (rel, s) for rel, s, same in ex.map(fetch, files) if s != 200 or not same
-        ]
+        for wait in (*RETRY_WAITS, None):
+            results = list(ex.map(fetch, ask))
+            no_answer = [(rel, s) for rel, s, _ in results if is_no_answer(s)]
+            bad += [
+                (rel, s)
+                for rel, s, same in results
+                if not is_no_answer(s) and (s != 200 or not same)
+            ]
+            if wait is None or not no_answer:
+                break
+            print(f"No answer for {len(no_answer)} files, asking again in {wait}s")
+            for rel, s in no_answer[:40]:
+                print(f"  {s} {url_for(rel)}")
+            time.sleep(wait)
+            ask = [rel for rel, _ in no_answer]
+    bad += no_answer
     print(f"Checked {len(files)} staged files: {len(bad)} failed or differed")
     for rel, s in bad[:40]:
         print(f"  {s} {url_for(rel)}")
