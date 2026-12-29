@@ -209,6 +209,8 @@
 #     changes. An image that is missing, or a wrong `path`, fails the deploy
 #     while the old pods still run. The Job runs on one node: use a registry
 #     that every node reaches.
+#   - Update the image by editing its tag and digest here in the code. A pin
+#     file cannot set it.
 #   - A private image needs a pull Secret on both pods, through
 #     `partsOverlays` for `deployment` and `themeCheck`, or on the nodes.
 #   - An image can also hold a JAR for /opt/keycloak/providers, as Keycloakify
