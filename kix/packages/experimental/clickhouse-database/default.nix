@@ -370,11 +370,13 @@ in
       inherit (login) credentials;
       bootstrapPassword = login.serverPassword;
 
-      # Named after the user it creates, so that two instances that create
-      # the same user on this server fail the build as duplicates. The hash
-      # tells apart servers, and names that differ only in case or
-      # underscores. Kix accepts two objects with the same content, so the
-      # script starts with the instance it belongs to.
+      userClaim = scope.claim {
+        what = "the ClickHouse user \"${config.user}\" on ${server.host}";
+        fix = "Set `user` to a different name in all but one of them.";
+      };
+
+      # Named after the user it creates. The hash tells apart servers, and
+      # names that differ only in case or underscores.
       bootstrapFiles = backendScope.mkResource {
         apiVersion = "v1";
         kind = "ConfigMap";

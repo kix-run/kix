@@ -30,7 +30,7 @@
 #                                  the Rook operator while
 #                                  `metrics.enabled`.
 #
-# One instance per cluster (`conflictsWith`): the definitions are
+# One instance per cluster (`onePerCluster`): the definitions are
 # cluster-wide, and the Rook operator watches every namespace.
 #
 # Moving and renaming: the namespace is permanent once a volume exists. The
@@ -205,7 +205,7 @@ in
     description = "Rook operator for Ceph storage clusters, with the Ceph CSI drivers for block and shared volumes";
     owner = "platform";
     defaultAliases = [ "rookCephOperator" ];
-    conflictsWith = [ "cluster:rookCephOperator" ];
+    onePerCluster = "The operator watches every namespace, so two would manage the same Ceph clusters.";
     # Annotations Rook reads on its resources and Deployments
     # (pkg/operator/ceph/controller/cleanup.go upstream).
     annotationDomains = [ "rook.io" ];

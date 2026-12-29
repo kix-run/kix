@@ -250,7 +250,7 @@ in
           availability = "none";
         }).meta;
     in
-    builtins.elem "cluster:envoyGateway" meta.conflictsWith
+    meta ? onePerCluster
     && builtins.elem "envoyGateway" meta.defaultAliases
     && evalFails (mkCluster [
       withGatewayApi

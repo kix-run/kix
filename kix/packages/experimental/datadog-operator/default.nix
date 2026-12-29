@@ -29,7 +29,7 @@
 # role's author grant only permissions it holds, so the role cannot simply
 # be cut down to one namespace.
 #
-# A cluster runs one instance (`conflictsWith`): the definitions are
+# A cluster runs one instance (`onePerCluster`): the definitions are
 # cluster-wide, and the ClusterRoles the operator writes for its agents
 # are named after the DatadogAgent alone.
 #
@@ -142,12 +142,7 @@ in
       maxVersion = "1.36";
       source = "the Datadog Operator's installation page (docs/installation.md), which points to the versions in .gitlab/ci/e2e-kubernetes-versions.yml";
     };
-    conflictsWith = [
-      {
-        key = "cluster:datadogOperator";
-        reason = "Datadog Operator installs cluster-wide CRDs and creates agent ClusterRoles named without a namespace, so two operator instances could collide";
-      }
-    ];
+    onePerCluster = "Datadog Operator installs cluster-wide CRDs and creates agent ClusterRoles named without a namespace, so two operator instances could collide.";
   };
 
   assertions =

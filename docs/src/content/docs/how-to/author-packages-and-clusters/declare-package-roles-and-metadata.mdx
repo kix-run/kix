@@ -35,8 +35,8 @@ Use these fields to describe the package:
   is used only when the cluster definition names it, with
   `deps.<arg> = ref.<namespace>.<instance>`, or when the provider's package
   serves the whole cluster. A package serves the whole cluster when it sets
-  `meta.scope = "cluster"`, claims a role in `meta.roles`, or declares
-  `meta.conflictsWith` on a `cluster:` key; operators, ingress controllers,
+  `meta.scope = "cluster"`, claims a role in `meta.roles`, or sets
+  `meta.onePerCluster`; operators, ingress controllers,
   and certificate issuers are the usual cases. Stand-ins made with
   `kix.mkImport` serve the whole cluster unless they set `scope = "namespace"`;
   when several imports answer one name, name the one you mean with `ref`.

@@ -450,6 +450,46 @@ in
     )
     || throw "garage-bucket key sources: ${builtins.toJSON job}";
 
+  # Two instances may write one bucket when they set the same lifecycle rules.
+  # One that only reads sets none.
+  garage-bucket-two-writers =
+    let
+      second =
+        config:
+        withBuckets {
+          config = {
+            bucket = "media";
+            lifecycle.expireAfterDays = 7;
+          };
+          modules = [
+            (
+              { ref, ... }:
+              {
+                instances.apps.second = {
+                  package = bucketPackage;
+                  deps.garage = ref.storage.garage;
+                  deps.accessKey = ref.apps.media-key;
+                  config = {
+                    bucket = "media";
+                  }
+                  // config;
+                };
+              }
+            )
+          ];
+        };
+    in
+    (
+      evalFails (second { })
+      && !evalFails (second {
+        lifecycle.expireAfterDays = 7;
+      })
+      && !evalFails (second {
+        permissions.write = false;
+      })
+    )
+    || throw "garage-bucket: two writers with other rules were accepted, or two that agree were refused";
+
   # The bucket's out passes the s3Bucket contract, path style included. A
   # writer publishes its expiry, null without one; a read-only instance
   # cannot see the writer's rule and leaves `expireAfterDays` out.

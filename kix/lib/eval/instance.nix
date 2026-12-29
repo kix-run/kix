@@ -669,14 +669,17 @@ in
           createdPods = builtins.foldl' (acc: m: lib.recursiveUpdate acc m.needs) { } createdPodMarkers;
         };
 
-        createdPodMarkers = builtins.filter (v: v._type == "kix-created-pods") (
-          collectTypedAttrs {
-            excludeKeys = [
-              "root"
-              "meta"
-            ];
-          } parts
-        );
+        createdPodMarkers = markersOf "kix-created-pods";
+        markersOf =
+          type:
+          builtins.filter (v: v._type == type) (
+            collectTypedAttrs {
+              excludeKeys = [
+                "root"
+                "meta"
+              ];
+            } parts
+          );
 
         # Entries of a chart's `accept` for objects the chart did not render.
         scorecardAbsentObjects = map (o: o // { findings = [ ]; }) (
@@ -974,6 +977,7 @@ in
               ns = m.namespace;
               inherit (m) labels;
             }) (builtins.filter (m: m.labels != { }) createdPodMarkers);
+            _claims = markersOf "kix-claim";
             _diagnostics = {
               warnings = diagnostics.allWarnings;
               assertions = diagnostics.allAssertions;

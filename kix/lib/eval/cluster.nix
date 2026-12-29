@@ -72,6 +72,7 @@ let
   clusterChecks = {
     approveOnly = import ./checks/approve-only.nix { inherit lib; };
     factBehavior = import ./checks/fact-behavior.nix { inherit lib k8s; };
+    claims = import ./checks/claims.nix { inherit lib; };
     holdsData = import ./checks/holds-data.nix { inherit lib k8s; };
     instancePins = import ./checks/instance-pins.nix { inherit lib; };
     kubernetesVersion = import ./checks/kubernetes-version.nix { inherit lib; };
@@ -1203,6 +1204,7 @@ in
           ++ map (refusal: { assertion = false; } // refusal) autoResult.besideConsumerRefusals
           ++ kubernetesVersionCheck.assertions
           ++ sharedClusterObjectAssertions
+          ++ clusterChecks.claims allInstancesList
           ++ podSecurityCheck.assertions
           ++ quotaAssertions
           ++ scorecardSettingAssertions

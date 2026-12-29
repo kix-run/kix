@@ -95,10 +95,6 @@
 #     write the bucket until someone deletes it with `garage key delete` in a
 #     Garage pod. Delete the bucket with `garage bucket delete`.
 #   - Renaming `bucket` creates a new, empty bucket and leaves the old one.
-#   - Two instances that write the same bucket are not refused, and the
-#     last of their Jobs to run sets the lifecycle rules. The default
-#     bucket name, `<namespace>-<instance>`, cannot collide, so this only
-#     happens with explicit `bucket` names.
 #   - An access key belongs to one instance. The build cannot see a key
 #     from a SOPS file or a site's Secret, so it cannot refuse two instances
 #     whose secrets hold the same `accessKeyId`: with different secrets the
@@ -142,7 +138,7 @@ in
       type = bucketName;
       default = "${scope.namespaceName}-${name}";
       defaultText = lib.literalExpression ''"<namespace>-<instance>"'';
-      description = "Name of the S3 bucket to create (3 to 63 lowercase letters, digits, dots, or hyphens, starting and ending with a letter or digit). Defaults to `<namespace>-<instance>`. Multiple `garage-bucket` instances can share a `bucket` name, such as one writer and one or more read-only instances (`permissions.write = false`); give write access to only one instance so their setup Jobs do not overwrite each other's lifecycle rules.";
+      description = "Name of the S3 bucket to create (3 to 63 lowercase letters, digits, dots, or hyphens, starting and ending with a letter or digit). Defaults to `<namespace>-<instance>`. Multiple `garage-bucket` instances can share a `bucket` name, such as one writer and one or more read-only instances (`permissions.write = false`); instances that may write it must set the same `lifecycle`, because the setup Job of each one sets the bucket's lifecycle rules.";
     };
 
     permissions = {
@@ -253,6 +249,17 @@ in
           );
     in
     {
+      # The Job of each instance that may write sets the bucket's rules.
+      rulesClaim =
+        if config.permissions.write then
+          scope.claim {
+            what = "the lifecycle rules of the bucket \"${config.bucket}\" on ${garage._meta.namespaceName}/${garage._meta.instanceName}";
+            value = lifecycleRules;
+            fix = "Set the same `lifecycle` in all of them, or `permissions.write = false` in those that only read.";
+          }
+        else
+          null;
+
       # The key in Garage's namespace, so the Job reads it by secretKeyRef:
       # rendered from the same SOPS file as the dependency, or written there
       # by the site.

@@ -1,8 +1,9 @@
 # Tests for an instance's `aliases` (kix/lib/meta.nix effectiveAliases) and
-# for the `meta.conflictsWith` check that reads the package's default
+# for the `meta.onePerCluster` check that reads the package's default
 # aliases (checkMetaStatic).
 
 {
+  eval,
   mkCluster,
   mkCmPackage,
   manifests,
@@ -49,12 +50,13 @@ let
       }
     ];
 
+  singletonMeta = {
+    defaultAliases = [ "single" ];
+    onePerCluster = "Two would change the same objects.";
+  };
   singleton = mkCmPackage {
     name = "singleton";
-    metaExtra = {
-      defaultAliases = [ "single" ];
-      conflictsWith = [ "cluster:single" ];
-    };
+    metaExtra = singletonMeta;
   };
 in
 {
@@ -72,9 +74,9 @@ in
     })
     || throw "a provider with aliases = [ ] still answered its default alias";
 
-  # Two instances of a package that declares `conflictsWith` on its own
-  # default alias fail even when both replace that alias.
-  instance-aliases-conflicts-with-survives-own-aliases =
+  # Two instances of a package that sets `onePerCluster` fail even when both
+  # replace its default alias.
+  instance-aliases-one-per-cluster-survives-own-aliases =
     let
       pair =
         first: second:
@@ -105,4 +107,40 @@ in
       ]))
     )
     || throw "two instances of a singleton package with their own aliases evaluated, or one alone failed";
+
+  # An import that answers the package's first default alias counts as a second
+  # instance. Another package that only shares its second one does not.
+  instance-aliases-one-per-cluster-reads-the-first-alias =
+    let
+      two = mkCmPackage {
+        name = "two";
+        metaExtra = singletonMeta // {
+          defaultAliases = [
+            "single"
+            "shared"
+          ];
+        };
+      };
+      beside =
+        instance:
+        evalFails (mkCluster [
+          {
+            instances.a.one.package = two;
+            instances.b.other = instance;
+          }
+        ]);
+    in
+    (
+      beside {
+        package = eval.mkImport { out.host = "example.com"; };
+        aliases = [ "single" ];
+      }
+      && !(beside {
+        package = mkCmPackage {
+          name = "other";
+          metaExtra.defaultAliases = [ "shared" ];
+        };
+      })
+    )
+    || throw "an import beside a one-per-cluster package evaluated, or a package that shares a second alias was refused";
 }

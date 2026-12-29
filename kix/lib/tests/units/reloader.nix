@@ -448,7 +448,7 @@ in
     || throw "reloader annotation domains: with dependency ${builtins.toJSON withDep}, without ${builtins.toJSON noDep}";
 
   # A second instance is refused by two guards: the annotation-domain index
-  # and conflictsWith, whatever the aliases. conflictsWith also counts an
+  # and onePerCluster, whatever the aliases. onePerCluster also counts an
   # instance whose package declares the default alias `reloader`. The index
   # runs first, so each guard is tested on a second instance (alias
   # `secondReloader`) whose package lacks the other guard, against one
@@ -483,12 +483,12 @@ in
     in
     (
       evalFails (pair reloaderPackage)
-      && evalFails (pair (without [ "conflictsWith" ]))
+      && evalFails (pair (without [ "onePerCluster" ]))
       && evalFails (pair (without [ "annotationDomains" ]))
       && !(evalFails (
         pair (without [
           "annotationDomains"
-          "conflictsWith"
+          "onePerCluster"
           "defaultAliases"
         ])
       ))

@@ -350,6 +350,22 @@ in
             out = { inherit labels; };
           };
 
+      # Return the marker `scope.claim` puts in a package's build for a thing
+      # outside Kubernetes that the instance manages, such as a database user.
+      # The build fails when another instance claims the same `what`, unless
+      # both give the same `value`. `fix` says what to change then.
+      claim =
+        {
+          what,
+          fix,
+          value ? null,
+        }:
+        {
+          _type = "kix-claim";
+          inherit fix value;
+          what = builtins.unsafeDiscardStringContext what;
+        };
+
       # Return null, or fail when `needs` gives a reason for a control that
       # `manifest`'s pods do not use. A stale reason would explain a risk the
       # workload no longer takes.

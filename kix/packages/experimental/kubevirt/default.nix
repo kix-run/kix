@@ -11,7 +11,7 @@
 #
 # A cluster runs one instance: the KubeVirt CRD, the PriorityClass, the
 # admin ClusterRole `kubevirt.io:operator`, and the CRDs and webhooks
-# virt-operator installs are cluster-wide, so `conflictsWith` refuses a
+# virt-operator installs are cluster-wide, so `onePerCluster` refuses a
 # second instance. virt-handler runs privileged, as root, in the host PID
 # namespace. The package declares these pods with `scope.createdPods`, and
 # the cluster approves them in `approve.createdPods`.
@@ -224,8 +224,7 @@ in
     description = "KubeVirt, for running virtual machines on Kubernetes: virt-operator and a KubeVirt resource";
     owner = "platform";
     defaultAliases = [ "kubevirt" ];
-    # One instance per cluster; see the header.
-    conflictsWith = [ "cluster:kubevirt" ];
+    onePerCluster = "The KubeVirt resource, its CustomResourceDefinitions, and its webhooks exist once per cluster.";
     # KubeVirt's support matrix (kubevirt/sig-release,
     # releases/k8s-support-matrix.md) lists the Kubernetes versions each
     # minor release supports. No version is known to fail: the manifests use

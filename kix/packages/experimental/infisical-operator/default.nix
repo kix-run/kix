@@ -11,7 +11,7 @@
 # The controller reads and writes Secrets and ConfigMaps in every namespace
 # and mints ServiceAccount tokens (for the Kubernetes auth method). Upstream
 # requires both. Every instance watches every namespace, so a cluster runs
-# one: `conflictsWith` and `annotationDomains` each refuse a second
+# one: `onePerCluster` and `annotationDomains` each refuse a second
 # instance whatever its aliases.
 #
 # Minimal instance:
@@ -227,8 +227,7 @@ in
     description = "Infisical Kubernetes operator, which syncs secrets between Infisical and Kubernetes Secrets";
     owner = "platform";
     defaultAliases = [ "infisicalOperator" ];
-    # One instance per cluster; see the header.
-    conflictsWith = [ "cluster:infisicalOperator" ];
+    onePerCluster = "The operator watches every namespace, so two would write the same Secrets.";
     # Workloads opt in to restarts on secret change with
     # secrets.infisical.com/auto-reload.
     annotationDomains = [ "secrets.infisical.com" ];

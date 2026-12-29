@@ -9,7 +9,7 @@
 # The deploy waits for the CDI resource to reach phase Deployed.
 #
 # A cluster runs one instance: the CDI resource, its CRD, and the CRDs and
-# webhooks cdi-operator installs are cluster-wide, so `conflictsWith`
+# webhooks cdi-operator installs are cluster-wide, so `onePerCluster`
 # refuses a second instance.
 #
 # Minimal instance:
@@ -223,8 +223,7 @@ in
     description = "KubeVirt Containerized Data Importer: the cdi-operator and a CDI resource; CDI imports disk images into PVCs";
     owner = "platform";
     defaultAliases = [ "cdi" ];
-    # One instance per cluster; see the header.
-    conflictsWith = [ "cluster:cdi" ];
+    onePerCluster = "The CDI resource, its CustomResourceDefinitions, and its webhooks exist once per cluster.";
     # CDI states no supported Kubernetes versions. These are the versions
     # its end-to-end lanes run at the release (automation/*.sh, TARGET).
     # No version is known to fail: the package's manifests use only core v1,

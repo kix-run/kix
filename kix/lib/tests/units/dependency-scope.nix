@@ -1,12 +1,12 @@
 # Tests for the namespace rule of dependency resolution (eval/resolve.nix
-# resolveArg, eval/auto.nix pickOptional). A package argument is filled
-# from the consumer's own namespace. An instance in another namespace binds
-# only when the cluster definition names it with `ref`, or when its package
+# resolveArg, eval/auto.nix pickOptional). A package argument is filled from
+# the consumer's own namespace. An instance in another namespace binds only
+# when the cluster definition names it with `ref`, or when its package
 # serves the whole cluster (meta.nix servesCluster): `meta.scope =
-# "cluster"`, a role in `meta.roles`, or a `cluster:` entry in
-# `meta.conflictsWith`. `kix.mkImport` stand-ins serve the whole cluster.
-# `meta.scope = "namespace"` refuses even a `ref` from another namespace,
-# and a role claimed together with it.
+# "cluster"`, a role in `meta.roles`, or `meta.onePerCluster`.
+# `kix.mkImport` stand-ins serve the whole cluster. `meta.scope =
+# "namespace"` refuses even a `ref` from another namespace, and a role
+# claimed together with it.
 
 {
   lib,
@@ -131,7 +131,7 @@ in
   dependency-scope-cluster-conflict-binds-implicitly =
     boundTo (
       withProvider "b" (provider {
-        conflictsWith = [ "cluster:svc" ];
+        onePerCluster = "Two would change the same objects.";
       })
     ) == "b/svc"
     || throw "cluster-conflict provider not bound from another namespace";
@@ -179,7 +179,7 @@ in
     evalFails (
       withProvider "b" (provider {
         scope = "namespace";
-        conflictsWith = [ "cluster:svc" ];
+        onePerCluster = "Two would change the same objects.";
       })
     )
     || throw "a meta.scope = \"namespace\" provider with a cluster conflict was bound from another namespace";

@@ -122,7 +122,7 @@ in
     owner = "platform";
     lifecycle = "stateful";
     defaultAliases = [ "mayastor" ];
-    conflictsWith = [ "cluster:mayastor" ];
+    onePerCluster = "Each instance registers the same CSI driver, `io.openebs.csi-mayastor`, and takes the same ports on the nodes.";
     k8s.minVersion = "1.23";
     # Host-network peers (`io-engine`, `csi-node`, `agent-ha-node`, and
     # `csi-controller`) appear as node traffic to pod network policy, so

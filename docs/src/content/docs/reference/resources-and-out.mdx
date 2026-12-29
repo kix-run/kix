@@ -223,6 +223,30 @@ proxies = scope.createdPods {
 - **Namespaces**: By default, `scope.createdPods` declares pods in the instance's namespace. To declare `labels` for pods in another namespace, call `createdPods` on [`scope.forNamespace`](#fornamespace-and-labels). Setting `needs` through `scope.forNamespace` fails the build, because `approve.createdPods` sets the Pod Security level for the instance's own namespace only.
 - **Placement in `build`**: Assign the result to a named attribute of `build` (such as `proxies` above). Do not place it inside a list or under `root`, `meta`, `secrets`, or `crds`. `scope.createdPods { }` declares nothing, so empty `labels` or `needs` (such as from `lib.optionalAttrs` when an option is disabled) are valid. If `build` defines multiple `scope.createdPods` attributes, Kix merges their `needs` and checks selectors against each attribute's `labels` separately.
 
+### `scope.claim`
+
+Some packages manage a thing outside Kubernetes, such as a user on a database server. Kubernetes does not notice when two instances manage the same user and overwrite each other's settings. Declare the thing with `scope.claim` in `build`, and the build fails when a second instance claims it:
+
+```nix
+userClaim = scope.claim {
+  what = "the MariaDB user \"${config.user}\" on ${server}";
+  fix = "Set `user` to a different name in all but one of them.";
+};
+```
+
+```text
+[K8890] 2 instances manage the MariaDB user "app" on data/mariadb: shop/orders, web/orders, and only one instance can manage it.
+  Fix: Set `user` to a different name in all but one of them.
+```
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `what` | string | Required | Names the thing and the server it is on. Two claims are for the same thing when their `what` is the same text. |
+| `fix` | string | Required | Says which option to change. |
+| `value` | any | None | The settings the instance writes. Instances that all give the same `value` may share the claim, such as two instances that set the same password for one user. |
+
+Assign the result to a named attribute of `build`, as with [`scope.createdPods`](#scopecreatedpods). The error does not print `value`.
+
 ### `ownership.cede`, `factBehavior`, and custom resource `readiness`
 
 - **`ownership.cede`**: Lists manifest field paths (such as `[ "spec.replicas" ]`, `[ "webhooks[*].clientConfig.caBundle" ]`, or `[ ".webhooks[name=\"x\"].rules" ]`) that an in-cluster controller mutates at runtime. Paths use dot-separated field names with `[*]`, `[<index>]`, or `[<key>="<value>"]` bracket selectors for list elements (`.*` is treated as a literal field named `*`, not a wildcard). Kix records these paths in `metadata.annotations."kix.run/cede-fields"` so drift detection and Server-Side Apply do not fight the controller. See [Server-Side Apply, field ownership, and drift](/docs/concepts/server-side-apply-and-drift/).

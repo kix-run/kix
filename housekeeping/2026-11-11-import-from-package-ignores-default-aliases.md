@@ -12,10 +12,10 @@ builds differently with no error. An optional dependency that was unbound
 binds the import. A required dependency that Kix filled from
 `availablePackages` binds the import, and the managed instance leaves the
 build, because `kix/lib/eval/auto.nix` reads the same aliases. And
-`meta.conflictsWith` counts the import as a second instance through
+`meta.onePerCluster` counts the import as a second instance through
 `byDefaultAlias` (`kix/lib/meta.nix`), even with `aliases = [ ]`, with an
 error that has no change id.
 
 Decision required from Adam: whether an import built from a package should
 answer its default aliases (a `silent` breaking record), and whether an
-import should count for that package's `meta.conflictsWith`.
+import should count for that package's `meta.onePerCluster`.

@@ -30,7 +30,7 @@
 # annotation written on a workload, for every Secret the workload reads, so
 # a change to a Kix-built Secret restarts that workload twice.
 #
-# One instance per cluster: the annotation-domain index and `conflictsWith`
+# One instance per cluster: the annotation-domain index and `onePerCluster`
 # each refuse a second instance whatever its aliases. The index runs first,
 # so its message is the one shown.
 #
@@ -118,8 +118,7 @@ in
     description = "Stakater Reloader, which restarts workloads when a Secret they reference changes outside Kix";
     owner = "platform";
     defaultAliases = [ "reloader" ];
-    # One instance per cluster; see the header.
-    conflictsWith = [ "cluster:reloader" ];
+    onePerCluster = "By default, Reloader watches every namespace, so two would restart the same workloads twice.";
     # The README's Compatibility section states an open range.
     k8s = {
       minVersion = "1.19";

@@ -189,12 +189,7 @@ in
     owner = "platform";
     scope = "cluster";
     defaultAliases = [ "karpenter" ];
-    conflictsWith = [
-      {
-        key = "cluster:karpenter";
-        reason = "Two Karpenter controllers would act on the same NodePools and start instances twice.";
-      }
-    ];
+    onePerCluster = "Two Karpenter controllers would act on the same NodePools and start instances twice.";
     # Labels and annotations that Karpenter reads on pods and nodes
     # (pkg/apis/v1/labels.go in both repositories).
     annotationDomains = [

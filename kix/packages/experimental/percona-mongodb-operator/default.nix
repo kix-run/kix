@@ -19,7 +19,7 @@
 #     package = packages.experimental.percona-mongodb-operator;
 #   };
 #
-# A cluster runs one instance (`conflictsWith`): the definitions are
+# A cluster runs one instance (`onePerCluster`): the definitions are
 # cluster-wide, and two operators that watch every namespace would both
 # reconcile each PerconaServerMongoDB.
 #
@@ -128,12 +128,7 @@ in
     description = "Percona Operator for MongoDB: runs MongoDB replica sets declared as PerconaServerMongoDB resources";
     owner = "platform";
     defaultAliases = [ "perconaMongodbOperator" ];
-    conflictsWith = [
-      {
-        key = "cluster:perconaMongodbOperator";
-        reason = "each Percona Operator for MongoDB watches every namespace, so two would reconcile the same databases";
-      }
-    ];
+    onePerCluster = "Each Percona Operator for MongoDB watches every namespace, so two would reconcile the same databases.";
     annotationDomains = [ "percona.com" ];
     k8s.supported = {
       minVersion = "1.34";

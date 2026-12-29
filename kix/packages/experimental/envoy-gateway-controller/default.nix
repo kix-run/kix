@@ -28,7 +28,7 @@
 #     gateway.package = packages.experimental.envoy-gateway;
 #   };
 #
-# A cluster runs one instance (`conflictsWith`). The controller watches
+# A cluster runs one instance (`onePerCluster`). The controller watches
 # Gateway API objects in every namespace, the CRDs are cluster-wide, and
 # Envoy Gateway fixes the names of its Service and certificate Secrets. The
 # controller's Deployment, ServiceAccount, Service, and ConfigMap are named
@@ -271,7 +271,7 @@ in
     description = "Envoy Gateway controller, CRDs, and GatewayClass for envoy-gateway instances";
     owner = "platform";
     defaultAliases = [ "envoyGateway" ];
-    conflictsWith = [ "cluster:envoyGateway" ];
+    onePerCluster = "Envoy Gateway's CustomResourceDefinitions exist once per cluster, and by default the controller acts on Gateways in every namespace.";
     # The one controller serves Gateways for the whole cluster.
     scope = "cluster";
     k8s = {

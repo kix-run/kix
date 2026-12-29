@@ -27,8 +27,8 @@
 # `kix deploy`'s default timeout; raise `--timeout` on clusters that issue
 # through ACME.
 #
-# One instance per cluster: the CRDs, webhook configurations, and
-# ClusterRoles are cluster-scoped (`meta.conflictsWith`).
+# One instance per cluster (`meta.onePerCluster`): cert-manager watches every
+# namespace, and the CRDs are cluster-scoped.
 #
 # Upgrades: a deploy moves a cluster from v1.21.3 to v1.22.0 in place.
 # Existing certificates and keys stay as they are, except where v1.22.0
@@ -132,7 +132,7 @@ in
     description = "cert-manager: X.509 certificate management for Kubernetes";
     owner = "platform";
     defaultAliases = [ "certManager" ];
-    conflictsWith = [ "cluster:certManager" ];
+    onePerCluster = "cert-manager watches every namespace, so two would act on the same Certificates.";
     # TLS Ingresses carry `cert-manager.io/cluster-issuer`, stamped by the
     # cluster-issuer package's `out.withCert`. The consumer depends on the
     # cluster-issuer instance and that instance on this package, and the

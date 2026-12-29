@@ -23,7 +23,7 @@
 # Cluster, which succeeds only once the mutating and validating webhooks for
 # Cluster both answer.
 #
-# A cluster runs one instance (`conflictsWith`): the definitions and webhook
+# A cluster runs one instance (`onePerCluster`): the definitions and webhook
 # configurations are cluster-wide, and the operator fixes the names of the
 # webhook Service (cnpg-webhook-service), its certificate Secrets, and, with
 # ENABLE_WEBHOOK_NAMESPACE_SUFFIX off, the webhook configurations
@@ -212,7 +212,7 @@ in
     description = "CloudNativePG operator: runs PostgreSQL clusters declared as postgresql.cnpg.io resources";
     owner = "platform";
     defaultAliases = [ "cnpgOperator" ];
-    conflictsWith = [ "cluster:cnpgOperator" ];
+    onePerCluster = "The operator watches every namespace, and its webhooks have fixed names, so two would act on the same databases.";
     # The operator reads cnpg.io annotations on Clusters and their objects,
     # and on the Services that register plugins.
     annotationDomains = [ "cnpg.io" ];

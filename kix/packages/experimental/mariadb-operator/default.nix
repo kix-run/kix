@@ -30,7 +30,7 @@
 # definition names the server to start from (`existingData` of
 # mariadb-cluster).
 #
-# A cluster runs one instance (`conflictsWith`): the definitions and the
+# A cluster runs one instance (`onePerCluster`): the definitions and the
 # webhook configuration are cluster-wide, and the leader election leases have
 # fixed names (cmd/controller/main.go and cert_controller.go upstream). The
 # controller watches every namespace. WATCH_NAMESPACE is not set, because the
@@ -225,12 +225,7 @@ in
     description = "Community MariaDB operator: runs MariaDB servers declared as k8s.mariadb.com resources";
     owner = "platform";
     defaultAliases = [ "mariadbOperator" ];
-    conflictsWith = [
-      {
-        key = "cluster:mariadbOperator";
-        reason = "mariadb-operator watches k8s.mariadb.com resources in every namespace, and its definitions exist once per cluster, so two instances would manage the same servers.";
-      }
-    ];
+    onePerCluster = "The operator watches k8s.mariadb.com resources in every namespace, and its definitions exist once per cluster, so two instances would manage the same servers.";
     # The operator reads the k8s.mariadb.com/watch label on Secrets and the
     # k8s.mariadb.com/webhook annotation on webhook configurations.
     annotationDomains = [ "k8s.mariadb.com" ];

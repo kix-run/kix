@@ -129,9 +129,7 @@ let
   ];
 
   # Return a name for the object that stands for the database or user
-  # `value`. Two instances that name the same one build two objects of one
-  # name, which fails the build. The readable part is for the reader of that
-  # error, and the hash tells apart names that differ only in case or
+  # `value`. The hash tells apart names that differ only in case or
   # underscores.
   objectName =
     server: what: value:
@@ -256,7 +254,8 @@ in
       config,
       mariadb,
       mariadbOperator,
-      password,
+      # Required: kix.loginSecrets refuses null and says what to add.
+      password ? null,
       ...
     }:
     let
@@ -268,8 +267,6 @@ in
         "app.kubernetes.io/name" = "mariadb-database";
         "app.kubernetes.io/instance" = name;
       };
-      # Kix accepts two objects with the same content, so the objects say
-      # which instance they belong to.
       annotations."mariadb-database/instance" = "${ns}/${name}";
       login = kix.loginSecrets {
         inherit scope password labels;
@@ -285,11 +282,21 @@ in
         };
       };
       mariaDbRef.name = server.clusterName;
+      serverName = "${backendScope.namespaceName}/${server.clusterName}";
       userObject = objectName server.clusterName "user" config.user;
     in
     {
       inherit (login) credentials;
       userPassword = login.serverPassword;
+
+      databaseClaim = scope.claim {
+        what = "the MariaDB database \"${config.database}\" on ${serverName}";
+        fix = "Set `database` to a different name in all but one of them.";
+      };
+      userClaim = scope.claim {
+        what = "the MariaDB user \"${config.user}\" on ${serverName}";
+        fix = "Set `user` to a different name in all but one of them.";
+      };
 
       database = backendScope.mkCR crds.Database {
         name = objectName server.clusterName "database" config.database;

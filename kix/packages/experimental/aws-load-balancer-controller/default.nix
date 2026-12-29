@@ -208,12 +208,7 @@ in
     roles = [ "loadBalancer" ];
     inherit loadBalancerClass;
     defaultAliases = [ "awsLoadBalancerController" ];
-    conflictsWith = [
-      {
-        key = "cluster:aws-load-balancer-controller";
-        reason = "Two controllers would change the same load balancers.";
-      }
-    ];
+    onePerCluster = "Two controllers would change the same load balancers.";
     # Annotations on Services and Ingresses, and labels on namespaces
     # (pkg/annotations/constants.go and the chart's webhook.yaml).
     annotationDomains = [

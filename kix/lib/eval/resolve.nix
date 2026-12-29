@@ -76,8 +76,8 @@ rec {
 
       # Index instances by their package's `meta.defaultAliases`, including
       # the defaults the instance's own `aliases` replace. The
-      # `meta.conflictsWith` check reads it, so an instance cannot leave a
-      # singleton's conflict by renaming its aliases.
+      # `meta.onePerCluster` check reads it, so a second instance is found
+      # whatever its aliases.
       byDefaultAlias = groupByKey (
         builtins.concatMap (
           ns:
