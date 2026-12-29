@@ -1209,6 +1209,9 @@ pub(super) fn statefulset_held_pods(sts: &DynamicObject, pods: &[Value]) -> Opti
 /// for a rolling update of many pods, while the controller counts the
 /// finished pods in another field.
 ///
+/// A Pod is the exception: while a failed image pull is retried, its status
+/// moves between `ErrImagePull` and `ImagePullBackOff` without progress.
+///
 /// A status can also change without progress, such as a retry counter. It
 /// then keeps the idle timer from running out, and the total limit
 /// ([`super::total_limit`]) ends the wait.
@@ -1222,7 +1225,9 @@ pub(super) fn progress_fingerprint(
     let mut parts: Vec<String> = Vec::with_capacity(5);
     parts.push(readiness_message(obj, kind));
 
-    if let Some(status) = obj.data.get("status") {
+    if kind != kinds::POD
+        && let Some(status) = obj.data.get("status")
+    {
         parts.push(format!("status={}", without_times(status)));
     }
 

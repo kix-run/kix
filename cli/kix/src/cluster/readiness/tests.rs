@@ -2562,6 +2562,15 @@ fn a_retried_pull_moving_between_its_two_states_is_not_progress() {
         &[pulling_pod("ImagePullBackOff", "Back-off pulling image")],
     );
     assert_eq!(err, backoff);
+
+    let bare = |reason, message| {
+        let pod = pulling_pod(reason, message);
+        progress_fingerprint(&make_obj(pod.clone()), gk("Pod"), &[pod])
+    };
+    assert_eq!(
+        bare("ErrImagePull", TLS_TIMEOUT_PULL),
+        bare("ImagePullBackOff", "Back-off pulling image")
+    );
 }
 
 #[test]
