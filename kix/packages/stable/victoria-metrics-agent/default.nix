@@ -49,9 +49,8 @@
 #   VMAgentRemoteWriteErrors          stuck state, warning
 #   VMAgentConfigReloadFailed         stuck state, warning
 # Not covered here: other packages' targets failing their scrapes
-# (TargetDown in prometheus-default-rules, which does not run on a cluster
-# without prometheus-operator), one replica of the pair down, and scrape
-# volume and saturation, which belong on a dashboard.
+# (TargetDown in prometheus-default-rules), one replica of the pair down, and
+# scrape volume and saturation, which belong on a dashboard.
 
 {
   scope,

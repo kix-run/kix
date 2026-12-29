@@ -74,8 +74,7 @@
 # them, so no rule fires; the Watchdog heartbeat in victoria-metrics-alert
 # stops, so send it to a service that reports when it stops),
 # single replicas down and restarts (TargetDown and KubePodCrashLooping
-# where prometheus-default-rules runs; it does not run on a cluster without
-# prometheus-operator), and ingestion details such as rejected rows, churn,
+# where prometheus-default-rules runs), and ingestion details such as rejected rows, churn,
 # and slow inserts, which belong on a dashboard.
 
 {

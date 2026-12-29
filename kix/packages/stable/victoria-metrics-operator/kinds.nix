@@ -172,6 +172,7 @@
       kind = "VMNodeScrape";
       plural = "vmnodescrapes";
       version = "v1beta1";
+      consumer = true;
     };
     vmUsers = {
       kind = "VMUser";

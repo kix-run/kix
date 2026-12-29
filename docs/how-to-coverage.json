@@ -743,7 +743,7 @@
         "how-to/package-victoria-metrics/packages",
         "how-to/package-victoria-metrics/resources"
       ],
-      "unverifiedNixBlocks": 2,
+      "unverifiedNixBlocks": 3,
       "packages": [
         "victoria-metrics-operator",
         "victoria-metrics-cluster",
