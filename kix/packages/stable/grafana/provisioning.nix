@@ -10,6 +10,7 @@
   self,
   adminUser,
   adminPassword,
+  secretKey,
   oidcOn,
   oidcProviderInfo,
   oidcCredentials,
@@ -280,6 +281,10 @@ let
           "admin_password"
         ]
       ]
+      ++ lib.optional (secretKey != null) [
+        "security"
+        "secret_key"
+      ]
       ++ lib.optionals oidcOn (
         map (k: [
           "auth.generic_oauth"
@@ -369,6 +374,20 @@ let
           from = "the package, so the Service and probes match the container";
         }
       ]
+      ++ lib.optional (secretKey != null) {
+        # The second is the key of Grafana's secrets manager, which keeps its
+        # entries in tables of its own.
+        vars = lib.genAttrs [
+          "GF_SECURITY_SECRET_KEY"
+          "GF_SECRETS_MANAGER_ENCRYPTION_SECRET_KEY_V1_SECRET_KEY"
+        ] (_: secretKey.out.keyRef "key");
+        names = [
+          "GF_SECURITY_SECRET_KEY__FILE"
+          "GF_SECRETS_MANAGER_ENCRYPTION_SECRET_KEY_V1_SECRET_KEY__FILE"
+        ];
+        from = "the grafanaSecretKey dependency";
+        fix = "Wire a different secret through deps.grafanaSecretKey instead.";
+      }
       ++ lib.optional oidcOn {
         vars = {
           GF_AUTH_GENERIC_OAUTH_CLIENT_ID = oidcCredentials.out.keyRef "clientId";

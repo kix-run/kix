@@ -94,7 +94,8 @@ in
       proxy timeouts, and sets `server.root_url` from the route. A null value
       removes a key. The `paths` section, `server.http_port`,
       `security.admin_user`, and `security.admin_password` are refused because
-      the mounts, Service, and `grafanaAdmin` dependency own them. Pass
+      the mounts, Service, and `grafanaAdmin` dependency own them, and so is
+      `security.secret_key` while `grafanaSecretKey` is wired. Pass
       credentials through `env` (`secretKeyRef`) or `$__file{...}` rather than
       writing them into this ConfigMap.
     '';

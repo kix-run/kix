@@ -429,6 +429,12 @@ kix.buildCluster {
             ];
           };
 
+          grafana-secret-key = {
+            package = packages.secret-ref;
+            aliases = [ "grafanaSecretKey" ];
+            config.keys = [ "key" ];
+          };
+
           # region:keycloakOidcClient
           grafana-oidc = {
             package = packages.secret-ref;
