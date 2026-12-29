@@ -1160,6 +1160,8 @@ in
       warnings complete == [ ]
       && startup != null
       && lib.hasPrefix "2 network policies" startup.message
+      # The audit tells this finding from one that the cluster lowered.
+      && startup.detail or false
       && ownNode != null
       && builtins.any (f: lib.hasInfix "(world-ingress-pods)" f.message) (infos complete)
       && builtins.any (f: f.kind == "NetworkPolicy" && f.resource == "app-default-deny") (infos complete)

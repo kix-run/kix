@@ -380,6 +380,7 @@ let
     }
     # The change record of the rules that the cap no longer lowers.
     // lib.optionalAttrs resolved.aboveCap { id = "K5849"; }
+    // lib.optionalAttrs (finding.detail or false) { detail = true; }
     // lib.optionalAttrs (finding ? id) { inherit (finding) id; }
     // lib.optionalAttrs (resolved.accepted != null) { inherit (resolved) accepted; }
     // lib.optionalAttrs (resolved.exceptions != [ ]) { inherit (resolved) exceptions; };
