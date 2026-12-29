@@ -20,6 +20,7 @@
   evalFails,
   containerBase,
   netpolOn,
+  failedOf,
   ...
 }:
 
@@ -32,20 +33,7 @@ let
   mechanisms = import ../../vocab/cloud-identity-mechanisms.nix { inherit lib; };
 
   helpers = import ../caught.nix { inherit lib; };
-  # The evaluator loaded so that a failed assertion does not stop the
-  # build, which leaves `diagnostics.failedAssertions` readable.
-  evalCaught = helpers.loadCaught ../../eval {
-    inherit lib k8s;
-    self = ../../../..;
-    kixlib = helpers.loadCaught ../../vocab { inherit lib; };
-  };
   k8s = import ../../core { inherit lib; };
-  failedOf =
-    modules:
-    (evalCaught.buildCluster {
-      name = "test";
-      inherit modules;
-    }).diagnostics.failedAssertions;
 
   # A scope whose `fail` returns the error record, so a test reads the
   # message `use` raises.

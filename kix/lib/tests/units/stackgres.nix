@@ -11,7 +11,6 @@
 
 {
   lib,
-  eval,
   kixlib,
   kixKeys,
   mkCluster,
@@ -25,6 +24,7 @@
   allSelect,
   prometheusStub,
   netpolOn,
+  failedMessages,
   ...
 }:
 
@@ -39,35 +39,6 @@ let
     inherit lib;
   };
 
-  # A package's failed assertion messages for `config`, evaluated against
-  # its options. Throws lose their message in tryEval, so the tests read
-  # message text from assertions and check build throws with evalFails.
-  failedMessages =
-    {
-      package,
-      instanceName,
-      namespaceName ? "data",
-      config ? { },
-    }:
-    let
-      attrs = eval.callPackagePhase1 {
-        inherit package;
-        scope = { inherit instanceName namespaceName; };
-      };
-      evaluated = eval.evaluateInstanceConfig {
-        packageOptions = attrs.options;
-        instCfg.config.imports = [ config ];
-        inherit namespaceName instanceName;
-      };
-    in
-    map (a: a.message) (
-      builtins.filter (a: !a.assertion) (
-        attrs.assertions {
-          config = evaluated;
-          deps = { };
-        }
-      )
-    );
   says = fragment: messages: builtins.any (m: lib.hasInfix fragment m) messages;
 
   # The operator, a cluster with `config`, and an object storage when

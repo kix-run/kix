@@ -22,6 +22,7 @@
   byName,
   evalFails,
   kixlib,
+  sourceUrls,
   ...
 }:
 
@@ -577,20 +578,13 @@ in
   # release, so the vendored CRD and roles match the default images.
   kubevirt-cdi-sources-match-release =
     let
-      urls =
-        file:
-        builtins.filter (l: l != "" && !lib.hasPrefix "#" l) (
-          map (l: builtins.head (lib.splitString " " (lib.trim l))) (
-            lib.splitString "\n" (builtins.readFile file)
-          )
-        );
       stray =
         package: dir:
         let
           release = (metaOf package).version;
         in
         builtins.filter (u: !(lib.hasInfix "/${release}/" u)) (
-          urls (dir + "/crds/sources.txt") ++ urls (dir + "/rbac/sources.txt")
+          sourceUrls (dir + "/crds/sources.txt") ++ sourceUrls (dir + "/rbac/sources.txt")
         );
       got = {
         kubevirt = stray kubevirtPackage ../../../packages/experimental/kubevirt;

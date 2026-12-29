@@ -15,6 +15,7 @@
   ofKind,
   byName,
   evalFails,
+  failedOf,
   ...
 }:
 
@@ -25,20 +26,6 @@ let
   objectStoragePackage = import ../../../packages/experimental/stackgres-object-storage;
   secretPackage = import ../../../packages/stable/secret;
   ci = kixlib.cloudIdentity;
-
-  helpers = import ../caught.nix { inherit lib; };
-  k8s = import ../../core { inherit lib; };
-  evalCaught = helpers.loadCaught ../../eval {
-    inherit lib k8s;
-    self = ../../../..;
-    kixlib = helpers.loadCaught ../../vocab { inherit lib; };
-  };
-  failedOf =
-    modules:
-    (evalCaught.buildCluster {
-      name = "test";
-      inherit modules;
-    }).diagnostics.failedAssertions;
 
   roleArn = "arn:aws:iam::111122223333:role/orders-backup";
   otherRoleArn = "arn:aws:iam::111122223333:role/billing-backup";

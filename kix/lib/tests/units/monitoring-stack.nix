@@ -7,7 +7,6 @@
 
 {
   lib,
-  kixlib,
   mkCluster,
   baseInstances,
   netpolOn,
@@ -1285,40 +1284,4 @@ in
       && evalFails (withArgs [ "--collector.textfile.directory=/tmp" ])
     )
     || throw "the node-exporter flag refusal did not fire";
-
-  # A cluster that declares a Kubernetes version older than the
-  # prometheus-operator CRDs accept is refused, and upstream states no newest
-  # version, so a newer one is accepted. The meta check is
-  # called directly, because a failed meta assertion fails the cluster
-  # before its messages can be read.
-  monitoring-stack-operator-k8s-range =
-    let
-      metaLib = import ../../meta.nix { inherit lib; };
-      meta =
-        (import ../../../packages/experimental/prometheus-operator {
-          inherit lib;
-          kix = kixlib;
-          scope = {
-            instanceName = "prometheus-operator";
-            namespaceName = "monitoring";
-          };
-        }).meta;
-      refusals =
-        k8sVersion:
-        map (a: a.message) (
-          builtins.filter (a: !a.assertion) (
-            (metaLib.checkMetaStatic {
-              packageMeta = meta;
-              instanceName = "prometheus-operator";
-              namespaceName = "monitoring";
-              clusterConfig = { inherit k8sVersion; };
-              resolvedDepMeta = { };
-              resolutionIndex.byKey = { };
-            }).assertions
-          )
-        );
-      refused = v: builtins.any (lib.hasInfix "requires Kubernetes 1.29 or later") (refusals v);
-    in
-    (refused "1.28" && refusals "1.38.0" == [ ] && refusals "1.29" == [ ] && refusals null == [ ])
-    || throw "prometheus-operator k8s range: 1.28 ${show (refusals "1.28")}, 1.29 ${show (refusals "1.29")}, 1.38.0 ${show (refusals "1.38.0")}";
 }

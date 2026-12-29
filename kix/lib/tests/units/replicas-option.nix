@@ -3,11 +3,11 @@
 # `replicaCount` fails with a message that names `replicas`.
 
 {
-  eval,
   mkCluster,
   manifests,
   ofKind,
   evalFails,
+  failedMessages,
   ...
 }:
 
@@ -29,45 +29,25 @@ let
 
   replicasOf = ms: map (d: d.spec.replicas) (ofKind "Deployment" ms);
 
-  # The package's failed assertion messages for `config`. Throws lose
-  # their message in tryEval, so the message is read from the assertions.
-  failedMessages =
+  messagesOf =
     package: config:
-    let
-      attrs = eval.callPackagePhase1 {
-        inherit package;
-        scope = {
-          instanceName = "app";
-          namespaceName = "demo";
-        };
-      };
-      evaluated = eval.evaluateInstanceConfig {
-        packageOptions = attrs.options;
-        instCfg.config.imports = [ config ];
-        namespaceName = "demo";
-        instanceName = "app";
-      };
-    in
-    map (a: a.message) (
-      builtins.filter (a: !a.assertion) (
-        attrs.assertions {
-          config = evaluated;
-          deps = { };
-        }
-      )
-    );
+    failedMessages {
+      inherit package config;
+      instanceName = "app";
+      namespaceName = "demo";
+    };
 
   check =
     name: package:
     let
-      renamed = failedMessages package { replicaCount = 2; };
+      renamed = messagesOf package { replicaCount = 2; };
     in
     (
       replicasOf (manifests (withConfig package { replicas = 3; })) == [ 3 ]
       && evalFails (withConfig package { replicas = 0; })
       && evalFails (withConfig package { replicaCount = 2; })
       && renamed == [ "replicaCount was renamed to replicas. Set config.replicas instead." ]
-      && failedMessages package { } == [ ]
+      && messagesOf package { } == [ ]
     )
     || throw "${name} replicas: ${builtins.toJSON { inherit renamed; }}";
 in

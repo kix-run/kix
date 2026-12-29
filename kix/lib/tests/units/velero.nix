@@ -15,16 +15,11 @@
   kixKeys,
   alertRulesOf,
   prometheusStub,
+  evalCaught,
   ...
 }:
 
 let
-  evalCaught = (import ../caught.nix { inherit lib; }).loadCaught ../../eval {
-    inherit lib;
-    k8s = import ../../core { inherit lib; };
-    self = ../../../..;
-    kixlib = (import ../caught.nix { inherit lib; }).loadCaught ../../vocab { inherit lib; };
-  };
 
   # The velero package with its store wired to the base instances' db
   # Service, under network policy.

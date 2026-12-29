@@ -1342,6 +1342,75 @@ let
         map (r: lib.nameValuePair r.alert r) (lib.concatMap (g: g.rules) rule.spec.groups)
       );
 
+  # The evaluator loaded so that `scope.fail` and `kix.fail` return
+  # `{ thrown = ...; }`. A failed assertion then does not stop the build, and
+  # `diagnostics.failedAssertions` is readable.
+  loadCaught = (import ./caught.nix { inherit lib; }).loadCaught;
+  evalCaught = loadCaught ../eval {
+    inherit lib k8s;
+    self = ../../..;
+    kixlib = loadCaught ../vocab { inherit lib; };
+  };
+  mkClusterCaught =
+    modules:
+    evalCaught.buildCluster {
+      name = "test";
+      inherit modules;
+    };
+  failedOf = modules: (mkClusterCaught modules).diagnostics.failedAssertions;
+
+  # Return the messages of the assertions of `package` that fail with
+  # `config`, a module or a list of them.
+  failedMessages =
+    {
+      package,
+      instanceName,
+      namespaceName ? "data",
+      config ? { },
+      availability ? "none",
+    }:
+    let
+      attrs = eval.callPackagePhase1 {
+        inherit package availability;
+        scope = { inherit instanceName namespaceName; };
+      };
+    in
+    map (a: a.message) (
+      builtins.filter (a: !a.assertion) (
+        attrs.assertions {
+          config = eval.evaluateInstanceConfig {
+            packageOptions = attrs.options;
+            instCfg.config.imports = lib.toList config;
+            inherit namespaceName instanceName;
+          };
+          deps = { };
+        }
+      )
+    );
+
+  # Return the addresses in a `sources.txt`, without comments and checksums.
+  sourceUrls =
+    file:
+    builtins.filter (l: l != "" && !lib.hasPrefix "#" l) (
+      map (l: builtins.head (lib.splitString " " (lib.trim l))) (
+        lib.splitString "\n" (builtins.readFile file)
+      )
+    );
+
+  # Cilium enforces the network policies, and the environment installed it.
+  cilium = {
+    cluster.roles.cni = {
+      binding = "shadowable";
+      provider = "cilium (environment)";
+    };
+    networkPolicy.enable = true;
+    instances.net.cilium.package = import ../../packages/experimental/cilium;
+    instances.net.platform-cilium.package = eval.mkImport {
+      roles = [ "cni" ];
+      out.helmChartConfig = null;
+    };
+  };
+
   # Whether every rule in `rules` (from alertRulesOf) selects on `selector`.
   allSelect =
     selector: rules: rules != { } && lib.all (r: lib.hasInfix selector r.expr) (lib.attrValues rules);
@@ -1400,6 +1469,12 @@ let
       evalFails
       alertRulesOf
       allSelect
+      evalCaught
+      mkClusterCaught
+      failedOf
+      failedMessages
+      sourceUrls
+      cilium
       prometheusStub
       storageClassImport
       requiredScConsumer

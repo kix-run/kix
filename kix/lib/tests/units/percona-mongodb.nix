@@ -21,6 +21,9 @@
   alertRulesOf,
   allSelect,
   prometheusStub,
+  cilium,
+  failedMessages,
+  sourceUrls,
   ...
 }:
 
@@ -28,7 +31,6 @@ let
   operatorPackage = import ../../../packages/experimental/percona-mongodb-operator;
   clusterPackage = import ../../../packages/experimental/percona-mongodb-cluster;
   databasePackage = import ../../../packages/experimental/percona-mongodb-database;
-  ciliumPackage = import ../../../packages/experimental/cilium;
   garagePackage = import ../../../packages/experimental/garage;
   secretPackage = import ../../../packages/stable/secret;
   secretRefPackage = import ../../../packages/stable/secret-ref;
@@ -40,35 +42,6 @@ let
   # Stands in for a CA certificate. Nothing here reads past its first line.
   caCertificate = "-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----\n";
 
-  # A package's failed assertion messages for `config`, evaluated against
-  # its options. Build throws lose their message in tryEval, so those are
-  # checked with evalFails.
-  failedMessages =
-    {
-      package,
-      instanceName,
-      namespaceName ? "data",
-      config ? { },
-    }:
-    let
-      attrs = eval.callPackagePhase1 {
-        inherit package;
-        scope = { inherit instanceName namespaceName; };
-      };
-      evaluated = eval.evaluateInstanceConfig {
-        packageOptions = attrs.options;
-        instCfg.config.imports = [ config ];
-        inherit namespaceName instanceName;
-      };
-    in
-    map (a: a.message) (
-      builtins.filter (a: !a.assertion) (
-        attrs.assertions {
-          config = evaluated;
-          deps = { };
-        }
-      )
-    );
   says = fragment: messages: builtins.any (m: lib.hasInfix fragment m) messages;
 
   systemUserKeys =
@@ -203,20 +176,6 @@ let
   dependsOn = m: m.metadata.annotations.${kixKeys.dependsOn} or "";
   withPrometheus.instances.monitoring.prometheus.package = prometheusStub;
 
-  # Cilium as the enforcer, as the environment's CNI.
-  cilium = {
-    cluster.roles.cni = {
-      binding = "shadowable";
-      provider = "cilium (environment)";
-    };
-    networkPolicy.enable = true;
-    instances.net.cilium.package = ciliumPackage;
-    instances.net.platform-cilium.package = eval.mkImport {
-      roles = [ "cni" ];
-      out.helmChartConfig = null;
-    };
-  };
-
   externalStore = {
     destinationPath = "s3://backups/chat/";
     endpointUrl = "https://s3.example.org";
@@ -295,13 +254,6 @@ in
   # The vendored definitions and roles come from the package's release.
   percona-mongodb-operator-sources-match-release =
     let
-      urls =
-        file:
-        builtins.filter (l: l != "" && !lib.hasPrefix "#" l) (
-          map (l: builtins.head (lib.splitString " " (lib.trim l))) (
-            lib.splitString "\n" (builtins.readFile file)
-          )
-        );
       release =
         (operatorPackage {
           scope = {
@@ -314,7 +266,7 @@ in
         }).meta.version;
       dir = ../../../packages/experimental/percona-mongodb-operator;
       stray = builtins.filter (u: !(lib.hasInfix "/v${release}/" u)) (
-        urls (dir + "/crds/sources.txt") ++ urls (dir + "/rbac/sources.txt")
+        sourceUrls (dir + "/crds/sources.txt") ++ sourceUrls (dir + "/rbac/sources.txt")
       );
     in
     stray == [ ] || throw "sources.txt URLs not at ${release}: ${builtins.toJSON stray}";

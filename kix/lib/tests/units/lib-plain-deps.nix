@@ -3,28 +3,16 @@
 # `assertions` receive it in `deps` (`meta.nix`), as `build` does.
 {
   lib,
-  k8s,
   mkCluster,
   manifests,
   ofKind,
   byName,
   evalFails,
+  failedOf,
   ...
 }:
 
 let
-  helpers = import ../caught.nix { inherit lib; };
-  evalCaught = helpers.loadCaught ../../eval {
-    inherit lib k8s;
-    self = ../../../..;
-    kixlib = helpers.loadCaught ../../vocab { inherit lib; };
-  };
-  failedOf =
-    modules:
-    (evalCaught.buildCluster {
-      name = "test";
-      inherit modules;
-    }).diagnostics.failedAssertions;
 
   # Writes its required `greeting` dependency into a ConfigMap, and asserts
   # that the value is not "bad".

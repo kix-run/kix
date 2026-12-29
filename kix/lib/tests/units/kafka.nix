@@ -20,6 +20,9 @@
   alertRulesOf,
   allSelect,
   prometheusStub,
+  cilium,
+  failedMessages,
+  sourceUrls,
   ...
 }:
 
@@ -28,7 +31,6 @@ let
   clusterPackage = import ../../../packages/experimental/kafka-cluster;
   topicPackage = import ../../../packages/experimental/kafka-topic;
   userPackage = import ../../../packages/experimental/kafka-user;
-  ciliumPackage = import ../../../packages/experimental/cilium;
   secretPackage = import ../../../packages/stable/secret;
   secretRefPackage = import ../../../packages/stable/secret-ref;
 
@@ -71,12 +73,6 @@ let
         deps = { };
       };
     };
-  failedMessages =
-    args:
-    let
-      e = evaluated args;
-    in
-    map (a: a.message) (builtins.filter (a: !a.assertion) (e.attrs.assertions e.args));
   says = fragment: messages: builtins.any (m: lib.hasInfix fragment m) messages;
 
   # The operator and a Kafka `events` in `data`. `caKey` is the secret instance
@@ -203,20 +199,6 @@ let
       cluster.instances.${ns}.${instance}.raw.${part}.out.identityHash;
   readinessOf = m: builtins.fromJSON m.metadata.annotations.${kixKeys.readiness};
   withPrometheus.instances.monitoring.prometheus.package = prometheusStub;
-
-  # Cilium as the enforcer, as the environment's CNI.
-  cilium = {
-    cluster.roles.cni = {
-      binding = "shadowable";
-      provider = "cilium (environment)";
-    };
-    networkPolicy.enable = true;
-    instances.net.cilium.package = ciliumPackage;
-    instances.net.platform-cilium.package = eval.mkImport {
-      roles = [ "cni" ];
-      out.helmChartConfig = null;
-    };
-  };
 
   # What a kix.mkImport stand-in for a Kafka elsewhere publishes.
   importOut = {
@@ -367,19 +349,14 @@ in
   # from the package's release.
   kafka-operator-sources-match-release =
     let
-      urls =
-        file:
-        builtins.filter (l: l != "" && !lib.hasPrefix "#" l) (
-          map (l: builtins.head (lib.splitString " " (lib.trim l))) (
-            lib.splitString "\n" (builtins.readFile file)
-          )
-        );
       release =
         (evaluated {
           package = operatorPackage;
           instanceName = "strimzi-kafka-operator";
         }).attrs.meta.version;
-      all = urls (operatorFolder + "/crds/sources.txt") ++ urls (operatorFolder + "/rbac/sources.txt");
+      all =
+        sourceUrls (operatorFolder + "/crds/sources.txt")
+        ++ sourceUrls (operatorFolder + "/rbac/sources.txt");
       stray = builtins.filter (u: !(lib.hasInfix "/${release}/" u)) all;
     in
     (builtins.length all == 17 && stray == [ ])

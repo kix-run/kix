@@ -12,6 +12,7 @@
   manifests,
   byName,
   ofKind,
+  evalCaught,
   ...
 }:
 
@@ -78,14 +79,6 @@ let
       };
   };
 
-  # The evaluator loaded so that a failed assertion does not stop the
-  # build, which leaves `diagnostics.failedAssertions` readable.
-  evalCaught = (import ../caught.nix { inherit lib; }).loadCaught ../../eval {
-    inherit lib;
-    k8s = import ../../core { inherit lib; };
-    self = ../../../..;
-    kixlib = (import ../caught.nix { inherit lib; }).loadCaught ../../vocab { inherit lib; };
-  };
 in
 {
   # The floor is baseline, and the build refuses a host-network pod whose

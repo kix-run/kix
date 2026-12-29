@@ -12,6 +12,7 @@
   byName,
   evalFails,
   kixKeys,
+  failedOf,
   ...
 }:
 
@@ -20,22 +21,6 @@ let
   veleroPackage = import ../../../packages/experimental/velero;
   secretRefPackage = import ../../../packages/stable/secret-ref;
   ci = kixlib.cloudIdentity;
-
-  helpers = import ../caught.nix { inherit lib; };
-  k8s = import ../../core { inherit lib; };
-  # The evaluator loaded so that a failed assertion does not stop the
-  # build, which leaves `diagnostics.failedAssertions` readable.
-  evalCaught = helpers.loadCaught ../../eval {
-    inherit lib k8s;
-    self = ../../../..;
-    kixlib = helpers.loadCaught ../../vocab { inherit lib; };
-  };
-  failedOf =
-    modules:
-    (evalCaught.buildCluster {
-      name = "test";
-      inherit modules;
-    }).diagnostics.failedAssertions;
 
   roleArn = "arn:aws:iam::111122223333:role/velero";
   googleAccount = "velero@my-project.iam.gserviceaccount.com";

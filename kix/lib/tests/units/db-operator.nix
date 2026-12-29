@@ -22,6 +22,9 @@
   alertRulesOf,
   allSelect,
   prometheusStub,
+  cilium,
+  failedMessages,
+  sourceUrls,
   ...
 }:
 
@@ -30,41 +33,12 @@ let
   instancePackage = import ../../../packages/experimental/db-operator-instance;
   databasePackage = import ../../../packages/experimental/db-operator-database;
   certManagerPackage = import ../../../packages/experimental/cert-manager;
-  ciliumPackage = import ../../../packages/experimental/cilium;
   secretPackage = import ../../../packages/stable/secret;
   serviceRefPackage = import ../../../packages/experimental/service-ref;
   metabasePackage = import ../../../packages/experimental/metabase;
   pvcPackage = import ../../../packages/stable/persistent-volume-claim;
   valkeyPackage = import ../../../packages/stable/valkey;
 
-  # A package's failed assertion messages for `config`, evaluated against
-  # its options.
-  failedMessages =
-    {
-      package,
-      instanceName,
-      namespaceName ? "apps",
-      config ? { },
-    }:
-    let
-      attrs = eval.callPackagePhase1 {
-        inherit package;
-        scope = { inherit instanceName namespaceName; };
-      };
-      evaluated = eval.evaluateInstanceConfig {
-        packageOptions = attrs.options;
-        instCfg.config.imports = [ config ];
-        inherit namespaceName instanceName;
-      };
-    in
-    map (a: a.message) (
-      builtins.filter (a: !a.assertion) (
-        attrs.assertions {
-          config = evaluated;
-          deps = { };
-        }
-      )
-    );
   says = fragment: messages: builtins.any (m: lib.hasInfix fragment m) messages;
 
   # A consumer that reads the database's `out` into its environment and
@@ -181,19 +155,6 @@ let
   dependsOn = m: m.metadata.annotations.${kixKeys.dependsOn} or "";
   withPrometheus.instances.monitoring.prometheus.package = prometheusStub;
 
-  # Cilium as the enforcer, as the environment's CNI.
-  cilium = {
-    cluster.roles.cni = {
-      binding = "shadowable";
-      provider = "cilium (environment)";
-    };
-    networkPolicy.enable = true;
-    instances.net.cilium.package = ciliumPackage;
-    instances.net.platform-cilium.package = eval.mkImport {
-      roles = [ "cni" ];
-      out.helmChartConfig = null;
-    };
-  };
   policy = all: name: (byName name (ofKind "CiliumNetworkPolicy" all));
   portsOf = rule: map (p: p.port) (builtins.head rule.toPorts).ports;
 
@@ -450,13 +411,6 @@ in
   # The vendored definitions and roles come from the package's release.
   db-operator-sources-match-release =
     let
-      urls =
-        file:
-        builtins.filter (l: l != "" && !lib.hasPrefix "#" l) (
-          map (l: builtins.head (lib.splitString " " (lib.trim l))) (
-            lib.splitString "\n" (builtins.readFile file)
-          )
-        );
       release =
         (operatorPackage {
           scope = {
@@ -469,7 +423,7 @@ in
         }).meta.version;
       dir = ../../../packages/experimental/db-operator;
       stray = builtins.filter (u: !(lib.hasInfix "/${release}/" u)) (
-        urls (dir + "/crds/sources.txt") ++ urls (dir + "/rbac/sources.txt")
+        sourceUrls (dir + "/crds/sources.txt") ++ sourceUrls (dir + "/rbac/sources.txt")
       );
     in
     stray == [ ] || throw "sources.txt URLs not at ${release}: ${builtins.toJSON stray}";
