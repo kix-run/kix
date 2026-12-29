@@ -1,0 +1,4 @@
+{
+  "chart": "oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack",
+  "version": "84.5.0"
+}
