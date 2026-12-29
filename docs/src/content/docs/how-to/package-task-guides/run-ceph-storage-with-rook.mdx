@@ -54,7 +54,8 @@ after a reboot.
 
 `release` is the Ceph release series: `"19.2"`, `"20.2"`, or `"21.2"`. The package
 picks the version within the series. For a new cluster, `"20.2"` is the series that
-Rook's own examples use.
+Rook's own examples use. Do not start a new cluster with `"19.2"`: Ceph 19.2.9 is the
+last release of that series, and Ceph publishes no more fixes for it.
 
 ```nix
 instances.rook-ceph.rook-ceph-operator = {
