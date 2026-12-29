@@ -41,8 +41,8 @@
   #   for a consumer (requiring only fields with `required = true`, plus shape
   #   checks on optional fields when present).
   # - `assertions dep`: build the assertion list for a consumer dependency
-  #   `dep`, for the consumer's `deps.<name>.assertions`. Kix sets the
-  #   instance, its package, and the dependency on each assertion.
+  #   `dep`. Kix evaluates it for `deps.<name>.contract`, so an import that
+  #   breaks the contract is refused also when the build reads nothing of it.
   # - `requireAs dependency scope dep`: validate `dep`, which the consumer in
   #   `scope` takes as dependency `dependency`, eagerly and return `dep`, or
   #   fail.
@@ -94,7 +94,7 @@
       # dependency `dep` breaks the contract. A consumer may take the
       # contract under any dependency name, so the text names the provider
       # and leaves the dependency to the record's `dependency` field, which
-      # `deps.<name>.assertions` and `requireAs` set.
+      # `deps.<name>.contract` and `requireAs` set.
       consumerError = dep: found: {
         message = "`out` from ${providerOf dep} does not satisfy the ${name} contract (${here}): ${lib.concatStringsSep "; " found}.";
         fix = "For a kix.mkImport provider, set the fields listed above in its `out = { ... };`. Otherwise, point this instance at a different ${remedyNoun} with `deps.<name> = ref.<namespace>.<instance>;`, or fix `root.out` in the provider package.";

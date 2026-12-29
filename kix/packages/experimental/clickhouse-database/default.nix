@@ -163,19 +163,13 @@ in
   };
 
   deps = {
-    # The contract first, so the version check below can trust out.version.
+    clickhouse.contract = contract;
     clickhouse.assertions =
       dep:
-      let
-        contractProblems = contract.assertions dep;
-      in
-      if contractProblems != [ ] then
-        contractProblems
-      else
-        lib.optional (lib.versionOlder dep.out.version supportedFrom) {
-          assertion = false;
-          message = "ClickHouse ${supportedFrom} or newer is required to set up the database, and the `clickhouse` dependency runs ${dep.out.version}. Upgrade that ClickHouse instance to ${supportedFrom} or newer, or point `deps.clickhouse` at a newer server.";
-        };
+      lib.optional (lib.versionOlder dep.out.version supportedFrom) {
+        assertion = false;
+        message = "ClickHouse ${supportedFrom} or newer is required to set up the database, and the `clickhouse` dependency runs ${dep.out.version}. Upgrade that ClickHouse instance to ${supportedFrom} or newer, or point `deps.clickhouse` at a newer server.";
+      };
   };
 
   options = {

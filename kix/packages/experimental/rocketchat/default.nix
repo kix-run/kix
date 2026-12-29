@@ -219,24 +219,22 @@ in
 
   deps = {
     mongodbDatabase = {
+      contract = mongodb;
       assertions =
         dep:
-        mongodb.assertions dep
-        ++ (
-          let
-            version = dep.out.version or null;
-          in
-          lib.optional (version != null && lib.versionOlder version "7.0") {
-            assertion = false;
-            message = "The mongodbDatabase dependency runs MongoDB ${version}, and Rocket.Chat 9.1 stops at start on a version before 7.0.";
-            fix = "Upgrade that MongoDB to 7.0 or later, one major version at a time. You can also set deps.mongodbDatabase to a database on a replica set that runs 7.0 or later, but the messages and files in the current database do not move with it.";
-          }
-        );
+        let
+          version = dep.out.version or null;
+        in
+        lib.optional (version != null && lib.versionOlder version "7.0") {
+          assertion = false;
+          message = "The mongodbDatabase dependency runs MongoDB ${version}, and Rocket.Chat 9.1 stops at start on a version before 7.0.";
+          fix = "Upgrade that MongoDB to 7.0 or later, one major version at a time. You can also set deps.mongodbDatabase to a database on a replica set that runs 7.0 or later, but the messages and files in the current database do not move with it.";
+        };
     };
+    s3Bucket.contract = s3;
     s3Bucket.assertions =
       dep:
-      s3.assertions dep
-      ++ lib.optional ((dep.out.expireAfterDays or null) != null) {
+      lib.optional ((dep.out.expireAfterDays or null) != null) {
         assertion = false;
         message = "The s3Bucket dependency deletes every object ${toString dep.out.expireAfterDays} days after it was written, so files people upload would disappear from their messages.";
         fix = "Turn off expiry on that bucket (on garage-bucket, remove lifecycle.expireAfterDays), or set deps.s3Bucket to another bucket.";

@@ -58,7 +58,7 @@ in
     description = "Job that writes and reads a Kafka topic through its kafka dependency";
     owner = "app-team";
   };
-  deps.kafka.assertions = contract.assertions;
+  deps.kafka.contract = contract;
   build =
     {
       self,

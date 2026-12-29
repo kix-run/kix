@@ -4,7 +4,7 @@
 #
 # Two packages provide it, `clickhouse` (one node) and `clickhouse-cluster`
 # (the Altinity operator). Each passes its out through `check`, and
-# `clickhouse-database` validates its dependency with `assertions`, so a
+# `clickhouse-database` validates its dependency with `deps.<name>.contract`, so a
 # third provider is checked on both sides and the error names the field
 # and the package.
 #

@@ -267,10 +267,10 @@ in
   deps = {
     # GlitchTip's first migration runs CREATE EXTENSION pg_trgm.
     database = kix.contracts.postgresDatabase.helpers.requestExtensions [ "pg_trgm" ];
+    s3Bucket.contract = s3;
     s3Bucket.assertions =
       dep:
-      s3.assertions dep
-      ++ lib.optional ((dep.out.expireAfterDays or null) != null) {
+      lib.optional ((dep.out.expireAfterDays or null) != null) {
         assertion = false;
         message = "The s3Bucket dependency deletes every object ${toString dep.out.expireAfterDays} days after it was written, so source maps would disappear while their release is still in use.";
         fix = "Turn off expiry on that bucket (on garage-bucket, remove lifecycle.expireAfterDays), or set deps.s3Bucket to another bucket.";

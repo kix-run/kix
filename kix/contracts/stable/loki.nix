@@ -6,7 +6,7 @@
 # and `grafana` reads it as a data source.
 #
 # Provider packages call `check`, which requires every field. Consumers
-# validate their dependency with `assertions`, which requires only
+# validate their dependency with `deps.<name>.contract`, which requires only
 # `serviceUrl`, so an import that sets only `serviceUrl` keeps working.
 # A consumer reads an optional field with `or`, and treats a missing one
 # as "the provider does not say".

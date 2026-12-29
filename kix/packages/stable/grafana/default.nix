@@ -222,7 +222,7 @@ in
     inherit lib kix release;
   };
 
-  deps.loki.assertions = kix.contracts.loki.assertions;
+  deps.loki.contract = kix.contracts.loki;
 
   build = [
     (

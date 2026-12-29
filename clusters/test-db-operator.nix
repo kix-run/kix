@@ -49,7 +49,7 @@ let
       };
       # The consumer holds the database to the contract every PostgreSQL
       # database provider answers.
-      deps.database.assertions = kix.contracts.postgresDatabase.assertions;
+      deps.database.contract = kix.contracts.postgresDatabase;
       build =
         {
           self,

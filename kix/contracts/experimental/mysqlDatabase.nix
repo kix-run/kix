@@ -151,6 +151,7 @@ let
           accepted = checkServers servers;
         in
         {
+          inherit contract;
           assertions =
             dep:
             let

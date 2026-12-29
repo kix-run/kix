@@ -130,7 +130,7 @@ in
     owner = "platform";
   };
 
-  deps.otlp.assertions = kix.contracts.experimental.otlpEndpoint.assertions;
+  deps.otlp.contract = kix.contracts.experimental.otlpEndpoint;
 
   options = {
     image = kix.options.image {

@@ -99,7 +99,7 @@ in
     owner = "platform";
   };
 
-  deps.loki.assertions = kix.contracts.loki.assertions;
+  deps.loki.contract = kix.contracts.loki;
 
   # A provider with tenants on refuses a push without X-Scope-OrgID, which
   # Vector's loki sink sends from `tenant_id`.
@@ -177,11 +177,7 @@ in
         ...
       }:
       let
-        lokiUrl =
-          loki.out.pushUrl or loki.out.serviceUrl or (scope.fail {
-            message = "deps.loki resolved to an instance with no out.serviceUrl (the base URL of Loki's HTTP API), so the agent has nowhere to push.";
-            fix = "Point deps.loki at a loki instance.";
-          });
+        lokiUrl = loki.out.pushUrl or loki.out.serviceUrl;
 
         withPriorityClass =
           spec:

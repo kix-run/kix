@@ -491,7 +491,7 @@ in
       ;
   };
 
-  deps.s3Bucket.assertions = kix.contracts.s3Bucket.assertions;
+  deps.s3Bucket.contract = kix.contracts.s3Bucket;
 
   # Kix puts one ingester in each zone, unless `replicasPerDomain` lets
   # more share one. The ring places a stream's three copies by token

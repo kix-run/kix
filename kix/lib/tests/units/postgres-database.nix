@@ -1,6 +1,6 @@
 # Tests for the Postgres database contract (kix/contracts/stable/postgresDatabase.nix):
 # `check` on the provider side, `assertions` on the consumer side, the
-# `deps.database.assertions` of every package that consumes it, and a
+# `deps.database.contract` of every package that consumes it, and a
 # cluster whose database provider publishes a misshapen field.
 
 {
@@ -180,36 +180,17 @@ in
     && one (importOut // { credentials = credentials null; }) == [ ];
 
   # Every package that reads deps.database holds it to the contract.
-  postgres-database-consumers-assert-contract = lib.all (
-    pname:
-    let
-      # Only the contract's messages: immich adds its own extension check.
-      contractMessages =
-        out:
-        builtins.filter (lib.hasInfix "Postgres database contract") (
-          messagesOf (consumers.${pname}.deps.database.assertions (depOf out))
-        );
-      noHost = contractMessages (builtins.removeAttrs providerOut [ "host" ]);
-    in
-    contractMessages providerOut == [ ]
-    && builtins.length noHost == 1
-    && lib.hasInfix "host is missing" (builtins.head noHost)
+  postgres-database-consumers-name-the-contract = lib.all (
+    pname: consumers.${pname}.deps.database.contract.name == contract.name
   ) (builtins.attrNames consumers);
 
-  # Harbor reads the role from out.credentials, so an import without
-  # out.username satisfies it.
-  postgres-database-harbor-takes-import =
-    messagesOf (consumers.harbor.deps.database.assertions (depOf importOut)) == [ ];
-
   # Metabase calls toString on the port, so its build succeeds on an
-  # integer port and only the contract refuses it. Metabase's assertion
-  # reports the port, and the cluster with that provider fails while the
-  # same cluster with a string port builds.
+  # integer port and only the contract refuses it. The contract reports the
+  # port, and the cluster with that provider fails while the same cluster
+  # with a string port builds.
   postgres-database-cluster-refuses-misshapen-provider =
     let
-      portMessages = messagesOf (
-        consumers.metabase.deps.database.assertions (depOf (importOut // { port = 5432; }))
-      );
+      portMessages = messagesOf (contract.assertions (depOf (importOut // { port = 5432; })));
     in
     builtins.length portMessages == 1
     && lib.hasInfix "port is not the PostgreSQL port as a string" (builtins.head portMessages)

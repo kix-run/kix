@@ -4,7 +4,7 @@
 #
 # A provider package (garage-bucket, ceph-object-bucket) calls `check`,
 # which requires every field but `expireAfterDays` and `permissions`. A
-# consumer validates its dependency with `assertions`, so a `kix.mkImport`
+# consumer validates its dependency with `deps.<name>.contract`, so a `kix.mkImport`
 # standing for a bucket elsewhere publishes the required fields only.
 {
   mkContract,

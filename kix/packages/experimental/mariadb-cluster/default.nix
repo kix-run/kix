@@ -500,8 +500,8 @@ in
 
   options = import ./options.nix { inherit lib kix availability; };
 
-  deps.s3Bucket.assertions = kix.contracts.s3Bucket.assertions;
-  deps.restoreBucket.assertions = kix.contracts.s3Bucket.assertions;
+  deps.s3Bucket.contract = kix.contracts.s3Bucket;
+  deps.restoreBucket.contract = kix.contracts.s3Bucket;
 
   build = [
     (

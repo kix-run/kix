@@ -2,7 +2,7 @@
 # and receive OpenTelemetry traces, metrics, or logs (`kix.contracts.experimental.otlpEndpoint`).
 #
 # Provider packages call `check`, which requires every field. Consumers
-# validate their `otlp` dependency with `assertions`, which requires only the
+# validate their `otlp` dependency with `deps.<name>.contract`, which requires only the
 # `required` fields so a `kix.mkImport` stand-in only needs to publish the two
 # base URLs.
 {

@@ -155,7 +155,7 @@ in
   deps.database = {
     # Metabase's first migration runs CREATE EXTENSION citext.
     config.extensions = [ "citext" ];
-    assertions = kix.contracts.postgresDatabase.assertions;
+    contract = kix.contracts.postgresDatabase;
   };
   # endregion:postgresDatabaseAssertions
 

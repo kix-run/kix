@@ -70,7 +70,7 @@
     defaultAliases = [ "oidc" ];
   };
 
-  deps.oidcProvider.assertions = kix.contracts.experimental.oidcProvider.assertions;
+  deps.oidcProvider.contract = kix.contracts.experimental.oidcProvider;
 
   options.realm = lib.mkOption {
     type = lib.types.strMatching "[^/?#[:space:]]+";

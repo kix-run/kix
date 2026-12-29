@@ -4,7 +4,7 @@
 # `mongodbDatabase` dependency.
 #
 # A provider package (percona-mongodb-database) calls `check`, which requires
-# every field. A consumer validates its dependency with `assertions`, so a
+# every field. A consumer validates its dependency with `deps.<name>.contract`, so a
 # `kix.mkImport` standing for a server elsewhere publishes the required
 # fields only.
 {
@@ -154,6 +154,7 @@ let
       # needs. A provider that Kix does not run ignores the request. When it
       # publishes `roles`, the assertions check them.
       requestRoles = roles: {
+        inherit contract;
         config.roles = roles;
         assertions =
           dep:
