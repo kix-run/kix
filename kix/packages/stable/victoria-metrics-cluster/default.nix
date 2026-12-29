@@ -57,7 +57,7 @@
 # `prometheus` dependency is the VictoriaMetrics operator, because the series come from
 # the operator's own VMServiceScrapes, which a Prometheus server does not
 # read:
-#   VMStorageDown, VMInsertDown           down, critical
+#   VMInsertDown                          down, critical
 #   VMStorageReadOnly                     stuck state, critical: the node
 #                                         accepts no writes
 #   VMStorageDiskNearlyFull               exhaustion, warning, at
@@ -70,8 +70,9 @@
 #   VMInsertIncompleteReplication         data at risk, warning (only with a
 #                                         replication factor above 1)
 #   VMStorageMemoryNearLimit              exhaustion, warning
-# Not covered here: vmselect down (vmalert queries through vmselect, so no
-# rule fires; the Watchdog heartbeat in victoria-metrics-alert stops),
+# Not covered here: every vmselect or every vmstorage down (vmalert queries
+# them, so no rule fires; the Watchdog heartbeat in victoria-metrics-alert
+# stops, so send it to a service that reports when it stops),
 # single replicas down and restarts (TargetDown and KubePodCrashLooping
 # where prometheus-default-rules runs; it does not run on a cluster without
 # prometheus-operator), and ingestion details such as rejected rows, churn,
@@ -716,26 +717,23 @@ in
         # extraSpec may set the node count; the merge takes its value.
         storageNodes = (config.extraSpec.vmstorage or { }).replicaCount or config.vmstorage.replicaCount;
         minFree = toString config.metrics.minFreeDiskPercent;
-
-        down = component: selector: {
-          expr = kix.targetDownExpr {
-            by = [
-              "namespace"
-              "job"
-            ];
-            inherit selector;
-          };
-          "for" = "10m";
-          severity = "critical";
-          summary = "Every ${component} node of a VictoriaMetrics cluster is down.";
-          description = "No ${component} of victoria-metrics-cluster ${ns}/${name} has answered a scrape for 10 minutes, so the cluster accepts no new samples. When this fires with many absent() alerts at once, the write path is the cause. Check the ${component}-${name} pods.";
-        };
       in
       kix.alerts
         {
           alerts = {
-            VMStorageDown = down "vmstorage" st;
-            VMInsertDown = down "vminsert" ins;
+            VMInsertDown = {
+              expr = kix.targetDownExpr {
+                by = [
+                  "namespace"
+                  "job"
+                ];
+                selector = ins;
+              };
+              "for" = "10m";
+              severity = "critical";
+              summary = "Every vminsert node of a VictoriaMetrics cluster is down.";
+              description = "No vminsert of victoria-metrics-cluster ${ns}/${name} has answered a scrape for 10 minutes, so the cluster accepts no new samples. When this fires with many absent() alerts at once, the write path is the cause. Check the vminsert-${name} pods.";
+            };
 
             VMStorageReadOnly = {
               expr = "max by (namespace, job, pod) (vm_storage_is_read_only{${st}}) > 0";
@@ -756,7 +754,7 @@ in
             };
           }
           # With no more nodes than copies, losing nodes either keeps every
-          # copy or takes every node down, which VMStorageDown reports.
+          # copy or takes every node down, which only Watchdog reports.
           // lib.optionalAttrs (storageNodes > rf) {
             VMStorageReplicationLost = {
               expr = "count by (namespace, job) (up{${st}} == 1) <= ${toString (storageNodes - rf)}";

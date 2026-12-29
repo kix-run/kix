@@ -261,7 +261,6 @@ in
       wide != null
       && lib.all selects (lib.attrValues wide)
       && hasAll [
-        "VMStorageDown"
         "VMInsertDown"
         "VMStorageReplicationLost"
         "VMInsertIncompleteReplication"

@@ -39,8 +39,10 @@
 # the operator's own scrape of the agent:
 #   VMAgentDown                       down, critical. Every target's `up`
 #                                     reaches the store through the agent,
-#                                     so this also fires when vminsert or
-#                                     vmstorage stop accepting writes.
+#                                     so this also fires when vminsert
+#                                     stops accepting writes. With every
+#                                     vmstorage down no rule fires, only
+#                                     the Watchdog heartbeat stops.
 #   VMAgentPersistentQueueDropping    data at risk, critical
 #   VMAgentRemoteWriteDropping        data at risk, warning: vminsert
 #                                     rejected blocks
@@ -339,7 +341,7 @@ in
               "for" = "10m";
               severity = "critical";
               summary = "No vmagent replica is scraping.";
-              description = "No replica of vmagent ${ns}/${name} has a fresh `up` sample for 10 minutes, so no target in the cluster is being scraped and stored. If the vmagent pods are running, vminsert or vmstorage is not accepting writes. Check the vmagent-${name} pods, then VMInsertDown and VMStorageDown.";
+              description = "No replica of vmagent ${ns}/${name} has a fresh `up` sample for 10 minutes, so no target in the cluster is being scraped and stored. If the vmagent pods are running, vminsert is not accepting writes. Check the vmagent-${name} pods, then VMInsertDown.";
             };
             # The on-disk queue holds samples vminsert has not accepted yet;
             # a full queue drops the oldest.

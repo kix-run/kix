@@ -571,6 +571,8 @@ in
       service = "service";
       port = "http-metrics";
       honorLabels = true;
+      # Its own failures to list and watch objects.
+      extraEndpoints = [ { port = "telemetry"; } ];
     })
   ];
 }

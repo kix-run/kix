@@ -108,7 +108,8 @@ tests:
               description: Reloader in reloader failed to restart a workload in the last 15 minutes (1 failures), so a workload may still run with an old Secret or ConfigMap. Check the reloader pod's log for the workload it names.
 
   # The root filesystem has 3% left for 30 minutes and more. The data
-  # filesystem has plenty and stays flat.
+  # filesystem has plenty and stays flat. The read-only image is full, as
+  # such images always are.
   - interval: 1m
     input_series:
       - series: 'node_filesystem_avail_bytes{namespace="monitoring-system",service="node-exporter",instance="10.0.0.1:9100",device="/dev/sda1",fstype="ext4",mountpoint="/"}'
@@ -119,6 +120,16 @@ tests:
         values: '80x40'
       - series: 'node_filesystem_size_bytes{namespace="monitoring-system",service="node-exporter",instance="10.0.0.1:9100",device="/dev/sdb1",fstype="ext4",mountpoint="/data"}'
         values: '100x40'
+      - series: 'node_filesystem_readonly{namespace="monitoring-system",service="node-exporter",instance="10.0.0.1:9100",device="/dev/sda1",fstype="ext4",mountpoint="/"}'
+        values: '0x40'
+      - series: 'node_filesystem_readonly{namespace="monitoring-system",service="node-exporter",instance="10.0.0.1:9100",device="/dev/sdb1",fstype="ext4",mountpoint="/data"}'
+        values: '0x40'
+      - series: 'node_filesystem_avail_bytes{namespace="monitoring-system",service="node-exporter",instance="10.0.0.1:9100",device="/dev/loop0",fstype="ext4",mountpoint="/image"}'
+        values: '0x40'
+      - series: 'node_filesystem_size_bytes{namespace="monitoring-system",service="node-exporter",instance="10.0.0.1:9100",device="/dev/loop0",fstype="ext4",mountpoint="/image"}'
+        values: '100x40'
+      - series: 'node_filesystem_readonly{namespace="monitoring-system",service="node-exporter",instance="10.0.0.1:9100",device="/dev/loop0",fstype="ext4",mountpoint="/image"}'
+        values: '1x40'
     alert_rule_test:
       - eval_time: 35m
         alertname: NodeFilesystemAlmostOutOfSpace
