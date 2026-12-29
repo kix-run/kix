@@ -2,4 +2,4 @@
 
 `mariadb-cluster` takes the `s3Bucket` contract, which carries the address, the bucket, the region, and the key. `percona-mongodb-cluster` takes `endpointService`, `storageCredentials`, and four options (`destinationPath`, `region`, `endpointUrl`, `endpointScheme`), and has its own checks that they fit together. It also reads `endpointService.raw.root`, although a package should read only `out`.
 
-Taking the contract removes about 120 lines. Users must change their settings, so it needs an `error` record.
+`ROADMAP.md` lists the packages that should move to `s3Bucket`, and this one is not in the list. Users must change their settings for it, so it needs an `error` record.

@@ -483,15 +483,19 @@ references.
 
 ## Writing the package
 
-Before you copy a block from another package, move it into the library
-(`kix/lib/vocab/`) in the same pull request, and use it in both packages. If
-you cannot, write a housekeeping entry that names both places.
+Before you copy a block from another package, move it to one place in the same
+pull request and use it in both packages. That place is the library
+(`kix/lib/vocab/`), or a file in the older package when only packages of the
+same software need it (I9). If you cannot move it, write a housekeeping entry
+that names both places.
 
 ### Header
 
 The header is the package's contract for a reader who will not open the code
-(Pr2). Order, with the labels new packages use (older packages also carry
-`DI deps:` and `Exposes:`; do not copy those):
+(Pr2). Keep it to about 100 lines. A procedure of more than a few steps goes
+to a page in `docs/`, and the header names the page. Order, with the labels
+new packages use (older packages also carry `DI deps:` and `Exposes:`; do not
+copy those):
 
 1. `# <directory name>: <what it runs>`, then what it installs.
 2. `Dependencies:`, one per line, `(required)` or `(optional)`, what each
