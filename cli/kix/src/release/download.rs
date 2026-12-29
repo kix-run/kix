@@ -252,7 +252,7 @@ impl<W: Write> Write for Hashing<W> {
 #[derive(Debug, thiserror::Error)]
 pub enum ArchiveError {
     /// The archive could not be read or unpacked.
-    #[error(transparent)]
+    #[error("{}", with_reason(.0))]
     Io(#[from] std::io::Error),
     #[error("it holds the path {}", .0.display())]
     UnsafePath(PathBuf),
@@ -270,6 +270,22 @@ pub enum ArchiveError {
     NotFileDirOrLink(PathBuf),
     #[error("it has no {top}/bin/kix")]
     NoKix { top: String },
+}
+
+/// Return the text of `err` followed by the reason at the end of its chain of
+/// sources. The `tar` crate prints only the file it could not unpack, and
+/// keeps the reason, such as a full disk, two sources down.
+fn with_reason(err: &std::io::Error) -> String {
+    let mut last: &dyn std::error::Error = err;
+    while let Some(source) = last.source() {
+        last = source;
+    }
+    let (text, reason) = (err.to_string(), last.to_string());
+    if text.ends_with(&reason) {
+        text
+    } else {
+        format!("{text}: {reason}")
+    }
 }
 
 /// Unpack the gzip tar archive at `archive` into `dest`, after checking that
@@ -414,6 +430,18 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = archive(tmp.path(), entries);
         unpack(&path, &tmp.path().join("out"), "kix-1.0.0-x86_64-linux").map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn an_unpacking_error_gives_the_reason() {
+        let twice = ("kix-1.0.0-x86_64-linux/bin/kix", "#!/bin/sh\n");
+        let said = check(&[twice, twice]).unwrap_err();
+        assert!(said.starts_with("failed to unpack `"), "{said}");
+        assert!(
+            said.ends_with("/bin/kix`: File exists (os error 17)"),
+            "{said}"
+        );
+        assert_eq!(said.matches("failed to unpack").count(), 1, "{said}");
     }
 
     #[test]
