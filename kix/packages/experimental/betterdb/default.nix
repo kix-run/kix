@@ -130,12 +130,15 @@
 # on. /ingest/ forwards browser requests to PostHog without a login; the
 # package opens no egress for it.
 #
-# With `ingress.host` set, the package sets TRUST_PROXY = "true", so
-# BetterDB rate-limits sign-in by the client address the ingress controller
-# forwards rather than by the controller's own address. The derived network
-# policy admits only the ingress controller and Prometheus to the pod. On a
-# cluster with no network policy enforcer, another pod could reach BetterDB
-# directly and forge that address to escape the rate limit; set
+# With `ingress.host` set, the package sets TRUST_PROXY, so BetterDB
+# rate-limits sign-in by the client address the ingress controller forwards
+# rather than by the controller's own address: "true" behind ingress-nginx,
+# and behind a Gateway the private address ranges, so that BetterDB takes the
+# visitor's address from the end of X-Forwarded-For. With a CDN in front of
+# the Gateway, set `env.TRUST_PROXY` to these ranges and the CDN's. The
+# derived network policy admits only the ingress controller and Prometheus to
+# the pod. On a cluster with no network policy enforcer, another pod could
+# reach BetterDB directly and forge that address to escape the rate limit; set
 # `env.TRUST_PROXY` to the controller's addresses there.
 #
 # BetterDB runs one replica. Its pollers, anomaly baselines, and MONITOR
@@ -427,8 +430,17 @@ in
               # controller, so without this all users share one sign-in
               # rate-limit bucket. The derived policy admits only the
               # controller and Prometheus to the pod, which is the case
-              # config/trust-proxy.ts upstream names for "true".
-              TRUST_PROXY = if routed then "true" else null;
+              # config/trust-proxy.ts upstream names for "true". A Gateway's
+              # proxies add the visitor's address to the X-Forwarded-For they
+              # receive, so there BetterDB takes the last one that is not
+              # private.
+              TRUST_PROXY =
+                if !routed then
+                  null
+                else if self.exposure.writesHTTPRoute then
+                  "loopback,linklocal,uniquelocal"
+                else
+                  "true";
             };
             owned = [
               {
