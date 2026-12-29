@@ -343,12 +343,34 @@ in
           SENTINEL_PORT = toString ports.sentinel;
         };
 
-        configMount = kix.mount.configMap self.configMap {
-          name = "config";
-          mountPath = "/opt/valkey";
-          readOnly = true;
-          # The scripts run from the mount.
-          defaultMode = 365; # 0555
+        # The scripts and configuration files, as this pod started with them.
+        # Kubernetes updates the files of a mounted ConfigMap in running pods
+        # too. A pod that an upgrade has not replaced yet would then run probes
+        # that expect what the start scripts of the new version do.
+        filesVolume =
+          mount:
+          kix.mount.emptyDir (
+            {
+              name = "files";
+              mountPath = "/opt/valkey";
+              sizeLimit = "1Mi";
+            }
+            // mount
+          );
+
+        # Copies them once. A restart of the node runs this again in the same pod.
+        # `sync`, or a power loss could leave the mark and lose the files.
+        filesContainer = {
+          name = "files";
+          image = kix.image.ref config.image;
+          imagePullPolicy = config.image.pullPolicy;
+          command = [
+            "sh"
+            "-c"
+            "[ -e /opt/valkey/copied ] || { cp -f /files/* /opt/valkey/ && sync /opt/valkey/* && touch /opt/valkey/copied; }"
+          ];
+          inherit (config) resources;
+          securityContext = hardening;
         };
 
         valkeyContainer = {
@@ -412,13 +434,6 @@ in
           );
           inherit (config.sentinel) resources;
           securityContext = hardening;
-          volumeMounts = [
-            {
-              name = configMount.name;
-              mountPath = configMount.mountPath;
-              readOnly = true;
-            }
-          ];
         };
 
         hostsVolume =
@@ -470,13 +485,7 @@ in
             "sentinel"
           ];
           securityContext = hardening;
-          # The config volume is declared by the valkey container's mounts.
           volumeMounts = [
-            {
-              name = configMount.name;
-              mountPath = configMount.mountPath;
-              readOnly = true;
-            }
             {
               name = "data";
               mountPath = "/data";
@@ -559,7 +568,7 @@ in
         configMap = scope.mkResource {
           apiVersion = "v1";
           kind = "ConfigMap";
-          name = "${name}-config";
+          name = "${name}-files";
           data = {
             "valkey.conf" = valkeyConf;
             "lib.sh" = builtins.readFile ./scripts/lib.sh;
@@ -619,7 +628,9 @@ in
                   ++ lib.optional sentinel sentinelContainer
                   ++ lib.optional scrape metricsContainer;
                 }
-                // lib.optionalAttrs sentinel { initContainers = [ hostsContainer ]; };
+                // {
+                  initContainers = [ filesContainer ] ++ lib.optional sentinel hostsContainer;
+                };
               };
               volumeClaimTemplates = [
                 {
@@ -639,8 +650,18 @@ in
               reason = "With `sentinel.enabled = false`, Valkey runs as a single standalone server without replication or failover. Set `sentinel.enabled = true` to run a primary with replicas and Sentinel failover.";
             };
           }
+          |> kix.withMountsOn "files" [
+            (kix.mount.configMap self.configMap {
+              name = "config";
+              mountPath = "/files";
+              readOnly = true;
+              # The copies keep this mode, and the scripts are run.
+              defaultMode = 365; # 0555
+            })
+            (filesVolume { })
+          ]
           |> kix.withMountsOn "valkey" [
-            configMount
+            (filesVolume { readOnly = true; })
             # The runtime valkey.conf, which holds the password.
             (kix.mount.emptyDir {
               name = "run";
@@ -653,9 +674,13 @@ in
             if sentinel then
               workload:
               workload
-              |> kix.withMountsOn "hosts" [ (hostsVolume { mountPath = "/hosts"; }) ]
+              |> kix.withMountsOn "hosts" [
+                (filesVolume { readOnly = true; })
+                (hostsVolume { mountPath = "/hosts"; })
+              ]
               |> kix.withMountsOn "valkey" [ (hostsVolume (etcHosts // { readOnly = true; })) ]
               |> kix.withMountsOn "sentinel" [
+                (filesVolume { readOnly = true; })
                 (hostsVolume etcHosts)
                 # sentinel.conf, which Sentinel rewrites as its state changes
                 # and which holds the password.
