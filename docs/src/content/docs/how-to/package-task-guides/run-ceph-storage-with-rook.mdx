@@ -250,6 +250,11 @@ release at a time, so do not skip a minor version of Rook.
 3. To move to a newer series, wait until the cluster is healthy again. Then change
    `release`, such as from `"20.2"` to `"21.2"`, and deploy once more.
 
+Do not move a cluster with a `ceph-object-store` from Ceph 19.2.9 to 20.2.6. Ceph 19.2.9
+marks the data of objects that S3 clients copy in a format that 20.2.6 cannot read, so
+copying them again fails. Move to `"21.2"`, or wait for a later version of Ceph 20.2 that
+can read the format. Ceph plans it for 20.2.7. Ceph 21.2 needs nodes with an x86-64-v3 or arm64 CPU.
+
 To update Rook and Ceph in two separate deploys, set `images."20.2"` to the `tag` and
 `digest` that the cluster runs now before you update Kix. Remove it in the second
 deploy.
