@@ -2,6 +2,7 @@
 
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
@@ -15,6 +16,14 @@ const MAX_ARCHIVE_BYTES: u64 = 500 * 1024 * 1024;
 /// The largest index, `SHA256SUMS`, or signature Kix downloads. Each is a
 /// few kilobytes, and Kix holds them in memory.
 const MAX_TEXT_BYTES: u64 = 1024 * 1024;
+
+/// How long to wait before each new request for a file, after a request that
+/// failed in a way that may pass ([`Failure::may_pass`]).
+const WAITS: &[Duration] = &[
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(9),
+];
 
 /// Why a fetch failed.
 #[derive(Debug)]
@@ -51,7 +60,9 @@ pub struct Fetcher {
     source: Source,
     runtime: Option<(tokio::runtime::Runtime, reqwest::Client)>,
     /// How long to wait to connect, and between bytes of an answer.
-    timeouts: (std::time::Duration, std::time::Duration),
+    timeouts: (Duration, Duration),
+    /// See [`WAITS`].
+    waits: &'static [Duration],
 }
 
 impl Fetcher {
@@ -59,21 +70,18 @@ impl Fetcher {
         Self {
             source,
             runtime: None,
-            timeouts: (
-                std::time::Duration::from_secs(15),
-                std::time::Duration::from_secs(60),
-            ),
+            timeouts: (Duration::from_secs(15), Duration::from_secs(60)),
+            waits: WAITS,
         }
     }
 
-    /// Return a fetcher that gives up after a few seconds, for a check that
-    /// must not hold up a command when the source cannot be reached.
+    /// Return a fetcher that gives up after a few seconds and asks for each
+    /// file once, for a check that must not hold up a command when the source
+    /// cannot be reached.
     pub fn quick(source: Source) -> Self {
         Self {
-            timeouts: (
-                std::time::Duration::from_secs(5),
-                std::time::Duration::from_secs(10),
-            ),
+            timeouts: (Duration::from_secs(5), Duration::from_secs(10)),
+            waits: &[],
             ..Self::new(source)
         }
     }
@@ -124,46 +132,73 @@ impl Fetcher {
 
     /// Return the bytes of the small text file at `path`, such as the index.
     pub fn get(&mut self, path: &str) -> Result<Vec<u8>, FetchError> {
-        let mut out = Vec::new();
-        self.copy(path, &mut out, MAX_TEXT_BYTES)?;
-        Ok(out)
+        self.ask_again(|fetcher| {
+            let mut out = Vec::new();
+            fetcher.copy(path, &mut out, MAX_TEXT_BYTES)?;
+            Ok(out)
+        })
     }
 
     /// Download the file at `path` to `dest` and return its SHA-256 in hex.
     pub fn get_to_file(&mut self, path: &str, dest: &Path) -> Result<String, FetchError> {
-        let file = std::fs::File::create(dest).map_err(|e| FetchError::Io(dest.into(), e))?;
-        let mut writer = Hashing {
-            inner: std::io::BufWriter::new(file),
-            hash: Sha256::new(),
-        };
-        self.copy(path, &mut writer, MAX_ARCHIVE_BYTES)?;
-        writer
-            .inner
-            .flush()
-            .map_err(|e| FetchError::Io(dest.into(), e))?;
-        Ok(super::verify::hex(&writer.hash.finalize()))
+        self.ask_again(|fetcher| {
+            let file = std::fs::File::create(dest).map_err(|e| FetchError::Io(dest.into(), e))?;
+            let mut writer = Hashing {
+                inner: std::io::BufWriter::new(file),
+                hash: Sha256::new(),
+            };
+            fetcher.copy(path, &mut writer, MAX_ARCHIVE_BYTES)?;
+            writer
+                .inner
+                .flush()
+                .map_err(|e| FetchError::Io(dest.into(), e))?;
+            Ok(super::verify::hex(&writer.hash.finalize()))
+        })
     }
 
-    fn copy(&mut self, path: &str, out: &mut dyn Write, limit: u64) -> Result<(), FetchError> {
+    /// Run `request`, and run it again after each of [`Fetcher::waits`] while
+    /// it fails in a way that may pass. Each run must start its output afresh,
+    /// because the one before may have written part of the file.
+    fn ask_again<T>(
+        &mut self,
+        mut request: impl FnMut(&mut Self) -> Result<T, Failure>,
+    ) -> Result<T, FetchError> {
+        for wait in self.waits {
+            match request(self) {
+                Err(Failure {
+                    error,
+                    may_pass: true,
+                }) => {
+                    tracing::debug!(?error, ?wait, "asking for the file again");
+                    std::thread::sleep(*wait);
+                }
+                done => return done.map_err(|failure| failure.error),
+            }
+        }
+        request(self).map_err(|failure| failure.error)
+    }
+
+    fn copy(&mut self, path: &str, out: &mut dyn Write, limit: u64) -> Result<(), Failure> {
         let location = self.locate(path)?;
         match self.source.clone() {
             Source::Dir(_) => {
                 let file = match std::fs::File::open(&location) {
                     Ok(file) => file,
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                        return Err(FetchError::NotFound(location));
+                        return Err(FetchError::NotFound(location).into());
                     }
                     Err(e) => {
                         return Err(FetchError::Failed {
                             url: location,
                             message: e.to_string(),
-                        });
+                        }
+                        .into());
                     }
                 };
                 let copied = std::io::copy(&mut std::io::Read::take(file, limit + 1), out)
                     .map_err(|e| FetchError::Io(location.clone().into(), e))?;
                 if copied > limit {
-                    return Err(too_large(location, limit));
+                    return Err(too_large(location, limit).into());
                 }
                 Ok(())
             }
@@ -171,6 +206,26 @@ impl Fetcher {
                 let (runtime, client) = self.client()?;
                 runtime.block_on(fetch(client, &location, out, limit))
             }
+        }
+    }
+}
+
+/// A request that failed.
+struct Failure {
+    error: FetchError,
+    /// Whether the same request may work a moment later: the server answered
+    /// with a 5xx status, or the connection broke after it was made. This is
+    /// false for a server that cannot be reached, so that a machine without a
+    /// network gets its error at once, and for one that stays silent, because
+    /// Kix has waited for it already.
+    may_pass: bool,
+}
+
+impl From<FetchError> for Failure {
+    fn from(error: FetchError) -> Self {
+        Failure {
+            error,
+            may_pass: false,
         }
     }
 }
@@ -187,30 +242,36 @@ async fn fetch(
     url: &str,
     out: &mut dyn Write,
     limit: u64,
-) -> Result<(), FetchError> {
-    let mut response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| FetchError::Unreachable(error_chain(&e)))?;
+) -> Result<(), Failure> {
+    let broke = |e: &reqwest::Error| !e.is_connect() && !e.is_timeout();
+    let mut response = client.get(url).send().await.map_err(|e| Failure {
+        may_pass: broke(&e),
+        error: FetchError::Unreachable(error_chain(&e)),
+    })?;
     let status = response.status();
     if status == reqwest::StatusCode::NOT_FOUND {
-        return Err(FetchError::NotFound(url.to_string()));
+        return Err(FetchError::NotFound(url.to_string()).into());
     }
     if !status.is_success() {
-        return Err(FetchError::Failed {
-            url: url.to_string(),
-            message: format!("the server answered {status}"),
+        return Err(Failure {
+            may_pass: status.is_server_error(),
+            error: FetchError::Failed {
+                url: url.to_string(),
+                message: format!("the server answered {status}"),
+            },
         });
     }
     let mut written: u64 = 0;
-    while let Some(chunk) = response.chunk().await.map_err(|e| FetchError::Failed {
-        url: url.to_string(),
-        message: error_chain(&e),
+    while let Some(chunk) = response.chunk().await.map_err(|e| Failure {
+        may_pass: broke(&e),
+        error: FetchError::Failed {
+            url: url.to_string(),
+            message: error_chain(&e),
+        },
     })? {
         written += chunk.len() as u64;
         if written > limit {
-            return Err(too_large(url.to_string(), limit));
+            return Err(too_large(url.to_string(), limit).into());
         }
         out.write_all(&chunk)
             .map_err(|e| FetchError::Io(PathBuf::from(url), e))?;
@@ -513,6 +574,89 @@ mod tests {
         let out = site.path().join("out");
         fetcher.get_to_file("/big", &out).unwrap();
         assert_eq!(std::fs::metadata(&out).unwrap().len(), big.len() as u64);
+    }
+
+    /// Fetch from a server that gives `answers` in turn, one per connection,
+    /// and return the result and how many of them it gave. Each answer is
+    /// sent as it is, and the connection then closes.
+    fn from_server<T>(
+        answers: &[&str],
+        fetch: impl FnOnce(&mut Fetcher) -> Result<T, FetchError>,
+        fetcher: impl FnOnce(Source) -> Fetcher,
+    ) -> (Result<T, FetchError>, usize) {
+        use std::io::Read;
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let source = Source::Https(format!("http://{}", listener.local_addr().unwrap()));
+        let answers: Vec<String> = answers.iter().map(|a| a.to_string()).collect();
+        let (given, count) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for answer in answers {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut head = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = sock.read(&mut buf).unwrap();
+                    assert!(n > 0, "the client closed before sending a request");
+                    head.extend_from_slice(&buf[..n]);
+                }
+                given.send(()).unwrap();
+                sock.write_all(answer.as_bytes()).unwrap();
+            }
+        });
+        let mut fetcher = fetcher(source);
+        let result = fetch(&mut fetcher);
+        (result, count.try_iter().count())
+    }
+
+    fn without_waits(source: Source) -> Fetcher {
+        Fetcher {
+            waits: &[Duration::ZERO; 3],
+            ..Fetcher::new(source)
+        }
+    }
+
+    const BROKEN: &str = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n";
+    const WHOLE: &str = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nwhole";
+    const CUT: &str = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nwh";
+
+    #[test]
+    fn a_server_error_or_a_lost_connection_is_asked_again() {
+        let out = tempfile::tempdir().unwrap();
+        let out = out.path().join("a");
+        let (digest, asked) = from_server(
+            &[BROKEN, "", CUT, WHOLE],
+            |f| f.get_to_file("/a", &out),
+            without_waits,
+        );
+        let whole = super::super::verify::hex(&Sha256::digest(b"whole"));
+        assert_eq!((digest.unwrap(), asked), (whole, 4));
+        assert_eq!(std::fs::read(&out).unwrap(), b"whole");
+    }
+
+    #[test]
+    fn a_server_that_keeps_failing_is_asked_four_times() {
+        let (got, asked) = from_server(&[BROKEN; 5], |f| f.get("/a"), without_waits);
+        let Err(FetchError::Failed { message, .. }) = got else {
+            panic!("{got:?}")
+        };
+        assert_eq!(message, "the server answered 500 Internal Server Error");
+        assert_eq!(asked, 4);
+    }
+
+    #[test]
+    fn a_missing_file_is_asked_for_once() {
+        let missing = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
+        let (got, asked) = from_server(&[missing, WHOLE], |f| f.get("/a"), without_waits);
+        assert!(matches!(got, Err(FetchError::NotFound(_))), "{got:?}");
+        assert_eq!(asked, 1);
+    }
+
+    #[test]
+    fn a_quick_fetcher_asks_once() {
+        let (got, asked) = from_server(&[BROKEN, WHOLE], |f| f.get("/a"), Fetcher::quick);
+        assert!(matches!(got, Err(FetchError::Failed { .. })), "{got:?}");
+        assert_eq!(asked, 1);
     }
 
     #[test]
