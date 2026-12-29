@@ -386,6 +386,18 @@ in
               {
                 name = "server";
                 spec = {
+                  # The image's own user. The entrypoint skips its change of
+                  # owner then, so `fsGroup` makes the volume writable.
+                  automountServiceAccountToken = false;
+                  securityContext = {
+                    runAsNonRoot = true;
+                    runAsUser = 101;
+                    runAsGroup = 101;
+                    fsGroup = 101;
+                    # Only the first start changes the owner of every file.
+                    fsGroupChangePolicy = "OnRootMismatch";
+                    seccompProfile.type = "RuntimeDefault";
+                  };
                   containers = [
                     (
                       {
@@ -393,6 +405,10 @@ in
                         image = kix.image.ref config.image;
                         imagePullPolicy = config.image.pullPolicy;
                         inherit (config) resources;
+                        securityContext = {
+                          allowPrivilegeEscalation = false;
+                          capabilities.drop = [ "ALL" ];
+                        };
                         # The operator's own liveness probe asks `/ping`
                         # with a timeout of one second, and kills a server
                         # that is busy, or still loading its parts 90

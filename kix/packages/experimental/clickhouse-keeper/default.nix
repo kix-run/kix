@@ -226,12 +226,28 @@ in
               {
                 name = "keeper";
                 spec = {
+                  # The image's own user. The entrypoint skips its change of
+                  # owner then, so `fsGroup` makes the volume writable.
+                  automountServiceAccountToken = false;
+                  securityContext = {
+                    runAsNonRoot = true;
+                    runAsUser = 101;
+                    runAsGroup = 101;
+                    fsGroup = 101;
+                    # Only the first start changes the owner of every file.
+                    fsGroupChangePolicy = "OnRootMismatch";
+                    seccompProfile.type = "RuntimeDefault";
+                  };
                   containers = [
                     {
                       name = "clickhouse-keeper";
                       image = kix.image.ref config.image;
                       imagePullPolicy = config.image.pullPolicy;
                       inherit (config) resources;
+                      securityContext = {
+                        allowPrivilegeEscalation = false;
+                        capabilities.drop = [ "ALL" ];
+                      };
                       # A scrape finds only a port the container declares.
                       # The operator adds Keeper's own ports to this list.
                       ports = [
