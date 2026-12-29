@@ -743,7 +743,7 @@ in
           self.cdiCR
           self.crds.dataVolumes
         ]
-        ++ builtins.filter (p: p != null) (builtins.attrValues self.operandPolicies);
+        ++ builtins.attrValues self.operandPolicies;
 
         out = {
           crds.DataVolume = self.crds.dataVolumes;

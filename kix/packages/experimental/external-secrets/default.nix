@@ -573,25 +573,23 @@ in
       {
         root = {
           resource = self.deployment;
-          requires = lib.filter (r: r != null) (
-            [
-              self.serviceAccount
-              self.controllerClusterRole
-              self.controllerClusterRoleBinding
-              self.leaderElectionRole
-              self.leaderElectionRoleBinding
-              self.certControllerClusterRole
-              self.certControllerClusterRoleBinding
-              self.certControllerRole
-              self.certControllerRoleBinding
-              self.webhookService
-              self.webhookDeployment
-              self.certControllerDeployment
-              self.controllerMetricsService
-              self.certControllerMetricsService
-            ]
-            ++ builtins.attrValues self.crds
-          );
+          requires = [
+            self.serviceAccount
+            self.controllerClusterRole
+            self.controllerClusterRoleBinding
+            self.leaderElectionRole
+            self.leaderElectionRoleBinding
+            self.certControllerClusterRole
+            self.certControllerClusterRoleBinding
+            self.certControllerRole
+            self.certControllerRoleBinding
+            self.webhookService
+            self.webhookDeployment
+            self.certControllerDeployment
+            self.controllerMetricsService
+            self.certControllerMetricsService
+          ]
+          ++ builtins.attrValues self.crds;
           postHooks = [ self.webhookCheck ];
 
           out = {

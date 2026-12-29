@@ -1184,7 +1184,7 @@ in
           ]
           ++ builtins.attrValues self.aggregatedRoles
           ++ builtins.attrValues self.externalMetricsReader
-          ++ builtins.filter (r: r != null) [ self.metricsService ];
+          ++ [ self.metricsService ];
           out = {
             crds = {
               ScaledObject = self.crds.scaledObjects;

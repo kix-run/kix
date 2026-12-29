@@ -8,7 +8,7 @@
 
 let
   inherit (import ./error.nix { inherit lib; }) fail;
-  inherit (import ./resource.nix { inherit lib; }) mkImportMarker;
+  inherit (import ./resource.nix { inherit lib; }) mkImportMarker resourcesIn;
   kixKeys = (import ./annotations.nix).keys;
   facts = import ./facts.nix { inherit lib; };
   workloadKinds = import ./workload-kinds.nix { inherit lib; };
@@ -278,11 +278,15 @@ rec {
       // lib.optionalAttrs (pendingRestart != null) { pendingRestart = normalizedPendingRestart; }
       // lib.optionalAttrs (dependentsWaitFor != null) { inherit dependentsWaitFor; };
 
-  # Return `crRequires` when it is a list, and stop the build otherwise.
+  # Return the resources of `crRequires`, and stop the build when it is not a
+  # list of them.
   validateCrRequires =
     fail: declaredBy: groupKind: crRequires:
     if builtins.isList crRequires then
-      crRequires
+      resourcesIn {
+        inherit fail;
+        list = "${declaredBy}: crRequires for ${groupKind}";
+      } crRequires
     else
       fail {
         message = "${declaredBy}: crRequires for ${groupKind} must be a list of resources (got ${builtins.typeOf crRequires}).";
@@ -856,7 +860,10 @@ rec {
                 ${kixKeys.crdScope} = _validatedScope;
                 ${kixKeys.crdServedVersions} = builtins.concatStringsSep "," _validatedServed;
               };
-              extraRequires = installedByList;
+              extraRequires = resourcesIn {
+                inherit fail;
+                list = "scope.mkCRDRef: installedBy for ${group}/${kind}";
+              } installedByList;
             }
           )
         )

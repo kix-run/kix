@@ -521,7 +521,7 @@ in
         deployment =
           {
             inherit name;
-            requires = builtins.filter (p: p != null) [ self.themeCheck ];
+            requires = [ self.themeCheck ];
             # Two patch releases of one minor may share a database
             # (upstream's guide "Checking if rolling updates are possible").
             dataVersion = kix.image.minorVersion config.image;
@@ -667,7 +667,7 @@ in
 
         root = {
           resource = self.service;
-          requires = builtins.filter (p: p != null) [ self.peers ];
+          requires = [ self.peers ];
           out = kix.contracts.experimental.oidcProvider.check scope {
             version = kix.image.version config.image;
             url = hostname;

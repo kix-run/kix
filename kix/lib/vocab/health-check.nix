@@ -11,26 +11,19 @@ let
   # before `activeDeadlineSeconds` expires.
   roundBudget = 90;
 
-  # Update digests with `crane digest <repository>:<tag>` (multi-arch index
-  # digest).
+  # .github/bump/library_images.py keeps this file up to date.
+  images = lib.importJSON ./images/pins.json;
+
   runtimes = {
     python = {
-      image = {
-        repository = "docker.io/library/python";
-        tag = "3.13-slim";
-        digest = "sha256:9d2e5553305c7c7b0097999bb17187c69b921ccd6bc9d40e4bb5ebe652c00285";
-      };
+      image = images.python;
       file = "health-check.py";
       interpreter = [ "python3" ];
       # Skip bytecode writes because `/` and `/probe` are read-only.
       env.PYTHONDONTWRITEBYTECODE = "1";
     };
     shell = {
-      image = {
-        repository = "docker.io/curlimages/curl";
-        tag = "8.14.1";
-        digest = "sha256:9a1ed35addb45476afa911696297f8e115993df459278ed036182dd2cd22b67b";
-      };
+      image = images.curl;
       file = "health-check.sh";
       interpreter = [
         "/bin/sh"
@@ -90,7 +83,10 @@ in
       # template. That annotation already makes the Job depend on the
       # resource, so only the required values without a content hash stay
       # in `requires`.
-      required = resourcesIn (requires ctx);
+      required = resourcesIn {
+        inherit (scope) fail;
+        list = "`requires` of kix.healthCheck";
+      } (requires ctx);
       hasContentHash = r: (r.out or { }) ? contentHash;
       checkedRequired = builtins.filter (
         r: hasContentHash r && r.outPath or null != rootRes.outPath

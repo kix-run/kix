@@ -896,7 +896,7 @@ in
           self.kubevirtCR
           self.crds.virtualMachines
         ]
-        ++ builtins.filter (p: p != null) (builtins.attrValues self.operandPolicies);
+        ++ builtins.attrValues self.operandPolicies;
 
         out = {
           version = kix.image.version config.image;

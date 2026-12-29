@@ -54,7 +54,7 @@ use crate::build_source::InstallableBuild;
 use crate::build_source::SopsSources;
 use crate::cluster::activation::{KeptOrphans, OpenedRecords, Record, Records, features};
 use crate::cluster::apply::ChangeAction;
-use crate::cluster::binding;
+use crate::cluster::binding::{self, BindingError};
 use crate::cluster::discovery::{self, Discovery};
 use crate::cluster::edges::Prior;
 use crate::cluster::errors;
@@ -65,7 +65,7 @@ use crate::cluster::head::{self, HeadRead, Lock};
 use crate::cluster::inventory;
 use crate::cluster::inventory::SharedOrphan;
 use crate::cluster::inventory::{Live, LiveObjects};
-use crate::cluster::kubernetes_version;
+use crate::cluster::kubernetes_version::{self, VersionError};
 use crate::cluster::migrate::{
     DataHeld, MigrationPair, builds_going_back, detect_migration_pairs, replaces_losing_data,
     with_older_data,
@@ -74,7 +74,7 @@ use crate::cluster::ops::ResourceIo;
 use crate::cluster::ops::{
     Cluster, DryRun, Force, KubeResources, RecordConfig, kept_orphans_revision,
 };
-use crate::cluster::platform_grant::{self, ConsumerBuild};
+use crate::cluster::platform_grant::{self, ConsumerBuild, GrantError};
 use crate::cluster::preview::{DryRunAnswer, DryRunOutcome, PruneAnswer};
 use crate::cluster::revision::RevisionSet;
 use crate::cluster::scheduler::{
@@ -82,7 +82,7 @@ use crate::cluster::scheduler::{
 };
 use crate::cluster::session::LazySession;
 use crate::cluster::stream::{DeployObserver, DeployResult, NodeId};
-use crate::eval::store_graph::StoreGraph;
+use crate::eval::store_graph::{KixPackageIndex, KubernetesBinding, StoreGraph};
 use crate::manifest::lifecycle::KeptWhenRemoved;
 use crate::manifest::types::ResourceId;
 use crate::manifest::{keys, lifecycle};
@@ -313,18 +313,125 @@ async fn supersede(client: &Client, names: &[String]) -> usize {
     done
 }
 
+/// Why a build may not go to a Kubernetes cluster.
+#[derive(Debug, thiserror::Error)]
+pub enum TargetError {
+    /// The build is bound to another Kubernetes cluster, names none while
+    /// this one accepts only builds that name it, or would deploy a cluster
+    /// that Kix 0.6 named `cluster` under a new name.
+    #[error("{0}")]
+    Binding(Box<BindingError>),
+    /// The build was checked against a Kubernetes version this cluster
+    /// does not run.
+    #[error("{0}")]
+    KubernetesVersion(Box<VersionError>),
+    /// The build is a consumer's, and deploys what its platform does not
+    /// grant it now.
+    #[error("{0}")]
+    Grant(Box<GrantError>),
+}
+
+impl TargetError {
+    /// Return `true` when the check could not run, so that a later try may
+    /// pass with the same build.
+    pub fn is_unread(&self) -> bool {
+        match self {
+            TargetError::Binding(e) => e.is_unread(),
+            TargetError::KubernetesVersion(e) => !e.is_mismatch(),
+            TargetError::Grant(e) => e.is_unread(),
+        }
+    }
+
+    /// Return the reason of the event the operator publishes.
+    pub fn event_reason(&self) -> &'static str {
+        match (self, self.is_unread()) {
+            (TargetError::Binding(_), false) => "BindingRefused",
+            (TargetError::Binding(_), true) => "BindingUnchecked",
+            (TargetError::KubernetesVersion(_), false) => "KubernetesVersionRefused",
+            (TargetError::KubernetesVersion(_), true) => "KubernetesVersionUnchecked",
+            (TargetError::Grant(_), false) => "PlatformGrantRefused",
+            (TargetError::Grant(_), true) => "PlatformGrantUnchecked",
+        }
+    }
+}
+
+/// Refuse to deploy `build` to the Kubernetes
+/// cluster behind `client` when it belongs to another one
+/// ([`binding::check`]), when it would deploy a cluster that Kix 0.6 named
+/// `cluster` under a new name ([`binding::check_name`]), or when it was
+/// checked against a Kubernetes version that cluster does not run
+/// ([`kubernetes_version::check`]). The commands and the operator both run
+/// this list, so a check added here holds for both.
+pub async fn check_target(
+    client: &Client,
+    connection: &binding::Connection,
+    build: &BuildIdentity,
+) -> Result<(), TargetError> {
+    let BuildIdentity {
+        cluster,
+        name_from_flake_key,
+        kubernetes,
+    } = build;
+    binding::check(
+        client,
+        connection,
+        binding::Action::Deploy,
+        cluster,
+        kubernetes.uid.as_deref(),
+    )
+    .await
+    .map_err(|e| TargetError::Binding(Box::new(e)))?;
+    binding::check_name(client, connection, cluster, *name_from_flake_key)
+        .await
+        .map_err(|e| TargetError::Binding(Box::new(e)))?;
+    kubernetes_version::check(
+        client,
+        connection,
+        cluster,
+        kubernetes.version.as_deref(),
+        kubernetes.version_from.as_deref(),
+    )
+    .await
+    .map_err(|e| TargetError::KubernetesVersion(Box::new(e)))
+}
+
+/// Refuse a build of `cluster` that is outside what its platform grants it, or
+/// that drops the platform ([`platform_grant::check`]). Return the grant that
+/// could not be checked, if any. `consumer` is `None` for a build that is no
+/// consumer's.
+pub async fn check_grant(
+    client: &Client,
+    cluster: &str,
+    consumer: Option<&ConsumerBuild>,
+) -> Result<Option<platform_grant::Unchecked>, TargetError> {
+    platform_grant::check(client, cluster, consumer)
+        .await
+        .map_err(|e| TargetError::Grant(Box::new(e)))
+}
+
+/// What [`check_target`] reads of a build.
+#[derive(Debug, Clone)]
+pub struct BuildIdentity {
+    pub cluster: String,
+    pub name_from_flake_key: bool,
+    pub kubernetes: KubernetesBinding,
+}
+
+impl From<&KixPackageIndex> for BuildIdentity {
+    fn from(index: &KixPackageIndex) -> Self {
+        BuildIdentity {
+            cluster: index.cluster.clone(),
+            name_from_flake_key: index.name_from_flake_key,
+            kubernetes: index.kubernetes.clone(),
+        }
+    }
+}
+
 /// What the checks a command makes when it connects read from the new
-/// build: the binding check ([`binding::check`]), the name check
-/// ([`binding::check_name`]), the Kubernetes version check
-/// ([`kubernetes_version::check`]), and the check of a consumer's build
-/// against its platform's grant ([`platform_grant::check`]).
+/// build ([`check_target`] and [`check_grant`]).
 #[derive(Debug, Clone)]
 pub struct TargetChecks {
-    cluster: String,
-    name_from_flake_key: bool,
-    kubernetes_uid: Option<String>,
-    kubernetes_version: Option<String>,
-    kubernetes_version_from: Option<String>,
+    identity: BuildIdentity,
     consumer: Option<ConsumerBuild>,
 }
 
@@ -332,69 +439,34 @@ impl TargetChecks {
     /// Return the checks for the build `graph`.
     pub fn of(graph: &StoreGraph) -> Self {
         TargetChecks {
-            cluster: graph.cluster_name.clone(),
-            name_from_flake_key: graph.name_from_flake_key,
-            kubernetes_uid: graph.kubernetes_uid.clone(),
-            kubernetes_version: graph.kubernetes_version.clone(),
-            kubernetes_version_from: graph.kubernetes_version_from.clone(),
+            identity: BuildIdentity {
+                cluster: graph.cluster_name.clone(),
+                name_from_flake_key: graph.name_from_flake_key,
+                kubernetes: KubernetesBinding {
+                    uid: graph.kubernetes_uid.clone(),
+                    version: graph.kubernetes_version.clone(),
+                    version_from: graph.kubernetes_version_from.clone(),
+                },
+            },
             consumer: ConsumerBuild::of(graph),
         }
     }
 
-    /// Refuse to deploy the build to the Kubernetes cluster behind `client`
-    /// when it belongs to another one, when it would deploy a cluster that
-    /// Kix 0.6 named `cluster` under a new name, when it was checked
-    /// against a Kubernetes version that cluster does not run, or when it is
-    /// outside what its platform grants it. Pass `report` the event for a
-    /// grant that could not be checked.
+    /// Run every check against the Kubernetes cluster behind `client`. Pass
+    /// `report` the event for a grant that could not be checked.
     pub async fn run(
         &self,
         client: &Client,
         connection: &binding::Connection,
         report: &dyn Fn(PlanEvent<'_>),
     ) -> Result<(), PlanError> {
-        binding::check(
-            client,
-            connection,
-            binding::Action::Deploy,
-            &self.cluster,
-            self.kubernetes_uid.as_deref(),
-        )
-        .await
-        .map_err(|e| PlanError::Binding(Box::new(e)))?;
-        binding::check_name(client, connection, &self.cluster, self.name_from_flake_key)
-            .await
-            .map_err(|e| PlanError::Binding(Box::new(e)))?;
-        kubernetes_version::check(
-            client,
-            connection,
-            &self.cluster,
-            self.kubernetes_version.as_deref(),
-            self.kubernetes_version_from.as_deref(),
-        )
-        .await
-        .map_err(|e| PlanError::KubernetesVersion(Box::new(e)))?;
-        check_grant(client, &self.cluster, self.consumer.as_ref(), report).await
+        check_target(client, connection, &self.identity).await?;
+        let unchecked = check_grant(client, &self.identity.cluster, self.consumer.as_ref()).await?;
+        if let Some(unchecked) = &unchecked {
+            report(PlanEvent::GrantUnchecked(unchecked));
+        }
+        Ok(())
     }
-}
-
-/// Refuse a build of `cluster` that is outside what its platform grants it, or
-/// that drops the platform ([`platform_grant::check`]), and pass `report` the
-/// event for a grant that could not be checked. `consumer` is `None` for a
-/// build that is no consumer's.
-async fn check_grant(
-    client: &Client,
-    cluster: &str,
-    consumer: Option<&ConsumerBuild>,
-    report: &dyn Fn(PlanEvent<'_>),
-) -> Result<(), PlanError> {
-    let unchecked = platform_grant::check(client, cluster, consumer)
-        .await
-        .map_err(|e| PlanError::Grant(Box::new(e)))?;
-    if let Some(unchecked) = &unchecked {
-        report(PlanEvent::GrantUnchecked(unchecked));
-    }
-    Ok(())
 }
 
 impl CheckedPlan {
@@ -619,7 +691,7 @@ impl CheckedPlan {
     /// Return the new build's `cluster.kubernetes.uid`, or `None` when its
     /// definition is not bound to one Kubernetes cluster.
     pub fn kubernetes_uid(&self) -> Option<&str> {
-        self.target_checks.kubernetes_uid.as_deref()
+        self.target_checks.identity.kubernetes.uid.as_deref()
     }
 
     /// Return the checks a command makes when it connects to the cluster
@@ -1523,15 +1595,10 @@ impl<'a> Planner<'a> {
         connection: binding::Connection,
     ) -> Result<Planned, PlanError> {
         let cluster = build.graph().cluster_name.clone();
-        check_grant(
-            &client,
-            &cluster,
-            ConsumerBuild::of(build.graph())
-                .map(ConsumerBuild::rolled_back)
-                .as_ref(),
-            self.report,
-        )
-        .await?;
+        let consumer = ConsumerBuild::of(build.graph()).map(ConsumerBuild::rolled_back);
+        if let Some(unchecked) = &check_grant(&client, &cluster, consumer.as_ref()).await? {
+            (self.report)(PlanEvent::GrantUnchecked(unchecked));
+        }
         refuse_older_operator(&client, &cluster).await?;
         let baseline = Baseline::of_record(records, &cluster, current, self.report).await?;
         self.planned(build, baseline, Some((client, connection)))
@@ -3062,7 +3129,10 @@ mod tests {
             .run(&api.client(), &connection, &silent)
             .await
             .unwrap_err();
-        assert!(matches!(err, PlanError::Grant(_)), "{err}");
+        assert!(
+            matches!(err, PlanError::Target(TargetError::Grant(_))),
+            "{err}"
+        );
     }
 
     /// A platform whose record says nothing about the grant, as one that an
@@ -3078,14 +3148,14 @@ mod tests {
         let api = FakeApi::new([record]);
         let events = std::sync::Mutex::new(Vec::new());
         let report = |event: PlanEvent<'_>| events.lock().unwrap().push(format!("{event:?}"));
-        check_grant(
-            &api.client(),
-            "acme-prod",
-            ConsumerBuild::of(&consumer_graph()).as_ref(),
-            &report,
-        )
-        .await
-        .unwrap();
+        let connection = binding::Connection::Context {
+            name: Some("prod".into()),
+            server: None,
+        };
+        TargetChecks::of(&consumer_graph())
+            .run(&api.client(), &connection, &report)
+            .await
+            .unwrap();
         let events = events.into_inner().unwrap();
         assert_eq!(events.len(), 1, "{events:?}");
         assert!(events[0].starts_with("GrantUnchecked"), "{events:?}");

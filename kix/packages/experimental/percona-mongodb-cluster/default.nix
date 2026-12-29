@@ -1374,8 +1374,6 @@ in
           resource = self.cluster;
           requires = [
             self.service
-          ]
-          ++ builtins.filter (r: r != null) [
             self.operandEgress
             self.operandIngress
             self.operatorEgress

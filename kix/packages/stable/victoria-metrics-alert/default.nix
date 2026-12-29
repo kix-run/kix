@@ -516,7 +516,7 @@ in
 
         root = {
           resource = self.vmAlert;
-          requires = builtins.filter (p: p != null) (builtins.attrValues self.operandPolicies);
+          requires = builtins.attrValues self.operandPolicies;
           out = {
             version = kix.image.version config.image;
             extraImages = [

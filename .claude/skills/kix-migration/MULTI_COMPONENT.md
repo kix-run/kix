@@ -76,11 +76,11 @@ Reference implementation: `kix/packages/stable/harbor/`.
 
 10. **Per-workload availability ceilings**. `availability.max` on a builder call caps that workload only: the registry (one ReadWriteOnce claim) and the exporter (a second pod doubles every Harbor-wide gauge) set `availability.max = "none"` with `replicas = 1`, while core, portal, and jobservice take `kix.availability.pick` defaults. `meta.availability.max` would cap all of them.
 
-11. **`root` with explicit `requires`**: list what the entry point cannot reach through `self.*` references. As with a bare `root`, `resource` *aliases* a named part; never construct a resource inside `root` itself, or it renders nothing at all (see "root must alias a named part" in SKILL.md). Optional parts are `null` when disabled, so filter:
+11. **`root` with explicit `requires`**: list what the entry point cannot reach through `self.*` references. As with a bare `root`, `resource` *aliases* a named part; never construct a resource inside `root` itself, or it renders nothing at all (see "root must alias a named part" in SKILL.md). Optional parts are `null` when disabled, and `requires` skips `null`:
    ```nix
    root = {
      resource = if self.route != null then self.route else self.coreService;
-     requires = builtins.filter (r: r != null) [
+     requires = [
        self.coreDeployment      # cycle-breaker: the core Service carries no workload edge
        self.exporterService     # nothing dials the exporter
        self.coreMonitor self.coreAlerts self.registryMonitor ...

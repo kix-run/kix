@@ -641,7 +641,7 @@ in
 
         root = {
           resource = self.deployment;
-          requires = builtins.filter (r: r != null) [ self.metricsService ];
+          requires = [ self.metricsService ];
           out = {
             crds = {
               Kafka = self.crds.kafkas;

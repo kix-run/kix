@@ -1422,7 +1422,7 @@ in
               requires =
                 builtins.attrValues self.infraRole
                 ++ builtins.attrValues self.listenerClientTrafficPolicies
-                ++ builtins.filter (p: p != null) [
+                ++ [
                   self.proxyIngress
                   self.proxyEgress
                   self.clientTrafficPolicy
@@ -1448,7 +1448,7 @@ in
 
         root = {
           resource = self.gateway;
-          requires = builtins.filter (p: p != null) [ self.httpsRedirect ];
+          requires = [ self.httpsRedirect ];
           out = kix.contracts.gateway.check scope {
             gatewayRef = {
               name = self.gateway.out.name;

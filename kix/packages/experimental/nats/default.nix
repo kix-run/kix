@@ -827,7 +827,7 @@ in
           };
           # Parts the client Service does not reference itself; `requires`
           # keeps them in the build.
-          requires = builtins.filter (r: r != null) [
+          requires = [
             self.headlessService
             self.metricsService
           ];

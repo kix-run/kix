@@ -1137,8 +1137,6 @@ in
           resource = self.cluster;
           requires = [
             self.postgresService
-          ]
-          ++ builtins.filter (r: r != null) [
             self.scheduledBackup
             self.backupEgress
             self.identityEgress

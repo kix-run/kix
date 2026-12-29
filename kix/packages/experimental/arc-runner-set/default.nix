@@ -297,7 +297,7 @@ in
           self.managerRoleBinding
         ]
         ++ lib.optional (config.rules != [ ]) self.runnerRoleBinding
-        ++ lib.optional (self.runnerEgress != null) self.runnerEgress;
+        ++ [ self.runnerEgress ];
         out.extraImages = [ (kix.image.ref config.image) ];
         out.version = kix.image.version config.image;
       };

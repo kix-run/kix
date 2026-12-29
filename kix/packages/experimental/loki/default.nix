@@ -933,7 +933,7 @@ in
               inherit name;
               labels."app.kubernetes.io/name" = "loki";
               # Loki cannot start without reaching its bucket.
-              requires = lib.optional (self.storeEgress != null) self.storeEgress;
+              requires = [ self.storeEgress ];
               spec = {
                 headlessService = self.headlessService;
                 inherit replicas;

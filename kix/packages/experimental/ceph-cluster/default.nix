@@ -970,7 +970,7 @@ in
               self.clusterRoles
               self.osdClusterRole
             ]
-            ++ lib.optional (password != null) password
+            ++ [ password ]
             # Volumes of this cluster are mounted and deleted through these
             # drivers. Rook holds the deletion of a pool or file system while
             # it has volumes, so a prune keeps the drivers until the last
@@ -1135,16 +1135,12 @@ in
           resource = self.cluster;
           requires = [
             self.mgrPool
+            self.dashboardService
+            self.internalPolicy
+            self.operatorEgress
           ]
-          ++ builtins.filter (r: r != null) (
-            [
-              self.dashboardService
-              self.internalPolicy
-              self.operatorEgress
-            ]
-            ++ builtins.attrValues self.nodeIngress
-            ++ builtins.attrValues self.apiServerEgress
-          );
+          ++ builtins.attrValues self.nodeIngress
+          ++ builtins.attrValues self.apiServerEgress;
           out = {
             clusterID = ns;
             inherit (config) dataDirHostPath;

@@ -76,7 +76,10 @@ let
 
           root = {
             resource = self.cirros;
-            requires = [ self.scratch ] ++ builtins.filter (p: p != null) [ self.importer ];
+            requires = [
+              self.scratch
+              self.importer
+            ];
           };
         };
     };

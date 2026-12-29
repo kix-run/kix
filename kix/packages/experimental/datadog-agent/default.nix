@@ -797,7 +797,7 @@ in
 
           root = {
             resource = self.agent;
-            requires = builtins.filter (r: r != null) [
+            requires = [
               self.agentEgress
               self.clusterAgentEgress
               self.clusterAgentIngress

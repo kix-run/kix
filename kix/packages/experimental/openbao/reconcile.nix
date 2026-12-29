@@ -243,7 +243,7 @@ in
 
   root = {
     resource = self.service;
-    requires = builtins.filter (r: r != null) [
+    requires = [
       self.headlessService
       self.authDelegator
       self.reconcile

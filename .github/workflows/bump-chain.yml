@@ -15,6 +15,7 @@ on:
       - Bump detect
       - Bump agent
       - Bump batch
+      - Bump library images
       - Bundle checks
       - Change kind
       - Changelog

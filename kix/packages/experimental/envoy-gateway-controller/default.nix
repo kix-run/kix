@@ -1015,7 +1015,7 @@ in
           # Gateway waits for the class, so the class also waits for what
           # the Gateway's proxies need to reach the controller: its Service
           # and, under an enforcer, the policy that admits them.
-          requires = builtins.filter (p: p != null) [
+          requires = [
             self.deployment
             self.service
             self.controllerIngress
@@ -1036,7 +1036,7 @@ in
         root = {
           resource = self.deployment;
           # The policy is null without an enforcer.
-          requires = builtins.filter (p: p != null) [
+          requires = [
             self.gatewayClass
             self.service
             self.controllerIngress

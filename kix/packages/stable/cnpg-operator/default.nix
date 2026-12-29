@@ -732,8 +732,8 @@ in
           resource = self.operatorDeployment;
           requires = [
             self.webhookService
-          ]
-          ++ builtins.filter (r: r != null) [ self.metricsService ];
+            self.metricsService
+          ];
           postHooks = [ self.webhookCheck ];
           out = {
             crds = {

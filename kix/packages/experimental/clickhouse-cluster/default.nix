@@ -662,8 +662,6 @@ in
             resource = self.service;
             requires = [
               self.installation
-            ]
-            ++ builtins.filter (p: p != null) [
               self.replicaEgress
               self.replicaIngress
               self.operatorEgress

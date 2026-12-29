@@ -456,7 +456,7 @@ build = [
 | `retryFor` | `({ self, config, deps }: positive int)` | `{ config, ... }: config.healthCheck.retryFor or 90` | Function returning the retry budget in seconds exposed to the script as `$RETRY_FOR`. |
 | `requires` | `({ self, config, deps }: list)` | `_: [ ]` | Function returning extra resources the health-check Job must wait for (when empty and `env` carries no resource context, `self.root` is wired automatically). |
 | `partName` | string | `"healthCheck"` | Part name for the `Job` in `self` (the script `ConfigMap` is placed at `"${partName}Script"`). |
-| `runtime` | `{ image, file, interpreter, env? }` | `kix.healthCheck.runtimes.python` | Probe execution runtime. Built-in runtimes: `kix.healthCheck.runtimes.python` (`docker.io/library/python:3.13-slim`, `file = "health-check.py"`, `interpreter = [ "python3" ]`) and `kix.healthCheck.runtimes.shell` (`docker.io/curlimages/curl:8.14.1`, `file = "health-check.sh"`, `interpreter = [ "/bin/sh" "-eu" ]`). |
+| `runtime` | `{ image, file, interpreter, env? }` | `kix.healthCheck.runtimes.python` | Probe execution runtime. Built-in runtimes: `kix.healthCheck.runtimes.python` (the image `docker.io/library/python` with Python 3.13, `file = "health-check.py"`, `interpreter = [ "python3" ]`) and `kix.healthCheck.runtimes.shell` (the image `docker.io/curlimages/curl`, `file = "health-check.sh"`, `interpreter = [ "/bin/sh" "-eu" ]`). |
 | `activeDeadlineSeconds` | positive int or `null` | `null` (uses `retry + 90`) | Kubernetes `Job` `spec.activeDeadlineSeconds`. Defaults to `retry + kix.healthCheck.roundBudget` (`retry + 90`), and throws an evaluation error if set lower than `retry + 90`. |
 
 Like every Job Kix builds, the finished Job stays on the cluster until a later build no longer contains it, and Kix deletes it then.
@@ -625,7 +625,7 @@ build = { self, scope, kix, ... }: {
   };
   root = {
     resource = self.cluster;
-    requires = builtins.filter (p: p != null) [ self.replicasEgress ];
+    requires = [ self.replicasEgress ];
   };
 };
 ```
@@ -642,7 +642,7 @@ build = { self, scope, kix, ... }: {
 | `outside` | list | `[ ]` | What the pods reach outside the cluster over TCP. An entry is a port (`443`), or `{ hosts; port; }` when the package knows the host, such as `{ hosts = [ "smtp.example.com" ]; port = 587; }`. The rule allows any address on the port. With [`networkPolicy.namedHosts`](/docs/reference/cluster-configuration/#network-policy) it allows only `hosts`, unless one of them is an IP address. Kix adds it after `egress`. |
 | `egressIntents` | list | `[ ]` | Other egress rules, in the form of [`meta.network.intents`](/docs/reference/package-anatomy/#metanetwork), such as `{ to = "internet"; ports = [ { port = 443; } ]; }`. Kix adds them after `outside`. |
 
-`kix.operandPolicy` returns `null` when the cluster has no network policy enforcer, when `networkPolicy.namespaces` excludes the instance's namespace, or when `networkPolicy.directions` filters out every rule. Filter out `null` values before adding policies to `root.requires`. Because Kix evaluates `ingress` and `egress` lazily only when an enforcer is present, those lists can reference `scope.networkPolicyEnforcer.netpol` directly without a null check.
+`kix.operandPolicy` returns `null` when the cluster has no network policy enforcer, when `networkPolicy.namespaces` excludes the instance's namespace, or when `networkPolicy.directions` filters out every rule. `root.requires` skips `null`, so list the policy there without a check. Because Kix evaluates `ingress` and `egress` lazily only when an enforcer is present, those lists can reference `scope.networkPolicyEnforcer.netpol` directly without a null check.
 
 Passing a resource in `operandOf` does not add a deploy-order dependency. `kix deploy` can apply the policy before that resource so the new pods have network access as soon as they start.
 

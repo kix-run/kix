@@ -344,7 +344,7 @@ together.
 | `expose.nix` | `kix.expose`, `ingress`, `httpRoute`. |
 | `mounts.nix`, `container-env.nix`, `args.nix`, `merge-guarded.nix`, `reservations.nix` | Workload fragments and the guarded merges of user overrides. |
 | `options.nix` | `kix.options.*`. |
-| `health-check.nix`, `monitor.nix`, `webhook-check.nix` | `kix.healthCheck`, `kix.monitor`, `kix.alerts`, `kix.webhookCheck`. |
+| `health-check.nix`, `monitor.nix`, `webhook-check.nix` | `kix.healthCheck`, `kix.monitor`, `kix.alerts`, `kix.webhookCheck`. The images that they run are in `images/pins.json`, which `.github/workflows/bump-library-images.yml` updates once a week. |
 | `cloud-identity.nix`, `cloud-identity-mechanisms.nix` | `kix.cloudIdentity` and the mechanisms that deliver it. |
 | `image.nix`, `pins.nix` | `kix.image` and committed pin files. |
 | `secret-keys.nix`, `operand-policy.nix`, `endpoints.nix` | Helpers the contracts share. |

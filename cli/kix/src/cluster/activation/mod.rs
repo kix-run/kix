@@ -214,6 +214,16 @@ pub async fn records_exist(client: &Client, cluster: &str) -> Result<bool, Recor
     )
 }
 
+/// Return whether a deploy of `cluster` has finished on the Kubernetes
+/// cluster, or `false` when the Activation CRD is not installed. A record
+/// that is still queued, or whose deploy failed, does not count.
+pub async fn ever_deployed(client: &Client, cluster: &str) -> Result<bool, RecordsError> {
+    Ok(list_undiscovered(client, &cluster_selector(cluster), None)
+        .await?
+        .iter()
+        .any(has_deployed))
+}
+
 /// Return the current record of Kix cluster `cluster`, as [`Records::active`]
 /// picks it, or `None` when it has none or the Activation CRD is not
 /// installed. Runs before discovery.

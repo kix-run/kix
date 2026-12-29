@@ -43,12 +43,10 @@ use thiserror::Error;
 
 use kix::build_source::Build;
 use kix::cluster::activation::{Record, Records};
-use kix::cluster::binding::{self, BindingError};
 use kix::cluster::cancel::CancelToken;
 use kix::cluster::graph::DeleteOrder;
 use kix::cluster::head::{self, Holder, Lock, Purpose, TakeError, WritesStopped};
-use kix::cluster::kubernetes_version;
-use kix::cluster::platform_grant::{self, ConsumerBuild};
+use kix::cluster::platform_grant::ConsumerBuild;
 use kix::cluster::prune_guard::{self, Pruned, Removal, Step};
 use kix::cluster::readiness::{self, DeletePath};
 use kix::cluster::revision::RevisionSet;
@@ -63,8 +61,8 @@ use kix::manifest::lifecycle::{
     PHASE_SUPERSEDED,
 };
 use kix::manifest::types::ResourceId;
-use kix::plan::LastRuns;
 use kix::plan::live::{LivePlan, LivePlanError, cluster_of};
+use kix::plan::{LastRuns, TargetError, check_grant, check_target};
 use kix::version::Version;
 
 use crate::k8s_events::{CompositeObserver, K8sEventObserver};
@@ -274,18 +272,6 @@ fn operator_applies(manifest: &Value) -> bool {
         && !kix::manifest::lifecycle::is_record(manifest)
 }
 
-/// What the binding check decided for a Queued record.
-enum Binding {
-    /// The build may be applied here.
-    Accepted,
-    /// The build belongs to another Kubernetes cluster, or names none where
-    /// a bound one deployed: the record fails with this message.
-    Refused(String),
-    /// The operator may not read the `kube-system` Namespace: a grant of
-    /// permission resolves it, so the record waits with this message.
-    Forbidden(String),
-}
-
 /// Read `kix-packages.json` of the build the Queued `activation` names, for
 /// the checks that run before the whole graph is loaded.
 fn index_of(activation: &DynamicObject) -> Result<KixPackageIndex, OperatorError> {
@@ -296,60 +282,44 @@ fn index_of(activation: &DynamicObject) -> Result<KixPackageIndex, OperatorError
     })
 }
 
-/// Check that the build `index` describes belongs to the Kubernetes cluster
-/// the operator runs on ([`binding::check`]). An error means the check could
-/// not run, so the reconcile is retried.
-async fn check_binding(
-    session: &Session,
-    index: &KixPackageIndex,
-) -> Result<Binding, OperatorError> {
-    match binding::check(
-        session.client(),
-        session.connection(),
-        binding::Action::Deploy,
-        &index.cluster,
-        index.kubernetes.uid.as_deref(),
-    )
-    .await
-    {
-        Ok(()) => Ok(Binding::Accepted),
-        Err(e) if e.is_forbidden() => Ok(Binding::Forbidden(e.to_string())),
-        Err(
-            e @ (BindingError::Mismatch { .. }
-            | BindingError::Unbound { .. }
-            | BindingError::UnboundRestored { .. }),
-        ) => Ok(Binding::Refused(e.to_string())),
-        Err(e) => Err(OperatorError::DiscoveryError(e.to_string())),
-    }
+/// Mark the Queued record `name` Failed with `reason`, publish the event
+/// `event`, and wait for the record to change.
+async fn refuse_queued(
+    activation: &DynamicObject,
+    ctx: &Context,
+    name: &str,
+    event: &'static str,
+    reason: &str,
+) -> Result<Action, OperatorError> {
+    tracing::warn!(name, %reason, "Refusing the Queued activation");
+    ctx.records
+        .fail_queued(name, reason)
+        .await
+        .map_err(|e| OperatorError::LifecycleError(e.to_string()))?;
+    K8sEventObserver::new(ctx.events.clone(), activation, keys::API_VERSION)
+        .warn_now(event, reason)
+        .await;
+    Ok(Action::await_change())
 }
 
-/// What the version check decided for a Queued record.
-enum VersionCheck {
-    /// The build was checked against the version this cluster runs, or
-    /// against none.
-    Accepted,
-    /// The cluster runs another version: the record fails with this message.
-    Refused(String),
-    /// The version could not be read: the record waits with this message.
-    Unread(String),
-}
-
-/// Check that the build `index` describes was checked against the
-/// Kubernetes version this cluster runs ([`kubernetes_version::check`]).
-async fn check_version(session: &Session, index: &KixPackageIndex) -> VersionCheck {
-    match kubernetes_version::check(
-        session.client(),
-        session.connection(),
-        &index.cluster,
-        index.kubernetes.version.as_deref(),
-        index.kubernetes.version_from.as_deref(),
-    )
-    .await
-    {
-        Ok(()) => VersionCheck::Accepted,
-        Err(e) if e.is_mismatch() => VersionCheck::Refused(e.to_string()),
-        Err(e) => VersionCheck::Unread(e.to_string()),
+/// Refuse the Queued record `name` for `error`. A check that could not run,
+/// such as for a missing permission, leaves the record Queued, publishes an
+/// event, and returns an error, so the reconcile is retried.
+async fn refuse_target(
+    activation: &DynamicObject,
+    ctx: &Context,
+    name: &str,
+    error: TargetError,
+) -> Result<Action, OperatorError> {
+    let (event, reason) = (error.event_reason(), error.to_string());
+    if !error.is_unread() {
+        return refuse_queued(activation, ctx, name, event, &reason).await;
     }
+    tracing::warn!(name, %reason, "Cannot check the Queued activation yet");
+    K8sEventObserver::new(ctx.events.clone(), activation, keys::API_VERSION)
+        .warn_now(event, &reason)
+        .await;
+    Err(OperatorError::DiscoveryError(reason))
 }
 
 /// Map a [`LivePlanError`] to the corresponding [`OperatorError`] variant.
@@ -559,15 +529,9 @@ async fn start_queued(
             .map_err(|e| OperatorError::LifecycleError(e.to_string()))?;
     }
 
-    // A build bound to another Kubernetes cluster, or an unbound one
-    // where a bound build has deployed, fails here, before any other
-    // record is superseded and before anything is applied. A 403 on
-    // the Namespace leaves the record Queued and retries, since a
-    // grant of permission resolves it. A build checked against a
-    // Kubernetes version this cluster does not run fails the same
-    // way. Only a Queued record gets these checks: an Active record
+    // These checks run before any other record is superseded and before
+    // anything is applied. Only a Queued record gets them: an Active record
     // keeps being repaired after a Kubernetes upgrade.
-    let events = || K8sEventObserver::new(ctx.events.clone(), activation, keys::API_VERSION);
     let index = match index_of(activation) {
         Ok(index) => index,
         Err(e) => {
@@ -577,41 +541,9 @@ async fn start_queued(
             return Ok(action);
         }
     };
-    match check_binding(&ctx.session, &index).await? {
-        Binding::Accepted => {}
-        Binding::Refused(reason) => {
-            tracing::warn!(name, %reason, "Refusing the Queued activation");
-            ctx.records
-                .fail_queued(name, &reason)
-                .await
-                .map_err(|e| OperatorError::LifecycleError(e.to_string()))?;
-            events().warn_now("BindingRefused", &reason).await;
-            return Ok(Action::await_change());
-        }
-        Binding::Forbidden(reason) => {
-            tracing::warn!(name, %reason, "Cannot check the Queued activation's binding yet");
-            events().warn_now("BindingUnchecked", &reason).await;
-            return Err(OperatorError::DiscoveryError(reason));
-        }
-    }
-    match check_version(&ctx.session, &index).await {
-        VersionCheck::Accepted => {}
-        VersionCheck::Refused(reason) => {
-            tracing::warn!(name, %reason, "Refusing the Queued activation");
-            ctx.records
-                .fail_queued(name, &reason)
-                .await
-                .map_err(|e| OperatorError::LifecycleError(e.to_string()))?;
-            events().warn_now("KubernetesVersionRefused", &reason).await;
-            return Ok(Action::await_change());
-        }
-        VersionCheck::Unread(reason) => {
-            tracing::warn!(name, %reason, "Cannot check the Queued activation's Kubernetes version yet");
-            events()
-                .warn_now("KubernetesVersionUnchecked", &reason)
-                .await;
-            return Err(OperatorError::DiscoveryError(reason));
-        }
+    let session = &ctx.session;
+    if let Err(e) = check_target(session.client(), session.connection(), &(&index).into()).await {
+        return refuse_target(activation, ctx, name, e).await;
     }
 
     // The operator writes this deploy with its own Kix, so the build fails
@@ -625,14 +557,8 @@ async fn start_queued(
     let head = head::read(ctx.session.client(), cluster).await?;
     let last = stops::LastWrite::of(head.as_ref().and_then(|h| h.writer()), old_active.as_ref());
     if let Err(refusal) = stops::check(&last, kix::version::running(), &ctx.required_stops) {
-        let reason = refusal.to_string();
-        tracing::warn!(name, %reason, "Refusing the Queued activation");
-        ctx.records
-            .fail_queued(name, &reason)
-            .await
-            .map_err(|e| OperatorError::LifecycleError(e.to_string()))?;
-        events().warn_now(refusal.event_reason(), &reason).await;
-        return Ok(Action::await_change());
+        let (event, reason) = (refusal.event_reason(), refusal.to_string());
+        return refuse_queued(activation, ctx, name, event, &reason).await;
     }
 
     let queued = ctx
@@ -690,29 +616,16 @@ async fn start_queued(
             return Ok(action);
         }
     };
-    match platform_grant::check(ctx.session.client(), cluster, consumer.as_ref()).await {
+    match check_grant(session.client(), cluster, consumer.as_ref()).await {
         Ok(None) => {}
         Ok(Some(unchecked)) => {
             let reason = unchecked.to_string();
             tracing::warn!(name, %reason, "Deploying a consumer without a check of its grant");
-            events().warn_now("PlatformGrantUnchecked", &reason).await;
+            K8sEventObserver::new(ctx.events.clone(), activation, keys::API_VERSION)
+                .warn_now("PlatformGrantUnchecked", &reason)
+                .await;
         }
-        Err(e) if e.is_unread() => {
-            let reason = e.to_string();
-            tracing::warn!(name, %reason, "Cannot check the Queued activation's platform grant yet");
-            events().warn_now("PlatformGrantUnchecked", &reason).await;
-            return Err(OperatorError::DiscoveryError(reason));
-        }
-        Err(e) => {
-            let reason = e.to_string();
-            tracing::warn!(name, %reason, "Refusing the Queued activation");
-            ctx.records
-                .fail_queued(name, &reason)
-                .await
-                .map_err(|e| OperatorError::LifecycleError(e.to_string()))?;
-            events().warn_now("PlatformGrantRefused", &reason).await;
-            return Ok(Action::await_change());
-        }
+        Err(e) => return refuse_target(activation, ctx, name, e).await,
     }
 
     // Supersede any older Queued activations.
@@ -1733,6 +1646,52 @@ mod tests {
             .filter(|r| r.contains("a-old"))
             .collect();
         assert!(supersedes.is_empty(), "{supersedes:?}");
+    }
+
+    /// A Queued build that `mkFlake` named after its key is marked Failed
+    /// where Kix 0.6 deployed the same definition as `cluster`. Neither its
+    /// own record nor an earlier attempt that failed counts as a deploy under
+    /// the new name.
+    #[tokio::test]
+    async fn a_queued_build_under_a_new_name_fails_until_the_name_has_deployed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut record = queued(dir.path(), Some(HERE), None);
+        let index = json!({
+            "cluster": "a",
+            "nameFromFlakeKey": true,
+            "kubernetes": { "uid": HERE },
+            "packages": {},
+        });
+        std::fs::write(dir.path().join("kix-packages.json"), index.to_string()).unwrap();
+        record["status"] = json!({ "phase": PHASE_QUEUED });
+        record["metadata"]["labels"]["app.kubernetes.io/managed-by"] = json!("kix");
+        let other = |name: &str, cluster: &str, phase: &str| {
+            json!({
+                "apiVersion": keys::API_VERSION,
+                "kind": "Activation",
+                "metadata": {
+                    "name": name,
+                    "labels": { "app.kubernetes.io/managed-by": "kix", (keys::CLUSTER_LABEL): cluster },
+                },
+                "status": { "phase": phase },
+            })
+        };
+        let api = FakeApi::new(vec![
+            kube_system(HERE),
+            other("cluster-1", "cluster", PHASE_ACTIVE),
+            other("a-failed", "a", PHASE_FAILED),
+            record.clone(),
+        ]);
+        let (result, after) = reconcile_on(&api, record).await;
+        result.unwrap();
+        assert_eq!(after["status"]["phase"], PHASE_FAILED);
+        let reason = after["status"]["failure"]["reason"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            reason.starts_with("cluster name changed from 'cluster' to 'a'"),
+            "{reason}"
+        );
     }
 
     /// A Queued build whose version came from a platform's interface file

@@ -725,9 +725,7 @@ in
             # The compactor's bucket guard refuses a later `bucketFrom`, so
             # the other components roll out only once it has let the
             # compactor start.
-            requires =
-              lib.optional (self.storeEgress != null) self.storeEgress
-              ++ lib.optional (component != "compactor") self.compactor;
+            requires = [ self.storeEgress ] ++ lib.optional (component != "compactor") self.compactor;
             spec = {
               inherit replicas;
               selector.matchLabels = componentSelector component;

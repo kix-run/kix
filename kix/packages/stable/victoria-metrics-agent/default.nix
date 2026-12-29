@@ -297,7 +297,7 @@ in
 
         root = {
           resource = self.vmAgent;
-          requires = lib.optional (self.agentEgress != null) self.agentEgress;
+          requires = [ self.agentEgress ];
           out = {
             version = kix.image.version config.image;
             # Operand pods are operator-created; image not in any Kix manifest.

@@ -440,7 +440,7 @@ in
         root = {
           resource = self.service;
           out.version = kix.image.version config.image;
-          requires = builtins.filter (part: part != null) [
+          requires = [
             self.deployment
             self.providerEgress
           ];

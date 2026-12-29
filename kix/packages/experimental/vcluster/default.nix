@@ -1672,15 +1672,14 @@ in
 
           root = {
             resource = self.service;
-            requires =
-              builtins.filter (r: r != null) [
-                self.controlPlane
-                self.headlessService
-                self.etcd
-                self.etcdService
-                self.kubeconfig
-              ]
-              ++ builtins.filter (p: p != null) (builtins.attrValues self.plumbing);
+            requires = [
+              self.controlPlane
+              self.headlessService
+              self.etcd
+              self.etcdService
+              self.kubeconfig
+            ]
+            ++ builtins.attrValues self.plumbing;
             out =
               kix.contracts.experimental.cluster.check scope {
                 inherit inClusterEndpoint;

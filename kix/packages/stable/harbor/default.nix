@@ -864,7 +864,7 @@ in
         # other part refers to the exporter Service, so it is listed too.
         root = {
           resource = if self.route != null then self.route else self.coreService;
-          requires = builtins.filter (r: r != null) [
+          requires = [
             self.coreDeployment
             self.jobserviceDeployment
             self.exporterService

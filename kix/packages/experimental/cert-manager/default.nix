@@ -364,7 +364,7 @@ in
       {
         root = {
           resource = self.controllerDeployment;
-          requires = lib.filter (r: r != null) ([
+          requires = [
             self.controllerServiceAccount
             self.controllerService
             # Aggregated by label; nothing else depends on them.
@@ -380,7 +380,7 @@ in
             self.cainjectorServiceAccount
             self.cainjectorService
             self.cainjectorDeployment
-          ]);
+          ];
           postHooks = [ self.apiCheck ];
           out = {
             version = kix.image.version config.image;
