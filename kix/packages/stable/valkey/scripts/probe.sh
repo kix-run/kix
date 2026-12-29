@@ -1,8 +1,10 @@
 #!/bin/sh
 # Container probes. $1 is the mode:
 #   liveness   valkey-server answers PONG, or is loading its dataset
-#              (LOADING) or is a replica without a primary (MASTERDOWN), or
-#              the start script still waits for the Sentinels
+#              (LOADING), is a replica without a primary (MASTERDOWN), or
+#              cannot write to its volume (MISCONF), or the start script still
+#              waits for the Sentinels. A server that cannot write still
+#              answers reads, and a restart does not free a full volume.
 #   readiness  valkey-server answers PONG
 #   sentinel   Sentinel answers PONG, and the addresses of the other pods are
 #              kept up to date
@@ -38,7 +40,7 @@ sentinel:PONG)
     reply="follow_peers has not updated the addresses of the other pods for a minute"
     ;;
 *:PONG) exit 0 ;;
-liveness:*LOADING* | liveness:*MASTERDOWN*) exit 0 ;;
+liveness:*LOADING* | liveness:*MASTERDOWN* | liveness:MISCONF*) exit 0 ;;
 liveness:*)
     . /opt/valkey/lib.sh
     [ ! -e "$WAITING" ] || exit 0

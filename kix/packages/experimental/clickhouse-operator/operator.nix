@@ -108,6 +108,8 @@ let
             { "zookeeper/*" = "no"; }
             { "files/*.xml" = "yes"; }
             { "files/config.d/*.xml" = "yes"; }
+            # clickhouse-cluster writes its server settings as YAML.
+            { "files/config.d/*.yaml" = "yes"; }
             { "files/config.d/*dict*.xml" = "no"; }
             { "files/config.d/*no_restart*" = "no"; }
             { "profiles/default/background_*_pool_size" = "yes"; }

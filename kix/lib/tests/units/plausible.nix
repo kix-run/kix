@@ -158,6 +158,7 @@ let
       "system.columns" = [ "SELECT" ];
       "system.functions" = [ "SELECT" ];
       "system.clusters" = [ "SELECT" ];
+      "system.macros" = [ "SELECT" ];
     };
   };
 
