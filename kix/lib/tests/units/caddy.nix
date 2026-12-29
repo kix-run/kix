@@ -176,6 +176,18 @@ in
             ];
           };
         };
+      bounds =
+        config:
+        let
+          inherit
+            (byName "caddy" (ofKind "HorizontalPodAutoscaler" (manifests (clusterAt "node" config { }))))
+            spec
+            ;
+        in
+        [
+          spec.minReplicas
+          spec.maxReplicas
+        ];
       maximumOf =
         cluster: (byName "caddy" (ofKind "HorizontalPodAutoscaler" (manifests cluster))).spec.maxReplicas;
       got = {
@@ -191,10 +203,12 @@ in
         node = maximumOf (clusterAt "node" { } { });
         set = maximumOf (clusterAt "node" { hpa.maxReplicas = 4; } { });
         minimumOverZones = evalFails (clusterAt "zone" { hpa.minReplicas = 4; } { });
-        minimumFollowsReplicas =
-          (byName "caddy" (
-            ofKind "HorizontalPodAutoscaler" (manifests (clusterAt "node" { replicas = 5; } { }))
-          )).spec.minReplicas;
+        minimumFollowsReplicas = bounds { replicas = 5; };
+        manyReplicas = bounds { replicas = 15; };
+        belowASetMaximum = bounds {
+          replicas = 5;
+          hpa.maxReplicas = 3;
+        };
       };
     in
     got == {
@@ -203,7 +217,18 @@ in
       node = 10;
       set = 4;
       minimumOverZones = true;
-      minimumFollowsReplicas = 5;
+      minimumFollowsReplicas = [
+        5
+        10
+      ];
+      manyReplicas = [
+        15
+        15
+      ];
+      belowASetMaximum = [
+        3
+        3
+      ];
     }
     || throw "caddy maxReplicas: ${builtins.toJSON got}";
 }
