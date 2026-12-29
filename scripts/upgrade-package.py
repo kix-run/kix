@@ -9,9 +9,9 @@ It uses only the standard library, and `git`, `nix`, `kind`, and `kubectl`.
 
 `read` prints about two pages: the published advisories that the update fixes
 or does not fix, the lines of upstream's notes that often matter, the changes
-that upstream marks as breaking, the files that changed in groups, the changed fields of the
-package's vendored definitions, and what to check again in the package. The
-full texts are in the folder, and each part names its file.
+that upstream marks as breaking, the files that changed in groups, the changed
+fields of the package's vendored definitions, and what to check again in the
+package. The full texts are in the folder, and each part names its file.
 
     upgrade-package.py test <cluster> <old commit> [--with <patch>] [--only-old]
                        [--name <kind name>] [--kubeconfig <file>] [--out <folder>]
