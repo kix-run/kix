@@ -198,7 +198,8 @@ let
   # system.parts and system.tables, LocationsSync reads system.tables, and
   # migration 20240502115822 reads system.columns. On more than one
   # replica, Plausible's migrations run DDL with ON CLUSTER (CLUSTER), and
-  # replicate.py reads system.functions and system.clusters. The grants
+  # replicate.py reads system.functions and system.clusters, and
+  # system.macros through getMacro. The grants
   # are asked of every server, because an injection cannot read the
   # replica count it would depend on.
   requiredGrants = {
@@ -213,6 +214,7 @@ let
     "system.columns" = [ "SELECT" ];
     "system.functions" = [ "SELECT" ];
     "system.clusters" = [ "SELECT" ];
+    "system.macros" = [ "SELECT" ];
   };
 in
 {
