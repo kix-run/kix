@@ -1154,7 +1154,6 @@ in
                   )
                 ];
               };
-              requires = [ self.gateway ];
             }
           else
             null;

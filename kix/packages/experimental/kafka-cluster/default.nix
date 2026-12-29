@@ -884,7 +884,6 @@ in
                   // lib.optionalAttrs (config.metrics.interval != null) { inherit (config.metrics) interval; }
                 ) ports;
               };
-              requires = [ self.cluster ];
             }
           else
             null;

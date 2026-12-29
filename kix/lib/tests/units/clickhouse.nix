@@ -538,6 +538,29 @@ in
     )
     || throw "clickhouse metrics ports: the containers declare ${builtins.toJSON found}";
 
+  # The monitors do not wait for the servers and Keeper to be ready. The down
+  # alert would otherwise fire during a slow rollout, because the alert rules
+  # wait for neither and find no `up` series until the monitor exists.
+  clickhouse-monitors-do-not-wait-for-pods =
+    let
+      cluster = replicated { modules = [ withPrometheus ]; };
+      waits =
+        instance: part:
+        lib.hasInfix
+          (builtins.unsafeDiscardStringContext cluster.instances.db.${instance}.raw.${part}.out.identityHash)
+          (byName instance (ofKind "PodMonitor" (manifests cluster)))
+          .metadata.annotations.${kixKeys.dependsOn};
+      found = {
+        servers = waits "ch" "installation";
+        keeper = waits "keeper" "keeper";
+      };
+    in
+    found == {
+      servers = false;
+      keeper = false;
+    }
+    || throw "clickhouse monitors: these wait for their pods to be ready: ${builtins.toJSON found}";
+
   # The contract requires `replicas` as a string of digits from 1: missing,
   # an integer, and "0" each give one problem; "2" gives none.
   clickhouse-contract-replicas =

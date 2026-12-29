@@ -391,7 +391,6 @@ in
                     )
                   ];
                 };
-                requires = [ self.keeper ];
               }
             else
               null;

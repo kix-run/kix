@@ -564,7 +564,6 @@ in
                     )
                   ];
                 };
-                requires = [ self.cluster ];
               }
             else
               null;
