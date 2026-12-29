@@ -139,8 +139,6 @@ let
             requires = [
               self.scratch
               self.halted
-            ]
-            ++ builtins.filter (p: p != null) [
               self.importer
               self.cloner
             ];

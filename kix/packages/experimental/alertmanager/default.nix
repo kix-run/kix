@@ -452,8 +452,6 @@ in
         requires = [
           self.serviceAccount
           self.alertmanager
-        ]
-        ++ builtins.filter (p: p != null) [
           self.configSecret
           self.egress
           self.peerIngress

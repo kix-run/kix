@@ -695,7 +695,7 @@ in
 
         root = {
           resource = self.service;
-          requires = builtins.filter (part: part != null) [
+          requires = [
             self.storeEgress
           ];
           out = kix.contracts.experimental.otlpEndpoint.check scope {

@@ -757,19 +757,17 @@ in
 
         root = {
           resource = self.deployment;
-          requires = builtins.filter (r: r != null) (
-            [
-              self.webhookService
-              self.webhookDeployment
-              self.certControllerDeployment
-              self.metricsService
-              self.certControllerMetricsService
-              self.topologyPolicyBinding
-              self.existingDataPolicyBinding
-              self.webhookIngressPolicy
-            ]
-            ++ builtins.attrValues self.leaderElectionRole
-          );
+          requires = [
+            self.webhookService
+            self.webhookDeployment
+            self.certControllerDeployment
+            self.metricsService
+            self.certControllerMetricsService
+            self.topologyPolicyBinding
+            self.existingDataPolicyBinding
+            self.webhookIngressPolicy
+          ]
+          ++ builtins.attrValues self.leaderElectionRole;
           postHooks = [ self.webhookCheck ];
           out = {
             crds = {

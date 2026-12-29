@@ -221,8 +221,6 @@ in
           resource = self.operatorDeployment;
           requires = [
             self.operatorServiceAccount
-          ]
-          ++ builtins.filter (p: p != null) [
             self.operatorService
           ];
           out = {

@@ -467,7 +467,7 @@ in
         inherit labels;
         # The owner must exist before the instance manager creates the
         # database.
-        requires = lib.optional (self.role != null) self.role;
+        requires = [ self.role ];
         spec = {
           cluster.name = cluster.clusterName;
           name = dbName;

@@ -74,9 +74,7 @@ let
         else
           [ ];
       suffix = ".${group}";
-      names = builtins.filter (lib.hasSuffix suffix) (
-        builtins.concatMap crdNameOf (builtins.filter builtins.isAttrs r.requires)
-      );
+      names = builtins.filter (lib.hasSuffix suffix) (builtins.concatMap crdNameOf r.requires);
     in
     if names == [ ] then null else lib.removeSuffix suffix (builtins.head names);
 

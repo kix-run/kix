@@ -625,7 +625,7 @@ build = { self, scope, kix, ... }: {
   };
   root = {
     resource = self.cluster;
-    requires = builtins.filter (p: p != null) [ self.replicasEgress ];
+    requires = [ self.replicasEgress ];
   };
 };
 ```
@@ -642,7 +642,7 @@ build = { self, scope, kix, ... }: {
 | `outside` | list | `[ ]` | What the pods reach outside the cluster over TCP. An entry is a port (`443`), or `{ hosts; port; }` when the package knows the host, such as `{ hosts = [ "smtp.example.com" ]; port = 587; }`. The rule allows any address on the port. With [`networkPolicy.namedHosts`](/docs/reference/cluster-configuration/#network-policy) it allows only `hosts`, unless one of them is an IP address. Kix adds it after `egress`. |
 | `egressIntents` | list | `[ ]` | Other egress rules, in the form of [`meta.network.intents`](/docs/reference/package-anatomy/#metanetwork), such as `{ to = "internet"; ports = [ { port = 443; } ]; }`. Kix adds them after `outside`. |
 
-`kix.operandPolicy` returns `null` when the cluster has no network policy enforcer, when `networkPolicy.namespaces` excludes the instance's namespace, or when `networkPolicy.directions` filters out every rule. Filter out `null` values before adding policies to `root.requires`. Because Kix evaluates `ingress` and `egress` lazily only when an enforcer is present, those lists can reference `scope.networkPolicyEnforcer.netpol` directly without a null check.
+`kix.operandPolicy` returns `null` when the cluster has no network policy enforcer, when `networkPolicy.namespaces` excludes the instance's namespace, or when `networkPolicy.directions` filters out every rule. `root.requires` skips `null`, so list the policy there without a check. Because Kix evaluates `ingress` and `egress` lazily only when an enforcer is present, those lists can reference `scope.networkPolicyEnforcer.netpol` directly without a null check.
 
 Passing a resource in `operandOf` does not add a deploy-order dependency. `kix deploy` can apply the policy before that resource so the new pods have network access as soon as they start.
 

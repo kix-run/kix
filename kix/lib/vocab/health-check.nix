@@ -90,7 +90,10 @@ in
       # template. That annotation already makes the Job depend on the
       # resource, so only the required values without a content hash stay
       # in `requires`.
-      required = resourcesIn (requires ctx);
+      required = resourcesIn {
+        inherit (scope) fail;
+        list = "`requires` of kix.healthCheck";
+      } (requires ctx);
       hasContentHash = r: (r.out or { }) ? contentHash;
       checkedRequired = builtins.filter (
         r: hasContentHash r && r.outPath or null != rootRes.outPath

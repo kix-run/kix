@@ -56,6 +56,7 @@ let
     ;
   inherit (import_) evaluateImportInstance;
   inherit (import ./instance-of.nix { inherit lib; }) checkInstanceOf;
+  inherit (import ../core/resource.nix { inherit lib; }) resourcesIn;
   availabilityLib = import ../core/availability.nix { inherit lib; };
   availabilityChecks = import ./availability.nix { inherit lib; };
   packageLib = import ../core/package.nix { inherit lib; };
@@ -357,13 +358,21 @@ in
               fix = "Set `root = self.<part>;` or `root = { resource = self.<part>; requires = [ ... ]; };` in the package's `build`.";
             };
 
+        # Return the resources in one of the lists of `root`.
+        rootList =
+          field:
+          resourcesIn {
+            inherit (scope') fail;
+            list = "`root.${field}`";
+          } (if rawRoot ? resource then rawRoot.${field} or [ ] else [ ]);
+
         # Monitor and rule objects reference nothing else in the instance,
         # so the PackageInstance requires them directly. Matching by kind
         # also covers a part a partsOverlay replaces and a PodMonitor a
         # package builds itself.
         packageRequires =
           let
-            declared = if rawRoot ? resource then rawRoot.requires or [ ] else [ ];
+            declared = rootList "requires";
             declaredPaths = map (r: builtins.unsafeDiscardStringContext (r.outPath or "")) declared;
             monitorKinds = [
               "ServiceMonitor"
@@ -385,7 +394,7 @@ in
           in
           declared ++ monitorParts;
 
-        postHooks = if rawRoot ? resource then rawRoot.postHooks or [ ] else [ ];
+        postHooks = rootList "postHooks";
 
         packageOut = if rawRoot ? resource then rawRoot.out or { } else { };
 

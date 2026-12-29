@@ -931,8 +931,6 @@ in
           requires = [
             self.webhookService
             self.ingressClass
-          ]
-          ++ builtins.filter (r: r != null) [
             self.gatewayClassAlb
             self.gatewayClassNlb
             self.metricsService

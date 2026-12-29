@@ -389,7 +389,7 @@ in
             ;
         };
 
-        policies = builtins.filter (p: p != null) (builtins.attrValues self.proxyPolicies);
+        policies = builtins.attrValues self.proxyPolicies;
       in
       {
         serviceAccount = scope.mkResource {

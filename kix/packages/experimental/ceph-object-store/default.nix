@@ -233,8 +233,6 @@ in
         inherit name;
         requires = [
           cephCluster
-        ]
-        ++ builtins.filter (r: r != null) [
           self.gatewayIngress
           self.operatorEgress
         ];
@@ -318,8 +316,8 @@ in
         resource = self.store;
         requires = [
           self.service
-        ]
-        ++ lib.optional (self.dashboardEgress != null) self.dashboardEgress;
+          self.dashboardEgress
+        ];
         out = {
           host = self.service.out.fqdn;
           inherit (self.service.out) port;

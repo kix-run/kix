@@ -1133,8 +1133,6 @@ in
             self.controllers
             self.brokers
             self.bootstrapService
-          ]
-          ++ builtins.filter (r: r != null) [
             self.kafkaPolicy
             self.entityOperatorPolicy
             self.cruiseControlPolicy

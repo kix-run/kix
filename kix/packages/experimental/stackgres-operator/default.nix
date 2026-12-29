@@ -1013,7 +1013,7 @@ in
             self.operatorService
           ]
           ++ builtins.attrValues self.clusterRole
-          ++ builtins.filter (r: r != null) [ self.metricsService ];
+          ++ [ self.metricsService ];
           postHooks = [ self.webhookCheck ];
           out = {
             version = kix.image.version config.image;

@@ -39,10 +39,28 @@ rec {
   orderTarget =
     dep: if builtins.isAttrs dep && (dep._type or "") == "k8s-instance" then dep._deployRoot else dep;
 
-  # Return the resources that the entries of a `requires` or `extraDeps` list
-  # stand for. Kix skips the other entries, such as strings.
+  # Return the resources that the entries of `deps` stand for. `list` names
+  # the list in errors, such as "`requires` of Job 'migrate'". An entry may be
+  # null, for a part that the package leaves out.
   resourcesIn =
-    deps: builtins.filter (dep: builtins.isAttrs dep && dep ? outPath) (map orderTarget deps);
+    { fail, list }:
+    deps:
+    map (
+      dep:
+      if builtins.isAttrs dep && dep ? outPath then
+        dep
+      else
+        fail {
+          id = "K1631";
+          message = "${list} has an entry that is not a resource: ${
+            if builtins.isAttrs dep then
+              "a set with the attributes ${lib.concatStringsSep ", " (builtins.attrNames dep)}"
+            else
+              "a value of type ${builtins.typeOf dep}"
+          }.";
+          fix = "List resources and dependencies, such as `self.deployment`. To list every resource of a set, use builtins.attrValues. An entry can also be null.";
+        }
+    ) (builtins.filter (dep: dep != null) (map orderTarget deps));
 
   facts = import ./facts.nix { inherit lib; };
 
@@ -348,8 +366,14 @@ rec {
       dataVersion ? null,
     }@args:
     let
-      requires = map orderTarget (args.requires or [ ]);
-      extraDeps = map orderTarget (args.extraDeps or [ ]);
+      listed =
+        argument:
+        resourcesIn {
+          inherit fail;
+          list = "`${argument}` of ${kind} '${name}'";
+        };
+      requires = listed "requires" (args.requires or [ ]);
+      extraDeps = listed "extraDeps" (args.extraDeps or [ ]);
 
       # A spec the caller passes is rendered even when empty, because some
       # kinds require the field (StackGres SGPoolingConfig, SGScript). A
@@ -526,19 +550,13 @@ rec {
       # A custom resource's controllers are in `requires` too. Their entries
       # say `controller:` instead of `requires:`, so the deploy can name the
       # controller when the resource's delete does not finish.
-      controllerHashes = map extractStoreHash (
-        resourcesIn (if _crd == null then [ ] else _crd.controllers or [ ])
-      );
+      controllerHashes = map extractStoreHash (if _crd == null then [ ] else _crd.controllers or [ ]);
       controllerEntries = map (hash: "controller:${hash}") controllerHashes;
-      requiresResources = resourcesIn requires;
       requiresEntries = map (hash: "requires:${hash}") (
-        builtins.filter (hash: !(builtins.elem hash controllerHashes)) (
-          map extractStoreHash requiresResources
-        )
+        builtins.filter (hash: !(builtins.elem hash controllerHashes)) (map extractStoreHash requires)
       );
 
-      extraResources = resourcesIn extraDeps;
-      extraEntries = map (dep: "extra:${extractStoreHash dep}") extraResources;
+      extraEntries = map (dep: "extra:${extractStoreHash dep}") extraDeps;
 
       depEntries = implicitEntries ++ requiresEntries ++ controllerEntries ++ extraEntries;
 
@@ -631,9 +649,7 @@ rec {
       manifestJsonStamped = builtins.toJSON rawManifestStamped;
 
       allDeps = requires ++ extraDeps;
-      depContexts = builtins.foldl' (
-        acc: dep: if builtins.isAttrs dep && dep ? outPath then acc // builtins.getContext "${dep}" else acc
-      ) { } allDeps;
+      depContexts = builtins.foldl' (acc: dep: acc // builtins.getContext "${dep}") { } allDeps;
 
       storeReferenceContexts = builtins.foldl' (
         acc: file: acc // builtins.getContext "${file}"

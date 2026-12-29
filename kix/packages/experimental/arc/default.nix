@@ -671,7 +671,7 @@ in
             self.serviceAccount
           ]
           ++ builtins.attrValues self.crds
-          ++ builtins.filter (r: r != null) [
+          ++ [
             self.metricsService
             self.listenerEgress
           ];

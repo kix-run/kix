@@ -582,8 +582,6 @@ in
         resource = self.deployment;
         requires = [
           self.service
-        ]
-        ++ builtins.filter (r: r != null) [
           self.operatorIngress
           self.operatorEgress
         ]

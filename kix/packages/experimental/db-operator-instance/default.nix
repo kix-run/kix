@@ -272,7 +272,7 @@ in
         dbInstance = scope.mkCR crds.DbInstance {
           inherit name spec;
           # The operator logs in before it reports the DbInstance ready.
-          requires = builtins.filter (r: r != null) [ self.operatorEgress ];
+          requires = [ self.operatorEgress ];
         };
 
         # The server's out with the DbInstance added to each value, and its

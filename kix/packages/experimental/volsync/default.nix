@@ -418,7 +418,7 @@ in
           builtins.seq checks {
             replicationSource = consumerScope.mkCR self.crds.replicationSources {
               inherit name spec;
-              requires = requires ++ lib.optional (egress != null) egress;
+              requires = requires ++ [ egress ];
             };
             inherit egress;
           };
