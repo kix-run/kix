@@ -811,9 +811,9 @@ in
               inherit scope;
               option = what;
               locked = [
-                [ "targetRef" ]
-                [ "targetRefs" ]
-                [ "targetSelectors" ]
+                "targetRef"
+                "targetRefs"
+                "targetSelectors"
               ];
             }
             {
@@ -982,20 +982,8 @@ in
               inherit scope;
               option = "proxySpec";
               locked = [
-                [
-                  "provider"
-                  "kubernetes"
-                  "envoyDeployment"
-                  "container"
-                  "image"
-                ]
-                [
-                  "provider"
-                  "kubernetes"
-                  "envoyDeployment"
-                  "pod"
-                  "topologySpreadConstraints"
-                ]
+                "provider.kubernetes.envoyDeployment.container.image"
+                "provider.kubernetes.envoyDeployment.pod.topologySpreadConstraints"
               ];
             } proxyBase config.proxySpec;
         proxyReplicas = proxyMerged.provider.kubernetes.envoyDeployment.replicas or 1;

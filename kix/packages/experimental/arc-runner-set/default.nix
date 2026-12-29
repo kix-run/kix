@@ -76,25 +76,13 @@ let
 
   # Paths of the runner set spec that options and dependencies set.
   locked = [
-    [ "githubConfigUrl" ]
-    [ "githubConfigSecret" ]
-    [ "minRunners" ]
-    [ "maxRunners" ]
-    [
-      "template"
-      "spec"
-      "serviceAccountName"
-    ]
-    [
-      "template"
-      "spec"
-      "automountServiceAccountToken"
-    ]
-    [
-      "template"
-      "spec"
-      "priorityClassName"
-    ]
+    "githubConfigUrl"
+    "githubConfigSecret"
+    "minRunners"
+    "maxRunners"
+    "template.spec.serviceAccountName"
+    "template.spec.automountServiceAccountToken"
+    "template.spec.priorityClassName"
   ];
 in
 {

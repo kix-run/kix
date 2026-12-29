@@ -339,8 +339,8 @@ in
               inherit scope;
               option = "sgConfig";
               locked = [
-                [ "containerRegistry" ]
-                [ "imagePullPolicy" ]
+                "containerRegistry"
+                "imagePullPolicy"
               ];
             }
             (

@@ -149,13 +149,9 @@ in
               {
                 inherit scope;
                 locked = [
-                  [ "storageClassName" ]
-                  [ "accessModes" ]
-                  [
-                    "resources"
-                    "requests"
-                    "storage"
-                  ]
+                  "storageClassName"
+                  "accessModes"
+                  "resources.requests.storage"
                 ];
               }
               {

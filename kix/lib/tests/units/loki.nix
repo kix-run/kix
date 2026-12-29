@@ -138,8 +138,18 @@ let
   evalCaughtFull = helpers.loadCaughtFull ../../eval {
     inherit lib k8s;
     self = ../../../..;
-    kixlib = helpers.loadCaughtFull ../../vocab { inherit lib; };
+    kixlib = caughtLib // {
+      # A caught refusal is a value, so the checks after the merge still run.
+      # They need the built-in settings beside it.
+      mergeGuarded =
+        args: base: overrides:
+        let
+          merged = caughtLib.mergeGuarded args base overrides;
+        in
+        if merged ? thrown then base // merged else merged;
+    };
   };
+  caughtLib = helpers.loadCaughtFull ../../vocab { inherit lib; };
   refusalOf =
     args:
     let
@@ -883,6 +893,10 @@ in
       inlineKey = refusalOf (withBucket {
         settings.common.storage.s3.secret_access_key = "inline";
       });
+      # A null block sets no key, so the address of the bucket refuses it.
+      nullBlock = refusalOf (withBucket {
+        settings.common.storage.s3 = null;
+      });
       inlineAddress = refusalOf (withBucket {
         settings.common.storage.s3.endpoint = "https://x.example.net";
       });
@@ -898,6 +912,8 @@ in
       && lib.hasInfix "retention.period" oldRetention.fix
       && lib.hasInfix "credentials" inlineKey.fix
       && lib.hasInfix "AWS_SECRET_ACCESS_KEY" inlineKey.message
+      && lib.hasInfix "come from deps.s3Bucket" nullBlock.message
+      && !(lib.hasInfix "credentials" nullBlock.message)
       && lib.hasInfix "deps.s3Bucket" inlineAddress.fix
     )
     || throw "loki refusal texts: ${

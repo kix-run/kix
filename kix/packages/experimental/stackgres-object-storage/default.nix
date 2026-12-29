@@ -403,35 +403,18 @@ in
       spec = kix.mergeGuarded {
         inherit scope;
         locked = [
-          [ "type" ]
-          [
-            config.type
-            "bucket"
-          ]
+          "type"
+          "${config.type}.bucket"
         ]
         # With the ambient field, StackGres requires gcs to omit the
         # selectors and ignores them for s3.
         ++ (
           if ambient then
-            [
-              [
-                config.type
-                t.block
-                "secretKeySelectors"
-              ]
-            ]
+            [ "${config.type}.${t.block}.secretKeySelectors" ]
           else
-            map (s: [
-              config.type
-              t.block
-              "secretKeySelectors"
-              s
-            ]) (builtins.attrNames keys)
+            map (s: "${config.type}.${t.block}.secretKeySelectors.${s}") (builtins.attrNames keys)
         )
-        ++ lib.optional inCluster [
-          config.type
-          "endpoint"
-        ];
+        ++ lib.optional inCluster "${config.type}.endpoint";
       } base config.extraSpec;
 
       endpoint = spec.${config.type}.endpoint or null;

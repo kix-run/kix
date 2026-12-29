@@ -512,18 +512,9 @@ in
               # access_management are what lets clickhouse-database in,
               # and the rest have an option of their own.
               locked = [
-                [
-                  "configuration"
-                  "zookeeper"
-                ]
-                [
-                  "configuration"
-                  "clusters"
-                ]
-                [
-                  "configuration"
-                  "files"
-                ]
+                "configuration.zookeeper"
+                "configuration.clusters"
+                "configuration.files"
                 [
                   "configuration"
                   "users"
@@ -539,36 +530,16 @@ in
                   "users"
                   "default/access_management"
                 ]
-                [
-                  "templates"
-                  "podTemplates"
-                ]
+                "templates.podTemplates"
                 # A pod template named elsewhere, a host template, or a
                 # ClickHouseInstallationTemplate could give the pods a
                 # template without the spread.
-                [
-                  "defaults"
-                  "templates"
-                  "podTemplate"
-                ]
-                [
-                  "defaults"
-                  "templates"
-                  "hostTemplate"
-                ]
-                [
-                  "templates"
-                  "hostTemplates"
-                ]
-                [ "useTemplates" ]
-                [
-                  "templates"
-                  "volumeClaimTemplates"
-                ]
-                [
-                  "templates"
-                  "serviceTemplates"
-                ]
+                "defaults.templates.podTemplate"
+                "defaults.templates.hostTemplate"
+                "templates.hostTemplates"
+                "useTemplates"
+                "templates.volumeClaimTemplates"
+                "templates.serviceTemplates"
               ];
             } baseSpec config.extraSpec;
           };

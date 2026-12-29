@@ -461,9 +461,9 @@ in
                   inherit scope;
                   option = "diskPools.${poolName}.extraSpec";
                   locked = [
-                    [ "node" ]
-                    [ "disks" ]
-                    [ "encryptionConfig" ]
+                    "node"
+                    "disks"
+                    "encryptionConfig"
                   ];
                 }
                 (

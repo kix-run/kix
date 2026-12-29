@@ -106,7 +106,7 @@ let
     attrs:
     lib.concatLists (
       lib.mapAttrsToList (
-        k: v: if builtins.isAttrs v && v != { } then map (p: [ k ] ++ p) (leafPaths v) else [ [ k ] ]
+        k: v: if builtins.isAttrs v && v != { } then map (p: "${k}.${p}") (leafPaths v) else [ k ]
       ) attrs
     );
 
@@ -209,111 +209,69 @@ let
 
   lockedPaths =
     { onBucket, ring }:
+    let
+      moved = path: {
+        inherit path;
+        id = "K1417";
+        reason = "Loki would move its files off the PersistentVolumeClaim, or use another store than the package's.";
+        fix = "Remove it from settings. To store logs in an S3 bucket, connect deps.s3Bucket and set bucketFrom.";
+      };
+    in
     [
       # Consumers read whether to send a tenant from the instance's `out`.
       {
-        path = [ "auth_enabled" ];
+        path = "auth_enabled";
         use = "tenants.enabled";
       }
       # The Services, the probes, and `out` use httpPort.
-      [
-        "server"
-        "http_listen_port"
-      ]
+      "server.http_listen_port"
       # Every path Loki writes derives from `path_prefix` on the claim. The
       # only other writable path is the /tmp emptyDir, which a restart
       # empties, so these may not point elsewhere.
-      [
-        "common"
-        "path_prefix"
-      ]
-      [
-        "ingester"
-        "wal"
-        "dir"
-      ]
-      [
-        "storage_config"
-        "tsdb_shipper"
-        "active_index_directory"
-      ]
-      [
-        "compactor"
-        "working_directory"
-      ]
-      [
-        "common"
-        "storage"
-        "filesystem"
-      ]
+      "common.path_prefix"
+      (moved "ingester.wal.dir")
+      (moved "storage_config.tsdb_shipper.active_index_directory")
+      (moved "compactor.working_directory")
+      "common.storage.filesystem"
       # Loki's applyStorageConfig (pkg/loki/config_wrapper.go) assigns the
       # last storage block it finds, so either of these replaces the store
       # above without a word.
-      [
-        "common"
-        "storage"
-        "congestion_control"
-      ]
-      [
-        "common"
-        "storage"
-        "object_store"
-      ]
+      (moved "common.storage.congestion_control")
+      (moved "common.storage.object_store")
     ]
     # The ring defaults for every component, which the importing package
     # decides.
     # A component's own ring keys (`ingester.lifecycler.ring`) take
     # precedence over `common` in Loki and are not locked.
     ++ [
-      [
-        "common"
-        "instance_addr"
-      ]
-      [
-        "common"
-        "ring"
-        "kvstore"
-      ]
-      [
-        "common"
-        "replication_factor"
-      ]
+      "common.instance_addr"
+      "common.ring.kvstore"
+      "common.replication_factor"
     ]
     ++ leafPaths ring.addresses
     ++ lib.optionals onBucket (
       # The bucket, its address, and its key come from deps.s3Bucket. The
       # key is read from the environment, so none may be written here.
-      map (key: [
-        "common"
-        "storage"
-        "s3"
-        key
-      ]) (bucketAddressNames ++ bucketKeyNames)
+      map (key: {
+        path = "common.storage.s3.${key}";
+        reason = "it would place S3 credentials in the plain-text ConfigMap. The package passes AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY from deps.s3Bucket instead.";
+        fix = "Remove it from settings, and store the access key in the Secret provided by deps.s3Bucket's credentials.";
+      }) bucketKeyNames
+      ++ map (key: {
+        path = "common.storage.s3.${key}";
+        from = "deps.s3Bucket";
+        fix = "Remove it from settings. To change the bucket or endpoint, configure the provider bound to deps.s3Bucket.";
+      }) bucketAddressNames
       ++ [
         # Loki replaces `storage_config.aws` with `common.storage.s3`, so a
         # value here would be dropped without a word.
-        [
-          "storage_config"
-          "aws"
-        ]
-        [
-          "storage_config"
-          "filesystem"
-        ]
+        "storage_config.aws"
+        "storage_config.filesystem"
         # This switches every store to `storage_config.object_store`, away
         # from the bucket above.
-        [
-          "storage_config"
-          "use_thanos_objstore"
-        ]
-        [
-          "compactor"
-          "delete_request_store"
-        ]
-        [
-          "compactor"
-          "deletion_marker_object_store_prefix"
-        ]
+        "storage_config.use_thanos_objstore"
+        "compactor.delete_request_store"
+        "compactor.deletion_marker_object_store_prefix"
       ]
     );
 
@@ -517,36 +475,6 @@ let
     "insecure"
   ];
 
-  # Data paths that could leave the claim, and storage blocks Loki applies
-  # over the package's store. Refused with K1417 before the merge, so the
-  # error names the change record.
-  newlyLockedPaths = [
-    [
-      "ingester"
-      "wal"
-      "dir"
-    ]
-    [
-      "storage_config"
-      "tsdb_shipper"
-      "active_index_directory"
-    ]
-    [
-      "compactor"
-      "working_directory"
-    ]
-    [
-      "common"
-      "storage"
-      "congestion_control"
-    ]
-    [
-      "common"
-      "storage"
-      "object_store"
-    ]
-  ];
-
   # The first Loki release that accepts every key the built-in settings
   # write: Loki 3.6.23 and older exit at start on
   # `compactor.deletion_marker_object_store_prefix`, which the bucket
@@ -601,12 +529,6 @@ let
       problems = partsOf "problems" ++ builtins.concatMap retentionProblems retentions;
       retentionOff = (config.settings.compactor.retention_enabled or null) == false;
       withStreams = builtins.filter (r: r.streams != [ ]) retentions;
-      s3Settings = config.settings.common.storage.s3 or { };
-      inlineKeys = builtins.filter (k: builtins.isAttrs s3Settings && s3Settings ? ${k}) bucketKeyNames;
-      inlineAddress = builtins.filter (
-        k: builtins.isAttrs s3Settings && s3Settings ? ${k}
-      ) bucketAddressNames;
-      newlyLocked = builtins.filter (path: lib.hasAttrByPath path config.settings) newlyLockedPaths;
     in
     if problems != [ ] then
       scope.fail problems
@@ -625,25 +547,6 @@ let
         option = "settings.limits_config";
         message = "settings sets limits_config.${builtins.head inSettings}, which is now configured through the retention options so Kix can validate retention durations at build time.";
         fix = "Remove it from settings.limits_config, and set retention.period (for limits_config.retention_period) or retention.streams (for limits_config.retention_stream).";
-      }
-    else if newlyLocked != [ ] then
-      scope.fail {
-        id = "K1417";
-        option = "settings";
-        message = "settings sets ${lib.concatStringsSep "." (builtins.head newlyLocked)}, which this package locks so Loki cannot move working files off the PersistentVolumeClaim or override the package's storage backend.";
-        fix = "Remove it from settings. To store logs in an S3 bucket, connect deps.s3Bucket and set bucketFrom.";
-      }
-    else if bucket != null && inlineKeys != [ ] then
-      scope.fail {
-        option = "settings.common.storage.s3";
-        message = "settings sets common.storage.s3.${builtins.head inlineKeys}, which would place S3 credentials in the plain-text ConfigMap. This package injects AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY from deps.s3Bucket instead.";
-        fix = "Remove it from settings, and store the access key in the Secret provided by deps.s3Bucket's credentials.";
-      }
-    else if bucket != null && inlineAddress != [ ] then
-      scope.fail {
-        option = "settings.common.storage.s3";
-        message = "settings sets common.storage.s3.${builtins.head inlineAddress}, which this package configures automatically from deps.s3Bucket.";
-        fix = "Remove it from settings. To change the bucket or endpoint, configure the provider bound to deps.s3Bucket.";
       }
     else
       checkImage config.image (

@@ -85,46 +85,17 @@ let
   ];
 
   locked = [
-    [ "instances" ]
-    [
-      "postgres"
-      "version"
-    ]
-    [
-      "postgres"
-      "extensions"
-    ]
-    [ "sgInstanceProfile" ]
-    [
-      "configurations"
-      "sgPostgresConfig"
-    ]
-    [
-      "configurations"
-      "sgPoolingConfig"
-    ]
-    [
-      "configurations"
-      "backups"
-    ]
-    [
-      "managedSql"
-      "scripts"
-    ]
-    [
-      "pods"
-      "persistentVolume"
-      "size"
-    ]
-    [
-      "pods"
-      "persistentVolume"
-      "storageClass"
-    ]
-    [
-      "pods"
-      "disableConnectionPooling"
-    ]
+    "instances"
+    "postgres.version"
+    "postgres.extensions"
+    "sgInstanceProfile"
+    "configurations.sgPostgresConfig"
+    "configurations.sgPoolingConfig"
+    "configurations.backups"
+    "managedSql.scripts"
+    "pods.persistentVolume.size"
+    "pods.persistentVolume.storageClass"
+    "pods.disableConnectionPooling"
   ];
 
   dropNulls = lib.filterAttrs (_: v: v != null);

@@ -90,14 +90,8 @@ in
         limits_config.deletion_mode = "disabled";
       };
       locked = lib.optionals replicated [
-        [
-          "ruler"
-          "enable_sharding"
-        ]
-        [
-          "limits_config"
-          "deletion_mode"
-        ]
+        "ruler.enable_sharding"
+        "limits_config.deletion_mode"
       ];
       problems = lib.optionals replicated (
         map (t: {

@@ -356,7 +356,7 @@ in
         alertmanagerSpec = kix.mergeGuarded {
           inherit scope;
           option = "alertmanager.extraSpec";
-          locked = map lib.toList [
+          locked = [
             "configSecret"
             "configRawYaml"
             "image"
@@ -371,20 +371,9 @@ in
         vmAlertSpec = kix.mergeGuarded {
           inherit scope;
           locked = [
-            [
-              "datasource"
-              "url"
-            ]
-            [
-              "remoteWrite"
-              "url"
-            ]
-            [
-              "remoteRead"
-              "url"
-            ]
-          ]
-          ++ map lib.toList [
+            "datasource.url"
+            "remoteWrite.url"
+            "remoteRead.url"
             "notifiers"
             "image"
             "replicaCount"

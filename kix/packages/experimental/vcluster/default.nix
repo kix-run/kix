@@ -292,256 +292,93 @@ let
   lockedPaths =
     ha:
     [
-      [
-        "experimental"
-        "syncSettings"
-        "setOwner"
-      ]
-      [
-        "telemetry"
-        "enabled"
-      ]
-      [
-        "sync"
-        "toHost"
-        "networkPolicies"
-        "enabled"
-      ]
-      [
-        "sync"
-        "toHost"
-        "pods"
-        "useSecretsForSATokens"
-      ]
-      [
-        "sync"
-        "toHost"
-        "namespaces"
-      ]
-      [
-        "sync"
-        "fromHost"
-        "storageClasses"
-        "enabled"
-      ]
-      [
-        "sync"
-        "fromHost"
-        "nodes"
-        "enabled"
-      ]
-      [
-        "sync"
-        "fromHost"
-        "nodes"
-        "selector"
-      ]
-      [
-        "policies"
-        "podSecurityStandard"
-      ]
-      [
-        "networking"
-        "replicateServices"
-        "fromHost"
-      ]
-      [
-        "exportKubeConfig"
-        "server"
-      ]
-      [
-        "networking"
-        "advanced"
-        "clusterDomain"
-      ]
-      [
-        "controlPlane"
-        "statefulSet"
-      ]
-      [
-        "controlPlane"
-        "backingStore"
-      ]
-      [
-        "controlPlane"
-        "service"
-      ]
-      [
-        "controlPlane"
-        "proxy"
-        "port"
-      ]
-      [
-        "controlPlane"
-        "coredns"
-        "deployment"
-        "image"
-      ]
-      [
-        "controlPlane"
-        "advanced"
-        "serviceAccount"
-      ]
-      [
-        "controlPlane"
-        "advanced"
-        "workloadServiceAccount"
-      ]
-      [
-        "controlPlane"
-        "coredns"
-        "enabled"
-      ]
-      [
-        "controlPlane"
-        "coredns"
-        "embedded"
-      ]
-      [
-        "controlPlane"
-        "distro"
-        "k8s"
-        "image"
-      ]
-      [
-        "controlPlane"
-        "distro"
-        "k8s"
-        "imagePullPolicy"
-      ]
-      [
-        "controlPlane"
-        "distro"
-        "k8s"
-        "resources"
-      ]
-      [
-        "controlPlane"
-        "distro"
-        "k8s"
-        "securityContext"
-      ]
-      [
-        "exportKubeConfig"
-        "secret"
-      ]
-      [ "privateNodes" ]
-      [ "rbac" ]
+      "experimental.syncSettings.setOwner"
+      "telemetry.enabled"
+      "sync.toHost.networkPolicies.enabled"
+      "sync.toHost.pods.useSecretsForSATokens"
+      "sync.toHost.namespaces"
+      "sync.fromHost.storageClasses.enabled"
+      "sync.fromHost.nodes.enabled"
+      "sync.fromHost.nodes.selector"
+      "policies.podSecurityStandard"
+      "networking.replicateServices.fromHost"
+      "exportKubeConfig.server"
+      "networking.advanced.clusterDomain"
+      "controlPlane.statefulSet"
+      "controlPlane.backingStore"
+      "controlPlane.service"
+      "controlPlane.proxy.port"
+      "controlPlane.coredns.deployment.image"
+      "controlPlane.advanced.serviceAccount"
+      "controlPlane.advanced.workloadServiceAccount"
+      "controlPlane.coredns.enabled"
+      "controlPlane.coredns.embedded"
+      "controlPlane.distro.k8s.image"
+      "controlPlane.distro.k8s.imagePullPolicy"
+      "controlPlane.distro.k8s.resources"
+      "controlPlane.distro.k8s.securityContext"
+      "exportKubeConfig.secret"
+      "privateNodes"
+      "rbac"
     ]
-    ++ lib.optional ha [
-      "controlPlane"
-      "distro"
-      "k8s"
-      "apiServer"
-      "extraArgs"
-    ];
+    ++ lib.optional ha "controlPlane.distro.k8s.apiServer.extraArgs";
 
   # Settings only the chart reads, or features whose RBAC this package does
   # not derive. Each is off in defaults.json.
   refused = [
     {
-      path = [
-        "policies"
-        "resourceQuota"
-        "enabled"
-      ];
+      path = "policies.resourceQuota.enabled";
       reason = "only the upstream vCluster Helm chart reads this setting to create a ResourceQuota, and this package does not render one";
     }
     {
-      path = [
-        "policies"
-        "limitRange"
-        "enabled"
-      ];
+      path = "policies.limitRange.enabled";
       reason = "only the upstream vCluster Helm chart reads this setting to create a LimitRange, and this package does not render one";
     }
     {
-      path = [
-        "policies"
-        "networkPolicy"
-        "enabled"
-      ];
+      path = "policies.networkPolicy.enabled";
       reason = "only the upstream vCluster Helm chart reads this setting to create NetworkPolicies, and Kix generates host network policies instead";
     }
     {
-      path = [
-        "controlPlane"
-        "ingress"
-        "enabled"
-      ];
+      path = "controlPlane.ingress.enabled";
       reason = "only the upstream vCluster Helm chart reads this setting to create an Ingress, and this package does not render one";
     }
     {
-      path = [
-        "controlPlane"
-        "tlsRoute"
-        "enabled"
-      ];
+      path = "controlPlane.tlsRoute.enabled";
       reason = "only the upstream vCluster Helm chart reads this setting to create a TLSRoute, and this package does not render one";
     }
     {
-      path = [
-        "controlPlane"
-        "serviceMonitor"
-        "enabled"
-      ];
+      path = "controlPlane.serviceMonitor.enabled";
       reason = "only the upstream vCluster Helm chart reads this setting to create a ServiceMonitor, and this package does not render one";
     }
     {
-      path = [
-        "controlPlane"
-        "advanced"
-        "podDisruptionBudget"
-        "enabled"
-      ];
+      path = "controlPlane.advanced.podDisruptionBudget.enabled";
       reason = "Kix generates PodDisruptionBudgets from the instance's availability level instead";
     }
     {
-      path = [
-        "sync"
-        "toHost"
-        "customResources"
-      ];
+      path = "sync.toHost.customResources";
       list = true;
       reason = "this package does not generate host RBAC rules for custom resources";
     }
     {
-      path = [
-        "sync"
-        "fromHost"
-        "customResources"
-      ];
+      path = "sync.fromHost.customResources";
       list = true;
       reason = "this package does not generate host RBAC rules for custom resources";
     }
     {
-      path = [
-        "sync"
-        "fromHost"
-        "configMaps"
-        "enabled"
-      ];
+      path = "sync.fromHost.configMaps.enabled";
       reason = "this package does not generate host RBAC rules for ConfigMaps in other namespaces";
     }
     {
-      path = [
-        "sync"
-        "fromHost"
-        "secrets"
-        "enabled"
-      ];
+      path = "sync.fromHost.secrets.enabled";
       reason = "this package does not generate host RBAC rules for Secrets in other namespaces";
     }
     {
-      path = [ "plugins" ];
+      path = "plugins";
       list = true;
       reason = "this package does not generate host RBAC rules for vCluster plugins";
     }
     {
-      path = [
-        "experimental"
-        "nodeMonitors"
-      ];
+      path = "experimental.nodeMonitors";
       list = true;
       reason = "this package does not generate host RBAC rules for ServiceMonitors";
     }
@@ -549,11 +386,7 @@ let
   ++
     map
       (integration: {
-        path = [
-          "integrations"
-          integration
-          "enabled"
-        ];
+        path = "integrations.${integration}.enabled";
         reason = "this package does not generate host RBAC rules for the ${integration} integration";
       })
       [
@@ -1138,7 +971,7 @@ in
           |> lib.recursiveUpdate guarded;
 
         refusals = builtins.filter (
-          r: if r.list or false then nonEmpty (at merged r.path) else isOn (at merged r.path)
+          r: (if r.list or false then nonEmpty else isOn) (at merged (lib.splitString "." r.path))
         ) refused;
 
         # The store follows the `store` option and never the availability
@@ -1357,9 +1190,9 @@ in
         scope.fail (
           storeProblems
           ++ map (r: {
-            option = "settings.${lib.concatStringsSep "." r.path}";
-            message = "`settings.${lib.concatStringsSep "." r.path}` is not supported because ${r.reason}.";
-            fix = "Remove `${lib.concatStringsSep "." r.path}` from `settings`.";
+            option = "settings.${r.path}";
+            message = "`settings.${r.path}` is not supported because ${r.reason}.";
+            fix = "Remove `${r.path}` from `settings`.";
           }) refusals
         )
       else

@@ -237,42 +237,21 @@ let
 
   # The garage.toml paths the package sets, which `settings` may not.
   lockedPaths = [
-    [ "metadata_dir" ]
-    [ "data_dir" ]
-    [ "replication_factor" ]
-    [ "replication_mode" ]
-    [ "rpc_bind_addr" ]
-    [ "rpc_secret" ]
-    [ "rpc_secret_file" ]
-    [ "kubernetes_discovery" ]
-    [
-      "s3_api"
-      "api_bind_addr"
-    ]
-    [
-      "admin"
-      "api_bind_addr"
-    ]
-    [
-      "admin"
-      "admin_token"
-    ]
-    [
-      "admin"
-      "admin_token_file"
-    ]
-    [
-      "admin"
-      "metrics_token"
-    ]
-    [
-      "admin"
-      "metrics_token_file"
-    ]
-    [
-      "admin"
-      "metrics_require_token"
-    ]
+    "metadata_dir"
+    "data_dir"
+    "replication_factor"
+    "replication_mode"
+    "rpc_bind_addr"
+    "rpc_secret"
+    "rpc_secret_file"
+    "kubernetes_discovery"
+    "s3_api.api_bind_addr"
+    "admin.api_bind_addr"
+    "admin.admin_token"
+    "admin.admin_token_file"
+    "admin.metrics_token"
+    "admin.metrics_token_file"
+    "admin.metrics_require_token"
   ];
 
   hardening = {

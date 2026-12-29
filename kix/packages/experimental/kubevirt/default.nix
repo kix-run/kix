@@ -703,13 +703,10 @@ in
         spec = kix.mergeGuarded {
           inherit scope;
           locked = [
-            [
-              "infra"
-              "replicas"
-            ]
-            [ "imagePullPolicy" ]
-            [ "imageRegistry" ]
-            [ "imageTag" ]
+            "infra.replicas"
+            "imagePullPolicy"
+            "imageRegistry"
+            "imageTag"
           ];
         } baseSpec config.extraSpec;
         # The phase stays Deployed while virt-operator moves the operands to

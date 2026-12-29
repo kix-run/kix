@@ -149,16 +149,8 @@ let
     };
 
   generatorPaths = [
-    [
-      "metrics_generator"
-      "storage"
-      "path"
-    ]
-    [
-      "metrics_generator"
-      "storage"
-      "remote_write"
-    ]
+    "metrics_generator.storage.path"
+    "metrics_generator.storage.remote_write"
   ];
 
   lockedPaths =
@@ -168,92 +160,48 @@ let
       metricsGenerator,
     }:
     [
-      [ "target" ]
-      [ "multitenancy_enabled" ]
-      [ "auth_enabled" ]
-      [ "http_api_prefix" ]
-      [
-        "server"
-        "http_listen_port"
-      ]
-      [
-        "distributor"
-        "receivers"
-        "otlp"
-        "protocols"
-        "grpc"
-        "endpoint"
-      ]
-      [
-        "distributor"
-        "receivers"
-        "otlp"
-        "protocols"
-        "http"
-        "endpoint"
-      ]
-      [
-        "live_store"
-        "wal"
-        "path"
-      ]
-      [
-        "live_store"
-        "shutdown_marker_dir"
-      ]
-      [
-        "backend_scheduler"
-        "local_work_path"
-      ]
-      [
-        "storage"
-        "trace"
-        "backend"
-      ]
-      [
-        "storage"
-        "trace"
-        "local"
-        "path"
-      ]
-      [
-        "overrides"
-        "defaults"
-        "compaction"
-        "block_retention"
-      ]
+      "target"
+      "multitenancy_enabled"
+      "auth_enabled"
+      "http_api_prefix"
+      "server.http_listen_port"
+      "distributor.receivers.otlp.protocols.grpc.endpoint"
+      "distributor.receivers.otlp.protocols.http.endpoint"
+      "live_store.wal.path"
+      "live_store.shutdown_marker_dir"
+      "backend_scheduler.local_work_path"
+      "storage.trace.backend"
+      "storage.trace.local.path"
+      "overrides.defaults.compaction.block_retention"
     ]
-    ++ lib.optionals metricsGenerator generatorPaths
-    ++ lib.optional objectStorage [
-      "storage"
-      "trace"
-      "s3"
-      "bucket"
-    ]
+    ++ (
+      if metricsGenerator then
+        generatorPaths
+      else
+        map (path: {
+          inherit path;
+          reason = "it configures the metrics generator, and metricsGenerator.enabled is false.";
+          fix = "Remove it, or set metricsGenerator.enabled = true, which runs the generator and writes to the prometheusServer dependency.";
+        }) (generatorPaths ++ [ "overrides.defaults.metrics_generator.processors" ])
+    )
+    ++
+      map
+        (key: {
+          path = "storage.trace.s3.${key}";
+          reason = "it is a credential, and it would land in the ConfigMap.";
+          fix = "Remove it. The package reads the S3 access keys from the storageCredentials dependency (a secret or secret-ref instance); it has no way to pass an SSE-C key from a Secret.";
+        })
+        [
+          "access_key"
+          "secret_key"
+          "session_token"
+          "sse.encryption_key"
+        ]
+    ++ lib.optional objectStorage "storage.trace.s3.bucket"
     ++ lib.optionals inClusterStore [
-      [
-        "storage"
-        "trace"
-        "s3"
-        "endpoint"
-      ]
-      [
-        "storage"
-        "trace"
-        "s3"
-        "insecure"
-      ]
+      "storage.trace.s3.endpoint"
+      "storage.trace.s3.insecure"
     ];
-
-  s3CredentialPaths = [
-    [ "access_key" ]
-    [ "secret_key" ]
-    [ "session_token" ]
-    [
-      "sse"
-      "encryption_key"
-    ]
-  ];
 
   credentialSelectors = [
     "accessKeyId"
@@ -355,45 +303,12 @@ in
       }:
       let
         backslashes = backslashPaths [ "settings" ] config.settings;
-        s3Settings = config.settings.storage.trace.s3 or { };
-        inlineCredentials = builtins.filter (path: lib.hasAttrByPath path s3Settings) s3CredentialPaths;
-        generatorSettings = lib.optionals (!config.metricsGenerator.enabled) (
-          builtins.filter (path: lib.hasAttrByPath path config.settings) (
-            generatorPaths
-            ++ [
-              [
-                "overrides"
-                "defaults"
-                "metrics_generator"
-                "processors"
-              ]
-            ]
-          )
-        );
         settings =
           if backslashes != [ ] then
             scope.fail {
               option = "settings";
               message = "${lib.concatStringsSep ", " backslashes} holds a backslash. Tempo expands environment variables in its config file and reads a backslash as an escape, which breaks the file.";
               fix = "Remove the backslash from the value.";
-            }
-          else if generatorSettings != [ ] then
-            scope.fail {
-              option = "settings";
-              message = "settings sets ${
-                lib.concatMapStringsSep ", " (lib.concatStringsSep ".") generatorSettings
-              }, which configures the metrics generator while metricsGenerator.enabled is false.";
-              fix = "Remove it, or set metricsGenerator.enabled = true, which runs the generator and writes to the prometheusServer dependency.";
-            }
-          else if inlineCredentials != [ ] then
-            scope.fail {
-              option = "settings";
-              message = "settings sets ${
-                lib.concatMapStringsSep ", " (
-                  path: lib.concatStringsSep "." ([ "storage.trace.s3" ] ++ path)
-                ) inlineCredentials
-              }, a credential that would land in the ConfigMap.";
-              fix = "Remove it. The package reads the S3 access keys from the storageCredentials dependency (a secret or secret-ref instance); it has no way to pass an SSE-C key from a Secret.";
             }
           else
             config.settings;

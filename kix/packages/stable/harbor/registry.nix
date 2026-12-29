@@ -138,26 +138,17 @@ let
   # `out.bucketEndpoint` (default.nix) relies on this.
   driverLocked =
     if onBucket then
-      map
-        (k: [
-          "storage"
-          "s3"
-          k
-        ])
-        [
-          "accesskey"
-          "secretkey"
-          "bucket"
-          "region"
-          "regionendpoint"
-          "secure"
-        ]
+      [
+        "storage.s3.accesskey"
+        "storage.s3.secretkey"
+        "storage.s3.bucket"
+        "storage.s3.region"
+        "storage.s3.regionendpoint"
+        "storage.s3.secure"
+      ]
     else
       [
-        [
-          "storage"
-          "filesystem"
-        ]
+        "storage.filesystem"
       ];
   driverSettings =
     if onBucket then
@@ -195,31 +186,13 @@ let
             inherit scope;
             option = "registry.settings";
             locked = driverLocked ++ [
-              [
-                "redis"
-                "addr"
-              ]
-              [
-                "redis"
-                "db"
-              ]
-              [
-                "redis"
-                "sentinelMasterSet"
-              ]
-              [
-                "redis"
-                "password"
-              ]
-              [
-                "http"
-                "addr"
-              ]
-              [
-                "http"
-                "debug"
-              ]
-              [ "auth" ]
+              "redis.addr"
+              "redis.db"
+              "redis.sentinelMasterSet"
+              "redis.password"
+              "http.addr"
+              "http.debug"
+              "auth"
             ];
           }
           {
