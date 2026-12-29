@@ -535,13 +535,7 @@ in
         );
 
         clusterRoles = scope.rbac.mkClusterRoleSet scope {
-          subjects = [
-            {
-              kind = "ServiceAccount";
-              name = self.serviceAccount.out.name;
-              namespace = ns;
-            }
-          ];
+          subjects = [ self.serviceAccount ];
           roles."${name}-${ns}" = rules;
         };
 
@@ -675,8 +669,8 @@ in
               # Rolls the pod when a Kix-built Secret changes. A secret-ref
               # names a Secret managed outside Kix, which has no content
               # hash, so a rotation does not roll the pod.
-              // lib.optionalAttrs (secret != null && secret.out ? contentHash) {
-                annotations."checksum/provider-credentials" = secret.out.contentHash;
+              // {
+                annotations = kix.checksums { provider-credentials = secret; };
               };
               spec = {
                 serviceAccount = self.serviceAccount;

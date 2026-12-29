@@ -39,13 +39,7 @@ let
 
   authz = group "authorization.k8s.io" [ "subjectaccessreviews" ];
 
-  subjects = [
-    {
-      kind = "ServiceAccount";
-      name = self.webhookServiceAccount.out.name;
-      namespace = ns;
-    }
-  ];
+  subjects = [ self.webhookServiceAccount ];
 
   webhookClusterRoles = mkClusterRoleSet scope {
     inherit subjects labels;

@@ -664,18 +664,16 @@ in
                 selector.matchLabels = scope.selectorLabels;
                 # A changed password or key restarts the pod, which reads
                 # them once at start. A `secret-ref` has no content hash.
-                template.metadata.annotations = lib.filterAttrs (_: v: v != null) {
-                  "checksum/database" = pg.credentials.out.contentHash or null;
-                  "checksum/clickhouse" = ch.credentials.out.contentHash or null;
-                  "checksum/secret-key-base" = skb.out.contentHash or null;
-                  "checksum/smtp" =
-                    if relay != null && relay.credentials != null then
-                      relay.credentials.out.contentHash or null
-                    else
-                      null;
-                  "checksum/replicate" =
-                    if replicated then builtins.substring 0 16 (builtins.hashString "sha256" replicatePy) else null;
-                };
+                template.metadata.annotations =
+                  kix.checksums {
+                    database = pg.credentials;
+                    clickhouse = ch.credentials;
+                    secret-key-base = skb;
+                    smtp = if relay != null then relay.credentials else null;
+                  }
+                  // lib.optionalAttrs replicated {
+                    "checksum/replicate" = builtins.substring 0 16 (builtins.hashString "sha256" replicatePy);
+                  };
                 template.spec = {
                   automountServiceAccountToken = false;
                   # Plausible reads settings such as SMTP_HOST_PORT from the

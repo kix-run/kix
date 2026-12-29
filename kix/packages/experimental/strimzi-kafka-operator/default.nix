@@ -359,13 +359,7 @@ in
           } config.env
         );
 
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
         vendoredRules = role: (scope.rbac.vendored (./rbac + "/clusterrole-${role}.json")).rules;
 
         podLabels = scope.selectorLabels;

@@ -517,9 +517,7 @@ in
                   # server is reached over the network, so its checksum
                   # annotation reruns the Job when the server changes. An
                   # imported server has no content hash.
-                  annotations = lib.filterAttrs (_: v: v != null) {
-                    "checksum/server" = server.contentHash or null;
-                  };
+                  annotations = kix.checksums { server = clickhouse; };
                 };
                 spec = {
                   restartPolicy = "OnFailure";

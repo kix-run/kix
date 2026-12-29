@@ -319,13 +319,7 @@ in
             key
           ]) (builtins.attrNames identityMetadata.podLabels);
 
-        storageClass =
-          if config.persistentVolume.storageClass != null then
-            config.persistentVolume.storageClass
-          else if storageClasses != null then
-            storageClasses.out.storageClassName
-          else
-            null;
+        storageClass = kix.storage.classNameFor config.persistentVolume.storageClass storageClasses;
 
         spread = lib.optionals (config.instances > 1) (
           kix.availability.spreadConstraints {

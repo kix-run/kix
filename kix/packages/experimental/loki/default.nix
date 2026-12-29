@@ -712,13 +712,7 @@ in
         credentials = if onBucket then bucket.out.credentials else null;
         guardRuntime = kix.healthCheck.runtimes.python;
 
-        storageClassName =
-          if config.storage.storageClassName != null then
-            config.storage.storageClassName
-          else if storageClasses != null then
-            storageClasses.out.storageClassName
-          else
-            null;
+        storageClassName = kix.storage.classNameFor config.storage.storageClassName storageClasses;
         storageName = "${storage._meta.namespaceName or scope.namespaceName}/${
           storage._meta.instanceName or "?"
         }";
@@ -945,14 +939,10 @@ in
                 selector.matchLabels = scope.selectorLabels;
                 template = {
                   metadata.labels = podLabel;
-                  metadata.annotations = {
-                    "checksum/config" = self.configMap.out.contentHash;
-                  }
-                  // lib.optionalAttrs onBucket {
-                    "checksum/bucket-guard" = self.guardScript.out.contentHash;
-                  }
-                  // lib.optionalAttrs (credentials != null && credentials.out ? contentHash) {
-                    "checksum/s3-credentials" = credentials.out.contentHash;
+                  metadata.annotations = kix.checksums {
+                    config = self.configMap;
+                    bucket-guard = if onBucket then self.guardScript else null;
+                    s3-credentials = credentials;
                   };
                   spec = {
                     serviceAccount = self.serviceAccount;

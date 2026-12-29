@@ -323,13 +323,7 @@ in
       # reach, and the kubelet's metrics endpoints.
       scrapeRbac = scope.rbac.mkClusterRoleSet scope {
         labels = scope.selectorLabels;
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
         roles.${name} =
           grant [
             (core.nodes |> watch)

@@ -111,6 +111,19 @@ in
       config = lib.mapAttrs (_: lib.mkDefault) defaults;
     };
 
+  # Return the StorageClass a package writes on its claims: `chosen`, the class
+  # the instance sets, else the class of the `storageClasses` dependency. Null
+  # when there is neither, so the claim names no class and the apiserver gives
+  # it the cluster's default.
+  classNameFor =
+    chosen: storageClasses:
+    if chosen != null then
+      chosen
+    else if storageClasses != null then
+      storageClasses.out.storageClassName
+    else
+      null;
+
   # Render `classes` as cluster-scoped StorageClass resources and return
   # `{ resources; storageClassName; }`.
   #

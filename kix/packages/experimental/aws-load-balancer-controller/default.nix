@@ -442,13 +442,7 @@ in
 
         certCrds = certManager.out.crds;
 
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
 
         fromOption = option: {
           from = "the ${option} option";

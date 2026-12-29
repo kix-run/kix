@@ -312,9 +312,9 @@ in
               # pods, which read both once at start. A `secret-ref` has no
               # content hash; an External Secret rolls the pods through
               # reloader's `withReloadOn`.
-              template.metadata.annotations = lib.filterAttrs (_: v: v != null) {
-                "checksum/database" = database.out.credentials.out.contentHash or null;
-                "checksum/encryption-key" = ek.out.contentHash or null;
+              template.metadata.annotations = kix.checksums {
+                database = database.out.credentials;
+                encryption-key = ek;
               };
               template.spec = {
                 automountServiceAccountToken = false;

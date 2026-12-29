@@ -334,13 +334,7 @@ in
         inherit (scope.rbac) mkClusterRoleSet mkRoleSet;
         credentials = controllerCredentials controllerIdentity;
 
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
 
         fromOption = option: {
           from = "the ${option} option";

@@ -659,13 +659,7 @@ in
         # which neither contains, so two instances never share it.
         // lib.optionalAttrs events (
           mkClusterRoleSet scope {
-            subjects = [
-              {
-                kind = "ServiceAccount";
-                name = self.serviceAccount.out.name;
-                namespace = scope.namespaceName;
-              }
-            ];
+            subjects = [ self.serviceAccount ];
             labels = scope.selectorLabels;
             roles.${"${scope.namespaceName}.${name}"} = grant [ (core.events |> watch) ];
           }

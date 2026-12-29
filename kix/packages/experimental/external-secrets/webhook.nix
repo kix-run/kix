@@ -25,7 +25,6 @@ let
     certControllerLabels
     podSecurityContext
     containerSecurityContext
-    subjectsFor
     serviceAccount
     metricsServiceFor
     ;
@@ -54,7 +53,7 @@ let
   # only when the definition has a conversion webhook, which none of
   # the vendored ones has, so it gets no write access to definitions.
   certControllerRbac = mkClusterRoleSet scope {
-    subjects = subjectsFor self.certControllerServiceAccount;
+    subjects = [ self.certControllerServiceAccount ];
     roles."${name}-cert-controller" = grant [
       (apiext.customresourcedefinitions |> watch)
       (admission.validatingwebhookconfigurations |> watch)
@@ -74,7 +73,7 @@ let
   };
 
   certControllerRoles = mkRoleSet scope {
-    subjects = subjectsFor self.certControllerServiceAccount;
+    subjects = [ self.certControllerServiceAccount ];
     roles."${name}-cert-controller" = grant [
       (
         core.secrets

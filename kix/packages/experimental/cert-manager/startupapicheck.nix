@@ -28,13 +28,7 @@ let
   # `check api` creates a CertificateRequest with dry-run, which the webhook
   # must admit.
   apiCheckRoles = mkRoleSet scope {
-    subjects = [
-      {
-        kind = "ServiceAccount";
-        name = self.apiCheckServiceAccount.out.name;
-        namespace = scope.namespaceName;
-      }
-    ];
+    subjects = [ self.apiCheckServiceAccount ];
     inherit labels;
     roles."${name}-startupapicheck:create-cert" = grant [
       (cm.certificaterequests |> allow [ "create" ])

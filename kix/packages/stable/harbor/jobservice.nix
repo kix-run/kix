@@ -41,7 +41,6 @@ let
     ca
     dbCredentials
     valkeySecret
-    checksumOf
     reloadOn
     sslmode
     dbLoginEnv
@@ -51,7 +50,6 @@ let
     registryCtlUrl
     redisUrl
     redisPasswordEnv
-    valkeyChecksum
     componentEnv
     componentSelector
     jobserviceSelector
@@ -208,14 +206,14 @@ in
         replicas = config.jobservice.replicas;
         revisionHistoryLimit = 5;
         selector.matchLabels = jobserviceSelector;
-        template.metadata.annotations = {
-          "checksum/config" = self.jobserviceConfigMap.out.contentHash;
-          "checksum/env" = self.jobserviceEnvConfigMap.out.contentHash;
-        }
-        // checksumOf "harbor-secrets" secrets
-        // checksumOf "ca-bundle" ca
-        // checksumOf "database-credentials" dbCredentials
-        // valkeyChecksum;
+        template.metadata.annotations = kix.checksums {
+          config = self.jobserviceConfigMap;
+          env = self.jobserviceEnvConfigMap;
+          harbor-secrets = secrets;
+          ca-bundle = ca;
+          database-credentials = dbCredentials;
+          valkey-password = valkeySecret;
+        };
         template.spec = harborPodDefaults // {
           containers = [
             {
@@ -333,13 +331,13 @@ in
           replicas = 1;
           revisionHistoryLimit = 5;
           selector.matchLabels = componentSelector "exporter";
-          template.metadata.annotations = {
-            "checksum/env" = self.exporterEnvConfigMap.out.contentHash;
-          }
-          // checksumOf "harbor-secrets" secrets
-          // checksumOf "ca-bundle" ca
-          // checksumOf "database-credentials" dbCredentials
-          // valkeyChecksum;
+          template.metadata.annotations = kix.checksums {
+            env = self.exporterEnvConfigMap;
+            harbor-secrets = secrets;
+            ca-bundle = ca;
+            database-credentials = dbCredentials;
+            valkey-password = valkeySecret;
+          };
           template.spec = harborPodDefaults // {
             terminationGracePeriodSeconds = 30;
             containers = [

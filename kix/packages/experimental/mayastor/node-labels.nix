@@ -19,7 +19,7 @@
 
 let
   c = import ./common.nix { inherit lib kix scope; };
-  inherit (c) name ns;
+  inherit (c) name;
 
   keys = lib.unique (
     lib.concatMap c.spreadKeys (
@@ -41,13 +41,7 @@ let
     ;
 
   roles = mkClusterRoleSet scope {
-    subjects = [
-      {
-        kind = "ServiceAccount";
-        name = self.nodeLabelsServiceAccount.out.name;
-        namespace = ns;
-      }
-    ];
+    subjects = [ self.nodeLabelsServiceAccount ];
     inherit labels;
     roles.${roleName} = grant [
       (core.nodes |> restrictTo nodes |> allow [ "get" ])

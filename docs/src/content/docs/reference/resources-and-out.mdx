@@ -529,6 +529,16 @@ A resource has two hashes, and each one answers a different question:
 
 For a `Secret` that `scope.mkSecret` fills from a SOPS file, Kix reads the values only at deploy time. Its `out.contentHash` includes `kix.run/sops-digest`, the SHA-256 of the encrypted file, so editing the file rolls the pods. A `Secret` from `scope.mkSecretRef` (a `secret-ref` or `external-secret` instance) has no `out.contentHash`, because something outside Kix writes its data. To restart pods when such a `Secret` changes, use the `reloader` package's `out.withReloadOn`.
 
+`kix.checksums` writes these annotations for several resources at once. It skips `null` and a `Secret` without a content hash, so an optional dependency needs no condition of its own:
+
+```nix
+spec.template.metadata.annotations = kix.checksums {
+  config = self.configMap;
+  database = database.out.credentials;
+  smtp = if relay != null then relay.credentials else null;
+};
+```
+
 ### Customizing `.out` with `outputs`
 
 Pass `outputs = { ... };` to any `scope.mk*` builder to add domain-specific fields to `.out`. Any string in `outputs` automatically receives the resource's store-path context. To suppress an auto-derived field (such as `fqdn` on a headless Service that should not be addressed directly), set that key to `null` in `outputs`:

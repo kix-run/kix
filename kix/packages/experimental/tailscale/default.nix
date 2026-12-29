@@ -343,19 +343,12 @@ in
           } config.env
         );
 
-        subjectsOf = sa: [
-          {
-            kind = "ServiceAccount";
-            name = sa.out.name;
-            namespace = ns;
-          }
-        ];
         clusterRbac = scope.rbac.mkClusterRoleSet scope {
-          subjects = subjectsOf self.serviceAccount;
+          subjects = [ self.serviceAccount ];
           roles.${name} = rules.cluster;
         };
         operatorRbac = scope.rbac.mkRoleSet scope {
-          subjects = subjectsOf self.serviceAccount;
+          subjects = [ self.serviceAccount ];
           roles.${name} = rules.operator;
         };
 

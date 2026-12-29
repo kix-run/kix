@@ -517,25 +517,13 @@ in
       };
 
       clusterRbac = scope.rbac.mkClusterRoleSet scope {
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
         roles."${name}-operator-cluster" =
           (scope.rbac.vendored ./rbac/clusterrole-cdi-operator-cluster.json).rules;
       };
 
       operatorRbac = scope.rbac.mkRoleSet scope {
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
         roles."${name}-operator" = (scope.rbac.vendored ./rbac/role-cdi-operator.json).rules;
       };
 

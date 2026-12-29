@@ -230,13 +230,7 @@ in
         ];
         coordination = group "coordination.k8s.io" [ "leases" ];
 
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = scope.namespaceName;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
 
         # reloader parses flags with cobra and pflag
         # (internal/pkg/cmd/reloader.go upstream).

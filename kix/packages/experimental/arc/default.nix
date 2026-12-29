@@ -352,13 +352,7 @@ in
       let
         hasMetrics = config.metrics.enabled && prometheus != null;
 
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
         clusterRbac = scope.rbac.mkClusterRoleSet scope {
           inherit subjects;
           roles.${name} = clusterRules;

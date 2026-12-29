@@ -734,11 +734,11 @@ in
                 # GlitchTip reads these once at start. A Secret that Kix does
                 # not build has no hash. The administrator's login has no
                 # entry, because it only matters on an empty database.
-                template.metadata.annotations = lib.filterAttrs (_: v: v != null) {
-                  "checksum/database" = pg.credentials.out.contentHash or null;
-                  "checksum/secret-key" = signingKey.out.contentHash or null;
-                  "checksum/smtp" = if relayLogin == null then null else relayLogin.out.contentHash or null;
-                  "checksum/s3" = if onBucket then bucket.credentials.out.contentHash or null else null;
+                template.metadata.annotations = kix.checksums {
+                  database = pg.credentials;
+                  secret-key = signingKey;
+                  smtp = relayLogin;
+                  s3 = if onBucket then bucket.credentials else null;
                 };
                 template.spec = {
                   automountServiceAccountToken = false;

@@ -410,7 +410,8 @@ alertmanager, victoria-metrics-alert). Discrete variables take
 `keyRef` values; a URL-shaped credential takes `credentials.out.mkEnv` for the
 parts and `$(VAR)` expansion in an owned variable. That leaves the password
 unescaped inside the URL, so it is a `Limits:` line (vaultwarden:67-69).
-Rollout through `"checksum/<name>" = <res>.out.contentHash` or `reloader.out.withReloadOn` (S10). The
+Rollout through `kix.checksums { <name> = <res>; }`, which skips null and a
+`secret-ref`, or `reloader.out.withReloadOn` (S10). The
 pattern table has each form.
 
 ### 7. Escape hatches and locks

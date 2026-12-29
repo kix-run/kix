@@ -496,12 +496,10 @@ in
         };
         # The agents read both secrets once at start, so a changed value
         # rolls their pods. A `secret-ref` has no content hash.
-        checksumOf =
-          key: binding:
-          lib.optionalAttrs (binding.out ? contentHash && binding.out.contentHash != null) {
-            "checksum/${key}" = binding.out.contentHash;
-          };
-        secretChecksums = checksumOf "api-key" ak // checksumOf "cluster-agent-token" token;
+        secretChecksums = kix.checksums {
+          api-key = ak;
+          cluster-agent-token = token;
+        };
 
         # Refusals that depend on a value, which `locked` cannot express.
         extra = config.extraSpec;

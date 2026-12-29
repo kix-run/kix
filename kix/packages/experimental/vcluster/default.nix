@@ -885,13 +885,7 @@ in
       let
         ha = config.store == "etcd";
 
-        storageClassName =
-          if config.storage.storageClassName != null then
-            config.storage.storageClassName
-          else if storageClasses != null then
-            storageClasses.out.storageClassName or null
-          else
-            null;
+        storageClassName = kix.storage.classNameFor config.storage.storageClassName storageClasses;
 
         inClusterEndpoint = self.service.out.url {
           port = 443;
@@ -996,13 +990,7 @@ in
         roleRules = scope.rbac.grant rules.role;
         clusterRoleRules = scope.rbac.grant rules.cluster;
 
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
 
         controlPlaneLabels = upstreamLabels "vcluster";
         etcdLabels = upstreamLabels "vcluster-etcd";

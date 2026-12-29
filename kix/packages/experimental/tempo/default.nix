@@ -574,11 +574,9 @@ in
               replicas = 1;
               selector.matchLabels = scope.selectorLabels;
               template = {
-                metadata.annotations = {
-                  "checksum/config" = self.configMap.out.contentHash;
-                }
-                // lib.optionalAttrs (objectStorageOn && credentials != null && credentials.out ? contentHash) {
-                  "checksum/storage-credentials" = credentials.out.contentHash;
+                metadata.annotations = kix.checksums {
+                  config = self.configMap;
+                  storage-credentials = if objectStorageOn then credentials else null;
                 };
                 spec = {
                   serviceAccount = self.serviceAccount;

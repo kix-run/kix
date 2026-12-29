@@ -89,13 +89,7 @@ in
   # Alertmanager resource, so the role is cluster-wide.
   operatorRbac = scope.rbac.mkClusterRoleSet scope {
     labels = scope.selectorLabels;
-    subjects = [
-      {
-        kind = "ServiceAccount";
-        name = self.operatorServiceAccount.out.name;
-        namespace = ns;
-      }
-    ];
+    subjects = [ self.operatorServiceAccount ];
     roles.${name} = (scope.rbac.vendored ./rbac/clusterrole-prometheus-operator.json).rules;
   };
 
