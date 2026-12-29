@@ -8,7 +8,7 @@
 # runs a copy of this script taken from the base commit, so the commits it
 # checks cannot change it.
 #
-# usage: check-paths.sh <base-commit> <package-dir>...
+# usage: check-paths.sh <base-commit> <package-dir or file>...
 #
 # Exit status: 0 when every changed path is allowed, 1 when one is not.
 set -euo pipefail
@@ -26,7 +26,7 @@ allowed=(
   '.claude/skills/*/SKILL.md'
 )
 for dir in "$@"; do
-  allowed+=("${dir%/}/*")
+  allowed+=("${dir%/}" "${dir%/}/*")
 done
 
 refused=()

@@ -42,9 +42,9 @@ class CheckPaths(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "--no-verify", "-m", name)
 
-    def check(self, base):
+    def check(self, base, place="kix/packages/a"):
         return subprocess.run(
-            [SCRIPT, base, "kix/packages/a"], cwd=self.repo, capture_output=True
+            [SCRIPT, base, place], cwd=self.repo, capture_output=True
         ).returncode
 
     def test_the_package_may_change(self):
@@ -54,6 +54,12 @@ class CheckPaths(unittest.TestCase):
     def test_another_file_is_refused(self):
         self.commit(".github/workflows/x.yml")
         self.assertEqual(self.check(self.base), 1)
+
+    def test_a_file_allows_only_itself(self):
+        self.commit("kix/lib/versions.json")
+        self.assertEqual(self.check(self.base, "kix/lib/versions.json"), 0)
+        self.commit("kix/lib/default.nix")
+        self.assertEqual(self.check(self.base, "kix/lib/versions.json"), 1)
 
     def test_a_base_that_git_cannot_read_is_refused(self):
         self.commit(".github/workflows/x.yml")

@@ -31,19 +31,19 @@ On normal commands (`kix check`, `kix plan`, `kix deploy`), `kix` reads `<runtim
 
 ## Programs in the Kix runtime
 
-Each build of Kix is compiled against the exact tool versions in `cli/kix-core/runtime/programs.json`:
+Each build of Kix is compiled against the exact tool versions in `cli/kix-core/runtime/programs.json`. `kix doctor` prints them:
 
-| Program | Version(s) in the Kix runtime | Used by Kix for |
-| --- | --- | --- |
-| `nix` | `2.35.4` | Evaluating cluster flakes and storing rendered manifests in Kix's local store (`$XDG_CACHE_HOME/kix/store` or `~/.cache/kix/store`, overridden by `KIX_STORE_ROOT`). |
-| `helm` | `4.3.3` (default), `3.22.2` | Fetching Helm chart tarballs (`fetchHelmChart`) and rendering templates (`importChart`). |
-| `kubectl` | `1.38.0` | Streaming workload logs (`kix logs`) and forwarding local ports (`kix port-forward`). |
-| `sops` | `3.13.3` | Decrypting SOPS-encrypted secrets (`kix.mkSopsSecret`) during `kix deploy`. |
+| Program | Used by Kix for |
+| --- | --- |
+| `nix` | Evaluating cluster flakes and storing rendered manifests in Kix's local store (`$XDG_CACHE_HOME/kix/store` or `~/.cache/kix/store`, overridden by `KIX_STORE_ROOT`). |
+| `helm` (Helm 4 and Helm 3) | Fetching Helm chart tarballs (`fetchHelmChart`) and rendering templates (`importChart`). |
+| `kubectl` | Streaming workload logs (`kix logs`) and forwarding local ports (`kix port-forward`). |
+| `sops` | Decrypting SOPS-encrypted secrets (`kix.mkSopsSecret`) during `kix deploy`. |
 
 ### Version update policy
 
-- **Patch and minor updates:** A patch update of a program in the Kix runtime (for example, `2.35.3` to `2.35.4`) can ship in a Kix patch release. A minor update of a program in the Kix runtime ships in a Kix minor release.
-- **Helm version alignment:** Kix ships both Helm 4 (`4.3.3`, the default) and Helm 3 (`3.22.2`, upstream security fixes until 10 February 2027). Because `helm template` output feeds into resource identity hashes (`kix.run/identity-hash`), the Kix library and Kix both name the exact Helm versions. Each cluster runs the version of Kix that matches its Kix library, so the two always agree. [`kix upgrade`](/docs/reference/cli/upgrade/) updates the Kix library tag in `flake.nix` and `flake.lock` so Kix and the Kix library stay on the same version. See [Helm and imports](/docs/reference/helm-and-imports/#helm-versions).
+- **Patch and minor updates:** A patch update of a program in the Kix runtime (for example, `2.35.3` to `2.35.4`) can ship in a Kix patch release. A minor update of Nix or Helm ships in a Kix minor release. A minor update of `kubectl` or `sops` can ship in any release. Kix uses `kubectl` only for `kix logs` and `kix port-forward`, and never to apply objects, so it may be more than one minor version newer than the cluster, which is outside the version skew that Kubernetes supports.
+- **Helm version alignment:** Kix ships both Helm 4 (the default) and Helm 3 (upstream security fixes until 10 February 2027). Because `helm template` output feeds into resource identity hashes (`kix.run/identity-hash`), the Kix library and Kix both name the exact Helm versions. Each cluster runs the version of Kix that matches its Kix library, so the two always agree. [`kix upgrade`](/docs/reference/cli/upgrade/) updates the Kix library tag in `flake.nix` and `flake.lock` so Kix and the Kix library stay on the same version. See [Helm and imports](/docs/reference/helm-and-imports/#helm-versions).
 
 ## Third-party licenses and LGPL components
 

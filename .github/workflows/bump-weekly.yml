@@ -1,0 +1,176 @@
+name: Bump weekly
+
+# Once a week, move what Kix itself pins to its newest version, and test it:
+#
+#   - the images that the library runs (`.github/bump/library_images.py`), on
+#     kind
+#   - kubectl, sops, and Helm in the Kix runtime
+#     (`.github/bump/runtime_programs.py`), by rendering charts with the old
+#     and the new Helm
+#
+# No agent takes part. The pull request has the same marks as one from
+# bump-agent.yml, so bump-chain.yml merges it with the day's package updates.
+# Its own checks build the runtime for each platform.
+#
+# When a test fails, no pull request opens, and bump-chain.yml lists the run
+# in its issue. The next week's run tries again.
+#
+#   update   writes the versions and tests them. It holds no secret.
+#   publish  holds the GitHub App key. It checks that only the files with the
+#            versions and the change records changed, and opens the pull
+#            request.
+
+on:
+  schedule:
+    - cron: '23 2 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bump-weekly
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      base: ${{ steps.versions.outputs.base }}
+    env:
+      NIX_CONFIG: |
+        extra-experimental-features = nix-command flakes pipe-operators
+        accept-flake-config = true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-nix
+
+      - name: Look for newer versions
+        id: versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          open=$(gh pr list --state open --limit 200 --json number,headRefName \
+            --jq '.[] | select(.headRefName | startswith("bump/weekly-")) | .number')
+          if [ -n "$open" ]; then
+            echo "#$open is still open, so this run changes nothing"
+            exit 0
+          fi
+          nix shell --inputs-from . nixpkgs#crane nixpkgs#python3 -c \
+            python3 .github/bump/library_images.py
+          python3 .github/bump/runtime_programs.py
+          [ -n "$(git status --porcelain)" ] || exit 0
+          mkdir "$RUNNER_TEMP/out"
+          git add -A
+          git diff --cached --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ \
+            > "$RUNNER_TEMP/out/versions.patch"
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # The deploy fails when a health check or the webhook check fails.
+      - name: Test the images on kind
+        if: steps.versions.outputs.base != ''
+        run: |
+          export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
+          nix shell --inputs-from . nixpkgs#kind -c \
+            scripts/kind-for-test.sh library-images --name library-images --kubeconfig "$KUBECONFIG"
+          nix run .#kix -- deploy library-images --context kind-library-images -y
+          kubectl get jobs -A
+
+      # A patch release of Helm must render every chart as before, and tell
+      # charts the same defaults. With the `nix` builder, one Kix renders with
+      # the Helm that each checkout pins.
+      - name: Compare what the old and the new Helm render
+        if: steps.versions.outputs.base != ''
+        env:
+          KIX_TEST_BUILDER: nix
+        run: |
+          kix=$(nix build .#kix --no-link --print-out-paths)/bin/kix
+          git worktree add --detach "$RUNNER_TEMP/old" HEAD
+          for cluster in helm homelab-kind smartctl-exporter consumers-cilium k3s-cilium; do
+            (cd "$RUNNER_TEMP/old" && "$kix" --no-color build "$cluster") > "$RUNNER_TEMP/old.yaml"
+            "$kix" --no-color build "$cluster" > "$RUNNER_TEMP/new.yaml"
+            grep -q '^kind:' "$RUNNER_TEMP/old.yaml"
+            if ! diff -u "$RUNNER_TEMP/old.yaml" "$RUNNER_TEMP/new.yaml"; then
+              echo "::error::the cluster $cluster renders differently with the new versions"
+              exit 1
+            fi
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.versions.outputs.base != ''
+        with:
+          name: weekly-versions
+          path: ${{ runner.temp }}/out
+          retention-days: 7
+
+  publish:
+    needs: update
+    if: needs.update.outputs.base != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE: ${{ needs.update.outputs.base }}
+      FILES: >-
+        kix/lib/vocab/images/pins.json
+        cli/kix-core/runtime/programs.json
+        cli/runtime/releases.json
+        kix/lib/helm-versions.json
+    steps:
+      - name: Get a token for the bump app
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.BUMP_APP_ID }}
+          private-key: ${{ secrets.BUMP_APP_PRIVATE_KEY }}
+
+      - name: Checkout the base commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.update.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: weekly-versions
+          path: ${{ runner.temp }}/in
+
+      - name: Open the pull request
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          today=$(date -u +%F)
+          git config user.name "kix-bump"
+          git config user.email "kix-bump@users.noreply.github.com"
+          git switch -c "bump/weekly-$today"
+          git apply --index "$RUNNER_TEMP/in/versions.patch"
+          read -ra files <<<"$FILES"
+          other=$(git diff --cached --name-only -- . "${files[@]/#/:!}" \
+            ':!changes/library-images.md' ':!changes/runtime-programs.md')
+          if [ -n "$other" ]; then
+            echo "::error::the update changes other files: $other"
+            exit 1
+          fi
+          git commit -q -m "Update the images and programs that Kix pins"
+          {
+            # batch.py and bump-detect.yml read these lines.
+            echo "<!-- bump-dirs: $FILES -->"
+            echo "<!-- bump-target: weekly $today -->"
+            echo "<!-- bump-tree: $(git rev-parse 'HEAD^{tree}') -->"
+            echo "This moves the images that the Kix library runs, and kubectl, sops, and Helm in the Kix runtime, to their newest versions. In [a workflow run]($RUN_URL), one check with each image passed on kind, and the charts of the test clusters rendered as before. It merges by itself in the next combined pull request, once its checks pass. To hold it back, add the label \`bump:hold\`."
+            echo
+            jq -r '.[] | "- `\(.repository):\(.tag)`"' kix/lib/vocab/images/pins.json
+            jq -r 'to_entries[] | "- \(.key) \(.value | join(" and "))"' cli/kix-core/runtime/programs.json
+          } > "$RUNNER_TEMP/body.md"
+          python3 .github/bump/push-signed.py "$GITHUB_REPOSITORY" "bump/weekly-$today" "$BASE"
+          gh pr create --base main --head "bump/weekly-$today" \
+            --title "Update the images and programs that Kix pins" --body-file "$RUNNER_TEMP/body.md"

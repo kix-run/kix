@@ -1,0 +1,8 @@
+# What Helm tells a chart about the cluster when Kix sets nothing.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-helm-defaults
+data:
+  kubeVersion: {{ .Capabilities.KubeVersion.Version | quote }}
+  apiVersions: {{ .Capabilities.APIVersions | toStrings | sortAlpha | join " " | quote }}

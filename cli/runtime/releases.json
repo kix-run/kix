@@ -1,0 +1,20 @@
+{
+  "kubectl": {
+    "version": "1.38.0",
+    "hashes": {
+      "x86_64-linux": "sha256-GSYWnnzGtNtBFX6lRPtSPvK/YQYC0mhYOeVij+qcbN0=",
+      "aarch64-linux": "sha256-Iht+F+dVaKa2X4xz6MLbU5J4TACDMouD6cgOYDgX7uA=",
+      "aarch64-darwin": "sha256-amhNNd+IBKY2ERRDgLkYy8wIdKMW8MQZF/uxwWeyuXg="
+    },
+    "licenceHash": "sha256-z8d0m5b2O9McPEK1xHG/dWgUBT6EfBDz6wA0F7xSPTA="
+  },
+  "sops": {
+    "version": "3.13.3",
+    "hashes": {
+      "x86_64-linux": "sha256-5b7DNGqHOukdhxVQ8+aYwarZYq/0YqCA5A8l/eF/72s=",
+      "aarch64-linux": "sha256-U7CrrNOO8bEqZtbBAJVmkbnO/OAY2R+B5z3fdDi5TXc=",
+      "aarch64-darwin": "sha256-uXwNQ0qrV33EAxDo0i/55F7vTIBjirl42q6bRoHFkoY="
+    },
+    "licenceHash": "sha256-HyVuytGSiAUQ6ErWBHTqt1iSGHhLmlC8fO7jTCuR8dU="
+  }
+}

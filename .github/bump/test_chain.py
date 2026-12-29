@@ -85,14 +85,14 @@ def run(title, conclusion, **more):
 
 class ProblemsTest(unittest.TestCase):
     def found(
-        self, detects=(), agents=(), nightlies=(), images=(), reason=None, **state
+        self, detects=(), agents=(), nightlies=(), weekly=(), reason=None, **state
     ):
         return chain.problems(
             chain.State(now=NOON, **state),
             detects,
             agents,
             nightlies,
-            images,
+            weekly,
             reason=lambda _: reason,
         )
 
@@ -134,7 +134,7 @@ class ProblemsTest(unittest.TestCase):
     def test_the_other_workflows(self):
         bad = [run("Bump detect", "failure")]
         found = self.found(
-            bad, nightlies=bad, images=bad, combined="stopped", failed_batches=2
+            bad, nightlies=bad, weekly=bad, combined="stopped", failed_batches=2
         )
         self.assertEqual(len(found), 5)
 
