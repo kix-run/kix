@@ -73,7 +73,7 @@ Use `builder = "nix"` when your project needs any of the following:
 - Plain `nix build` or `nix flake check` on clusters that include Helm charts.
 - The `packages.<system>.cluster-<name>-activation` flake output for scripts or CI pipelines that build activations directly with `nix build`.
 
-Under `builder = "nix"`, both `kix` and plain `nix` commands render Helm charts inside ordinary Nix derivations using the official Helm release binary pinned in `kix/lib/helm-versions.json` (`4.3.1` for `helmVersion = "4"` and `3.19.1` for `helmVersion = "3"`, matching the binaries shipped in `libexec/kix/`). Both builders pass the same `helm template` flags, so a chart renders the same way under either builder. For the Helm clusters in the Kix repository, both builders give identical manifests.
+Under `builder = "nix"`, both `kix` and plain `nix` commands render Helm charts inside ordinary Nix derivations using the official Helm release binary pinned in `kix/lib/helm-versions.json` (`4.3.3` for `helmVersion = "4"` and `3.22.2` for `helmVersion = "3"`, matching the binaries shipped in `libexec/kix/`). Both builders pass the same `helm template` flags, so a chart renders the same way under either builder. For the Helm clusters in the Kix repository, both builders give identical manifests.
 
 Even when `builder = "nix"`, Kix still runs `kubectl`, `sops`, and any direct CLI `helm` invocations from the Kix runtime in `libexec/kix/` rather than `PATH`.
 

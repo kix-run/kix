@@ -87,7 +87,12 @@ jobs:
             # builds shared the dev shell target directory, the head linked
             # against the base copy of a workspace crate.
             (cd "$RUNNER_TEMP/base/cli" && CARGO_TARGET_DIR="$RUNNER_TEMP/base-target" cargo build -p kix-cli --bin kix)
-            cp "$RUNNER_TEMP/base-target/debug/kix" "$RUNNER_TEMP/kix-base"
+            # Kix refuses the runtime of another version. The dev shell sets
+            # KIX_RUNTIME_DIR to the head runtime, so the base Kix gets its own.
+            base_runtime=$(nix build "$RUNNER_TEMP/base#kix-runtime" --no-link --print-out-paths)
+            printf "#!/usr/bin/env bash\nexec env KIX_RUNTIME_DIR=%q %q \"\$@\"\n" \
+              "$base_runtime" "$RUNNER_TEMP/base-target/debug/kix" > "$RUNNER_TEMP/kix-base"
+            chmod +x "$RUNNER_TEMP/kix-base"
             (cd cli && cargo build -p kix-cli --bin kix)
             KIX="${CARGO_TARGET_DIR:-$PWD/cli/target}/debug/kix"
             python3 scripts/change-kind.py --base "$RUNNER_TEMP/base" --head . \
