@@ -316,6 +316,8 @@ in
           "FalcoDown"
           "FalcoDroppingAlerts"
         ]
+      # Each alert is about one agent, while the others go on watching.
+      && builtins.all (r: r.labels.severity == "warning") alertRules
     )
     || throw "falco metrics: ${
       builtins.toJSON {
