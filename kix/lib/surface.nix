@@ -68,6 +68,7 @@ let
     keep = packages;
     keyValues = packages;
     keys = packages;
+    loginSecrets = packages;
     mergeArgs = packages;
     mergeEnv = packages;
     mergeGuarded = packages;

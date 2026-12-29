@@ -264,27 +264,6 @@ in
       crds = mariadbOperator.out.crds;
       backendScope = scope.forService mariadb;
 
-      passwordSecret = kix.contracts.secret.helpers.use {
-        inherit scope;
-        arg = "password";
-        dep = password;
-        keys = [ "password" ];
-      };
-      # With a SOPS file Kix decrypts the password itself, so it renders the
-      # Secrets in both namespaces. Otherwise the site delivers both.
-      sops = passwordSecret.out.sops or null;
-      fromSops = sops != null;
-      passwordInstance = "${password._meta.namespaceName or ns}/${password._meta.instanceName or "?"}";
-      _usernameCheck =
-        if fromSops || builtins.elem "username" (passwordSecret.out.keys or [ ]) then
-          null
-        else
-          scope.fail {
-            dependency = "password";
-            message = "The Secret \"${passwordSecret.out.name}\" (instance ${passwordInstance}) has no `username` key, and the application reads its username from that Secret.";
-            fix = "Put the password in a packages.secret with a SOPS `source`, and Kix adds the username for you. To keep this Secret instead, do both of these: (1) Add the key `username` with the value \"${config.user}\" to the Secret, and add `username` to the `keys` of ${passwordInstance}. (2) Create a second Secret named \"${serverSideName}-password\" in namespace ${backendScope.namespaceName}, with the same password under the key `password` and the label k8s.mariadb.com/watch: \"\".";
-          };
-
       labels = {
         "app.kubernetes.io/name" = "mariadb-database";
         "app.kubernetes.io/instance" = name;
@@ -292,55 +271,25 @@ in
       # Kix accepts two objects with the same content, so the objects say
       # which instance they belong to.
       annotations."mariadb-database/instance" = "${ns}/${name}";
-      secretMeta = {
-        classification = "credential";
-        rotationPolicy = "manual";
+      login = kix.loginSecrets {
+        inherit scope password labels;
+        inherit (config) user;
+        serverScope = backendScope;
+        plainKeys = [ "username" ];
+        serverSecret = {
+          name = "${serverSideName}-password";
+          readBy = "The MariaDB operator";
+          # The operator watches Secrets with this label and sets a changed
+          # password at once.
+          labels."k8s.mariadb.com/watch" = "";
+        };
       };
       mariaDbRef.name = server.clusterName;
       userObject = objectName server.clusterName "user" config.user;
     in
-    builtins.seq _usernameCheck {
-      credentials =
-        if fromSops then
-          scope.mkSecret {
-            name = "${name}-credentials";
-            keys = [
-              "username"
-              "password"
-            ];
-            stringData.username = config.user;
-            plainKeys = [ "username" ];
-            inherit (sops) source;
-            inherit labels;
-            meta = secretMeta;
-          }
-        else
-          scope.mkSecretRef {
-            name = passwordSecret.out.name;
-            keys = [
-              "username"
-              "password"
-            ];
-          };
-
-      userPassword =
-        if fromSops then
-          backendScope.mkSecret {
-            name = "${serverSideName}-password";
-            keys = [ "password" ];
-            inherit (sops) source;
-            # The operator watches Secrets with this label and sets a changed
-            # password at once.
-            labels = labels // {
-              "k8s.mariadb.com/watch" = "";
-            };
-            meta = secretMeta;
-          }
-        else
-          backendScope.mkSecretRef {
-            name = "${serverSideName}-password";
-            keys = [ "password" ];
-          };
+    {
+      inherit (login) credentials;
+      userPassword = login.serverPassword;
 
       database = backendScope.mkCR crds.Database {
         name = objectName server.clusterName "database" config.database;

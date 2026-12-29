@@ -58,6 +58,7 @@ let
     options = import ./options.nix { inherit lib; };
     healthCheck = import ./health-check.nix { inherit lib; };
     webhookCheck = import ./webhook-check.nix { inherit lib; };
+    loginSecrets = import ./login-secrets.nix { inherit lib; };
     inherit (exposeModule) ingress httpRoute expose;
     inherit (monitorModule)
       monitor
