@@ -767,7 +767,7 @@ against such a repository.
 new Build (Build::of_flake, or --bundle → Build::carried; checked for a retired domain, then stamped) → Build::installable refuses a stale pin
   → kix::plan::Planner::run(build, OldSide) (kix/src/plan/planner.rs), which prints nothing and reports through PlanEvent:
     → the command's session (`OldSide::Cluster(LazySession)`, see "Sessions") names the context and API server from its one kubeconfig read, reported as `PlanEvent::Connecting` before it contacts the API server, and the `Connection` is kept on `Connected` for the plan document's `kubernetes` field and the JSON deploy log's first `kubernetes` line
-    → connect, then `TargetChecks::run`: the binding check (`cluster::binding::check`, see "Cluster binding"), the name check (`binding::check_name`), the Kubernetes version check, and the platform grant check (see "Platform grant check"). A build bound to another Kubernetes cluster, an unbound build where a bound one has deployed, or a key-named build over a cluster that Kix 0.6 deployed as `cluster` is refused before anything else is read
+    → connect, then `TargetChecks::run`: `plan::check_target`, which the operator runs too, with the binding check (`cluster::binding::check`, see "Cluster binding"), the name check (`binding::check_name`), the Kubernetes version check, and the platform grant check (see "Platform grant check"). A build bound to another Kubernetes cluster, an unbound build where a bound one has deployed, or a key-named build over a cluster that Kix 0.6 deployed as `cluster` is refused before anything else is read
     → the baseline: Baseline::of_cluster (or --offline, OldSide::LocalCache: Baseline::of_cache); with no Active record and no `cluster.kubernetes.uid`, `PlanEvent::Unbound` carries the live `kube-system` UID for the note that says how to bind the definition
       (store path GC'd? → reconstruct old manifests from the live objects naming the Active, Failed, or kept-orphan records: SweepScope::Records { cluster, hashes })
       → the baseline's builds feed only the package diff people review: the Active build, the builds the Active record's status.orphansKeptFrom names (a record an older Kix wrote), and each Failed or Partial record's build when this machine has it
@@ -877,7 +877,7 @@ connects and before it reads or writes anything else: `Planner::run` under
 `deploy::run_deploy_async` and `deploy::run_operator` when the plan did not
 connect (`--offline`, through `CheckedPlan::target_checks`),
 `gc::run_soft` and `gc::run_hard_async` right after connecting, and the
-operator's Queued branch (`controller::check_binding`,
+operator's Queued branch (through `plan::check_target`,
 which reads only the build's `kix-packages.json`). It has two halves. A
 declared UID (`check_declared`) is compared with a GET of
 `/api/v1/namespaces/kube-system`; a 403 is its own refusal naming the
@@ -901,8 +901,8 @@ then `Why:` and `Next:` blocks. They name the context and server URL from the ku
 server (`Connection::InCluster`); API refusals render through
 `errors::api_error` as `HTTP <code> <reason>: <message>`. The operator marks
 a refused Queued record Failed (`Records::fail_queued`) with the message and
-publishes a Warning event (`K8sEventObserver::warn_now`); on a 403 it leaves
-the record Queued, publishes the event, and returns an error so the record
+publishes a Warning event (`K8sEventObserver::warn_now`); when the check could
+not run (`BindingError::is_unread`), such as on a 403, it leaves the record Queued, publishes the event, and returns an error so the record
 is retried. Read-only commands do not check; `kix status -v` prints the live
 UID, and its JSON carries it as `kubernetes.uid` (`status::KubernetesId`).
 The lock is lifted by removing the label from the records, which the how-to
@@ -922,15 +922,17 @@ the `cluster.kubernetes.uid` line to add, with the live UID when the account
 may read it.
 
 `binding::check_name(client, connection, cluster, name_from_flake_key)` runs
-beside the binding check in deploy and plan (`TargetChecks::run`). Kix 0.6
+beside the binding check (`plan::check_target`), in deploy and plan and in the
+operator before it starts a Queued record. Kix 0.6
 named a cluster `cluster` when its definition called `kix.buildCluster`
 without `name`; `mkFlake` now names it after its `clusters` key and marks
 that in `kix-packages.json` as `nameFromFlakeKey`
 (`KixPackageIndex::name_from_flake_key`, `StoreGraph::name_from_flake_key`;
 absent reads as `false`). When it is set, the check refuses
-(`BindingError::RenamedByFlake`) if the cluster has no Activation records
-for the new name and has some for `cluster` (`activation::records_exist`,
-two LISTs with no discovery). Setting `name` in the definition turns it off.
+(`BindingError::RenamedByFlake`) if no deploy under the new name has finished
+(`activation::ever_deployed`; the operator's own Queued record must not count)
+and the cluster has Activation records for `cluster`
+(`activation::records_exist`), with two LISTs and no discovery. Setting `name` in the definition turns it off.
 
 ## Deploy lock
 
@@ -1055,7 +1057,7 @@ interface file or an override in the definition.
 platform)` runs right after `binding::check` at three of its sites:
 `Planner::run` under `OldSide::Cluster`, `deploy::run_deploy_async` when the
 plan did not connect (`CheckedPlan::target_checks`), and the operator's Queued branch
-(`controller::check_version`, on the same `kix-packages.json` read as the
+(`plan::check_target`, on the same `kix-packages.json` read as the
 binding). `kix plan --offline` does not connect, so it does not
 check; `kix deploy --offline` connects after its confirmation and
 checks then. `gc` does not run it: the garbage set does not depend on the
@@ -1073,7 +1075,7 @@ raw `gitVersion` and `Version::suggest`'s value, the live version written as
 precisely as the declared one, and its message follows `BindingError`'s
 shape (headline, "Nothing was applied to the cluster.", `Why:`, `Next:`);
 `VersionError::Read` wraps a failed or unparseable `/version`. `kix plan`
-exits as it does on a binding refusal (`PlanError::KubernetesVersion`, exit
+exits as it does on a binding refusal (`PlanError::Target`, exit
 1). `rollback::plan_rollback` calls `kubernetes_version::note` instead, which
 returns one line on a mismatch and `None` otherwise, including when the
 version cannot be read, so the rollback always goes ahead. The operator marks

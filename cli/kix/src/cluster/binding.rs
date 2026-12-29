@@ -17,7 +17,7 @@
 //! check ([`super::kubernetes_version::check`]) runs right after this one in
 //! deploy, plan, and the operator.
 //!
-//! [`check_name`] runs beside [`check`] in deploy and plan. It stops a
+//! [`check_name`] runs beside [`check`] in deploy, plan, and the operator. It stops a
 //! cluster that Kix 0.6 deployed as `cluster` from being deployed under the
 //! name `kix.lib.mkFlake` now takes from its `clusters` key.
 //!
@@ -252,8 +252,9 @@ pub enum BindingError {
     },
 
     /// `kix.lib.mkFlake` named the build after its `clusters` key, and the
-    /// Kubernetes cluster has records only for a Kix cluster named
-    /// [`OLD_DEFAULT_NAME`], the name Kix 0.6 gave the same definition.
+    /// Kubernetes cluster has records for a Kix cluster named
+    /// [`OLD_DEFAULT_NAME`], the name Kix 0.6 gave the same definition, and
+    /// no finished deploy under the new name.
     #[error("{}", self.render())]
     RenamedByFlake {
         cluster: String,
@@ -531,7 +532,7 @@ impl BindingError {
                     "cluster name changed from '{old}' to '{cluster}' on {connection}\n  \
                      Nothing was applied to the cluster.\n\n  \
                      Why:\n    \
-                     {connection} has deployment records for '{old}' and none for '{cluster}'.\n    \
+                     {connection} has deployment records for '{old}', and no deploy of '{cluster}' has finished there.\n    \
                      In Kix 0.6, a `kix.buildCluster` call without `name` was named '{old}'; in Kix 0.7 and later, `kix.lib.mkFlake` names it after its key in `clusters` ('{cluster}').\n    \
                      Deploying under '{cluster}' would start a separate deploy history: Kix would never delete objects that exist only in the '{old}' build, and the Kix operator (if running on the cluster) would keep repairing the '{old}' build while its deployment record remains.\n\n  \
                      Next (choose one):\n    \
@@ -539,7 +540,7 @@ impl BindingError {
                      name = \"{old}\";\n    \
                      2. Use the new name '{cluster}': in `{cluster}`'s `kix.buildCluster` call, set:\n         \
                      name = \"{cluster}\";\n       \
-                     Then remove the old '{old}' deployment records and any objects on the cluster that exist only in the '{old}' build (Kix has no command for that cleanup)."
+                     If Kix 0.6 deployed this definition as '{old}', then remove the old '{old}' deployment records and any objects on the cluster that exist only in the '{old}' build (Kix has no command for that cleanup). If '{old}' is another Kix cluster, remove nothing."
                 )
             }
             BindingError::NameRecords {
@@ -548,12 +549,20 @@ impl BindingError {
                 source,
             } => {
                 let old = OLD_DEFAULT_NAME;
+                let list = match connection {
+                    Connection::InCluster => format!(
+                        "the operator's service account has permission to list `{ACTIVATIONS_CRD}` (the operator will retry automatically)."
+                    ),
+                    Connection::Context { .. } => format!(
+                        "this Kubernetes account has permission to list `{ACTIVATIONS_CRD}`, then run the command again."
+                    ),
+                };
                 format!(
                     "could not list deployment records on {} to check cluster '{cluster}'\n  \
                      Nothing was applied to the cluster.\n\n  \
                      Kubernetes API error:\n    {}\n\n  \
                      Next:\n    \
-                     Check that the API server is reachable and that this Kubernetes account has permission to list `{ACTIVATIONS_CRD}`, then run the command again.\n    \
+                     Check that the API server is reachable and that {list}\n    \
                      Or set `name` explicitly in `{cluster}`'s `kix.buildCluster` call (`name = \"{cluster}\";` or `name = \"{old}\";`), which turns this check off.",
                     connection.describe(),
                     api_error(&source.source),
@@ -562,11 +571,16 @@ impl BindingError {
         }
     }
 
-    /// Return `true` when the refusal is for a 403 on the `kube-system`
-    /// Namespace, which a grant of permission resolves without a change to
-    /// the build.
-    pub fn is_forbidden(&self) -> bool {
-        matches!(self, BindingError::Forbidden { .. })
+    /// Return `true` when the check could not run, so that a later try may
+    /// pass with the same build.
+    pub fn is_unread(&self) -> bool {
+        matches!(
+            self,
+            BindingError::Forbidden { .. }
+                | BindingError::Read { .. }
+                | BindingError::Records { .. }
+                | BindingError::NameRecords { .. }
+        )
     }
 }
 
@@ -696,12 +710,13 @@ pub async fn check_unbound(
 }
 
 /// Refuse the build of `cluster` when `kix.lib.mkFlake` took its name from
-/// its `clusters` key (`name_from_flake_key`), the Kubernetes cluster has no
-/// Activation record for `cluster`, and it has one for
+/// its `clusters` key (`name_from_flake_key`), no deploy of `cluster` has
+/// finished on the Kubernetes cluster, and it has an Activation record for
 /// [`OLD_DEFAULT_NAME`]. Kix 0.6 gave that name to the same definition, so
 /// deploying under the new name would leave the old records and their
-/// objects behind with no error. A definition that sets `name` passes with
-/// nothing read.
+/// objects behind with no error. An unfinished record of `cluster` does not
+/// count, because the operator checks a build whose own record is already
+/// queued. A definition that sets `name` passes with nothing read.
 pub async fn check_name(
     client: &Client,
     connection: &Connection,
@@ -716,16 +731,13 @@ pub async fn check_name(
         connection: connection.clone(),
         source,
     };
-    if activation::records_exist(client, cluster)
+    let renamed = activation::records_exist(client, OLD_DEFAULT_NAME)
         .await
         .map_err(refuse)?
-    {
-        return Ok(());
-    }
-    if !activation::records_exist(client, OLD_DEFAULT_NAME)
-        .await
-        .map_err(refuse)?
-    {
+        && !activation::ever_deployed(client, cluster)
+            .await
+            .map_err(refuse)?;
+    if !renamed {
         return Ok(());
     }
     Err(BindingError::RenamedByFlake {
@@ -991,7 +1003,7 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert!(err.is_forbidden());
+        assert!(matches!(err, BindingError::Forbidden { .. }), "{err}");
         let text = err.to_string();
         assert!(
             text.contains("to the operator's service account; the operator will retry"),
@@ -1075,7 +1087,7 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert!(err.is_forbidden());
+        assert!(matches!(err, BindingError::Forbidden { .. }), "{err}");
         let text = err.to_string();
         assert!(
             text.contains("to check the cluster UID lock for 'cluster-a'"),
@@ -1350,7 +1362,7 @@ mod tests {
     }
 
     /// The name check passes when the definition sets `name`, when the
-    /// key-derived name already has records, when no record of `cluster`
+    /// key-derived name has deployed, when no record of `cluster`
     /// exists, and when the key is `cluster` itself.
     #[tokio::test]
     async fn a_key_derived_name_passes_otherwise() {
@@ -1367,6 +1379,14 @@ mod tests {
             record(OLD_DEFAULT_NAME, None),
             record("prod", None),
         ]);
+        check_name(&api.client(), &connection, "prod", true)
+            .await
+            .unwrap();
+
+        let mut earlier = record("prod", None);
+        earlier["status"]["phase"] = json!("Superseded");
+        earlier["metadata"]["annotations"] = json!({ (keys::DEPLOYED_AT): "2026-11-01T10:00:00Z" });
+        let api = FakeApi::new([kube_system(HERE), record(OLD_DEFAULT_NAME, None), earlier]);
         check_name(&api.client(), &connection, "prod", true)
             .await
             .unwrap();
@@ -1393,6 +1413,17 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, BindingError::NameRecords { .. }), "{err}");
+        assert!(err.is_unread());
+
+        api.fail_next(&format!("/apis/{}/activations", keys::API_VERSION), 1, 403);
+        let text = check_name(&api.client(), &Connection::InCluster, "prod", true)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            text.contains("the operator will retry automatically"),
+            "{text}"
+        );
     }
 
     /// A failure to list the records refuses rather than passing an
