@@ -159,9 +159,64 @@
 # `vendor_jgroups_*` clustering metrics as unfit for alerting, so a split
 # cache cluster has no alert.
 #
-# Themes: `themes.<name>` is a folder in Keycloak's theme layout, or an image
-# that holds one. The header of ./themes.nix says how to write and update one,
-# and what a broken theme does.
+# Themes: `themes.<name>` is a folder in Keycloak's theme layout, with a
+# folder per theme type (`login`, `account`, `email`):
+#
+#   config.themes.example = ./themes/example;
+#   # themes/example/login/theme.properties
+#   # themes/example/login/resources/css/example.css
+#
+# The stock image reads it from /opt/keycloak/themes/<name>, so an own look
+# needs no image of its own. A realm uses a theme once its `loginTheme` (or
+# `accountTheme`, `emailTheme`) names it, set where the realm is managed.
+# Deploy the theme first: Keycloak shows its own theme, and logs an error,
+# for a name it does not find.
+#   - A `.properties` file or a template that Keycloak cannot read answers
+#     every sign-in to the realm with an error 500. Evaluation does not read
+#     them, so open the sign-in page with a changed theme before a deploy.
+#     Giving the realm its old theme back in the admin API helps at once,
+#     without a restart. Keep the `master` realm on a built-in theme, so
+#     that its administrators can still sign in.
+#   - Extend a built-in theme (`parent=keycloak.v2`) and change CSS and
+#     messages. A copied template (`.ftl`) misses the fixes a new release
+#     makes to the original.
+#   - A folder holds text files, 1 MiB per theme. Put a font or a picture into the
+#     CSS as a `data:` URL, or use SVG.
+#   - A changed theme restarts Keycloak, which reads messages and
+#     theme.properties once.
+#   - Browsers keep a theme's files for an hour. Keycloak's own default is
+#     30 days, under an address that changes only with Keycloak's version,
+#     so visitors would keep the old CSS. `env` may set
+#     `KC_SPI_THEME__STATIC_MAX_AGE`, in seconds.
+#
+# A theme over 1 MiB, or one that is released on its own, can come from an
+# image, which Kubernetes mounts read-only:
+#
+#   config.themes.example = {
+#     image = {
+#       repository = "registry.example.com/keycloak-theme";
+#       tag = "1.4.0";
+#       digest = "sha256:...";
+#     };
+#     path = "theme/example"; # the folder that holds login/, account/, email/
+#   };
+#
+#   - It needs Kubernetes 1.35 and containerd 2.1 (or CRI-O 1.31) on the
+#     nodes. 1.33 and 1.34 need the `ImageVolume` feature gate.
+#   - A pod does not start without the image, and `Recreate` stops the old
+#     pods first. So the Job <instance>-theme-check pulls each theme image,
+#     and Keycloak's own, and looks for the theme before the Deployment
+#     changes. An image that is missing, or a wrong `path`, fails the deploy
+#     while the old pods still run. The Job runs on one node: use a registry
+#     that every node reaches.
+#   - Update the image by editing its tag and digest here in the code. A pin
+#     file cannot set it.
+#   - A private image needs a pull Secret on both pods, through
+#     `partsOverlays` for `deployment` and `themeCheck`, or on the nodes.
+#   - An image can also hold a JAR for /opt/keycloak/providers, as Keycloakify
+#     makes them. Mount it with `kix.mount.image` and `subPath` in
+#     `partsOverlays`. The option does not cover it, since Keycloak runs a
+#     JAR's code.
 #
 # Escape hatches: `env` for Keycloak options (`KC_*`), `extraArgs` for
 # options of `kc.sh start`, and the instance's `partsOverlays` for probes,
@@ -250,7 +305,7 @@ in
       example = [ "--log-level=INFO,org.keycloak.events:DEBUG" ];
       description = "Extra arguments to `kc.sh start`. Options the package sets through environment variables, `--optimized`, and `--hostname` are refused.";
     };
-    themes = themes.option;
+    inherit (themes.options) themes;
     ingress = kix.options.ingress;
     metrics = kix.options.monitor;
   };
@@ -403,10 +458,10 @@ in
           }
         ];
 
-        theming = themes.build { inherit config self; };
+        themeParts = themes.configFor { inherit config self; };
 
         env = kix.mkEnvVars (
-          theming.env
+          themeParts.env
           // kix.mergeEnv {
             inherit scope;
             owned = ownedGroups;
@@ -460,8 +515,8 @@ in
         };
       in
       {
-        themes = theming.configMaps;
-        themeCheck = theming.check;
+        themes = themeParts.configMaps;
+        themeCheck = themeParts.check;
 
         deployment =
           {
@@ -485,7 +540,7 @@ in
                 lib.filterAttrs (_: v: v != null) {
                   "checksum/database" = database.out.credentials.out.contentHash or null;
                 }
-                // theming.annotations;
+                // themeParts.annotations;
               template.spec = {
                 automountServiceAccountToken = false;
                 # A Service named kc-<x> would inject KC_<X>_SERVICE_HOST
@@ -543,7 +598,7 @@ in
               };
             };
           }
-          |> theming.withMounts
+          |> themeParts.withMounts
           |> scope.mkDeployment;
 
         # The management port joins the Service only when something

@@ -42,7 +42,7 @@
 #                                a resource, as a function of its name.
 #   kubeletService               { namespace; name; labels; } of the kubelet
 #                                Service the operator maintains.
-#   mkKubeletScrapes             `scope: { name, endpoints }:` the parts that
+#   mkKubeletScrapes             `scope: { name, endpoints }:` the resources that
 #                                scrape every kubelet. An endpoint is one of a
 #                                ServiceMonitor, without `port`.
 #                                victoria-metrics-operator answers the same
@@ -247,7 +247,7 @@ in
               consumerScope:
               { name, endpoints }:
               {
-                monitor-kubelet = self.crds.serviceMonitors.out.mkCR consumerScope {
+                kubelet = self.crds.serviceMonitors.out.mkCR consumerScope {
                   name = "${name}-kubelet";
                   # Kix renders no Service with these labels.
                   annotations.${kix.keys.monitorsExternalService} = "true";
@@ -262,6 +262,8 @@ in
                         port = "https-metrics";
                         honorTimestamps = true;
                       }
+                      # kube-prometheus-stack sets these two for cAdvisor.
+                      # The VMNodeScrape of VictoriaMetrics gets neither.
                       // lib.optionalAttrs (endpoint.path or null == "/metrics/cadvisor") {
                         interval = "10s";
                         trackTimestampsStaleness = true;

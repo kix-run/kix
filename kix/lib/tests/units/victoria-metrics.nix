@@ -684,6 +684,15 @@ in
       nodeEgress =
         c: builtins.filter (r: r.stubRule == "host-network-egress") (scrapeEgress c).spec.egress;
       noPort = with' { monitors.kubelet.enabled = false; };
+      # The rules select by `job`, so a list of the user keeps it.
+      relabelled = with' {
+        monitors.kubelet.endpoint.relabelings = [
+          {
+            targetLabel = "site";
+            replacement = "a";
+          }
+        ];
+      };
     in
     (
       map (s: s.spec.path or "/metrics") scrapes == [
@@ -699,6 +708,14 @@ in
           namespace = "kube-system";
         }
       ) scrapes
+      && lib.all (
+        s:
+        labelsOf s == {
+          site = "a";
+          job = "kubelet";
+          namespace = "kube-system";
+        }
+      ) (ofKind "VMNodeScrape" (manifests relabelled))
       && map portsOf (nodeEgress cluster) == [ [ 10250 ] ]
       && nodeEgress noPort == [ ]
       && !(builtins.any (lib.hasInfix "VMNodeScrape") (warningsOf cluster))

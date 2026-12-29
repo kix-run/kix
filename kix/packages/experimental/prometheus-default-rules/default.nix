@@ -686,10 +686,12 @@ in
         };
       }
       // lib.optionalAttrs (monitorOn "kubelet") (
-        mkKubeletScrapes scope {
-          inherit name;
-          endpoints = map (path: endpointFor "kubelet" (kubeletEndpoint // path)) kubeletEndpoints;
-        }
+        lib.mapAttrs' (part: lib.nameValuePair "monitor-${part}") (
+          mkKubeletScrapes scope {
+            inherit name;
+            endpoints = map (path: endpointFor "kubelet" (kubeletEndpoint // path)) kubeletEndpoints;
+          }
+        )
       )
     )
     (

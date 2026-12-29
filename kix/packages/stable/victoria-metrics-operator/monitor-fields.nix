@@ -31,14 +31,14 @@ in
         let
           suffix = "kubelet-${baseNameOf (endpoint.path or "/metrics")}";
         in
-        lib.nameValuePair "monitor-${suffix}" (
+        lib.nameValuePair suffix (
           mkVMNodeScrape consumerScope {
             name = "${name}-${suffix}";
             spec = renameEndpoint (
               endpoint
               // {
                 port = "10250";
-                relabelings = endpoint.relabelings or [ ] ++ [
+                relabelings = lib.optionals (endpoint.relabelings or null != null) endpoint.relabelings ++ [
                   {
                     targetLabel = "job";
                     replacement = "kubelet";

@@ -35,7 +35,7 @@
 #                                `kix.alerts` call them.
 #   mkProbe                      the same for a Probe, with
 #                                `kinds = "prometheus-operator"`.
-#   mkVMServiceScrape, mkVMPodScrape, mkVMNodeScrape, mkVMRule, mkVMProbe
+#   mkVMServiceScrape, mkVMPodScrape, mkVMRule, mkVMProbe
 #                                builders for specs in VictoriaMetrics' own
 #                                form, with `kinds = "victoria-metrics"`.
 #   mkKubeletScrapes             scrapes every kubelet, for
@@ -174,7 +174,6 @@ in
               mkPrometheusRule = self.crds.vmRules.out.mkCR;
               mkVMServiceScrape = self.crds.vmServiceScrapes.out.mkCR;
               mkVMPodScrape = self.crds.vmPodScrapes.out.mkCR;
-              mkVMNodeScrape = self.crds.vmNodeScrapes.out.mkCR;
               mkKubeletScrapes = kubeletScrapes self.crds.vmNodeScrapes.out.mkCR;
               mkVMRule = self.crds.vmRules.out.mkCR;
               mkVMProbe = self.crds.vmProbes.out.mkCR;

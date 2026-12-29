@@ -28,10 +28,10 @@
 #     prometheus-operator-compatible CRs (converted by the operator)
 #   out.mkVMCluster / mkVMAgent / mkVMAlert / mkVMAlertmanager
 #     used by the victoria-metrics-{cluster,agent,alert} packages
-#   out.mkVMServiceScrape / mkVMPodScrape / mkVMNodeScrape / mkVMRule / mkVMProbe
+#   out.mkVMServiceScrape / mkVMPodScrape / mkVMRule / mkVMProbe
 #     native scrape/rule CRs
 #   out.mkKubeletScrapes
-#     the parts that scrape every kubelet, for prometheus-default-rules
+#     the resources that scrape every kubelet, for prometheus-default-rules
 #     (prometheus-operator answers the same name)
 #   out.version the operator version `image.tag` names
 #
@@ -311,7 +311,6 @@ in
             mkVMAlertmanager = mkOperand "vmalertmanager" self.crds.vmAlertmanagers.out.mkCR;
             mkVMServiceScrape = self.crds.vmServiceScrapes.out.mkCR;
             mkVMPodScrape = self.crds.vmPodScrapes.out.mkCR;
-            mkVMNodeScrape = self.crds.vmNodeScrapes.out.mkCR;
             mkKubeletScrapes = kubeletScrapes self.crds.vmNodeScrapes.out.mkCR;
             mkVMRule = self.crds.vmRules.out.mkCR;
             mkVMProbe = self.crds.vmProbes.out.mkCR;
