@@ -66,7 +66,7 @@ let
     ];
 
   valkeyConfOf =
-    cluster: (byName "valkey-config" (ofKind "ConfigMap" (manifests cluster))).data."valkey.conf";
+    cluster: (byName "valkey-files" (ofKind "ConfigMap" (manifests cluster))).data."valkey.conf";
 
   # A package shaped like valkey: a main build entry with a Deployment and
   # its Service, and a kix.monitor entry.
@@ -282,7 +282,7 @@ in
           inherit (byName "valkey" (ofKind "StatefulSet" objects)) spec;
           inherit (spec.template.spec) containers;
           sentinel = lib.findFirst (c: c.name == "sentinel") null containers;
-          files = (byName "valkey-config" (ofKind "ConfigMap" objects)).data;
+          files = (byName "valkey-files" (ofKind "ConfigMap" objects)).data;
         in
         {
           start = spec.podManagementPolicy;
@@ -393,6 +393,62 @@ in
       }
     ]
     || throw "valkey hosts file: ${builtins.toJSON got}";
+
+  # A running pod keeps the scripts and probes it started with. Kubernetes
+  # updates the files of a mounted ConfigMap in running pods too, so only the
+  # init container that copies them may mount it.
+  valkey-pods-keep-their-files =
+    let
+      readers =
+        enabled:
+        let
+          pod =
+            (byName "valkey" (
+              ofKind "StatefulSet" (
+                manifests (valkeyCluster {
+                  config.sentinel = { inherit enabled; };
+                })
+              )
+            )).spec.template.spec;
+          mounting =
+            volume:
+            map (c: c.name) (
+              builtins.filter (c: lib.any (m: m.name == volume) (c.volumeMounts or [ ])) (
+                pod.initContainers ++ pod.containers
+              )
+            );
+        in
+        {
+          configMaps = map (v: v.name) (builtins.filter (v: v ? configMap) pod.volumes);
+          config = mounting "config";
+          files = mounting "files";
+        };
+      got = map readers [
+        true
+        false
+      ];
+    in
+    got == [
+      {
+        configMaps = [ "config" ];
+        config = [ "files" ];
+        files = [
+          "files"
+          "hosts"
+          "valkey"
+          "sentinel"
+        ];
+      }
+      {
+        configMaps = [ "config" ];
+        config = [ "files" ];
+        files = [
+          "files"
+          "valkey"
+        ];
+      }
+    ]
+    || throw "valkey files: ${builtins.toJSON got}";
 
   # A consumer in another namespace is wired only by a `ref`. The network rules
   # cover both directions, and reading Valkey's own secret from there fails.
