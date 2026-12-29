@@ -629,12 +629,11 @@ in
                 # restart the pod for nothing, and with storageType =
                 # "memory" the restart would erase every user, connection,
                 # and metric to change the owner's password.
-                template.metadata.annotations = lib.filterAttrs (_: v: v != null) {
-                  "checksum/auth-secret" = auth.out.contentHash or null;
-                  "checksum/encryption-key" = ek.out.contentHash or null;
-                  "checksum/valkey-password" =
-                    if valkeyAuth then redis.out.credentials.out.contentHash or null else null;
-                  "checksum/database" = if postgres then database.out.credentials.out.contentHash or null else null;
+                template.metadata.annotations = kix.checksums {
+                  auth-secret = auth;
+                  encryption-key = ek;
+                  valkey-password = if valkeyAuth then redis.out.credentials else null;
+                  database = if postgres then database.out.credentials else null;
                 };
                 template.spec = {
                   automountServiceAccountToken = false;

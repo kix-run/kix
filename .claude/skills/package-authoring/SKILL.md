@@ -16,8 +16,8 @@ makes keeping this file current part of changing the package conventions.
 | Need | Read |
 |---|---|
 | The values a package is judged against | `PRINCIPLES.md`; `docs/src/content/docs/concepts/packages-and-clusters.mdx`; `docs/src/content/docs/concepts/availability-levels.mdx` |
-| The package file contract and option contract | `docs/src/content/docs/reference/package-anatomy.mdx`; `docs/src/content/docs/reference/resources-and-out.mdx`; `.claude/skills/kix-migration/SKILL.md` "Package Anatomy" (line 79) and "Package Meta" (line 820) |
-| Second implementation of an alias, facades, operator stacks | kix-migration "Two Implementations, One Alias" (line 911) and "Operator-Managed Stacks" (line 858); `.claude/skills/kix-migration/MULTI_COMPONENT.md`, `STORAGE.md`, and `SECRETS.md` |
+| The package file contract and option contract | `docs/src/content/docs/reference/package-anatomy.mdx`; `docs/src/content/docs/reference/resources-and-out.mdx`; `.claude/skills/kix-migration/SKILL.md` "Package Anatomy" and "Package Meta" |
+| Second implementation of an alias, facades, operator stacks | kix-migration "Two Implementations, One Alias" and "Operator-Managed Stacks"; `.claude/skills/kix-migration/MULTI_COMPONENT.md`, `STORAGE.md`, and `SECRETS.md` |
 | CRDs and operator RBAC | `.claude/skills/crd-vendoring/SKILL.md`; `docs/src/content/docs/reference/secrets-crds-and-rbac.mdx` |
 | Any prose, including comments and the header | `CLAUDE.prose.md`, `CLAUDE.md` "Code comments" |
 | Logging what you notice and do not fix | `CLAUDE.housekeeping.md` |
@@ -196,17 +196,17 @@ is a finding from the upstream source, not a default.
    rather than doubling up on a surviving node or zone.
 2. Check in source: shared in-memory state and whether a dependency (Postgres,
    Valkey) replaces it; leader election or an HA flag; migrations that are not
-   concurrent-safe (then Recreate, keycloak:89-94, 532); session affinity (a
+   concurrent-safe (then Recreate, `keycloak#Recreate`, in the form the pattern
+   table explains); session affinity (a
    Service setting, not a ceiling); cron or queue singletons (a ceiling on that
    workload only, or upstream's "run the scheduler in one pod" flag); one RWO
-   volume as the state (immich:202-205); one owner of an OS resource,
+   volume as the state (`immich#ReadWriteOnce`); one owner of an OS resource,
    such as a network interface. For each piece of in-memory state, also note what a
    restart loses (sessions, buffered events), since Recreate and a singleton
    make every deploy a restart; the header's `Limits:` says it.
-3. If it replicates with configuration, configure it (keycloak's jdbc-ping,
-   header 80-87).
+3. If it replicates with configuration, configure it (`keycloak#jdbc-ping`).
 4. A ceiling needs evidence from upstream source, in the comment beside it
-   and in the header's `Limits:` line (grafana:87, 486; tempo:57). A
+   and in the header's `Limits:` line (`grafana#max`; `tempo#max`). A
    program-wide limit is `meta.availability.max = "none";`; a limit that
    depends on config, wiring, or one workload is `availability.max` on that
    builder (pattern table, "Ceilings"). Both accept an optional `reason`
@@ -222,7 +222,7 @@ is a finding from the upstream source, not a default.
    set `replicasPerDomain = { count; reason; }` (W24).
 6. Operator-placed operands map the level into the CR (`instances`,
    `podDistribution`) and use `kix.availability.spreadConstraints` where the
-   CR takes a spread list (cnpg-cluster:400); never write raw anti-affinity (W2).
+   CR takes a spread list (`cnpg-cluster#spreadConstraints`); never write raw anti-affinity (W2).
    Never use soft spread (`ScheduleAnyway`) or preferred anti-affinity on a
    quorum workload: rely on Kix's derived spread, or pass
    `kix.availability.spreadConstraints` in the operand's pod template (with
@@ -323,7 +323,7 @@ the defaults fails there.
   a wrong instance gets one clear error (`cnpg-cluster`, `kafka-user`).
 - A facade with no contract file (clickhouse-database) is held through
   `deps.<x>.assertions` on the `out` fields the consumer needs
-  (clickhouse-logs:104-115, plausible:241-288).
+  (`clickhouse-logs#clickhouseDatabase.assertions`, `plausible#missingGrants`).
 - Config the consumer injects (`deps.<x>.config`) is ignored by a
   `kix.mkImport` stand-in, so the consumer also asserts on the `out` field
   that reports the injected value (plausible checks `out.grants`).
@@ -409,8 +409,9 @@ beside the rendered Secret, which is classified `configuration` (S15;
 alertmanager, victoria-metrics-alert). Discrete variables take
 `keyRef` values; a URL-shaped credential takes `credentials.out.mkEnv` for the
 parts and `$(VAR)` expansion in an owned variable. That leaves the password
-unescaped inside the URL, so it is a `Limits:` line (vaultwarden:67-69).
-Rollout through `"checksum/<name>" = <res>.out.contentHash` or `reloader.out.withReloadOn` (S10). The
+unescaped inside the URL, so it is a `Limits:` line (`vaultwarden#unescaped`).
+Rollout through `kix.checksums { <name> = <res>; }`, which skips null and a
+`secret-ref`, or `reloader.out.withReloadOn` (S10). The
 pattern table has each form.
 
 ### 7. Escape hatches and locks
@@ -492,21 +493,22 @@ The header is the package's contract for a reader who will not open the code
 2. `Dependencies:`, one per line, `(required)` or `(optional)`, what each
    brings.
 3. A minimal instance that the test cluster evaluates (T5).
-4. One paragraph per operational fact, with network policy last (metabase:47-111
-   is the model).
+4. One paragraph per operational fact, with network policy last (metabase's
+   header is the model).
 5. `` `out`: `` the fields consumers read.
 6. `Escape hatches:` the hatches and their locked paths.
 7. `Limits:` ceilings with the upstream reason and where each is declared,
-   what a restart loses, untested paths, host prerequisites (tempo:57,
-   falco:46).
+   what a restart loses, untested paths, host prerequisites (`tempo#Limits`,
+   `falco#Limits`).
 
 A comment that states an upstream fact names the upstream path, and copies
 numbers from the source rather than memory (a reviewer found "65536
 matches compose" where compose says 65535). A behaviour observed only on a
 deploy says where it was observed. Operators add
-   `Replicas:` and `Moving to another release:` (cnpg-operator:49, 99).
+   `Replicas:` and `Moving to another release:` (`cnpg-operator#Replicas`,
+   `cnpg-operator#Moving`).
    A version that existing installs cannot take with a plain deploy adds
-   `Upgrades:`, saying what an operator does first (clickhouse-cluster:31).
+   `Upgrades:`, saying what an operator does first (`clickhouse-cluster#Upgrades`).
 
 ### Errors
 
@@ -547,7 +549,7 @@ short name or a `package.*` prefix in `rule` stops evaluation.
 resources, grouped by rule name. Fix the underlying issue whenever the package
 can: configure probes, resource limits, `securityContext`, or explicit image
 tags. If the binary exposes a health endpoint behind a flag, pass the flag and
-probe it (`zfs-localpv:176-207` does this for its CSI sidecars). Likewise, if
+probe it (`zfs-localpv#probe` does this for its CSI sidecars). Likewise, if
 the package can add a health-check sidecar such as the CSI `livenessprobe`
 sidecar, add it instead of accepting the finding.
 
@@ -560,7 +562,7 @@ Use `accept` only in two cases:
    version.
 2. **The package matches upstream's own manifest or Helm chart on that field**,
    and `reason` names that manifest or chart and its version (for example,
-   `coredns:470-476` matches kubeadm's manifest by setting a memory limit and
+   `coredns#accept` matches kubeadm's manifest by setting a memory limit and
    no CPU limit). Check every manifest and chart upstream publishes; if one sets
    the field and another omits it, there is no precedent, so do not accept the
    finding; the warning stays.
@@ -636,7 +638,7 @@ or `kix.helmChart` (`docs/src/content/docs/reference/helm-and-imports.mdx`,
   memory limits stay visible to cluster operators. An entry for a `package`-level
   rule covers every finding from that rule in the instance, so guard it with a
   condition that holds only when no other finding from that rule is present
-  (`cilium:439-457`).
+  (`cilium#onlyHealthPortClashes`).
 
 To inspect findings across packages, query `findings level name` or
 `findingsOfRule rule` (`kix/package-eval.nix`), exposed as attributes of the
@@ -731,65 +733,69 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 
 ### Pattern to reference package
 
-`pkg:N` is `kix/packages/stable/pkg/default.nix:N` or
-`kix/packages/experimental/pkg/default.nix:N`, whichever exists.
+`pkg#name` is the text `name` in `kix/packages/stable/pkg/default.nix` or
+`kix/packages/experimental/pkg/default.nix`, whichever exists.
+`pkg/file.nix#name` is in another file of that folder. Search the file for the
+text to find the code. Cite text that stands in the file exactly so and occurs
+few times, and never a line number. `docs/scripts/check-doc-refs.mjs` checks
+that each file and text exists.
 
 | Pattern | Reference |
 |---|---|
-| Release binding, digest, `startupSeconds` in one `let` | metabase:127-134, 155-159 |
-| Shared release file for a release group | `immich/release.nix`, immich:125 |
-| Running version published from the image (`out.version`) | echo-server:247; among several images, valkey:694 |
-| Image tag checked against the vendored release (`kix.image.checkRelease`) | cnpg-operator:236-245 |
-| Follower image tag with `tagText` and `mkDefault` | n8n:317-324, 357 |
-| `kix.contracts.secret.helpers.use`, read through the binding | metabase:197-202, 247, 306 |
-| `mergeEnv` defaults and owned groups | metabase:207-270 |
-| Discrete database variables through `keyRef`, owned `_FILE` twins | metabase:224-245 |
-| URL-shaped credential through `$(VAR)` | vaultwarden:243-247, 321-342 |
-| `mergeArgs`, owned flags stated once with their values | `cert-manager/controller.nix`:397-416 |
-| `mergeArgs`, refused flags from owned env groups | keycloak:473-499 |
-| `mergeArgs` with `defaults` that `extraArgs` can override | node-exporter:115-150; a default kept first, `victoria-metrics-operator/operator.nix`:303-317 |
-| `mergeArgs` with `parser = "go"`, `parser = "paerser"`, and `families` | loki:785, conditional `families` `loki/config.nix`:330-347 and `loki/rules.nix`:400-411; traefik:442, 506-509 |
-| `mergeArgs` with `parser = "component-base"` | descheduler:269-272 |
-| `mergeArgs` with a flag and its value as two words, written as a list item of `flags` | `clickhouse-logs/vector-agent.nix`:199-215; several values, spegel:307-309 |
-| `mergeArgs` on an attribute set of flags | victoria-metrics-agent:189-210 |
-| `argValues` to read what `extraArgs` gives a flag | external-dns:471; reloader:107-111 |
-| `argValues` with `boolean = true` for a boolean flag | `prometheus-operator/operator.nix`:20-45 |
-| `mergeGuarded` on `settings` or `extraSpec` | tempo:411; cnpg-cluster:581, 764, 923 |
-| Migrations at start: Recreate, deadline from `startupSeconds`, probes | metabase:131-134, 294-298, 326-331 |
-| Config injection into a dependency | metabase:147-151; stackgres-database:123-131; cnpg-database:385-396 |
-| PostgreSQL extension requests with version ranges (`requestExtensions`) | immich:133-145, 222 |
-| Contracts: consumer `assertions`, provider `check` | metabase:150; stackgres-database:547; keycloak:277; tempo:707 |
-| `pick` as an option default with `defaultText` | `cnpg-cluster/options.nix`:12-18 |
-| `pick` inline, header names the instance override (O19) | keycloak:336, header 80-81 |
-| `atLeast` | valkey:133 |
-| `accept` on a builder call, per container, with pinned version in `reason` | `cert-manager/cainjector.nix`:172-178; multiple containers, `mayastor/node.nix`:80-91 |
-| `accept` on `importChart` (`"<Kind>/<name>"`), guarded so it covers only the expected finding | cilium:439-457, 463-473 |
-| `accept` matching an upstream manifest, naming both the pinned version and that manifest | coredns:470-476 |
-| Ceilings: package-wide, per builder | tempo:265; valkey:646, `harbor/registry.nix`:451, `harbor/jobservice.nix`:329 |
-| `kix.expose`, `exposure.urlOrNull` | metabase:214, 409 |
-| Metrics toggle that does not restart the workload | metabase:191-196, 258-268; keycloak header 30-35 |
-| `kix.monitor` with alerts | openbao:423-430; clickhouse:672-675 and `alerts.nix` |
-| `kix.alerts` over a PodMonitor | `cnpg-cluster/alerts.nix`:57 |
+| Release binding and `startupSeconds` in one `let`, digest in `options.image` | `metabase#startupSeconds`, `metabase#digest` |
+| Shared release file for a release group | `immich/release.nix`, `immich#release.nix` |
+| Running version published from the image (`out.version`) | `echo-server#out.version`; among several images, `valkey#image.version` |
+| Image tag checked against the vendored release (`kix.image.checkRelease`) | `cnpg-operator#checkRelease` |
+| Follower image tag with `tagText` and `mkDefault` | `n8n#tagText`, `n8n#mkDefault` |
+| `kix.contracts.secret.helpers.use`, read through the binding | `metabase#ek` |
+| `mergeEnv` defaults and owned groups | `metabase#mergeEnv` |
+| Discrete database variables through `keyRef`, owned `_FILE` twins | `metabase#MB_DB_USER_FILE` |
+| URL-shaped credential through `$(VAR)` | `vaultwarden#databaseUrl` |
+| `mergeArgs`, owned flags stated once with their values | `cert-manager/controller.nix#mergeArgs` |
+| `mergeArgs`, refused flags from owned env groups | `keycloak#ownedFlags` |
+| `mergeArgs` with `defaults` that `extraArgs` can override | `node-exporter#defaults`; a default kept first, `victoria-metrics-operator/operator.nix#defaults` |
+| `mergeArgs` with `parser = "go"`, `parser = "paerser"`, and `families` | `loki#mergeArgs`, conditional `families` `loki/config.nix#families` and `loki/rules.nix#families`; `traefik#paerser`, `traefik#families` |
+| `mergeArgs` with `parser = "component-base"` | `descheduler#component-base` |
+| `mergeArgs` with a flag and its value as two words, written as a list item of `flags` | `clickhouse-logs/vector-agent.nix#mergeArgs`; several values, `spegel#--mirrored-registries` |
+| `mergeArgs` on an attribute set of flags | `victoria-metrics-agent#mergeArgs` |
+| `argValues` to read what `extraArgs` gives a flag | `external-dns#crdRegistry`; `reloader#valuesOf` |
+| `argValues` with `boolean = true` for a boolean flag | `prometheus-operator/operator.nix#endpointSlice` |
+| `mergeGuarded` on `settings` or `extraSpec` | `tempo#mergeGuarded`; `cnpg-cluster#mergeGuarded` |
+| Migrations at start: Recreate, deadline from `startupSeconds`, probes | `metabase#startupSeconds` |
+| Config injection into a dependency | `metabase#config.extensions`; `stackgres-database#deps.postgres.config`; `cnpg-database#helpers.requests` |
+| PostgreSQL extension requests with version ranges (`requestExtensions`) | `immich#requiredExtensions` |
+| Contracts: consumer `assertions`, provider `check` | `metabase#postgresDatabase.assertions`; `stackgres-database#postgresDatabase.check`; `keycloak#postgresDatabase.assertions`; `tempo#otlpEndpoint.check` |
+| `pick` as an option default with `defaultText` | `cnpg-cluster/options.nix#pick` |
+| `pick` inline, header names the instance override (O19) | `keycloak#pick` |
+| `atLeast` | `valkey#atLeast` |
+| `accept` on a builder call, per container, with pinned version in `reason` | `cert-manager/cainjector.nix#accept`; multiple containers, `mayastor/node.nix#accept` |
+| `accept` on `importChart` (`"<Kind>/<name>"`), guarded so it covers only the expected finding | `cilium#onlyHealthPortClashes` |
+| `accept` matching an upstream manifest, naming both the pinned version and that manifest | `coredns#accept` |
+| Ceilings: package-wide, per builder | `tempo#max`; `valkey#max`, `harbor/registry.nix#max`, `harbor/jobservice.nix#max` |
+| `kix.expose`, `exposure.urlOrNull` | `metabase#kix.expose`, `metabase#urlOrNull` |
+| Metrics toggle that does not restart the workload | `metabase#metricsOn`; `keycloak#metricsOn` |
+| `kix.monitor` with alerts | `openbao#kix.monitor`; `clickhouse#kix.monitor` and `alerts.nix` |
+| `kix.alerts` over a PodMonitor | `cnpg-cluster/alerts.nix#kix.alerts` |
 | `kix.targetDownExpr` for the alert that no target answers | coredns, `CoreDNSDown`; `envoy-gateway/alerts.nix` (`job` labels) |
-| `kix.reconcileErrorsAlert` for an operator | cnpg-operator:807; victoria-metrics-operator:358 (`job` labels) |
-| `kix.healthCheck` with a script file | victoria-metrics-agent:364-381 |
+| `kix.reconcileErrorsAlert` for an operator | `cnpg-operator#reconcileErrorsAlert`; `victoria-metrics-operator#reconcileErrorsAlert` (`job` labels) |
+| `kix.healthCheck` with a script file | `victoria-metrics-agent#health-check.py` |
 | `kix.webhookCheck` | the last build entry but one of cnpg-operator |
-| Checksum annotations from `out.contentHash`, `enableServiceLinks = false` | metabase:300-313 |
-| Facade: consumer-namespace Secret, server-namespace Job | clickhouse-database:1-37; stackgres-database |
-| Facade resources in the server's namespace named with the consumer's namespace | clickhouse-database:318 (`serverSideName`) |
-| Job whose inputs can change: fixed name with no content hash, `scope.mkJob` (sets `kix.run/rerun` automatically), and `checksum/*` only for resources reached over the network or the Kubernetes API | stackgres-database:415-430; clickhouse-database:467-484, 538 |
-| Privileges injected into a facade, with the upstream file for each, and asserted on `out` | plausible:193-216, 241-288 |
-| Migrations in an init container sharing the server's env and mounts (`kix.withMountsOn [ "migrate" "plausible" ]`) | plausible:685-690, 759; optional init container sharing only a mount, vaultwarden:287, 416 |
-| One volume written by an init container and read by the main containers (two mount records, one `readOnly`) | n8n:545-556, 729-730 |
-| Literal credentials refused in `env` | plausible:363-386 |
-| Config-derived egress (a port read from config) through `kix.operandPolicy`, setting `operandOf` to the resource that creates the pods (or `null` when a pod template in the build matches `selector`) | cnpg-cluster:460-475, 729-747 |
-| A step after the migrations on one replica of a dependency: an init container running a sibling script from a ConfigMap, with a checksum annotation | plausible:581-634, 670-671, 710, 763-772; `plausible/replicate.py` |
-| One alias, two implementations, a contract file | `kix/contracts/experimental/clickhouse.nix`; clickhouse:119, clickhouse-cluster:107 |
-| Credentials dependency accepting either a Secret or a cloud identity (`kix.cloudIdentity.use` and `credentials.bind`) | external-dns:176-183, 632-639; `providers.nix` (`cloud`) |
-| Cloud identity when one package owns the ServiceAccount and another chooses the cloud (`kix.cloudIdentity.useIdentity`, `ambientProblem`, `out.identityCloud`, `out.ambientCloud`) | `cert-manager/common.nix`:44-58, `cert-manager/controller.nix`:18, 256, cert-manager:405 (`useIdentity`, `out.identityCloud`); cluster-issuer:141-192, 372-393 (`ambientProblem` per solver without credential fields), 394-402 (`use` with `cloud = null` and `identityGoesTo`); `kix/lib/tests/units/cloud-identity.nix` (`holderPackage`, `callerPackage`, `storagePackage`, `databasePackage`); publishing `out.ambientCloud` from an upstream spec field: stackgres-object-storage:139-159, 346-368, 445; `useIdentity` and `annotationsFor` for an operator-created ServiceAccount, locked in `extraSpec`: stackgres-cluster:205-210, 284-316, 375-391 |
+| Checksum annotations from `out.contentHash`, `enableServiceLinks = false` | `metabase#checksums`, `metabase#enableServiceLinks` |
+| Facade: consumer-namespace Secret, server-namespace Job | `clickhouse-database#bootstrapJob`; stackgres-database |
+| Facade resources in the server's namespace named with the consumer's namespace | `clickhouse-database#serverSideName` |
+| Job whose inputs can change: fixed name with no content hash, `scope.mkJob` (sets `kix.run/rerun` automatically), and `checksum/*` only for resources reached over the network or the Kubernetes API | `stackgres-database#bootstrapJob`; `clickhouse-database#bootstrapJob` |
+| Privileges injected into a facade, with the upstream file for each, and asserted on `out` | `plausible#requiredGrants` |
+| Migrations in an init container sharing the server's env and mounts (`kix.withMountsOn [ "migrate" "plausible" ]`) | `plausible#initContainers`, `plausible#withMountsOn`; optional init container sharing only a mount, `vaultwarden#dataMount` |
+| One volume written by an init container and read by the main containers (two mount records, one `readOnly`) | `n8n#tokenMount` |
+| Literal credentials refused in `env` | `plausible#literalCredentials` |
+| Config-derived egress (a port read from config) through `kix.operandPolicy`, setting `operandOf` to the resource that creates the pods (or `null` when a pod template in the build matches `selector`) | `cnpg-cluster#storeOutside`, `cnpg-cluster#backupEgress` |
+| A step after the migrations on one replica of a dependency: an init container running a sibling script from a ConfigMap, with a checksum annotation | `plausible#replicateContainer`; `plausible/replicate.py` |
+| One alias, two implementations, a contract file | `kix/contracts/experimental/clickhouse.nix`; `clickhouse#contract.check`, `clickhouse-cluster#contract.check` |
+| Credentials dependency accepting either a Secret or a cloud identity (`kix.cloudIdentity.use` and `credentials.bind`) | `external-dns#cloudIdentity.use`, `external-dns#credentials.bind`; `providers.nix` (`cloud`) |
+| Cloud identity when one package owns the ServiceAccount and another chooses the cloud (`kix.cloudIdentity.useIdentity`, `ambientProblem`, `out.identityCloud`, `out.ambientCloud`) | `cert-manager/common.nix#controllerCredentials`, `cert-manager/controller.nix#credentials`, `cert-manager#identityCloud` (`useIdentity`, `out.identityCloud`); `cluster-issuer#ambientSolversOf` (`ambientProblem` per solver without credential fields), `cluster-issuer#identityGoesTo` (`use` with `cloud = null` and `identityGoesTo`); `kix/lib/tests/units/cloud-identity.nix` (`holderPackage`, `callerPackage`, `storagePackage`, `databasePackage`); publishing `out.ambientCloud` from an upstream spec field: `stackgres-object-storage#ambientCloudOf`; `useIdentity` and `annotationsFor` for an operator-created ServiceAccount, locked in `extraSpec`: `stackgres-cluster#identityLocks` |
 | IAM policies a cloud role needs: vendored from upstream in `iam/` (crd-vendoring skill), filled in with the instance's names, and published as `out.iamPolicies` | `karpenter/iam.nix`, `aws-load-balancer-controller/iam.nix` |
 | Ingress controller whose load balancer runs outside the cluster (`out.externalRouter`, read by `kix.expose`), and a load balancer provider that serves one class (`meta.loadBalancerClass`) | `aws-load-balancer-controller` |
-| Cloud identity on a ServiceAccount created by an operator (`kix.cloudIdentity.annotationsFor`, written to the custom resource and locked against `extraSpec`) | cnpg-cluster:343-371, 605-612 |
+| Cloud identity on a ServiceAccount created by an operator (`kix.cloudIdentity.annotationsFor`, written to the custom resource and locked against `extraSpec`) | `cnpg-cluster#identityLocks` |
 
 Always declare a cloud identity dependency on the package that owns the
 ServiceAccount, because a ServiceAccount carries a single identity:
@@ -852,7 +858,7 @@ Mandatory:
 
 1. `kix/packages/experimental/<pkg>/default.nix`.
 2. `kix/package-eval.nix`: a `settings` entry when the package needs deps or
-   config to evaluate at `none` and `zone` (`:176`; keycloak at `:406-420`),
+   config to evaluate at `none` and `zone` (keycloak has one),
    and a `refusesWithoutDefaultLimits` entry when the package or one of its
    dependencies requires a default limit to build.
 3. `clusters/test-<pkg>.nix`: every toggle on, each optional dependency
@@ -889,7 +895,7 @@ Mandatory:
 Conditional:
 
 8. `clusters/test-<pkg>.rules-test.yaml` when the package ships alerts
-   (auto-discovered, `kix/lib/mkFlake.nix:367-378`).
+   (auto-discovered, `kix/lib/mkFlake.nix`).
 9. `kix/contracts/stable/<name>.nix` (or `experimental/<name>.nix`) and
    `kix/lib/tests/units/<contract>.nix` for a new contract. A new field on
    any contract: `git grep -n` an existing field
@@ -911,7 +917,7 @@ Conditional:
 15. `.github/bump/sources.toml` when the package sets `meta.version`: add a
     table with `packages` and `repo` for the upstream repository, or add the
     package to an existing upstream table. `.github/workflows/bump-detect.yml`
-    reads this file every week to start version upgrades and fails if a
+    reads this file every day to start version upgrades and fails if a
     package with `meta.version` is missing.
 
 ## Verification ladder
@@ -932,7 +938,7 @@ scripts/check-clusters.sh -j 4 /tmp/checks-<pkg> <cluster>...            # 8. ru
 ```
 
 `<cluster>` is the key under `clusters` in `flake.nix`. When `every-package-evaluates`
-fails, `evaluate level name` (`kix/package-eval.nix:967`) evaluates one
+fails, `evaluate level name` (`kix/package-eval.nix`) evaluates one
 package at one availability level, and `evaluateWithoutDefaultLimits name`
 evaluates it with both `cluster.defaultLimits` fields set to `"none"`. From
 the worktree root, with `$PWD` absolute:

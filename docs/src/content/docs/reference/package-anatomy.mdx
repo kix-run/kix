@@ -504,6 +504,10 @@ assertions =
 tolerations = kix.tolerations.render config.node.tolerations;
 ```
 
+### The StorageClass of a claim (`kix.storage.classNameFor`)
+
+A package that writes `storageClassName` on its claims takes `storageClasses ? null` as a dependency and offers an option for the class name. `kix.storage.classNameFor config.storage.storageClassName storageClasses` returns the class the instance sets. Without one, it returns the class that `storageClasses` publishes. With neither, it returns `null`, so the claim names no class and Kubernetes uses the cluster's default.
+
 ### VolumeSnapshotClasses (`kix.types.volumeSnapshotClass` and `kix.storage`)
 
 CSI driver packages expose `VolumeSnapshotClass` settings as an option of type `lib.types.attrsOf kix.types.volumeSnapshotClass`, keyed by class name. Each entry accepts `deletionPolicy` (`"Delete"` by default, or `"Retain"`) plus `parameters`, `labels`, and `annotations` (each `attrsOf str`, default `{ }`). The provider of the `snapshotController` role supplies the `VolumeSnapshotClass` CRD, so take `snapshotController ? null` as an optional `build` argument:

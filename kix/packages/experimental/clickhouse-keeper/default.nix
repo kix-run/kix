@@ -183,13 +183,7 @@ in
         # What the operator stamps on every pod of this installation.
         podSelector = clickhouseOperator.out.operandSelector.clickHouseKeeperInstallations name;
 
-        storageClassName =
-          if config.storage.storageClassName != null then
-            config.storage.storageClassName
-          else if storageClasses != null then
-            storageClasses.out.storageClassName or null
-          else
-            null;
+        storageClassName = kix.storage.classNameFor config.storage.storageClassName storageClasses;
 
         baseSpec = {
           configuration.clusters = [

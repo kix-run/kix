@@ -445,7 +445,7 @@ in
               selector = self.deployment.out.selector;
               # The pods are the Deployment's, which is in the build.
               operandOf = null;
-              egressIntents = [
+              intents.egress = [
                 (
                   {
                     to = "world";

@@ -535,13 +535,7 @@ in
         );
 
         clusterRoles = scope.rbac.mkClusterRoleSet scope {
-          subjects = [
-            {
-              kind = "ServiceAccount";
-              name = self.serviceAccount.out.name;
-              namespace = ns;
-            }
-          ];
+          subjects = [ self.serviceAccount ];
           roles."${name}-${ns}" = rules;
         };
 

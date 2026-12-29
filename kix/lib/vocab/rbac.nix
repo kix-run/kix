@@ -50,6 +50,21 @@ let
   mkIntent =
     f: refOrRefs: if builtins.isList refOrRefs then builtins.concatMap f refOrRefs else f refOrRefs;
 
+  # Return a binding's subject for a ServiceAccount resource. Any other
+  # value is a subject already, such as a group.
+  subjectOf =
+    subject:
+    if (subject._type or "") == "k8s-resource" then
+      {
+        inherit (subject) kind;
+        name = subject.out.name;
+        # The name makes the binding wait for the ServiceAccount. The namespace
+        # must add nothing else to wait for, such as a policy inside it.
+        namespace = builtins.unsafeDiscardStringContext subject.namespace.name;
+      }
+    else
+      subject;
+
   buildRoleSet =
     roleKind: bindingKind: mkRes:
     {
@@ -82,7 +97,7 @@ let
                 kind = roleKind;
                 name = role.out.name;
               };
-              inherit subjects;
+              subjects = map subjectOf subjects;
             };
           };
         in

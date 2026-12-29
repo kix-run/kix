@@ -549,9 +549,7 @@ in
           inherit key;
         };
         # A changed annotation makes the operator read the passwords again.
-        passwordAnnotations = lib.filterAttrs (_: v: v != null) {
-          "checksum/system-passwords" = passwords.out.contentHash or null;
-        };
+        passwordAnnotations = kix.checksums { system-passwords = passwords; };
 
         version = kix.image.version config.image;
         minor = minorOf version;
@@ -565,13 +563,7 @@ in
               fix = "Set image.tag and image.digest to a release of one of those versions.";
             };
 
-        storageClass =
-          if config.storage.storageClass != null then
-            config.storage.storageClass
-          else if storageClasses != null then
-            storageClasses.out.storageClassName
-          else
-            null;
+        storageClass = kix.storage.classNameFor config.storage.storageClass storageClasses;
 
         bk = config.backup;
         backupOn = s3Bucket != null;

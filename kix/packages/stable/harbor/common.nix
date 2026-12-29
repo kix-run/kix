@@ -174,18 +174,12 @@ rec {
       redisServer = redis;
       valkeySecret = redisServer.out.credentials or null;
 
-      # A pod template annotation that changes with a Secret's content,
-      # so the pods roll when it changes. A secret-ref has no content
-      # hash and gets none; `reloadOn` covers it.
-      checksumOf =
-        key: s:
-        lib.optionalAttrs (s != null && s.out ? contentHash) { "checksum/${key}" = s.out.contentHash; };
-
       # Names the secret-ref Secrets among `refs` in reloader's annotation
       # on Deployment builder args, when a reloader is wired.
       reloadOn =
         refs: args:
         let
+          # A secret-ref has no content hash, so `kix.checksums` skips it.
           untracked = builtins.filter (s: s != null && !(s.out ? contentHash)) refs;
         in
         if reloader == null || untracked == [ ] then args else reloader.out.withReloadOn untracked args;
@@ -247,7 +241,6 @@ rec {
         "${redisScheme}://${lib.optionalString redisAuth ":$(REDIS_PASSWORD)@"}${redisAddr}${lib.optionalString redisSentinel "/${redisServer.out.sentinel.primarySet}"}/${toString db}";
       redisPasswordRef = var: valkeySecret.out.keyRef "password" // { name = var; };
       redisPasswordEnv = lib.optional redisAuth (redisPasswordRef "REDIS_PASSWORD");
-      valkeyChecksum = checksumOf "valkey-password" valkeySecret;
 
       # Go's crypto/x509 on Linux reads the first bundle file it finds
       # (/etc/pki/tls/certs/ca-bundle.crt on Photon) plus every file in

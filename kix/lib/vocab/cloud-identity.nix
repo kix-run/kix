@@ -559,8 +559,8 @@ let
   # ServiceAccount that an operator creates from a custom resource, which
   # `bind` cannot reach, and `networkIntents`, the credential egress of the
   # cluster's mechanism as `meta.network.intents` rules
-  # (`{ egress = [ ... ]; }`). Pass it to `translateIntentRules` for the
-  # operand pods' `kix.operandPolicy`, because the netpol plugin does not
+  # (`{ egress = [ ... ]; }`). Pass it as `intents` to the operand pods'
+  # `kix.operandPolicy`, because the netpol plugin does not
   # see those pods. `requires` holds the provider's root: put it in the
   # custom resource's `requires`, so the resource waits for a webhook that
   # Kix deploys, as `bind` makes a ServiceAccount wait. `provider` is the

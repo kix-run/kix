@@ -807,13 +807,12 @@ in
               # Immich reads its config file and credentials once at start.
               # A secret-ref has no content hash, so a password rotated
               # outside Kix needs reloader to restart the pod.
-              template.metadata.annotations = lib.filterAttrs (_: v: v != null) {
-                "checksum/config" = if self.configMap != null then self.configMap.out.contentHash else null;
-                "checksum/database" = dbCreds.contentHash or null;
-                "checksum/valkey-password" =
-                  if redisServer.out ? credentials then redisServer.out.credentials.out.contentHash or null else null;
-                "checksum/oidc-client" = if oidcOn then oidcCredentials.out.contentHash or null else null;
-                "checksum/smtp" = if mailLogin then relay.credentials.out.contentHash or null else null;
+              template.metadata.annotations = kix.checksums {
+                config = self.configMap;
+                database = database.out.credentials;
+                valkey-password = redisServer.out.credentials or null;
+                oidc-client = if oidcOn then oidcCredentials else null;
+                smtp = if mailLogin then relay.credentials else null;
               };
               template.spec = {
                 # Kubernetes default: Immich documents no shutdown drain.

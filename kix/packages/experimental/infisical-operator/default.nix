@@ -378,13 +378,7 @@ in
         };
 
         plurals = map (crd: crd.rawManifest.spec.names.plural) (builtins.attrValues self.crds);
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
 
         managerRbac = mkClusterRoleSet scope {
           inherit subjects;

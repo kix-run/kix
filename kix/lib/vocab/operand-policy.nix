@@ -34,8 +34,8 @@ let
   # `networkPolicy.namedHosts` it allows only `hosts`, unless one of them is
   # an IP address, which no DNS answer names. The build then warns.
   #
-  # `egressIntents` lists other egress rules, in the form of
-  # `meta.network.intents`.
+  # `intents` is `{ ingress ? [ ]; egress ? [ ]; }` with rules in the form of
+  # `meta.network.intents`. They come after `ingress`, `egress`, and `outside`.
   #
   # `caller` is the name errors give the function the package called. A
   # package's own policy builder that passes its arguments on sets it.
@@ -49,12 +49,12 @@ let
       ingress ? [ ],
       egress ? [ ],
       outside ? [ ],
-      egressIntents ? [ ],
+      intents ? { },
     }@args:
     let
       enforced = scope.networkPolicyEnforced;
-      enforcedIngress = if enforced.ingress then ingress else [ ];
-      enforcedEgress = if enforced.egress then egress ++ intentRules else [ ];
+      enforcedIngress = if enforced.ingress then ingress ++ translated.ingressRules else [ ];
+      enforcedEgress = if enforced.egress then egress ++ translated.egressRules else [ ];
       tcp = port: {
         inherit port;
         protocol = "TCP";
@@ -74,7 +74,7 @@ let
         } has an IP address and no name, so `networkPolicy.namedHosts` does not limit these pods to it. They reach every address outside the cluster on that port.";
         fix = "Give the service a DNS name in the instance's settings.";
       };
-      intents =
+      egressIntents =
         lib.optional (reached.wrong != [ ]) {
           to = "world";
           ports = map tcp (lib.unique (map (entry: entry.port or entry) reached.wrong));
@@ -84,14 +84,20 @@ let
           hosts = hostsOf entry;
           ports = [ (tcp entry.port) ];
         }) (lib.unique reached.right)
-        ++ egressIntents;
-      intentRules =
-        if intents == [ ] then
-          [ ]
+        ++ intents.egress or [ ];
+      allIntents = intents // {
+        egress = egressIntents;
+      };
+      translated =
+        if allIntents == { egress = [ ]; } then
+          {
+            ingressRules = [ ];
+            egressRules = [ ];
+          }
         else
-          (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-            intents.${name}.egress = intents;
-          }).egressRules;
+          scope.networkPolicyEnforcer.netpol.translateIntentRules {
+            intents.${builtins.unsafeDiscardStringContext name} = allIntents;
+          };
       labels.${kixKeys.policyType} = "operator-managed-workload";
       # The name carries no string context. With it the policy would wait
       # for the operand's resource to be ready, and the operand's pods can

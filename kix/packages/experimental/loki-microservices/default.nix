@@ -540,13 +540,7 @@ in
         guardRuntime = kix.healthCheck.runtimes.python;
         patternOn = config.patternIngester.enabled;
 
-        storageClassName =
-          if config.storage.storageClassName != null then
-            config.storage.storageClassName
-          else if storageClasses != null then
-            storageClasses.out.storageClassName
-          else
-            null;
+        storageClassName = kix.storage.classNameFor config.storage.storageClassName storageClasses;
 
         claimTemplate = size: {
           metadata.name = "data";
@@ -732,13 +726,12 @@ in
               template = {
                 metadata = {
                   labels = ringLabel;
-                  annotations = {
-                    "checksum/config" = self.configMap.out.contentHash;
-                  }
-                  // lib.optionalAttrs (credentials.out ? contentHash) {
-                    "checksum/s3-credentials" = credentials.out.contentHash;
-                  }
-                  // annotations;
+                  annotations =
+                    kix.checksums {
+                      config = self.configMap;
+                      s3-credentials = credentials;
+                    }
+                    // annotations;
                 };
                 spec = {
                   serviceAccount = self.serviceAccount;

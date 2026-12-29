@@ -441,9 +441,7 @@ in
           template = {
             metadata = {
               inherit labels;
-              annotations = lib.filterAttrs (_: v: v != null) {
-                "checksum/server" = postgres.out.contentHash or null;
-              };
+              annotations = kix.checksums { server = postgres; };
             };
             spec = {
               # podFailurePolicy needs Never.

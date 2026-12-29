@@ -885,13 +885,7 @@ in
       let
         ha = config.store == "etcd";
 
-        storageClassName =
-          if config.storage.storageClassName != null then
-            config.storage.storageClassName
-          else if storageClasses != null then
-            storageClasses.out.storageClassName or null
-          else
-            null;
+        storageClassName = kix.storage.classNameFor config.storage.storageClassName storageClasses;
 
         inClusterEndpoint = self.service.out.url {
           port = 443;
@@ -996,13 +990,7 @@ in
         roleRules = scope.rbac.grant rules.role;
         clusterRoleRules = scope.rbac.grant rules.cluster;
 
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
 
         controlPlaneLabels = upstreamLabels "vcluster";
         etcdLabels = upstreamLabels "vcluster-etcd";
@@ -1602,20 +1590,17 @@ in
                 # `forward . /etc/resolv.conf`, so names outside the virtual
                 # cluster go to the node's resolver, not to the host's
                 # cluster DNS. The coredns package grants the same peers.
-                egress =
-                  (netpol.translateIntentRules {
-                    intents.upstream.egress = [
-                      {
-                        to = "world";
-                        entities = [
-                          "world"
-                          "host"
-                          "remote-node"
-                        ];
-                        ports = dnsPorts53;
-                      }
+                intents.egress = [
+                  {
+                    to = "world";
+                    entities = [
+                      "world"
+                      "host"
+                      "remote-node"
                     ];
-                  }).egressRules;
+                    ports = dnsPorts53;
+                  }
+                ];
                 ingress = [
                   (netpol.mkCallerIngressRule {
                     callerSelector = tenantLabels;

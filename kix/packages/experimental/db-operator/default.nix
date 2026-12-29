@@ -375,13 +375,7 @@ in
 
         certCrds = certManager.out.crds;
 
-        controllerSubjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        controllerSubjects = [ self.serviceAccount ];
 
         # The entries of config/webhook/manifests.yaml upstream, which the
         # kubebuilder markers in internal/webhook generate.

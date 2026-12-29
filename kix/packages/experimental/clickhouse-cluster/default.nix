@@ -297,13 +297,7 @@ in
           "chi-${operatorNamePart 60 name}-${operatorNamePart 15 config.clusterName}-0-${toString replica}";
         replicaIndexes = lib.range 0 (config.replicas - 1);
 
-        storageClassName =
-          if config.storage.storageClassName != null then
-            config.storage.storageClassName
-          else if storageClasses != null then
-            storageClasses.out.storageClassName or null
-          else
-            null;
+        storageClassName = kix.storage.classNameFor config.storage.storageClassName storageClasses;
 
         aliveProbe = {
           tcpSocket.port = ports.http;

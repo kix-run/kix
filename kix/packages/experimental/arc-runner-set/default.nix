@@ -72,7 +72,6 @@ let
   release = "2.339.1";
 
   name = scope.instanceName;
-  ns = scope.namespaceName;
 
   # Paths of the runner set spec that options and dependencies set.
   locked = [
@@ -257,13 +256,7 @@ in
           arc.out.mkAutoscalingRunnerSet scope { inherit name spec; };
 
       runnerRbac = scope.rbac.mkRoleSet scope {
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = parts.runnerServiceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ parts.runnerServiceAccount ];
         roles."${name}-runner" = map (r: lib.filterAttrs (_: v: v != null) r) config.rules;
       };
     in
@@ -280,14 +273,11 @@ in
         name = "${name}-runner-egress";
         operandOf = self.autoscalingRunnerSet;
         selector = arc.out.operandSelectors.runner name;
-        egress =
-          (scope.networkPolicyEnforcer.netpol.translateIntentRules {
-            intents.runner.egress = [
-              { to = "dns"; }
-              { to = "world"; }
-            ]
-            ++ lib.optional (config.rules != [ ]) { to = "apiserver"; };
-          }).egressRules;
+        intents.egress = [
+          { to = "dns"; }
+          { to = "world"; }
+        ]
+        ++ lib.optional (config.rules != [ ]) { to = "apiserver"; };
       };
 
       root = {

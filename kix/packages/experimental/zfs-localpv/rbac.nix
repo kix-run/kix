@@ -46,16 +46,9 @@ let
   coordination = group "coordination.k8s.io" [ "leases" ];
   apps = group "apps" [ "replicasets" ];
 
-  serviceAccountSubject = sa: [
-    {
-      kind = "ServiceAccount";
-      name = sa.out.name;
-      namespace = ns;
-    }
-  ];
 in
 mkClusterRoleSet scope {
-  subjects = serviceAccountSubject self.controllerServiceAccount;
+  subjects = [ self.controllerServiceAccount ];
   labels = scope.selectorLabels;
   roles."${name}-${ns}-controller" = grant (
     [
@@ -147,7 +140,7 @@ mkClusterRoleSet scope {
   );
 }
 // mkClusterRoleSet scope {
-  subjects = serviceAccountSubject self.nodeServiceAccount;
+  subjects = [ self.nodeServiceAccount ];
   labels = scope.selectorLabels;
   roles."${name}-${ns}-node" = grant [
     (core.nodes |> watch)
@@ -173,7 +166,7 @@ mkClusterRoleSet scope {
   ];
 }
 // mkRoleSet scope {
-  subjects = serviceAccountSubject self.controllerServiceAccount;
+  subjects = [ self.controllerServiceAccount ];
   labels = scope.selectorLabels;
   roles."${name}-controller" = grant [
     (

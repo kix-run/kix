@@ -347,13 +347,7 @@ in
           mkClusterRoleSet
           ;
 
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
 
         webhookEntry =
           type: kind:

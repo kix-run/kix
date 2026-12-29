@@ -399,13 +399,7 @@ in
           } config.${component}.extraArgs;
 
         # Explicit option > storageClasses dep > cluster default class.
-        effectiveStorageClass =
-          if config.vmstorage.storageClassName != null then
-            config.vmstorage.storageClassName
-          else if storageClasses != null then
-            storageClasses.out.storageClassName
-          else
-            null;
+        effectiveStorageClass = kix.storage.classNameFor config.vmstorage.storageClassName storageClasses;
 
         baseSpec = {
           inherit (config)

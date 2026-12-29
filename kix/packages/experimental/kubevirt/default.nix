@@ -511,24 +511,12 @@ in
       };
 
       clusterRbac = scope.rbac.mkClusterRoleSet scope {
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
         roles."${name}-operator" = (scope.rbac.vendored ./rbac/clusterrole-kubevirt-operator.json).rules;
       };
 
       operatorRbac = scope.rbac.mkRoleSet scope {
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
         roles."${name}-operator" = (scope.rbac.vendored ./rbac/role-kubevirt-operator.json).rules;
       };
 

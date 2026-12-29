@@ -1,3 +1,0 @@
-# 2026-10-02 · `kix/lib/vocab/operand-policy.nix` · `kix.operandPolicy` takes finished rules, so callers repeat the same intent translation.
-
-kubevirt (`operandPolicy` in `kix/packages/experimental/kubevirt/default.nix`), cdi (`operandPolicy` and `mkImporterPolicy` in `kix/packages/experimental/cdi/default.nix`), tailscale (`operandPolicy` in `kix/packages/experimental/tailscale/default.nix`), and velero (`kix/packages/experimental/velero/workloads.nix`) each wrap `kix.operandPolicy` in the same code. They call `scope.networkPolicyEnforcer.netpol.translateIntentRules` on their intents and pass the `ingressRules` and `egressRules` it returns. If `kix.operandPolicy` took intents itself, the packages would not repeat the translation.

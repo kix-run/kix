@@ -151,7 +151,6 @@
 let
   release = "13.4.1";
   name = scope.instanceName;
-  ns = scope.namespaceName;
 
   httpPort = 3000;
 
@@ -491,13 +490,7 @@ in
           if dashboardsOn || datasourcesOn then
             scope.rbac.mkClusterRoleSet scope {
               labels = scope.selectorLabels;
-              subjects = [
-                {
-                  kind = "ServiceAccount";
-                  name = self.serviceAccount.out.name;
-                  namespace = ns;
-                }
-              ];
+              subjects = [ self.serviceAccount ];
               roles.${name} = grant (
                 lib.optional config.sidecar.sources.configMaps (core.configmaps |> watch)
                 ++ lib.optional config.sidecar.sources.secrets (core.secrets |> watch)
@@ -572,18 +565,13 @@ in
             # template propagates datasource Service facts for derived network
             # policy and restarts the pod when datasources, grafana.ini, or
             # credentials change.
-            template.metadata.annotations = lib.filterAttrs (_: v: v != null) {
-              "checksum/datasources" = self.datasourcesConfigMap.out.contentHash;
-              "checksum/config" = self.configMap.out.contentHash;
-              "checksum/grafana-admin" = admin.out.contentHash or null;
-              "checksum/grafana-secret-key" =
-                if secretKey != null then secretKey.out.contentHash or null else null;
-              "checksum/oidc-client" = if oidcOn then oidcCredentials.out.contentHash or null else null;
-              "checksum/smtp" =
-                if relay != null && relay.credentials != null then
-                  relay.credentials.out.contentHash or null
-                else
-                  null;
+            template.metadata.annotations = kix.checksums {
+              datasources = self.datasourcesConfigMap;
+              config = self.configMap;
+              grafana-admin = admin;
+              grafana-secret-key = secretKey;
+              oidc-client = if oidcOn then oidcCredentials else null;
+              smtp = if relay != null then relay.credentials else null;
             };
             template.spec = {
               serviceAccountName = self.serviceAccount.out.name;

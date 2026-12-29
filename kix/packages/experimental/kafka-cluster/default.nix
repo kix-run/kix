@@ -538,14 +538,7 @@ in
         };
         caKeySops = caKey.out.sops or null;
 
-        storageClassOf =
-          storage:
-          if storage.storageClass != null then
-            storage.storageClass
-          else if storageClasses != null then
-            storageClasses.out.storageClassName
-          else
-            null;
+        storageClassOf = storage: kix.storage.classNameFor storage.storageClass storageClasses;
 
         mib = 1024 * 1024;
         # Return the JVM options of a container. Strimzi sizes the heap from the

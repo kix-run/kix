@@ -261,16 +261,10 @@ in
               selector.matchLabels = scope.selectorLabels;
               # A changed database password restarts the pods, which read it
               # once at start. A Secret Kix does not build has no hash.
-              template.metadata.annotations =
-                lib.optionalAttrs (database.out.credentials.out ? contentHash) {
-                  "checksum/database" = database.out.credentials.out.contentHash;
-                }
-                //
-                  lib.optionalAttrs
-                    (relay != null && relay.credentials != null && relay.credentials.out ? contentHash)
-                    {
-                      "checksum/smtp" = relay.credentials.out.contentHash;
-                    };
+              template.metadata.annotations = kix.checksums {
+                database = database.out.credentials;
+                smtp = if relay != null then relay.credentials else null;
+              };
               template.spec = {
                 automountServiceAccountToken = false;
                 # Kubernetes default: Rocket's own shutdown grace is a few

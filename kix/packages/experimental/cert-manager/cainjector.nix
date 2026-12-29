@@ -41,16 +41,8 @@ let
   apireg = group "apiregistration.k8s.io" [ "apiservices" ];
   apiext = group "apiextensions.k8s.io" [ "customresourcedefinitions" ];
 
-  mkCainjectorSubject = [
-    {
-      kind = "ServiceAccount";
-      name = self.cainjectorServiceAccount.out.name;
-      namespace = ns;
-    }
-  ];
-
   cainjectorClusterRoles = mkClusterRoleSet scope {
-    subjects = mkCainjectorSubject;
+    subjects = [ self.cainjectorServiceAccount ];
     inherit labels;
     roles = {
       "${name}-cainjector" = grant [
@@ -111,7 +103,7 @@ let
 
   # The binary fixes this lease name, whatever the instance is called.
   cainjectorLeaderElection = mkRoleSet scope {
-    subjects = mkCainjectorSubject;
+    subjects = [ self.cainjectorServiceAccount ];
     inherit labels;
     roles = {
       "${name}-cainjector:leaderelection" = grant [

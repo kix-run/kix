@@ -432,13 +432,7 @@ in
         watched =
           if config.watchNamespaces == null then null else lib.unique ([ ns ] ++ config.watchNamespaces);
 
-        controllerSubjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        controllerSubjects = [ self.serviceAccount ];
         tokenReviewRule = {
           apiGroups = [ "authentication.k8s.io" ];
           resources = [ "tokenreviews" ];
@@ -703,13 +697,7 @@ in
         # The infra manager role lets the controller create the proxy
         # Deployments, Services, and their companions in this namespace.
         role = mkRoleSet scope {
-          subjects = [
-            {
-              kind = "ServiceAccount";
-              name = self.serviceAccount.out.name;
-              namespace = ns;
-            }
-          ];
+          subjects = [ self.serviceAccount ];
           labels = controllerLabels;
           roles = {
             # For the rate limit Deployment, which runs here.
@@ -738,13 +726,7 @@ in
         };
 
         certgenRole = mkRoleSet scope {
-          subjects = [
-            {
-              kind = "ServiceAccount";
-              name = self.certgenServiceAccount.out.name;
-              namespace = ns;
-            }
-          ];
+          subjects = [ self.certgenServiceAccount ];
           labels = certgenLabels;
           roles."${name}-certgen" = rbacRules "role-eg-gateway-helm-certgen.json";
         };

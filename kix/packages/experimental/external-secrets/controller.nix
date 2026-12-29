@@ -22,7 +22,6 @@ let
     controllerLabels
     podSecurityContext
     containerSecurityContext
-    subjectsFor
     metricsServiceFor
     crdDocs
     crdSpecs
@@ -95,7 +94,7 @@ let
   # admission plugin allows only with update on the owner's
   # finalizers subresource.
   controllerRbac = mkClusterRoleSet scope {
-    subjects = subjectsFor self.serviceAccount;
+    subjects = [ self.serviceAccount ];
     roles."${name}-controller" = grant [
       (
         map es [
@@ -190,7 +189,7 @@ let
   };
 
   controllerLeaderRbac = mkRoleSet scope {
-    subjects = subjectsFor self.serviceAccount;
+    subjects = [ self.serviceAccount ];
     roles."${name}-leader-election" = grant [
       (coord.leases |> allow [ "create" ])
       (

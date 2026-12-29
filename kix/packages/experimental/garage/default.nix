@@ -434,14 +434,7 @@ in
           keys = [ "token" ];
         };
 
-        classOf =
-          volume:
-          if volume.storageClassName != null then
-            volume.storageClassName
-          else if storageClasses != null then
-            storageClasses.out.storageClassName
-          else
-            null;
+        classOf = volume: kix.storage.classNameFor volume.storageClassName storageClasses;
 
         builtinSettings = {
           metadata_dir = metadataDir;
@@ -555,13 +548,7 @@ in
             inherit (scope.rbac) allow grant group;
           in
           scope.rbac.mkRoleSet scope {
-            subjects = [
-              {
-                kind = "ServiceAccount";
-                name = self.serviceAccount.out.name;
-                namespace = scope.namespaceName;
-              }
-            ];
+            subjects = [ self.serviceAccount ];
             roles."${name}-discovery" = grant [
               (
                 (group "deuxfleurs.fr" [ "garagenodes" ]).garagenodes
@@ -587,13 +574,7 @@ in
             inherit (scope.rbac) allow core grant;
           in
           scope.rbac.mkRoleSet scope {
-            subjects = [
-              {
-                kind = "ServiceAccount";
-                name = self.layoutServiceAccount.out.name;
-                namespace = scope.namespaceName;
-              }
-            ];
+            subjects = [ self.layoutServiceAccount ];
             roles."${name}-layout" = grant [
               (
                 core.pods
@@ -612,13 +593,7 @@ in
             inherit (scope.rbac) allow core grant;
           in
           scope.rbac.mkClusterRoleSet scope {
-            subjects = [
-              {
-                kind = "ServiceAccount";
-                name = self.layoutServiceAccount.out.name;
-                namespace = scope.namespaceName;
-              }
-            ];
+            subjects = [ self.layoutServiceAccount ];
             roles."${name}-${scope.namespaceName}-layout-nodes" = grant [
               (core.nodes |> allow [ "get" ])
             ];
@@ -636,13 +611,13 @@ in
               podManagementPolicy = "Parallel";
               selector.matchLabels = scope.selectorLabels;
               template = {
-                metadata.annotations = {
-                  "checksum/config" = self.configMap.out.contentHash;
-                }
                 # A secret-ref has no contentHash, so a new value there does
                 # not restart the pods.
-                // lib.optionalAttrs (rpc.out ? contentHash) { "checksum/rpcSecret" = rpc.out.contentHash; }
-                // lib.optionalAttrs (admin.out ? contentHash) { "checksum/adminToken" = admin.out.contentHash; };
+                metadata.annotations = kix.checksums {
+                  config = self.configMap;
+                  rpcSecret = rpc;
+                  adminToken = admin;
+                };
                 spec = {
                   serviceAccount = self.serviceAccount;
                   enableServiceLinks = false;

@@ -537,10 +537,7 @@ in
               # bootstrap secret has no annotation: Keycloak reads it only
               # on the first start, so a restart for it would change nothing.
               template.metadata.annotations =
-                lib.filterAttrs (_: v: v != null) {
-                  "checksum/database" = database.out.credentials.out.contentHash or null;
-                }
-                // themeParts.annotations;
+                kix.checksums { database = database.out.credentials; } // themeParts.annotations;
               template.spec = {
                 automountServiceAccountToken = false;
                 # A Service named kc-<x> would inject KC_<X>_SERVICE_HOST

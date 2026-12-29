@@ -1,7 +1,7 @@
 # Tests for the check of the resource names Roles and ClusterRoles grant
-# (eval/validate-rbac.nix, core/rbac-resources.nix), the roles a package
-# vendors with scope.rbac.vendored (vocab/rbac.nix), and the roles a Helm
-# chart renders.
+# (eval/validate-rbac.nix, core/rbac-resources.nix), the subjects of a role
+# set and the roles a package vendors with scope.rbac.vendored
+# (vocab/rbac.nix), and the roles a Helm chart renders.
 
 {
   lib,
@@ -161,6 +161,45 @@ in
     in
     roleFailures rules == [ ]
     || throw "rbac: real names failed: ${builtins.toJSON (roleFailures rules)}";
+
+  # A role set takes a ServiceAccount resource as a subject, and leaves a
+  # subject written as Kubernetes has it unchanged.
+  rbac-subject-is-a-service-account =
+    let
+      group = {
+        kind = "Group";
+        name = "system:authenticated";
+        apiGroup = "rbac.authorization.k8s.io";
+      };
+      cluster = clusterWith (
+        { self, scope }:
+        {
+          account = scope.mkResource {
+            apiVersion = "v1";
+            kind = "ServiceAccount";
+            name = "reader";
+          };
+          roles = scope.rbac.mkRoleSet scope {
+            subjects = [
+              self.account
+              group
+            ];
+            roles.reader = [ ];
+          };
+          root = self.roles.reader-binding;
+        }
+      );
+      binding = byName "reader" (builtins.filter (m: m.kind == "RoleBinding") (manifests cluster));
+    in
+    binding.subjects == [
+      {
+        kind = "ServiceAccount";
+        name = "reader";
+        namespace = "infra";
+      }
+      group
+    ]
+    || throw "rbac subjects: ${builtins.toJSON binding.subjects}";
 
   rbac-misspelt-resource-is-refused =
     expectText [

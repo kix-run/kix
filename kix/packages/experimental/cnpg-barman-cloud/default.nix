@@ -371,24 +371,12 @@ in
       };
 
       clusterRole = scope.rbac.mkClusterRoleSet scope {
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
         roles.${name} = (scope.rbac.vendored ./rbac/clusterrole-plugin-barman-cloud.json).rules;
       };
 
       leaderElectionRole = scope.rbac.mkRoleSet scope {
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.serviceAccount.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.serviceAccount ];
         roles."${name}-leader-election" =
           (scope.rbac.vendored ./rbac/role-barman-plugin-leader-election-role.json).rules;
       };

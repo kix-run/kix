@@ -551,13 +551,7 @@ in
             kix.mkEnvVars (kix.mergeEnv { inherit scope; } config.env);
 
         clusterRbac = mkClusterRoleSet scope {
-          subjects = [
-            {
-              kind = "ServiceAccount";
-              name = self.serviceAccount.out.name;
-              namespace = scope.namespaceName;
-            }
-          ];
+          subjects = [ self.serviceAccount ];
           labels = selectorLabels;
           roles.${clusterName} = grant [
             (

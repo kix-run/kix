@@ -63,13 +63,7 @@ let
         keys = [ "key" ];
       };
 
-  storageClassName =
-    if config.storage.storageClassName != null then
-      config.storage.storageClassName
-    else if storageClasses != null then
-      storageClasses.out.storageClassName
-    else
-      null;
+  storageClassName = kix.storage.classNameFor config.storage.storageClassName storageClasses;
 
   headlessFqdn = self.headlessService.out.fqdn;
   podUrl = i: "https://${name}-${toString i}.${headlessFqdn}:${toString ports.api}";
@@ -375,12 +369,10 @@ in
         updateStrategy.type = "RollingUpdate";
         selector.matchLabels = labelsFor "server";
         template = {
-          metadata.annotations = {
-            "checksum/config" = self.configMap.out.contentHash;
-          }
           # A secret-ref has no contentHash. The key is read at start.
-          // lib.optionalAttrs (unseal != null && unseal.out ? contentHash) {
-            "checksum/unsealKey" = unseal.out.contentHash;
+          metadata.annotations = kix.checksums {
+            config = self.configMap;
+            unsealKey = unseal;
           };
           spec = {
             serviceAccount = self.serviceAccount;

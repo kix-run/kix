@@ -24,7 +24,7 @@
 
 let
   c = import ./common.nix { inherit lib kix scope; };
-  inherit (c) name ns;
+  inherit (c) name;
 
   inherit (scope.rbac)
     group
@@ -79,13 +79,7 @@ let
     let
       roleName = "${name}-${component}";
       set = mkSet scope {
-        subjects = [
-          {
-            kind = "ServiceAccount";
-            name = self.${saPart}.out.name;
-            namespace = ns;
-          }
-        ];
+        subjects = [ self.${saPart} ];
         labels = c.componentLabels component;
         roles.${roleName} = grant rules;
       };

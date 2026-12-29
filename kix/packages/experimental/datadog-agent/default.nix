@@ -496,12 +496,10 @@ in
         };
         # The agents read both secrets once at start, so a changed value
         # rolls their pods. A `secret-ref` has no content hash.
-        checksumOf =
-          key: binding:
-          lib.optionalAttrs (binding.out ? contentHash && binding.out.contentHash != null) {
-            "checksum/${key}" = binding.out.contentHash;
-          };
-        secretChecksums = checksumOf "api-key" ak // checksumOf "cluster-agent-token" token;
+        secretChecksums = kix.checksums {
+          api-key = ak;
+          cluster-agent-token = token;
+        };
 
         # Refusals that depend on a value, which `locked` cannot express.
         extra = config.extraSpec;
@@ -669,8 +667,6 @@ in
         };
 
         netpol = scope.networkPolicyEnforcer.netpol;
-        intentEgress =
-          intents: (netpol.translateIntentRules { intents.datadog.egress = intents; }).egressRules;
         toIntake = {
           to = "world";
           ports = [ (tcp intakePort) ];
@@ -731,8 +727,8 @@ in
               netpol.dnsEgressRule
               netpol.apiServerEgressRule
               (toClusterAgent agentPorts)
-            ]
-            ++ intentEgress [
+            ];
+            intents.egress = [
               toIntake
               # The Agent's ntp check asks public NTP servers for the node's
               # clock offset.
@@ -765,8 +761,8 @@ in
               netpol.apiServerEgressRule
             ]
             # A follower forwards the node agents' requests to the leader.
-            ++ lib.optional (clusterAgentReplicas > 1) (toClusterAgent peerPorts)
-            ++ intentEgress [ toIntake ];
+            ++ lib.optional (clusterAgentReplicas > 1) (toClusterAgent peerPorts);
+            intents.egress = [ toIntake ];
           };
 
           clusterAgentIngress = kix.operandPolicy {
