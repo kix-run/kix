@@ -125,18 +125,25 @@ fn is_open(finding: &Value) -> bool {
 
 /// Return one line for each group of findings that match `wanted` and that
 /// the cluster or a package accepted, or that the cluster lowered to `info`.
-/// Findings of one rule with one reason share a line.
+/// Findings of one rule with one reason share a line. A finding marked `detail`
+/// is `info` by itself, so nobody lowered it.
 fn exceptions(scorecard: &Scorecard, wanted: impl Fn(&str) -> bool) -> Vec<String> {
     let mut groups: BTreeMap<(String, String), usize> = BTreeMap::new();
     let lowered = scorecard.findings.iter().filter(|f| {
-        text(f, "severity") == "info" && matches!(text(f, "defaultSeverity"), "error" | "warning")
+        text(f, "severity") == "info"
+            && matches!(text(f, "defaultSeverity"), "error" | "warning")
+            && f["detail"] != true
     });
     let accepted = scorecard.accepted.iter().map(|f| {
         let by = &f["accepted"];
-        let why = match text(by, "reason") {
-            "" => "no reason given",
-            reason => reason,
-        };
+        // A reason can span lines, and a line break would end the list item.
+        let mut why = text(by, "reason")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if why.is_empty() {
+            why = "no reason given".into();
+        }
         (f, format!("accepted by the {}: {why}", text(by, "by")))
     });
     for (f, how) in accepted.chain(lowered.map(|f| {
@@ -435,16 +442,18 @@ impl Control {
     }
 
     /// Return what the scorecard says about this control. A control is
-    /// checked when rules of it ran and none of them is off. `scorecard` is
+    /// checked when all rules of it ran and none of them is off. `scorecard` is
     /// `None` when the build has no scorecard report.
     fn status(&self, scorecard: Option<&Scorecard>) -> Status {
         let Some(s) = scorecard else {
             return Status::NotChecked;
         };
         let open = |f: &&Value| is_open(f) && self.has_rule(text(f, "rule"));
+        let ran = |p: &&str| s.rules.iter().any(|r| r.starts_with(p));
         if s.findings.iter().any(|f| open(&f)) {
             Status::NotSatisfied
-        } else if s.rules.iter().any(|r| self.has_rule(r))
+        } else if !self.required_rules.is_empty()
+            && self.required_rules.iter().all(ran)
             && !s.rules_off.iter().any(|r| self.has_rule(&r.rule))
         {
             if exceptions(s, |r| self.has_rule(r)).is_empty() {
@@ -477,119 +486,129 @@ fn framework_controls(f: ComplianceFramework) -> &'static [Control] {
     }
 }
 
+/// Rules that limit which pods can reach each other.
+const NETWORK_RULES: &[&str] = &[
+    "security.hasNetworkPolicy",
+    "security.noWidenedNetworkPolicy",
+];
+
+/// Rules on what can run or change in a container.
+const CONTAINER_RULES: &[&str] = &[
+    "security.nonRoot",
+    "security.readOnlyRootfs",
+    "security.noLatestTag",
+    "security.hasImageDigest",
+];
+
+/// The Trust Services Criteria have numbers and no titles, so these titles are
+/// ours.
 static SOC2: &[Control] = &[
     Control {
         id: "cc6.1",
-        title: "Change Management",
-        narrative: "Kix identifies each build by a hash of its content, and `provenance.json` names the builder. The scorecard's security rules check the objects of every build.",
-        required_rules: &["security."],
-    },
-    Control {
-        id: "cc6.2",
-        title: "System Component Inventory",
-        narrative: "`sbom.json` lists the packages, the container images in their manifests, and the Nix flake inputs.",
-        required_rules: &[],
+        title: "Logical Access to Information Assets",
+        narrative: "The scorecard checks that every namespace with a Deployment, StatefulSet, or DaemonSet has a network policy. It warns when Kix wrote a policy wider than the package asks for and a cluster setting can narrow it. Kix does not check the access of people.",
+        required_rules: NETWORK_RULES,
     },
     Control {
         id: "cc6.8",
-        title: "Vulnerability Management",
-        narrative: "The SBOM lists every container image, for a vulnerability scanner to read. Kix scans nothing itself.",
-        required_rules: &[],
+        title: "Unauthorized or Malicious Software",
+        narrative: "The scorecard checks that containers do not run as root, that their root file system is read-only, and that their images name a tag other than `latest`. It reports a missing image digest at `info`, which does not fail this control. Kix does not scan for malware.",
+        required_rules: CONTAINER_RULES,
     },
     Control {
         id: "cc7.1",
-        title: "Detection of Unauthorized Changes",
-        narrative: "`kix status --check drift` compares each live object with what Kix applied, and names the fields that changed and the tool that changed them.",
+        title: "Detection of Configuration Changes and Vulnerabilities",
+        narrative: "`kix status --check drift` compares each live object with what Kix applied, and names the fields that changed. The SBOM lists every container image, for a vulnerability scanner to read. Kix scans nothing itself.",
         required_rules: &[],
     },
     Control {
         id: "cc7.2",
-        title: "Monitoring System Components",
+        title: "Monitoring for Anomalies",
         narrative: "The build holds the monitors and alerts of the packages that ship them. No rule requires them.",
         required_rules: &[],
     },
     Control {
         id: "cc8.1",
-        title: "Authorization of Changes",
-        narrative: "`provenance.json` names the builder. The scorecard's security rules check the objects of every build. Kix does not check who approved a change.",
-        required_rules: &["security."],
+        title: "Change Management",
+        narrative: "Kix identifies each build by a hash of its content, and `provenance.json` names the builder. Kix does not check who approved or tested a change.",
+        required_rules: &[],
     },
 ];
 
 static ISO27001: &[Control] = &[
     Control {
-        id: "a.8.9",
-        title: "Configuration Management",
-        narrative: "The cluster definition is the baseline, and a hash identifies each build of it.",
-        required_rules: &[],
-    },
-    Control {
-        id: "a.8.25",
-        title: "Secure Development Lifecycle",
-        narrative: "The scorecard's security rules check the objects of every build.",
-        required_rules: &["security."],
-    },
-    Control {
-        id: "a.8.8",
-        title: "Management of Technical Vulnerabilities",
-        narrative: "The SBOM lists every container image, for a vulnerability scanner to read. Kix scans nothing itself.",
-        required_rules: &[],
-    },
-    Control {
-        id: "a.8.22",
-        title: "Segregation of Networks",
-        narrative: "Kix derives NetworkPolicies from the dependencies between packages when the cluster turns them on.",
-        required_rules: &[],
-    },
-    Control {
         id: "a.5.9",
-        title: "Inventory of Information Assets",
+        title: "Inventory of information and other associated assets",
         narrative: "`sbom.json` lists the packages, the container images in their manifests, and the Nix flake inputs. Kix knows no other assets.",
         required_rules: &[],
     },
     Control {
-        id: "a.8.32",
-        title: "Change Management",
-        narrative: "Kix identifies each build by a hash of its content, and `provenance.json` names the builder. The scorecard's security rules check the objects of every build.",
+        id: "a.8.8",
+        title: "Management of technical vulnerabilities",
+        narrative: "The SBOM lists every container image, for a vulnerability scanner to read. Kix scans nothing itself.",
+        required_rules: &[],
+    },
+    Control {
+        id: "a.8.9",
+        title: "Configuration management",
+        narrative: "The cluster definition is the baseline, and a hash identifies each build of it. The scorecard's security rules check the configuration of every workload.",
         required_rules: &["security."],
+    },
+    Control {
+        id: "a.8.22",
+        title: "Segregation of networks",
+        narrative: "The scorecard checks that every namespace with a Deployment, StatefulSet, or DaemonSet has a network policy. It warns when Kix wrote a policy wider than the package asks for and a cluster setting can narrow it.",
+        required_rules: NETWORK_RULES,
+    },
+    Control {
+        id: "a.8.32",
+        title: "Change management",
+        narrative: "Kix identifies each build by a hash of its content, and `provenance.json` names the builder. Kix does not check who approved or tested a change.",
+        required_rules: &[],
     },
 ];
 
 static DORA: &[Control] = &[
     Control {
         id: "art.9",
-        title: "Protection and Prevention",
-        narrative: "The scorecard's security rules check the objects of every build. Kix derives NetworkPolicies from the dependencies between packages when the cluster turns them on.",
+        title: "Protection and prevention",
+        narrative: "The scorecard's security rules check the configuration of every workload and the network policies.",
         required_rules: &["security."],
     },
     Control {
         id: "art.9.4.c",
-        title: "Detection of Anomalous Activities",
-        narrative: "`kix status --check drift` compares each live object with what Kix applied, and names the fields that changed.",
+        title: "Limits on access to information and ICT assets",
+        narrative: "The scorecard checks that every namespace with a Deployment, StatefulSet, or DaemonSet has a network policy. It warns when Kix wrote a policy wider than the package asks for and a cluster setting can narrow it. Kix does not check the access of people.",
+        required_rules: NETWORK_RULES,
+    },
+    Control {
+        id: "art.9.4.e",
+        title: "ICT change management",
+        narrative: "Kix identifies each build by a hash of its content, and `provenance.json` names the builder. Kix does not check who approved or tested a change.",
         required_rules: &[],
     },
     Control {
         id: "art.10",
         title: "Detection",
-        narrative: "The build holds the monitors and alerts of the packages that ship them. No rule requires them.",
+        narrative: "`kix status --check drift` compares each live object with what Kix applied, and names the fields that changed. The build holds the monitors and alerts of the packages that ship them. No rule requires them.",
         required_rules: &[],
     },
     Control {
         id: "art.11",
-        title: "Response and Recovery",
+        title: "Response and recovery",
         narrative: "`kix rollback` deploys an earlier build again. Kix does not test recovery.",
         required_rules: &[],
     },
     Control {
         id: "art.12",
-        title: "Backup Policies",
+        title: "Backup policies and procedures, restoration and recovery procedures and methods",
         narrative: "Kix does not check whether stateful packages have a backup.",
         required_rules: &[],
     },
     Control {
-        id: "art.28",
-        title: "ICT Third-Party Risk Register",
-        narrative: "`sbom.json` lists the packages, container images, and Nix flake inputs. Kix does not assess who provides them.",
+        id: "art.28.3",
+        title: "Register of information on ICT third-party services",
+        narrative: "`sbom.json` lists the packages, the container images in their manifests, and the Nix flake inputs. Kix does not know your contracts.",
         required_rules: &[],
     },
 ];
@@ -597,32 +616,32 @@ static DORA: &[Control] = &[
 static NIS2: &[Control] = &[
     Control {
         id: "art.21.2.a",
-        title: "Risk Management Measures",
-        narrative: "The scorecard's security rules check the objects of every build. Kix does not analyze other risks.",
-        required_rules: &["security."],
-    },
-    Control {
-        id: "art.21.2.d",
-        title: "Supply Chain Security",
-        narrative: "`sbom.json` lists the packages, container images, and Nix flake inputs, `provenance.json` names the builder, and `flake.lock` pins the inputs.",
-        required_rules: &[],
-    },
-    Control {
-        id: "art.21.2.e",
-        title: "Security in Acquisition, Development, Maintenance",
-        narrative: "The scorecard's security rules check the objects of every build.",
-        required_rules: &["security."],
-    },
-    Control {
-        id: "art.21.2.h",
-        title: "Cryptography and Encryption",
-        narrative: "Every build is identified by a hash of its content. Kix does not check encryption in transit or at rest.",
+        title: "Policies on risk analysis and information system security",
+        narrative: "The `scorecard` settings of the cluster say which security rules apply, and why a rule is off. Kix does not analyze risks.",
         required_rules: &[],
     },
     Control {
         id: "art.21.2.c",
-        title: "Business Continuity / Disaster Recovery",
+        title: "Business continuity, backup management, disaster recovery, and crisis management",
         narrative: "`kix rollback` deploys an earlier build again. Kix does not check whether stateful packages have a backup.",
+        required_rules: &[],
+    },
+    Control {
+        id: "art.21.2.d",
+        title: "Supply chain security",
+        narrative: "`sbom.json` lists the packages, the container images in their manifests, and the Nix flake inputs. `provenance.json` names the builder, and `flake.lock` pins the inputs.",
+        required_rules: &[],
+    },
+    Control {
+        id: "art.21.2.e",
+        title: "Security in acquisition, development, and maintenance",
+        narrative: "The scorecard's security rules check the configuration of every workload. The SBOM lists every container image, for a vulnerability scanner to read. Kix scans nothing itself, and does not check how you buy or develop software.",
+        required_rules: &["security."],
+    },
+    Control {
+        id: "art.21.2.h",
+        title: "Cryptography and encryption",
+        narrative: "Kix does not check encryption in transit or at rest.",
         required_rules: &[],
     },
 ];
@@ -673,7 +692,7 @@ fn build_markdown_summary(
             c.narrative
         ));
     }
-    s.push_str("\nA control is `satisfied` when the scorecard rules for it ran and reported no error or warning that is still open. `with exceptions` means that the cluster or a package accepted some of their findings, or that the cluster lowered them to `info`; the exceptions are listed below. A control is `not checked by Kix` when Kix has no rule for it, or when the cluster turned one of them off.\n\n");
+    s.push_str("\nA control is `satisfied` when the scorecard rules for it ran and reported no error or warning that is still open. `with exceptions` means that the cluster or a package accepted some of their findings, or that the cluster lowered them to `info`; the exceptions are listed below. A control is `not checked by Kix` when Kix has no rule for it, or when one of its rules did not run because the cluster turned it off or left it out.\n\n");
 
     let mut open: BTreeMap<&str, usize> = BTreeMap::new();
     for f in scorecard
@@ -691,9 +710,9 @@ fn build_markdown_summary(
         s.push('\n');
     }
 
-    let excepted = scorecard.map_or_else(Vec::new, |s| {
-        exceptions(s, |r| controls.iter().any(|c| c.has_rule(r)))
-    });
+    // Some rules belong to no control of the framework. The report still names
+    // what someone accepted of them.
+    let excepted = scorecard.map_or_else(Vec::new, |s| exceptions(s, |_| true));
     if !excepted.is_empty() {
         s.push_str("## Exceptions\n\n");
         for line in excepted {
@@ -774,15 +793,16 @@ mod tests {
 
     #[test]
     fn a_control_is_satisfied_only_when_its_rules_ran_and_found_nothing() {
-        let security = &SOC2[0];
+        let security = SOC2.iter().find(|c| c.id == "cc6.8").unwrap();
         let without_rule = SOC2.iter().find(|c| c.id == "cc7.2").unwrap();
-        let ran = ["security.nonRoot", "security.noLatestTag"];
+        let ran = CONTAINER_RULES;
         let status = |s: Scorecard| security.status(Some(&s));
-        assert_eq!(status(report("info", &ran, &[])), Status::Satisfied);
-        assert_eq!(status(report("warning", &ran, &[])), Status::NotSatisfied);
-        assert_eq!(status(report("error", &ran, &[])), Status::NotSatisfied);
+        assert_eq!(status(report("info", ran, &[])), Status::Satisfied);
+        assert_eq!(status(report("warning", ran, &[])), Status::NotSatisfied);
+        assert_eq!(status(report("error", ran, &[])), Status::NotSatisfied);
+        assert_eq!(status(report("info", &ran[1..], &[])), Status::NotChecked);
         assert_eq!(
-            status(report("info", &ran, &["security.hasNetworkPolicy"])),
+            status(report("info", ran, &["security.readOnlyRootfs"])),
             Status::NotChecked
         );
         assert_eq!(
@@ -791,28 +811,29 @@ mod tests {
         );
         assert_eq!(security.status(None), Status::NotChecked);
         assert_eq!(
-            without_rule.status(Some(&report("info", &ran, &[]))),
+            without_rule.status(Some(&report("info", ran, &[]))),
             Status::NotChecked
         );
     }
 
     #[test]
     fn a_control_names_its_exceptions() {
-        let mut s = report("info", &["security.nonRoot"], &[]);
+        let mut s = report("info", CONTAINER_RULES, &[]);
         s.findings = vec![
             json!({ "rule": "security.noLatestTag", "severity": "info", "defaultSeverity": "warning" }),
             json!({ "rule": "security.hasImageDigest", "severity": "info", "defaultSeverity": "info" }),
+            json!({ "rule": "security.nonRoot", "severity": "info", "defaultSeverity": "warning", "detail": true }),
         ];
         let accepted = json!({
             "rule": "security.nonRoot",
-            "accepted": { "by": "cluster", "reason": "The image needs root." },
+            "accepted": { "by": "cluster", "reason": "The image\n  needs root.\n" },
         });
         let other = json!({
             "rule": "reliability.hasLivenessProbe",
             "accepted": { "by": "package", "reason": "x" },
         });
         s.accepted = vec![accepted.clone(), accepted, other];
-        let control = &SOC2[0];
+        let control = SOC2.iter().find(|c| c.id == "cc6.8").unwrap();
         assert_eq!(control.status(Some(&s)), Status::SatisfiedWithExceptions);
         assert_eq!(control.status(Some(&s)).oscal_state(), "satisfied");
         assert_eq!(

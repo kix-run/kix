@@ -219,6 +219,7 @@ When `scorecard.enable = true` and no error-severity finding aborts evaluation, 
 | `message` | `string` | Diagnostic message from `check` (defaults to `"check failed"` if omitted). |
 | `tags` | `array of string` | Tags copied from the rule definition. |
 | `id` | `string` | Optional change ID (such as `"K1895"`) that links the finding to a changelog entry. Present only when `check` sets `id` on the finding; Kix prints it in brackets before the message. |
+| `detail` | `bool` | `true` on a finding that only supports another finding of the same rule. It is always `info`. Absent on other findings. |
 | `accepted` | `{ by, reason }` | Present only on entries in the report's `accepted` list (see [Accepted findings](#accepted-findings)). `by` is `"package"` or `"cluster"`, and `reason` explains why the finding is accepted. |
 
 `findings` contains only unaccepted findings, and `summary.total`, `summary.errors`, `summary.warnings`, `summary.info`, `summary.byNamespace`, and `summary.byRule` count only `findings`. Accepted findings appear in `accepted` and are counted in `summary.accepted`. `rules` lists the scorecard rules that ran. `rulesOff` lists each rule and library warning set to `"off"` in `scorecard.levels` as `{ rule, reason }`. Library warnings lowered to `info` or accepted appear in `findings` or `accepted` alongside scorecard findings, with `level` set to `"package"` for instance warnings and `"cluster"` otherwise.
