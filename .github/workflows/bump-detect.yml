@@ -11,6 +11,10 @@ run-name: Bump detect${{ inputs.limit == '0' && ' (list only)' || '' }}
 # lists every package that is behind, each release that is waiting on an
 # image, and the packages it could not check.
 #
+# GitHub starts the scheduled run late, often by hours, and that is fine. When
+# the day's nightly went out before it, bump-chain.yml still ends in a nightly
+# of its own with the updates in it.
+#
 # The job runs no agent and holds no secret. Its token can start workflows
 # and read issues and pull requests. From upstream it reads only version
 # tags, and from each registry only whether an image exists and for which
