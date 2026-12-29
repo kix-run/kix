@@ -8,6 +8,7 @@ rule_files:
   - monitoring-system/vm-agent-alerts-vmrule.yaml
   - monitoring-system/vm-alert-alerts-vmrule.yaml
   - monitoring-system/vm-operator-alerts-vmrule.yaml
+  - monitoring-system/default-rules-kubernetes-apps-prometheusrule.yaml
 evaluation_interval: 1m
 tests:
   # vminsert reports nothing, so its alert fires through absent().
@@ -479,3 +480,28 @@ tests:
       - eval_time: 35m
         alertname: VMOperatorReconcileErrors
         exp_alerts: []
+  # A StatefulSet update that stopped halfway, and a PodDisruptionBudget with
+  # too few healthy pods. kube-state-metrics' series also carry its own
+  # `instance`.
+  - interval: 1m
+    input_series:
+      - series: 'kube_statefulset_status_current_revision{namespace="shop",statefulset="db",revision="db-1",job="kube-state-metrics",instance="10.0.0.1:8080"}'
+        values: '1x30'
+      - series: 'kube_statefulset_status_update_revision{namespace="shop",statefulset="db",revision="db-2",job="kube-state-metrics",instance="10.0.0.1:8080"}'
+        values: '1x30'
+      - series: 'kube_statefulset_replicas{namespace="shop",statefulset="db",job="kube-state-metrics",instance="10.0.0.1:8080"}'
+        values: '3x30'
+      - series: 'kube_statefulset_status_replicas_updated{namespace="shop",statefulset="db",job="kube-state-metrics",instance="10.0.0.1:8080"}'
+        values: '1x30'
+      - series: 'kube_poddisruptionbudget_status_desired_healthy{namespace="shop",poddisruptionbudget="db",job="kube-state-metrics",instance="10.0.0.1:8080"}'
+        values: '2x30'
+      - series: 'kube_poddisruptionbudget_status_current_healthy{namespace="shop",poddisruptionbudget="db",job="kube-state-metrics",instance="10.0.0.1:8080"}'
+        values: '1x30'
+    promql_expr_test:
+      - expr: count by (alertname, severity, namespace, statefulset, poddisruptionbudget) (ALERTS{alertstate="firing",namespace="shop"})
+        eval_time: 25m
+        exp_samples:
+          - labels: '{alertname="KubeStatefulSetUpdateNotRolledOut",severity="warning",namespace="shop",statefulset="db"}'
+            value: 1
+          - labels: '{alertname="KubePdbNotEnoughHealthyPods",severity="warning",namespace="shop",poddisruptionbudget="db"}'
+            value: 1

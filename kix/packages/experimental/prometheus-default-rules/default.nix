@@ -2,14 +2,16 @@
 # rules, and ServiceMonitors for the Kubernetes components that no package
 # renders.
 #
-# Renders one PrometheusRule per rule group under ./rules, taken from the
-# kube-prometheus-stack 84.5.0 chart's output, and ServiceMonitors for the
-# API server, the kubelets, CoreDNS, etcd, kube-controller-manager,
+# Renders one PrometheusRule per rule group under ./rules, and ServiceMonitors
+# for the API server, the kubelets, CoreDNS, etcd, kube-controller-manager,
 # kube-scheduler, and kube-proxy. A component that runs as pods in
 # kube-system gets a headless "bridge" Service there that selects them (or,
 # with `monitors.<component>.endpoints`, lists fixed addresses), because a
 # ServiceMonitor selects Services. How the kubelets are scraped is up to the
 # operator's package (`prometheusOperator.out.mkKubeletScrapes`).
+#
+# The rules are the kube-prometheus-stack chart's. ./rules/chart.json names the
+# version, and scripts/vendor-default-rules.py writes the files from it.
 #
 # The rules name their targets by `job` label, the name of the scraped
 # Service, and some by namespace. The package fills them in from its
@@ -476,6 +478,8 @@ in
         # Prometheus, Alertmanager, and operator rules.
         chartJob =
           component: ''job=\"prometheus-kube-prometheus-${component}\",namespace=\"monitoring-system\"'';
+        # The Alertmanager rules also name the container.
+        chartAlertmanager = ''job=\"prometheus-kube-prometheus-alertmanager\",container=\"alertmanager\",namespace=\"monitoring-system\"'';
         rebake =
           builtins.replaceStrings
             (
@@ -486,7 +490,7 @@ in
               ]
               ++ lib.optional operatorTarget (chartJob "operator")
               ++ lib.optional promTarget (chartJob "prometheus")
-              ++ lib.optional amTarget (chartJob "alertmanager")
+              ++ lib.optional amTarget chartAlertmanager
               ++ lib.optional victoriaMetrics "reloader_last_reload_successful"
             )
             (
@@ -497,7 +501,7 @@ in
               ]
               ++ lib.optional operatorTarget (jobInNamespace prometheusOperator)
               ++ lib.optional promTarget (jobInNamespace prometheusServer)
-              ++ lib.optional amTarget (jobInNamespace alertmanager)
+              ++ lib.optional amTarget ''${jobInNamespace alertmanager},container=\"alertmanager\"''
               # What the config-reloader of VictoriaMetrics' operator calls it.
               ++ lib.optional victoriaMetrics "configreloader_last_reload_successful"
             );

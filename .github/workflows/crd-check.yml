@@ -10,6 +10,9 @@ name: CRD vendoring check
 # source, which is what a version bump that moved the image and forgot the
 # CRDs, roles, or policies looks like. The crd-vendoring skill maintains the
 # script.
+#
+# scripts/vendor-default-rules.py does the same for the alert rules of
+# prometheus-default-rules, which come from the kube-prometheus-stack chart.
 
 on:
   pull_request:
@@ -17,6 +20,7 @@ on:
       - 'kix/packages/**'
       - 'scripts/vendor-crds.py'
       - 'scripts/vendor_crds/**'
+      - 'scripts/vendor-default-rules.py'
       - 'pyproject.toml'
       - 'uv.lock'
       - '.github/workflows/crd-check.yml'
@@ -36,3 +40,5 @@ jobs:
         working-directory: scripts
       - name: Vendored CRDs match their sources
         run: uv run --frozen scripts/vendor-crds.py --check
+      - name: The default alert rules match their chart
+        run: uv run --frozen scripts/vendor-default-rules.py --check

@@ -944,7 +944,13 @@ in
       && lib.hasInfix ''job=\"nx\"'' (text full "node-exporter")
       && !(lib.hasInfix ''job=\"node-exporter\"'' (text full "node-exporter"))
       && lib.hasInfix ''job=\"prometheus-server\",namespace=\"monitoring\"'' (text full "prometheus")
-      && lib.hasInfix ''job=\"alertmanager\",namespace=\"monitoring\"'' (text full "alertmanager.rules")
+      && lib.hasInfix ''job=\"alertmanager\",namespace=\"monitoring\",container=\"alertmanager\"'' (
+        text full "alertmanager.rules"
+      )
+      # No rule still names a target of the chart's own release.
+      && !(lib.any (r: lib.hasInfix "prometheus-kube-prometheus-" r.expr) (
+        lib.concatMap (m: lib.concatMap (g: g.rules) m.spec.groups) (kindIn "PrometheusRule" full)
+      ))
       && lib.hasInfix ''job=\"prometheus-operator\",namespace=\"monitoring\"'' (
         text full "prometheus-operator"
       )
