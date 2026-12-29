@@ -128,13 +128,13 @@
 # Upgrades: from 0.11.23, an InfisicalPushSecret with `updatePolicy: None`
 # never changes a key that already exists in Infisical. 0.11.22 overwrote the
 # keys the resource had created, so it replaced a generated password at each
-# operator start and resync. Without `updatePolicy` the operator still overwrites the
-# keys the resource created. Upstream states no upgrade path. The release
-# changes no CRD and no RBAC rule. Tested on kind from 0.11.22 against a
-# self-hosted Infisical: 0.11.23 reconciled the InfisicalAuth,
+# operator start and resync. Without `updatePolicy` the operator still
+# overwrites the keys the resource created. Upstream states no upgrade path.
+# The release changes no CRD and no RBAC rule. Tested on kind from 0.11.22
+# against a self-hosted Infisical: 0.11.23 reconciled the InfisicalAuth,
 # InfisicalStaticSecret, and InfisicalPushSecrets that 0.11.22 left behind.
 # Going back is a deploy of the older package. At its first start, 0.11.22
-# overwrites the keys that `updatePolicy: None` kept.
+# overwrites the keys that a resource with `updatePolicy: None` created.
 # From 0.11.22, the operator serves InfisicalDynamicSecretLease. 0.11.20
 # ignores the kind and neither renews nor revokes a lease. Before you go back
 # that far, delete each InfisicalDynamicSecretLease while the newer operator
