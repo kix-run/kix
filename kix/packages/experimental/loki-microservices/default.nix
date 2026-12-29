@@ -18,6 +18,9 @@
 #                          the class of the ingester, index gateway,
 #                          compactor, and ruler claims, when
 #                          `storage.storageClassName` is null
+#   priorityClass (optional)
+#                          the PriorityClass of every pod, the gateway's
+#                          too
 #   prometheus (optional)  a PodMonitor on every Loki component, and the
 #                          alerts below
 #   alertmanager (optional)
@@ -521,6 +524,7 @@ in
         clusterConfig,
         s3Bucket,
         storageClasses ? null,
+        priorityClass ? null,
         alertmanager ? null,
         prometheusServer ? null,
         ...
@@ -543,6 +547,7 @@ in
             config
             clusterConfig
             storageClasses
+            priorityClass
             ownedFlags
             rendered
             ;
@@ -963,6 +968,7 @@ in
               template.spec = {
                 serviceAccount = self.serviceAccount;
                 automountServiceAccountToken = false;
+                ${if priorityClass != null then "priorityClassName" else null} = priorityClass.out.name;
                 # nginx drains open connections on SIGQUIT, the image's stop
                 # signal, and the Kubernetes default bounds that wait.
                 terminationGracePeriodSeconds = 30;

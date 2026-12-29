@@ -19,6 +19,8 @@
 #   storageClasses (optional)
 #                          the class of each pod's claim with several
 #                          replicas, when `storage.storageClassName` is null
+#   priorityClass (optional)
+#                          the PriorityClass of the pods
 #   s3Bucket (optional)    the `s3Bucket` contract
 #                          (kix.contracts.s3Bucket), such as a
 #                          garage-bucket instance. Loki stores its chunks and
@@ -688,6 +690,7 @@ in
         # Kix treats a dependency with a default as optional.
         storage ? null,
         storageClasses ? null,
+        priorityClass ? null,
         s3Bucket ? null,
         alertmanager ? null,
         prometheusServer ? null,
@@ -712,6 +715,7 @@ in
             config
             clusterConfig
             storageClasses
+            priorityClass
             ownedFlags
             rendered
             ;

@@ -605,6 +605,52 @@ in
     )
     || throw "loki-microservices optional dependencies";
 
+  # Every pod of both Loki packages, the gateway's too, gets the class of
+  # deps.priorityClass, and none without it.
+  loki-priority-class =
+    let
+      classes =
+        package: config: deps:
+        let
+          cluster = mkCluster [
+            (
+              { ref, ... }:
+              let
+                instances = msInstances ref "logs" {
+                  inherit config;
+                  deps = deps ref;
+                  extra.logs-first = {
+                    package = import ../../../packages/stable/priority-class;
+                    config.value = 1000;
+                  };
+                };
+              in
+              {
+                instances.logs = lib.recursiveUpdate instances { loki = { inherit package; }; };
+              }
+            )
+          ];
+        in
+        lib.mapAttrs (_: w: w.spec.template.spec.priorityClassName or null) (
+          workloadsOf (manifests cluster)
+        );
+      every = withRules // {
+        patternIngester.enabled = true;
+      };
+      wired = ref: { priorityClass = ref.logs.logs-first; };
+      all = classes msPackage every wired;
+      single = classes lokiPackage withRules wired;
+      without = classes msPackage every (_: { }) // classes lokiPackage withRules (_: { });
+    in
+    (
+      builtins.length (builtins.attrNames all) == 10
+      && all ? loki-gateway
+      && builtins.length (builtins.attrNames single) == 1
+      && lib.unique (builtins.attrValues all ++ builtins.attrValues single) == [ "logs-first" ]
+      && lib.unique (builtins.attrValues without) == [ null ]
+    )
+    || throw "Loki's priority class: ${builtins.toJSON { inherit all single without; }}";
+
   # The compactor's bucket guard refuses a later `bucketFrom`, so every
   # other Loki workload requires the compactor and rolls out after it.
   # The gateway reads no bucket and does not wait.
