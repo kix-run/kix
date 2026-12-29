@@ -301,7 +301,9 @@ in
         }
         ++ [
           # Read positions. On the node so a restarted agent resumes where it
-          # stopped and neither drops nor re-sends what it had already read.
+          # stopped. Vector moves the position when it reads a line, so an
+          # agent that is stopped while its store does not answer loses the
+          # lines it still holds in memory (500 events and the open batches).
           # Named `<namespace>.<name>` like the ClusterRole below, so it is
           # unique to the DaemonSet.
           {
