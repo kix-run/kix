@@ -740,10 +740,18 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Each one by its name, because a pattern that finds a single artifact
+      # unpacks it without a folder of its own. A routine update has no judge.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: '{bump-agent,judge}'
-          path: ${{ runner.temp }}/in
+          name: bump-agent
+          path: ${{ runner.temp }}/in/bump-agent
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.REASONS != '[]'
+        with:
+          name: judge
+          path: ${{ runner.temp }}/in/judge
 
       - name: Check the verdict against the records
         id: verdict
