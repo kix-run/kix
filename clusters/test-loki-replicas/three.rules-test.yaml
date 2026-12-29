@@ -97,8 +97,8 @@ tests:
               service: loki
               pod: loki-2
             exp_annotations:
-              summary: "Loki's ring has fewer members than it has replicas."
-              description: "For 15 minutes pod loki-2 of Loki logs/loki has seen 1 active ingesters in its ring, of 3. A write needs two of the three ingesters that hold its stream, so one more lost pod refuses pushes. Check that every pod of statefulset/loki runs, and read the pods' logs for memberlist errors."
+              summary: "Loki's ring has fewer ingesters than it should."
+              description: "For 15 minutes pod loki-2 of Loki logs/loki has seen 1 active ingesters in its ring, of 3. A push needs two of the three ingesters that hold its stream, so one more lost ingester refuses pushes. Check that every pod that runs an ingester is up, and read the pods' logs for memberlist errors."
 
   # Two pods down: Loki takes no writes.
   - interval: 1m
@@ -166,8 +166,8 @@ tests:
               service: loki
               pod: loki-0
             exp_annotations:
-              summary: "Loki's volume is nearly full."
-              description: "The volume of pod loki-0 of Loki logs/loki is 85% full; at 90% that pod refuses every push. Expand the PersistentVolumeClaim and check whether chunk flushes to the bucket are failing (LokiChunkFlushFailing). With S3 storage, the volume holds only the write-ahead log and working index files, so shortening retention frees little space."
+              summary: "A Loki volume is nearly full."
+              description: "The volume of pod loki-0 of Loki logs/loki is 85% full. At 90% Loki refuses every push to it. Expand the PersistentVolumeClaim and check whether chunk flushes to the bucket are failing (LokiChunkFlushFailing). With S3 storage, the volume holds only the write-ahead log and working index files, so shortening retention frees little space."
       - eval_time: 18m
         alertname: LokiPodDiskFull
         exp_alerts: []
@@ -194,7 +194,7 @@ tests:
               pod: loki-0
             exp_annotations:
               summary: "A Loki pod refuses pushes because its volume is full."
-              description: "The volume of pod loki-0 of Loki logs/loki is 95% full, at or above settings.ingester.wal.disk_full_threshold (90%), so that pod refuses every push. The other pods take writes while two of them can. Expand the PersistentVolumeClaim and check whether chunk flushes to the bucket are failing (LokiChunkFlushFailing). With S3 storage, the volume holds only the write-ahead log and working index files, so shortening retention frees little space."
+              description: "The volume of pod loki-0 of Loki logs/loki is 95% full, at or above settings.ingester.wal.disk_full_threshold (90%), so that pod refuses every push. The other ingesters take writes while two of them can. Expand the PersistentVolumeClaim and check whether chunk flushes to the bucket are failing (LokiChunkFlushFailing). With S3 storage, the volume holds only the write-ahead log and working index files, so shortening retention frees little space."
       - eval_time: 20m
         alertname: LokiMemoryNearLimit
         exp_alerts:

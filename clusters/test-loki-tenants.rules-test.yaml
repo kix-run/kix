@@ -55,7 +55,7 @@ tests:
               rule_group: /var/loki/rules-temp/team-a/tests;loki-tenants-test
             exp_annotations:
               summary: "Loki's ruler is failing to evaluate rules."
-              description: "Loki logs/loki has failed to evaluate rules in group /var/loki/rules-temp/team-a/tests;loki-tenants-test for tenant team-a for 15 minutes. Alerts in that group will not fire and recording rules will not write metrics. Check the Loki pod logs for evaluation errors, such as invalid LogQL queries or exceeded query limits."
+              description: "Evaluations of the rules in group /var/loki/rules-temp/team-a/tests;loki-tenants-test for tenant team-a have failed on Loki logs/loki for 15 minutes. Alerts in that group will not fire and recording rules will not write metrics. Check the pods' logs for evaluation errors, such as invalid LogQL queries or exceeded query limits."
       - eval_time: 50m
         alertname: LokiRulerNoAlertmanager
         exp_alerts:
@@ -78,4 +78,4 @@ tests:
               remote_name: team-a-rw-prometheusServer
             exp_annotations:
               summary: "Loki's ruler is falling behind on remote write."
-              description: "Loki logs/loki's ruler is 1h 6m 40s behind on sending recorded metrics for tenant team-a to team-a-rw-prometheusServer, leaving gaps in dashboards and alerts that query those series. Check the Loki pod logs for \"Failed to send batch\" and verify that the remote-write endpoint is reachable."
+              description: "Recorded metrics for tenant team-a are 1h 6m 40s behind on their way from Loki logs/loki to team-a-rw-prometheusServer, leaving gaps in dashboards and alerts that query those series. Check the pods' logs for \"Failed to send batch\" and verify that the remote-write endpoint is reachable."
