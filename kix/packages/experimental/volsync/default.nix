@@ -39,7 +39,15 @@
 #       repository = resticRepository; # a secret dependency
 #       endpointService = s3;          # an in-cluster S3 store, or null
 #     };
+#     extraSpec.restic.retain = {
+#       daily = 7;
+#       weekly = 4;
+#     };
 #   };
+#
+# `extraSpec.restic.retain` says which snapshots to keep. The builder
+# requires it, because VolSync without it keeps only the newest one, and
+# each backup then deletes the one before. For that, set `retain.last = "1"`.
 #
 # `restic.repository` holds the keys VolSync's restic mover reads from one
 # Secret: RESTIC_REPOSITORY (`s3:<store URL>/<bucket>/<path>`),
@@ -79,7 +87,7 @@
 #   out.version      the VolSync version `image.tag` names.
 #
 # Escape hatches: `extraArgs` and `env` for the operator, `extraSpec` on
-# mkReplicationSource (`restic.retain`, `restic.pruneIntervalDays`,
+# mkReplicationSource (`restic.pruneIntervalDays`,
 # `restic.moverSecurityContext`, and the rest of the restic spec), and the
 # instance's `partsOverlays`.
 #
@@ -339,7 +347,17 @@ in
                 extraSpec
                 ;
             };
-            checks = if problem != null then fail problem else null;
+            checks =
+              if problem != null then
+                fail problem
+              else if !(sourceChecks.setsRetention extraSpec) then
+                scope.fail {
+                  id = "K4469";
+                  message = "${what}: extraSpec.restic.retain is not set, and VolSync then keeps only the newest snapshot.";
+                  fix = "Say what to keep, such as extraSpec.restic.retain = { daily = 7; weekly = 4; }, or { last = \"1\"; } for the newest only.";
+                }
+              else
+                null;
             endpointService = restic.endpointService or null;
             storePort = restic.storePort or null;
             inherit (restic) repository;

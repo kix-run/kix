@@ -65,7 +65,10 @@
 # `backup.serverName`, which must be empty. To go back to a backup:
 #
 #   1. Stop what writes to the database.
-#   2. kubectl -n <namespace> delete cluster <instance>
+#   2. kubectl -n <namespace> delete cluster,scheduledbackup <instance>
+#      A new ScheduledBackup takes a base backup at once. The old one would
+#      wait for its schedule, and until then nothing can be restored from
+#      the new folder.
 #   3. Set restore.serverName to the old backup.serverName (by default
 #      <namespace>-<instance>), and backup.serverName to a new folder.
 #   4. kix deploy.
