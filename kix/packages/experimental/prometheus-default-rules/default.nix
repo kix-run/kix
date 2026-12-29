@@ -38,7 +38,7 @@
 # Bridge Services live in kube-system, which every instance in every
 # namespace shares, so their names carry a hash of the instance's namespace.
 #
-# Escape hatches: `ruleOverrides` patches single alerts,
+# Escape hatches: `ruleOverrides` patches single alerts or leaves them out,
 # `monitors.<component>.endpoint` merges fields into a monitor's endpoints
 # (TLS client certificates for etcd, intervals, relabelings), and the
 # instance's `partsOverlays`.
@@ -250,6 +250,11 @@ let
 
   ruleOverride = lib.types.submodule {
     options = {
+      enabled = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Whether to render the alert. Turn off an alert that cannot fire on this cluster, because nothing collects the series it reads.";
+      };
       expr = lib.mkOption {
         type = lib.types.nullOr lib.types.nonEmptyStr;
         default = null;
@@ -389,6 +394,7 @@ in
           "for" = "1h";
           labels.severity = "info";
         };
+        NodeSystemdServiceFailed.enabled = false;
       };
       description = "Changes to single alerts of the bundled rules, by alert name. A name that no bundled group defines is refused.";
     };
@@ -463,6 +469,7 @@ in
         promTarget = named prometheusServer;
         amTarget = named alertmanager;
         operatorTarget = named prometheusOperator;
+        victoriaMetrics = prometheusOperator.out ? mkVMRule;
         jobInNamespace = dep: ''job=\"${plain dep.out.name}\",namespace=\"${plain dep.out.namespace}\"'';
 
         # The chart's release (`prometheus`) and namespace are baked into the
@@ -480,6 +487,7 @@ in
               ++ lib.optional operatorTarget (chartJob "operator")
               ++ lib.optional promTarget (chartJob "prometheus")
               ++ lib.optional amTarget (chartJob "alertmanager")
+              ++ lib.optional victoriaMetrics "reloader_last_reload_successful"
             )
             (
               [
@@ -490,6 +498,8 @@ in
               ++ lib.optional operatorTarget (jobInNamespace prometheusOperator)
               ++ lib.optional promTarget (jobInNamespace prometheusServer)
               ++ lib.optional amTarget (jobInNamespace alertmanager)
+              # What the config-reloader of VictoriaMetrics' operator calls it.
+              ++ lib.optional victoriaMetrics "configreloader_last_reload_successful"
             );
 
         override =
@@ -510,19 +520,29 @@ in
 
         # victoria-metrics-alert has a Watchdog, and a second one would send the
         # same alert twice.
-        wanted = rule: !(prometheusOperator.out ? mkVMRule && (rule.alert or null) == "Watchdog");
+        wanted =
+          rule:
+          !(victoriaMetrics && (rule.alert or null) == "Watchdog")
+          && config.ruleOverrides.${rule.alert or ""}.enabled or true;
 
+        # Null when no rule of the file is wanted.
         ruleFromFile =
           file:
           let
             spec = builtins.fromJSON (rebake (builtins.readFile ./rules/${file}-prometheusrule.json));
+            groups = builtins.filter (g: g.rules != [ ]) (
+              map (g: g // { rules = map override (builtins.filter wanted g.rules); }) spec.groups
+            );
           in
-          mkRule {
-            name = "${name}-${file}";
-            spec = spec // {
-              groups = map (g: g // { rules = map override (builtins.filter wanted g.rules); }) spec.groups;
+          if groups == [ ] then
+            null
+          else
+            mkRule {
+              name = "${name}-${file}";
+              spec = spec // {
+                inherit groups;
+              };
             };
-          };
 
         # A group whose target is not a dependency would match no series.
         targetPresent =
@@ -712,7 +732,7 @@ in
           || lib.hasPrefix "bridge-" n
           || lib.hasPrefix "endpoints-" n
         ) (builtins.attrNames self);
-        resources = map (n: self.${n}) parts;
+        resources = builtins.filter (r: r != null) (map (n: self.${n}) parts);
       in
       {
         root = {
