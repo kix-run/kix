@@ -354,6 +354,7 @@ in
       && !(one.spec ? override)
       && pdbsIn oneAll == [ ]
       && zone.replicas == 3
+      && lib.hasInfix "quorum_queue.continuous_membership_reconciliation.enabled = true\n" zone.rabbitmq.additionalConfig
       && builtins.all (c: c.labelSelector.matchLabels == selector) spread
       && builtins.any (c: c.topologyKey == "topology.kubernetes.io/zone") spread
       &&
