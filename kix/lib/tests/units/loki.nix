@@ -755,10 +755,10 @@ in
     (
       says onBucket "LokiDiskNearlyFull" "retention frees little"
       && says onBucket "LokiIngestionRefusedDiskFull" "LokiChunkFlushFailing"
-      && says onBucket "LokiChunkFlushFailing" "its bucket"
-      && says onBucket "LokiRetentionStale" "its bucket keeps growing"
+      && says onBucket "LokiChunkFlushFailing" "writes to the bucket"
+      && says onBucket "LokiRetentionStale" "the logs in the bucket keep growing"
       && says onClaim "LokiDiskNearlyFull" "Shorten retention.period"
-      && says onClaim "LokiChunkFlushFailing" "its volume"
+      && says onClaim "LokiChunkFlushFailing" "writes to the volume"
     )
     || throw "loki bucket alerts: ${
       builtins.toJSON (lib.mapAttrs (_: r: r.annotations.description) onBucket)

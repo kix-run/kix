@@ -314,12 +314,14 @@ let
   name = scope.instanceName;
   release = "3.7.11";
 
-  httpPort = 3100;
   grpcPort = 9095;
-  dataPath = "/var/loki";
-  configDir = "/etc/loki";
-  runtimeDir = "/etc/loki-runtime";
-  rulesDir = "/etc/loki-rules";
+  pod = import ../loki/pod.nix { inherit scope lib kix; };
+  inherit (pod)
+    httpPort
+    dataPath
+    runtimeDir
+    rulesDir
+    ;
 
   inherit
     (import ../loki/config.nix {
@@ -459,7 +461,7 @@ let
           merged;
       inherit (tenantParts) runtime;
       ruleFiles = ruleParts.files;
-      ruleFlags = ruleParts.flags;
+      inherit (ruleParts) flags;
     };
 in
 {
@@ -533,26 +535,18 @@ in
             ;
           memberlistService = self.memberlistService;
         };
-        inherit (rendered) bucket ruleFiles rulesOn;
-        mergedConfig = rendered.merged;
-        multiTenantQueries = mergedConfig.querier.multi_tenant_queries_enabled or false;
-        credentials = bucket.out.credentials;
-        guardRuntime = kix.healthCheck.runtimes.python;
+        inherit (rendered) rulesOn;
         patternOn = config.patternIngester.enabled;
-
-        storageClassName = kix.storage.classNameFor config.storage.storageClassName storageClasses;
-
-        claimTemplate = size: {
-          metadata.name = "data";
-          spec = {
-            accessModes = [ "ReadWriteOnce" ];
-            resources.requests.storage = toString size;
-          }
-          // lib.optionalAttrs (storageClassName != null) { inherit storageClassName; };
-        };
-        claimMount = {
-          name = "data";
-          mountPath = dataPath;
+        loki = pod.forInstance {
+          inherit
+            self
+            config
+            clusterConfig
+            storageClasses
+            ownedFlags
+            rendered
+            ;
+          storeSelector = ringMembers;
         };
 
         # The addresses components dial through a Service, as flags of the
@@ -627,74 +621,6 @@ in
           }
         ];
 
-        # Loki parses flags with Go's flag package (pkg/util/cfg/flag.go
-        # upstream).
-        argsOf =
-          component:
-          kix.mergeArgs {
-            inherit scope;
-            parser = "go";
-            option = "extraArgs";
-            args = [
-              {
-                flags = [ "-target=${component}" ];
-                reason = "this package runs each Loki component in workloads of its own.";
-              }
-              {
-                flags = [ "-config.file=${configDir}/config.yaml" ];
-                from = "the settings option, which builds config.yaml";
-                fix = "Remove it from extraArgs and configure Loki in settings instead.";
-              }
-              {
-                flags = [ "-config.expand-env=true" ];
-                reason = "Loki must expand environment variables referenced in settings.";
-              }
-            ]
-            ++ ownedFlags {
-              onBucket = true;
-              overridesOn = config.tenants.overrides != { };
-            }
-            ++ rendered.ruleFlags
-            ++ addressArgs component;
-          } config.extraArgs;
-
-        env = kix.mkEnvVars (
-          kix.mergeEnv {
-            inherit scope;
-            owned = [
-              {
-                vars.POD_IP.valueFrom.fieldRef.fieldPath = "status.podIP";
-                from = "the pod's IP, which Loki registers in its rings (common.instance_addr)";
-              }
-              {
-                vars = {
-                  AWS_ACCESS_KEY_ID = credentials.out.keyRef "accessKeyId";
-                  AWS_SECRET_ACCESS_KEY = credentials.out.keyRef "secretAccessKey";
-                };
-                # Loki's S3 client sends a session token from the
-                # environment with the key above, and the store then
-                # refuses the key.
-                names = [ "AWS_SESSION_TOKEN" ];
-                from = "the Secret provided by deps.s3Bucket";
-              }
-              {
-                names = [
-                  "AWS_PROFILE"
-                  "AWS_CONFIG_FILE"
-                  "AWS_SHARED_CREDENTIALS_FILE"
-                ];
-                reason = "Loki must use the S3 credentials from deps.s3Bucket rather than external AWS profile or credential files.";
-              }
-            ];
-          } config.env
-        );
-
-        securityContext = {
-          allowPrivilegeEscalation = false;
-          readOnlyRootFilesystem = true;
-          capabilities.drop = [ "ALL" ];
-        };
-
         # Return the workload arguments of one Loki component, for
         # scope.mkDeployment or scope.mkStatefulSet. `component` is Loki's
         # target name, which also names the workload, its container, and
@@ -708,98 +634,53 @@ in
             claim ? null,
             headlessService ? null,
             gracePeriod ? 30,
-            annotations ? { },
-            initContainers ? [ ],
-            extraMounts ? [ ],
+            guard ? false,
+            rules ? false,
             ceiling ? null,
           }:
-          {
-            name = "${name}-${component}";
-            labels = componentSelector component;
-            # The compactor's bucket guard refuses a later `bucketFrom`, so
-            # the other components roll out only once it has let the
-            # compactor start.
-            requires = [ self.storeEgress ] ++ lib.optional (component != "compactor") self.compactor;
-            spec = {
-              inherit replicas;
-              selector.matchLabels = componentSelector component;
-              template = {
-                metadata = {
-                  labels = ringLabel;
-                  annotations =
-                    kix.checksums {
-                      config = self.configMap;
-                      s3-credentials = credentials;
-                    }
-                    // annotations;
-                };
-                spec = {
-                  serviceAccount = self.serviceAccount;
-                  automountServiceAccountToken = false;
-                  terminationGracePeriodSeconds = gracePeriod;
-                  securityContext = {
-                    runAsNonRoot = true;
-                    runAsUser = 10001;
-                    runAsGroup = 10001;
-                    fsGroup = 10001;
-                    fsGroupChangePolicy = "OnRootMismatch";
-                    seccompProfile.type = "RuntimeDefault";
-                  };
-                  ${if initContainers != [ ] then "initContainers" else null} = initContainers;
-                  containers = [
-                    {
-                      name = component;
-                      image = kix.image.ref config.image;
-                      imagePullPolicy = config.image.pullPolicy;
-                      args = argsOf component;
-                      inherit env resources securityContext;
-                      ports = [
-                        (kix.port "http" httpPort)
-                        (kix.port "grpc" grpcPort)
-                      ];
-                      readinessProbe = {
-                        httpGet = {
-                          path = "/ready";
-                          port = "http";
-                        };
-                        initialDelaySeconds = 15;
-                        periodSeconds = 10;
-                      };
-                      # An ingester answers 503 on /ready while it replays its
-                      # write-ahead log, which can take minutes, so liveness
-                      # only asks whether the port is open.
-                      livenessProbe = {
-                        tcpSocket.port = "http";
-                        periodSeconds = 20;
-                        failureThreshold = 6;
-                      };
-                      ${if claim != null then "volumeMounts" else null} = [ claimMount ];
-                    }
-                  ];
-                };
+          loki.workload {
+            container = component;
+            podLabels = ringLabel;
+            target = {
+              flags = [ "-target=${component}" ];
+              reason = "this package runs each Loki component in workloads of its own.";
+            };
+            args = addressArgs component;
+            ports = [
+              (kix.port "http" httpPort)
+              (kix.port "grpc" grpcPort)
+            ];
+            dataMount = if claim == null then self.dataMount else null;
+            inherit
+              resources
+              gracePeriod
+              guard
+              rules
+              ;
+            workload = {
+              name = "${name}-${component}";
+              labels = componentSelector component;
+              # The compactor's bucket guard refuses a later `bucketFrom`, so
+              # the other components roll out only once it has let the
+              # compactor start.
+              requires = [ self.storeEgress ] ++ lib.optional (component != "compactor") self.compactor;
+              spec = {
+                inherit replicas;
+                selector.matchLabels = componentSelector component;
+              }
+              // lib.optionalAttrs (headlessService != null) {
+                inherit headlessService;
+                # The pods find each other through the memberlist Service,
+                # which lists them before they are ready, so they start
+                # together.
+                podManagementPolicy = "Parallel";
+              }
+              // lib.optionalAttrs (claim != null) {
+                volumeClaimTemplates = [ (loki.claimTemplate claim) ];
               };
             }
-            // lib.optionalAttrs (headlessService != null) {
-              inherit headlessService;
-              # The pods find each other through the memberlist Service,
-              # which lists them before they are ready, so they start
-              # together.
-              podManagementPolicy = "Parallel";
-            }
-            // lib.optionalAttrs (claim != null) {
-              volumeClaimTemplates = [ (claimTemplate claim) ];
-            };
-          }
-          // lib.optionalAttrs (ceiling != null) { availability = ceiling; }
-          |> kix.withMountsOn component (
-            lib.optional (claim == null) self.dataMount
-            ++ [
-              self.configMount
-              self.tmpMount
-            ]
-            ++ lib.optional (self.runtimeMount != null) self.runtimeMount
-            ++ extraMounts
-          );
+            // lib.optionalAttrs (ceiling != null) { availability = ceiling; };
+          };
 
         # A Service over one component's pods. A headless one governs a
         # StatefulSet's pods and takes the container ports from the
@@ -853,91 +734,12 @@ in
               ring.gossipPort
             ];
       in
-      {
-        configMap = scope.mkResource {
-          apiVersion = "v1";
-          kind = "ConfigMap";
-          name = "${name}-config";
-          data."config.yaml" = builtins.toJSON mergedConfig;
-        };
-        configMount = kix.mount.configMap self.configMap {
-          name = "config";
-          mountPath = configDir;
-          readOnly = true;
-        };
-        # Loki rereads this file every `runtime_config.period` (10s), so a
-        # change needs no restart and the pod templates carry no checksum
-        # of it.
-        runtimeConfigMap =
-          if rendered.runtime == null then
-            null
-          else
-            scope.mkResource {
-              apiVersion = "v1";
-              kind = "ConfigMap";
-              name = "${name}-runtime";
-              data."runtime.yaml" = builtins.toJSON rendered.runtime;
-            };
-        runtimeMount =
-          if rendered.runtime == null then
-            null
-          else
-            kix.mount.configMap self.runtimeConfigMap {
-              name = "runtime";
-              mountPath = runtimeDir;
-              readOnly = true;
-            };
-        # One ConfigMap of rule files per tenant, mounted on the rulers. The
-        # keys carry a prefix, because the library drops a part named
-        # `root` or `meta`.
-        rulesConfigMaps = lib.mapAttrs' (
-          tenant: files:
-          lib.nameValuePair "rules-${tenant}" (
-            scope.mkResource {
-              apiVersion = "v1";
-              kind = "ConfigMap";
-              name = "${name}-rules-${tenant}";
-              data = files;
-            }
-          )
-        ) ruleFiles;
-        rulesMounts = lib.mapAttrsToList (
-          tenant: _:
-          kix.mount.configMap self.rulesConfigMaps."rules-${tenant}" {
-            name = "rules-${tenant}";
-            mountPath = "${rulesDir}/${tenant}";
-            readOnly = true;
-          }
-        ) ruleFiles;
+      loki.parts
+      // {
         dataMount = kix.mount.emptyDir {
           name = "data";
           mountPath = dataPath;
         };
-        tmpMount = kix.mount.emptyDir {
-          name = "tmp";
-          mountPath = "/tmp";
-          sizeLimit = "256Mi";
-        };
-
-        guardScript = scope.mkResource {
-          apiVersion = "v1";
-          kind = "ConfigMap";
-          name = "${name}-bucket-guard";
-          data."bucket-guard.py" = builtins.readFile ../loki/bucket-guard.py;
-        };
-        guardScriptMount = kix.mount.configMap self.guardScript {
-          name = "bucket-guard";
-          mountPath = "/bucket-guard";
-          readOnly = true;
-        };
-
-        serviceAccount = scope.mkResource {
-          apiVersion = "v1";
-          kind = "ServiceAccount";
-          inherit name;
-          extra.automountServiceAccountToken = false;
-        };
-
         # Every component joins memberlist through this Service, which lists
         # each component pod before it is ready. Its selector is the labels
         # all component pods share: no one workload builds them, and the
@@ -989,18 +791,6 @@ in
               ports = ringPorts;
             })
           ];
-        };
-
-        storeEgress = kix.operandPolicy {
-          inherit scope;
-          name = "${name}-object-storage";
-          operandOf = null;
-          selector = ringMembers;
-          outside = kix.contracts.s3Bucket.helpers.outside {
-            inherit scope;
-            inherit (clusterConfig) clusterDomain;
-            dep = bucket;
-          };
         };
 
         distributor =
@@ -1078,45 +868,12 @@ in
             inherit (config.compactor) resources;
             claim = config.compactor.storage.size;
             headlessService = self.compactorHeadless;
-            annotations."checksum/bucket-guard" = self.guardScript.out.contentHash;
+            guard = true;
             ceiling = {
               max = "none";
               reason = "Loki ${release} keeps delete requests in a store on the compactor's claim, and a second compactor would keep a second store that the first never reads.";
             };
-            initContainers = lib.singleton {
-              name = "bucket-guard";
-              image = kix.image.ref config.bucketGuard.image;
-              imagePullPolicy = config.bucketGuard.image.pullPolicy;
-              command = guardRuntime.interpreter ++ [
-                "-I"
-                "/bucket-guard/bucket-guard.py"
-              ];
-              env = kix.mkEnvVars (
-                guardRuntime.env
-                // {
-                  BUCKET_FROM = bucket.from;
-                  DATA_DIR = dataPath;
-                  MARKER_FILE = "${dataPath}/bucket-from";
-                  NO_FILESYSTEM_PERIOD = "1";
-                  TENANTS_ENABLED = lib.boolToString config.tenants.enabled;
-                  TENANTS_FILE = "${dataPath}/tenants-enabled";
-                }
-              );
-              resources = {
-                requests = {
-                  cpu = "10m";
-                  memory = "32Mi";
-                };
-                limits = {
-                  cpu = "100m";
-                  memory = "64Mi";
-                };
-              };
-              inherit securityContext;
-              volumeMounts = [ claimMount ];
-            };
           }
-          |> kix.withMountsOn "bucket-guard" [ self.guardScriptMount ]
           |> scope.mkStatefulSet;
         compactorHeadless = componentService self.compactor {
           component = "compactor";
@@ -1143,7 +900,7 @@ in
               inherit (config.ruler) replicas resources;
               claim = config.ruler.storage.size;
               headlessService = self.rulerHeadless;
-              extraMounts = self.rulesMounts;
+              rules = true;
             }
             |> scope.mkStatefulSet;
         rulerHeadless =
@@ -1231,7 +988,7 @@ in
                       "daemon off;"
                     ];
                     inherit (config.gateway) resources;
-                    inherit securityContext;
+                    inherit (pod) securityContext;
                     ports = [ (kix.port "http" httpPort) ];
                     readinessProbe = {
                       httpGet = {
@@ -1276,23 +1033,7 @@ in
             self.queryScheduler
           ]
           ++ lib.optional patternOn self.patternIngester;
-          out = kix.contracts.loki.check scope {
-            serviceUrl = self.service.out.url { };
-            pushUrl = self.service.out.url { };
-            version = kix.image.version config.image;
-            tenants = {
-              inherit (config.tenants) enabled;
-              multiTenantQueries =
-                if builtins.isBool multiTenantQueries then
-                  multiTenantQueries
-                else
-                  scope.fail {
-                    option = "settings.querier.multi_tenant_queries_enabled";
-                    message = "settings.querier.multi_tenant_queries_enabled must be a boolean (true or false), got ${builtins.toJSON multiTenantQueries}.";
-                    fix = "Set settings.querier.multi_tenant_queries_enabled to true or false, or remove it to keep the default (false).";
-                  };
-            };
-          };
+          inherit (loki) out;
         };
       }
     )

@@ -203,8 +203,8 @@ tests:
               container: "distributor"
               pod: "loki-distributor-1"
             exp_annotations:
-              description: "For 15 minutes pod loki-distributor-1 (distributor) of Loki logs/loki has seen 1 active ingesters in its ring, of 3. A push needs two of the three ingesters that hold its stream, so one more lost ingester refuses pushes. Check that every ingester runs, and read the pods' logs for memberlist errors."
-              summary: "Loki's ring has fewer ingesters than run."
+              description: "For 15 minutes pod loki-distributor-1 (distributor) of Loki logs/loki has seen 1 active ingesters in its ring, of 3. A push needs two of the three ingesters that hold its stream, so one more lost ingester refuses pushes. Check that every pod that runs an ingester is up, and read the pods' logs for memberlist errors."
+              summary: "Loki's ring has fewer ingesters than it should."
       - eval_time: 10m
         alertname: LokiPodDiskFull
         exp_alerts:
@@ -215,8 +215,8 @@ tests:
               container: "ingester"
               pod: "loki-ingester-0"
             exp_annotations:
-              description: "The volume of pod loki-ingester-0 (ingester) of Loki logs/loki is 95% full, at or above settings.ingester.wal.disk_full_threshold (90%), so that ingester refuses every push. The others take writes while two of them can. Expand the PersistentVolumeClaim and check whether chunk flushes to the bucket are failing (LokiChunkFlushFailing). With S3 storage, the volume holds only the write-ahead log and working index files, so shortening retention frees little space."
-              summary: "A Loki ingester refuses pushes because its volume is full."
+              description: "The volume of pod loki-ingester-0 (ingester) of Loki logs/loki is 95% full, at or above settings.ingester.wal.disk_full_threshold (90%), so that pod refuses every push. The other ingesters take writes while two of them can. Expand the PersistentVolumeClaim and check whether chunk flushes to the bucket are failing (LokiChunkFlushFailing). With S3 storage, the volume holds only the write-ahead log and working index files, so shortening retention frees little space."
+              summary: "A Loki pod refuses pushes because its volume is full."
       - eval_time: 20m
         alertname: LokiDiskNearlyFull
         exp_alerts:
@@ -227,8 +227,8 @@ tests:
               container: "ingester"
               pod: "loki-ingester-0"
             exp_annotations:
-              description: "The volume of pod loki-ingester-0 (ingester) of Loki logs/loki is 95% full; at 90% that ingester refuses every push. Expand the PersistentVolumeClaim and check whether chunk flushes to the bucket are failing (LokiChunkFlushFailing). With S3 storage, the volume holds only the write-ahead log and working index files, so shortening retention frees little space."
-              summary: "A Loki ingester's volume is nearly full."
+              description: "The volume of pod loki-ingester-0 (ingester) of Loki logs/loki is 95% full. At 90% Loki refuses every push to it. Expand the PersistentVolumeClaim and check whether chunk flushes to the bucket are failing (LokiChunkFlushFailing). With S3 storage, the volume holds only the write-ahead log and working index files, so shortening retention frees little space."
+              summary: "A Loki volume is nearly full."
           - exp_labels:
               severity: "warning"
               namespace: "logs"
@@ -236,8 +236,8 @@ tests:
               container: "ingester"
               pod: "loki-ingester-2"
             exp_annotations:
-              description: "The volume of pod loki-ingester-2 (ingester) of Loki logs/loki is 85% full; at 90% that ingester refuses every push. Expand the PersistentVolumeClaim and check whether chunk flushes to the bucket are failing (LokiChunkFlushFailing). With S3 storage, the volume holds only the write-ahead log and working index files, so shortening retention frees little space."
-              summary: "A Loki ingester's volume is nearly full."
+              description: "The volume of pod loki-ingester-2 (ingester) of Loki logs/loki is 85% full. At 90% Loki refuses every push to it. Expand the PersistentVolumeClaim and check whether chunk flushes to the bucket are failing (LokiChunkFlushFailing). With S3 storage, the volume holds only the write-ahead log and working index files, so shortening retention frees little space."
+              summary: "A Loki volume is nearly full."
       - eval_time: 20m
         alertname: LokiIngestionRefusedDiskFull
         exp_alerts: []
@@ -444,5 +444,5 @@ tests:
               container: "ingester"
               pod: "loki-ingester-1"
             exp_annotations:
-              description: "Chunk writes to the bucket have kept failing for 2 hours on pod loki-ingester-1 (ingester) of Loki logs/loki, 1 in the last 15 minutes. Either the bucket refuses the same chunk every time, or it fails often. A refused chunk exists only in the ingesters that hold it, in memory and in the write-ahead log. Compare the labels in the pod's \"failed to flush\" log lines: the same stream again and again means a refused chunk, and the line gives the bucket's reason."
+              description: "Chunk writes to the bucket have kept failing for 2 hours on pod loki-ingester-1 (ingester) of Loki logs/loki, 1 in the last 15 minutes. Either the bucket refuses the same chunk every time, or it fails often. A refused chunk exists only in memory and in the write-ahead log. Compare the labels in the \"failed to flush\" lines of the pod's log: the same stream again and again means a refused chunk, and the line gives the reason."
               summary: "Loki keeps failing to flush some chunks."

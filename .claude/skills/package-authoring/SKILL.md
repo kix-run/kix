@@ -754,7 +754,7 @@ that each file and text exists.
 | `mergeArgs`, owned flags stated once with their values | `cert-manager/controller.nix#mergeArgs` |
 | `mergeArgs`, refused flags from owned env groups | `keycloak#ownedFlags` |
 | `mergeArgs` with `defaults` that `extraArgs` can override | `node-exporter#defaults`; a default kept first, `victoria-metrics-operator/operator.nix#defaults` |
-| `mergeArgs` with `parser = "go"`, `parser = "paerser"`, and `families` | `loki#mergeArgs`, conditional `families` `loki/config.nix#families` and `loki/rules.nix#families`; `traefik#paerser`, `traefik#families` |
+| `mergeArgs` with `parser = "go"`, `parser = "paerser"`, and `families` | `loki/pod.nix#mergeArgs`, conditional `families` `loki/config.nix#families` and `loki/rules.nix#families`; `traefik#paerser`, `traefik#families` |
 | `mergeArgs` with `parser = "component-base"` | `descheduler#component-base` |
 | `mergeArgs` with a flag and its value as two words, written as a list item of `flags` | `clickhouse-logs/vector-agent.nix#mergeArgs`; several values, `spegel#--mirrored-registries` |
 | `mergeArgs` on an attribute set of flags | `victoria-metrics-agent#mergeArgs` |
