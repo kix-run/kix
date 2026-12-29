@@ -908,13 +908,13 @@ fn prune_controller(c: &readiness::Controller) -> PruneController {
     }
 }
 
+/// Return the stateful replacements that `doc` lists.
+fn replacements(doc: &Plan) -> Vec<plan::migrations::Replacement> {
+    doc.migrations.items().iter().map(Into::into).collect()
+}
+
 fn print_migrations(doc: &Plan, accepted: bool) {
-    let pairs: Vec<plan::migrations::Replacement> = doc
-        .migrations
-        .items()
-        .iter()
-        .map(plan::migrations::Replacement::from)
-        .collect();
+    let pairs = replacements(doc);
     if pairs.is_empty() {
         return;
     }
@@ -1013,38 +1013,10 @@ fn markdown(p: &Planned, doc: &Plan) -> String {
         &format!("### kix plan\n\n{}", render::render_data_loss_markdown(doc)),
         1,
     );
-    if !doc.migrations.items().is_empty() {
-        use std::fmt::Write;
-        let _ = writeln!(
-            out,
-            "#### Stateful migrations detected ({})",
-            doc.migrations.items().len()
-        );
-        let _ = writeln!(out);
-        for m in doc.migrations.items() {
-            if let Some(versions) = &m.older_data {
-                let _ = writeln!(
-                    out,
-                    "- **{}**: `{}` {versions}. {} `kix deploy` requires `--accept-migrations`.",
-                    m.slot,
-                    m.source,
-                    kix::cluster::data_version::RISK
-                );
-            } else if m.replaced.is_empty() {
-                let _ = writeln!(
-                    out,
-                    "- **{}**: `{}` → `{}` ({})",
-                    m.slot, m.source, m.target, m.reason
-                );
-            } else {
-                let _ = writeln!(
-                    out,
-                    "- **{}**: `{}` will be deleted and recreated ({}), deleting its stored data. `kix deploy` requires `--accept-migrations`.",
-                    m.slot, m.source, m.reason
-                );
-            }
-        }
-        let _ = writeln!(out);
+    let pairs = replacements(doc);
+    if !pairs.is_empty() {
+        out.push_str(&plan::migrations::markdown(&pairs));
+        out.push('\n');
     }
     if !doc.replaces.is_empty() {
         use std::fmt::Write;

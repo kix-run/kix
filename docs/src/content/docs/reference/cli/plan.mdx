@@ -188,10 +188,14 @@ say:
 
 ### Markdown
 
-GitHub-flavoured Markdown for pull request comments: the package plan, then
-the Kix library's warnings, the writes the deploy would stop on, the
-objects being deleted on the cluster, the prune deletes that will wait, and the
-objects the dry run did not check in a `<details>` block.
+GitHub-flavoured Markdown for pull request comments. It starts with the package
+plan, the stateful workload replacements, and the Kix library's warnings. The
+sections on stopped writes, adopted objects, objects being deleted, fields that
+Kubernetes would not keep, drift, and prune deletes have the same content and
+advice as in the text output. The objects the dry run did not check are in a
+`<details>` block. The Markdown leaves out the counts of objects to write and
+delete, the full list of orphans, and the build that the changes are compared
+with.
 
 ## Plan file
 

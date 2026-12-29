@@ -1,0 +1,62 @@
+---
+source: kix-cli/src/plan/render.rs
+expression: render_text(&plan)
+---
+
+The deploy would stop on 3 writes:
+  ✗ Deployment/api@app field ownership conflict
+      kubectl-scale owns .spec.replicas, .spec.paused
+      --force-conflicts takes the fields; `ownership.cede` on the resource leaves them to the other manager
+  ✗ Service/web@app denied by admission webhook policy.example.com
+      spec.type is not allowed
+use ClusterIP
+  ✗ ConfigMap/locked@app prune delete refused
+      denied by policy
+
+Adopts: This deploy adopts 1 object made outside Kix. No Kix cluster deploys it now, and this deploy takes it over. Fields the build does not set keep their values.
+  < ConfigMap/by-hand@app made by helm, kubectl-create
+
+1 object in the build is being deleted on the cluster. The deploy will wait until it is gone, then recreate it:
+  ↻ PersistentVolumeClaim/data@app being deleted since 2026-11-24T15:54:00Z, waiting for example.com/hold
+      may hold data: the new object starts empty and keeps none of the old object's data
+
+Kubernetes would not keep 1 field as the build sets it:
+  ! Widget/w@app spec.colour changed (sent "red", stored "blue")
+      a CRD's schema drops a field it does not declare, and a mutating admission webhook can change a value; the deploy still applies the object
+
+Drift: 4 field(s) on the live cluster differ from the deployed build:
+  ↺ Deployment/api@app spec.replicas: 3 live, 1 in deployed build, set by kubectl-scale
+      the deploy writes this object, which stops on a field ownership conflict with kubectl-scale unless run with --force-conflicts
+  ↺ Deployment/web@app spec.replicas: 3 live, 1 in deployed build, set by kubectl-scale
+      the deploy leaves this object alone; --reconcile stops on a field ownership conflict with kubectl-scale unless run with --force-conflicts
+  ↺ Deployment/web@app spec.replicas: 3 live, 1 in deployed build
+      the deploy writes this object and restores the deployed value
+  ↺ Deployment/web@app spec.replicas: 3 live, 1 in deployed build
+      the deploy leaves this object alone (--reconcile restores the deployed value)
+2 object(s) not checked for drift: Kix has no recorded applied hash for them, or Kubernetes records no Kix-owned fields. `kix deploy` reapplies objects that have no recorded hash and saves their hashes.
+
+1 field(s) on the live cluster differ from the deployed build because an earlier unfinished deploy or rollback wrote them:
+  · ConfigMap/base-cfg@lab data.version: "2" live, "1" in deployed build, applied by deployment record lab-abc (failed deploy)
+
+Prune: `--prune-first` deletes 2 object(s) before applying any changes, so removed resources stop before new ones start:
+  - Database.kinda.rocks/app-db@apps  (holds data)
+  - ConfigMap/plain@app
+
+Prune: 1 object(s) that left the build stay on the cluster:
+  = ConfigMap/shared@app cluster lab also deploys it
+
+Prune: 1 delete will wait for finalizers or ongoing deletion:
+  - Database.kinda.rocks/app-db@apps waiting for db.app-db  (holds data)
+! Controller Deployment.apps/db-operator@db is not on the cluster, so it cannot remove db.app-db from Database.kinda.rocks/app-db@apps. Kix still allows the deploy, which will fail with `[K2794]` if the finalizer stays past `--timeout` (3 minutes by default). Deploy Deployment.apps/db-operator@db again so cleanup can finish.
+
+! CustomResourceDefinition.apiextensions.k8s.io/widgets.example.com is no longer in the build, and this prune leaves 2 Widget.example.com objects on the cluster. If this prune removes the controller for Widget.example.com, nothing will clear finalizers on those objects or clean up external resources they manage. Kix still allows the deploy. If you no longer need them, delete them while the controller is still running, before running `--prune`.
+    Widget.example.com/one@app
+    and 1 more
+
+Not checked by the dry run (1); their changes come from comparing builds:
+  ? 1 object triggers an admission webhook that does not support dry run:
+      Widget/c@ns
+
+Not checked by any preview: whether Pods start, pull their images, and pass their readiness probes.
+
+Upgrade: This deploy also rewrites the metadata of 3 objects once: it renames field manager `kix` to `kix/c` and removes retired annotations such as `kix.run/identity-hash` and `kix.run/activations`. Controllers that copy annotations onto Pods may restart those Pods once.
