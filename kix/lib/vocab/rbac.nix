@@ -58,7 +58,9 @@ let
       {
         inherit (subject) kind;
         name = subject.out.name;
-        namespace = subject.namespace.name;
+        # The name makes the binding wait for the ServiceAccount. The namespace
+        # must add nothing else to wait for, such as a policy inside it.
+        namespace = builtins.unsafeDiscardStringContext subject.namespace.name;
       }
     else
       subject;

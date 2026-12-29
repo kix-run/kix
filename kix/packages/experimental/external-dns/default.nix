@@ -669,8 +669,8 @@ in
               # Rolls the pod when a Kix-built Secret changes. A secret-ref
               # names a Secret managed outside Kix, which has no content
               # hash, so a rotation does not roll the pod.
-              // {
-                annotations = kix.checksums { provider-credentials = secret; };
+              // lib.optionalAttrs (secret != null && secret.out ? contentHash) {
+                annotations."checksum/provider-credentials" = secret.out.contentHash;
               };
               spec = {
                 serviceAccount = self.serviceAccount;

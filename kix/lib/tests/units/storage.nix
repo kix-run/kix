@@ -185,6 +185,23 @@ let
   };
 in
 {
+  # The class an instance sets wins over the one of the dependency.
+  storage-class-name-for =
+    let
+      provider.out.storageClassName = "fast";
+      names = [
+        (kixlib.storage.classNameFor "chosen" provider)
+        (kixlib.storage.classNameFor null provider)
+        (kixlib.storage.classNameFor null null)
+      ];
+    in
+    names == [
+      "chosen"
+      "fast"
+      null
+    ]
+    || throw "classNameFor: ${builtins.toJSON names}";
+
   # One class and no annotation: consumers get it, and the manifest holds
   # only the fields that differ from the apiserver's unset values.
   storage-only-class-is-provided =

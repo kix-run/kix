@@ -206,7 +206,7 @@ is a finding from the upstream source, not a default.
 3. If it replicates with configuration, configure it (keycloak's jdbc-ping,
    header 80-87).
 4. A ceiling needs evidence from upstream source, in the comment beside it
-   and in the header's `Limits:` line (grafana:87, 486; tempo:57). A
+   and in the header's `Limits:` line (grafana:87, 485; tempo:57). A
    program-wide limit is `meta.availability.max = "none";`; a limit that
    depends on config, wiring, or one workload is `availability.max` on that
    builder (pattern table, "Ceilings"). Both accept an optional `reason`
@@ -561,7 +561,7 @@ Use `accept` only in two cases:
    version.
 2. **The package matches upstream's own manifest or Helm chart on that field**,
    and `reason` names that manifest or chart and its version (for example,
-   `coredns:470-476` matches kubeadm's manifest by setting a memory limit and
+   `coredns:464-470` matches kubeadm's manifest by setting a memory limit and
    no CPU limit). Check every manifest and chart upstream publishes; if one sets
    the field and another omits it, there is no precedent, so do not accept the
    finding; the warning stays.
@@ -739,58 +739,58 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 |---|---|
 | Release binding, digest, `startupSeconds` in one `let` | metabase:127-134, 155-159 |
 | Shared release file for a release group | `immich/release.nix`, immich:125 |
-| Running version published from the image (`out.version`) | echo-server:247; among several images, valkey:694 |
+| Running version published from the image (`out.version`) | echo-server:247; among several images, valkey:686 |
 | Image tag checked against the vendored release (`kix.image.checkRelease`) | cnpg-operator:236-245 |
 | Follower image tag with `tagText` and `mkDefault` | n8n:317-324, 357 |
 | `kix.contracts.secret.helpers.use`, read through the binding | metabase:197-202, 247, 306 |
 | `mergeEnv` defaults and owned groups | metabase:207-270 |
 | Discrete database variables through `keyRef`, owned `_FILE` twins | metabase:224-245 |
-| URL-shaped credential through `$(VAR)` | vaultwarden:243-247, 321-342 |
-| `mergeArgs`, owned flags stated once with their values | `cert-manager/controller.nix`:397-416 |
+| URL-shaped credential through `$(VAR)` | vaultwarden:243-247, 315-336 |
+| `mergeArgs`, owned flags stated once with their values | `cert-manager/controller.nix`:389-408 |
 | `mergeArgs`, refused flags from owned env groups | keycloak:473-499 |
-| `mergeArgs` with `defaults` that `extraArgs` can override | node-exporter:115-150; a default kept first, `victoria-metrics-operator/operator.nix`:303-317 |
-| `mergeArgs` with `parser = "go"`, `parser = "paerser"`, and `families` | loki:785, conditional `families` `loki/config.nix`:330-347 and `loki/rules.nix`:400-411; traefik:442, 506-509 |
-| `mergeArgs` with `parser = "component-base"` | descheduler:269-272 |
+| `mergeArgs` with `defaults` that `extraArgs` can override | node-exporter:115-150; a default kept first, `victoria-metrics-operator/operator.nix`:294-308 |
+| `mergeArgs` with `parser = "go"`, `parser = "paerser"`, and `families` | loki:779, conditional `families` `loki/config.nix`:330-347 and `loki/rules.nix`:400-411; traefik:442, 506-509 |
+| `mergeArgs` with `parser = "component-base"` | descheduler:263-266 |
 | `mergeArgs` with a flag and its value as two words, written as a list item of `flags` | `clickhouse-logs/vector-agent.nix`:199-215; several values, spegel:307-309 |
 | `mergeArgs` on an attribute set of flags | victoria-metrics-agent:189-210 |
 | `argValues` to read what `extraArgs` gives a flag | external-dns:471; reloader:107-111 |
 | `argValues` with `boolean = true` for a boolean flag | `prometheus-operator/operator.nix`:20-45 |
-| `mergeGuarded` on `settings` or `extraSpec` | tempo:411; cnpg-cluster:581, 764, 923 |
+| `mergeGuarded` on `settings` or `extraSpec` | tempo:411; cnpg-cluster:575, 758, 917 |
 | Migrations at start: Recreate, deadline from `startupSeconds`, probes | metabase:131-134, 294-298, 326-331 |
 | Config injection into a dependency | metabase:147-151; stackgres-database:123-131; cnpg-database:385-396 |
 | PostgreSQL extension requests with version ranges (`requestExtensions`) | immich:133-145, 222 |
-| Contracts: consumer `assertions`, provider `check` | metabase:150; stackgres-database:547; keycloak:277; tempo:707 |
+| Contracts: consumer `assertions`, provider `check` | metabase:150; stackgres-database:545; keycloak:277; tempo:705 |
 | `pick` as an option default with `defaultText` | `cnpg-cluster/options.nix`:12-18 |
 | `pick` inline, header names the instance override (O19) | keycloak:336, header 80-81 |
 | `atLeast` | valkey:133 |
-| `accept` on a builder call, per container, with pinned version in `reason` | `cert-manager/cainjector.nix`:172-178; multiple containers, `mayastor/node.nix`:80-91 |
+| `accept` on a builder call, per container, with pinned version in `reason` | `cert-manager/cainjector.nix`:164-170; multiple containers, `mayastor/node.nix`:80-91 |
 | `accept` on `importChart` (`"<Kind>/<name>"`), guarded so it covers only the expected finding | cilium:439-457, 463-473 |
-| `accept` matching an upstream manifest, naming both the pinned version and that manifest | coredns:470-476 |
-| Ceilings: package-wide, per builder | tempo:265; valkey:646, `harbor/registry.nix`:451, `harbor/jobservice.nix`:329 |
+| `accept` matching an upstream manifest, naming both the pinned version and that manifest | coredns:464-470 |
+| Ceilings: package-wide, per builder | tempo:265; valkey:638, `harbor/registry.nix`:449, `harbor/jobservice.nix`:327 |
 | `kix.expose`, `exposure.urlOrNull` | metabase:214, 409 |
 | Metrics toggle that does not restart the workload | metabase:191-196, 258-268; keycloak header 30-35 |
 | `kix.monitor` with alerts | openbao:423-430; clickhouse:672-675 and `alerts.nix` |
 | `kix.alerts` over a PodMonitor | `cnpg-cluster/alerts.nix`:57 |
 | `kix.targetDownExpr` for the alert that no target answers | coredns, `CoreDNSDown`; `envoy-gateway/alerts.nix` (`job` labels) |
-| `kix.reconcileErrorsAlert` for an operator | cnpg-operator:807; victoria-metrics-operator:358 (`job` labels) |
+| `kix.reconcileErrorsAlert` for an operator | cnpg-operator:801; victoria-metrics-operator:358 (`job` labels) |
 | `kix.healthCheck` with a script file | victoria-metrics-agent:364-381 |
 | `kix.webhookCheck` | the last build entry but one of cnpg-operator |
 | Checksum annotations from `out.contentHash`, `enableServiceLinks = false` | metabase:300-313 |
 | Facade: consumer-namespace Secret, server-namespace Job | clickhouse-database:1-37; stackgres-database |
 | Facade resources in the server's namespace named with the consumer's namespace | clickhouse-database:318 (`serverSideName`) |
-| Job whose inputs can change: fixed name with no content hash, `scope.mkJob` (sets `kix.run/rerun` automatically), and `checksum/*` only for resources reached over the network or the Kubernetes API | stackgres-database:415-430; clickhouse-database:467-484, 538 |
+| Job whose inputs can change: fixed name with no content hash, `scope.mkJob` (sets `kix.run/rerun` automatically), and `checksum/*` only for resources reached over the network or the Kubernetes API | stackgres-database:415-430; clickhouse-database:467-484, 536 |
 | Privileges injected into a facade, with the upstream file for each, and asserted on `out` | plausible:193-216, 241-288 |
-| Migrations in an init container sharing the server's env and mounts (`kix.withMountsOn [ "migrate" "plausible" ]`) | plausible:685-690, 759; optional init container sharing only a mount, vaultwarden:287, 416 |
-| One volume written by an init container and read by the main containers (two mount records, one `readOnly`) | n8n:545-556, 729-730 |
+| Migrations in an init container sharing the server's env and mounts (`kix.withMountsOn [ "migrate" "plausible" ]`) | plausible:683-688, 757; optional init container sharing only a mount, vaultwarden:281, 410 |
+| One volume written by an init container and read by the main containers (two mount records, one `readOnly`) | n8n:561-571, 744-745 |
 | Literal credentials refused in `env` | plausible:363-386 |
-| Config-derived egress (a port read from config) through `kix.operandPolicy`, setting `operandOf` to the resource that creates the pods (or `null` when a pod template in the build matches `selector`) | cnpg-cluster:460-475, 729-747 |
-| A step after the migrations on one replica of a dependency: an init container running a sibling script from a ConfigMap, with a checksum annotation | plausible:581-634, 670-671, 710, 763-772; `plausible/replicate.py` |
+| Config-derived egress (a port read from config) through `kix.operandPolicy`, setting `operandOf` to the resource that creates the pods (or `null` when a pod template in the build matches `selector`) | cnpg-cluster:460-475, 723-741 |
+| A step after the migrations on one replica of a dependency: an init container running a sibling script from a ConfigMap, with a checksum annotation | plausible:581-634, 674-676, 708, 761-770; `plausible/replicate.py` |
 | One alias, two implementations, a contract file | `kix/contracts/experimental/clickhouse.nix`; clickhouse:119, clickhouse-cluster:107 |
-| Credentials dependency accepting either a Secret or a cloud identity (`kix.cloudIdentity.use` and `credentials.bind`) | external-dns:176-183, 632-639; `providers.nix` (`cloud`) |
-| Cloud identity when one package owns the ServiceAccount and another chooses the cloud (`kix.cloudIdentity.useIdentity`, `ambientProblem`, `out.identityCloud`, `out.ambientCloud`) | `cert-manager/common.nix`:44-58, `cert-manager/controller.nix`:18, 256, cert-manager:405 (`useIdentity`, `out.identityCloud`); cluster-issuer:141-192, 372-393 (`ambientProblem` per solver without credential fields), 394-402 (`use` with `cloud = null` and `identityGoesTo`); `kix/lib/tests/units/cloud-identity.nix` (`holderPackage`, `callerPackage`, `storagePackage`, `databasePackage`); publishing `out.ambientCloud` from an upstream spec field: stackgres-object-storage:139-159, 346-368, 445; `useIdentity` and `annotationsFor` for an operator-created ServiceAccount, locked in `extraSpec`: stackgres-cluster:205-210, 284-316, 375-391 |
+| Credentials dependency accepting either a Secret or a cloud identity (`kix.cloudIdentity.use` and `credentials.bind`) | external-dns:176-183, 626-633; `providers.nix` (`cloud`) |
+| Cloud identity when one package owns the ServiceAccount and another chooses the cloud (`kix.cloudIdentity.useIdentity`, `ambientProblem`, `out.identityCloud`, `out.ambientCloud`) | `cert-manager/common.nix`:44-58, `cert-manager/controller.nix`:18, 248, cert-manager:405 (`useIdentity`, `out.identityCloud`); cluster-issuer:141-192, 372-393 (`ambientProblem` per solver without credential fields), 394-402 (`use` with `cloud = null` and `identityGoesTo`); `kix/lib/tests/units/cloud-identity.nix` (`holderPackage`, `callerPackage`, `storagePackage`, `databasePackage`); publishing `out.ambientCloud` from an upstream spec field: stackgres-object-storage:139-159, 346-368, 445; `useIdentity` and `annotationsFor` for an operator-created ServiceAccount, locked in `extraSpec`: stackgres-cluster:205-210, 284-316, 369-385 |
 | IAM policies a cloud role needs: vendored from upstream in `iam/` (crd-vendoring skill), filled in with the instance's names, and published as `out.iamPolicies` | `karpenter/iam.nix`, `aws-load-balancer-controller/iam.nix` |
 | Ingress controller whose load balancer runs outside the cluster (`out.externalRouter`, read by `kix.expose`), and a load balancer provider that serves one class (`meta.loadBalancerClass`) | `aws-load-balancer-controller` |
-| Cloud identity on a ServiceAccount created by an operator (`kix.cloudIdentity.annotationsFor`, written to the custom resource and locked against `extraSpec`) | cnpg-cluster:343-371, 605-612 |
+| Cloud identity on a ServiceAccount created by an operator (`kix.cloudIdentity.annotationsFor`, written to the custom resource and locked against `extraSpec`) | cnpg-cluster:343-371, 599-606 |
 
 Always declare a cloud identity dependency on the package that owns the
 ServiceAccount, because a ServiceAccount carries a single identity:
