@@ -107,6 +107,59 @@ class Wait(unittest.TestCase):
         self.assertIn("last", out.getvalue())
 
 
+class Strained(unittest.TestCase):
+    def pod(self, name, limit="100Mi", **status):
+        return {
+            "metadata": {"namespace": "a", "name": name},
+            "spec": {
+                "containers": [
+                    {"name": "c", "resources": {"limits": {"memory": limit}}}
+                ]
+            },
+            "status": {
+                "containerStatuses": [{"name": "c", "restartCount": 0} | status]
+            },
+        }
+
+    def end(self, reason, code):
+        return {"terminated": {"reason": reason, "exitCode": code}}
+
+    def uses(self, name, size):
+        use = [{"name": "c", "memory": {"workingSetBytes": size}}]
+        ref = {"namespace": "a", "name": name}
+        return {"pods": [{"podRef": ref, "containers": use}]}
+
+    def test_a_ready_pod_that_was_killed_for_memory(self):
+        end = self.end("OOMKilled", 137)
+        for status in ({"lastState": end, "restartCount": 4}, {"state": end}):
+            killed, tight = up.strained([self.pod("p", **status)], [])
+            self.assertEqual(len(killed), 1)
+            self.assertIn("a/p/c", killed[0])
+            self.assertEqual(tight, [])
+
+    def test_a_restart_for_another_reason_is_only_named(self):
+        pod = self.pod("p", lastState=self.end("Error", 1), restartCount=1)
+        killed, tight = up.strained([pod], [])
+        self.assertEqual(killed, [])
+        self.assertEqual(tight, ["a/p/c, restarts: 1, last exit code: 1"])
+
+    def test_memory_close_to_the_limit(self):
+        pods = [self.pod("full"), self.pod("half"), self.pod("free", limit="0")]
+        used = [
+            self.uses("full", 90 * 2**20),
+            self.uses("half", 50 * 2**20),
+            self.uses("free", 90 * 2**30),
+        ]
+        self.assertEqual(
+            up.strained(pods, used),
+            ([], ["a/full/c uses 90% of its memory limit"]),
+        )
+
+    def test_amounts_of_memory(self):
+        for size, amount in {"1Gi": 2**30, "1.5M": 1.5e6, "2Ki": 2048, "7": 7}.items():
+            self.assertEqual(up.memory(size), amount)
+
+
 class Risk(unittest.TestCase):
     def risk(self, old, new, text="{ }"):
         with tempfile.TemporaryDirectory() as folder:

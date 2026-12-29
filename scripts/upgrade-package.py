@@ -137,16 +137,30 @@ def not_done(pod):
     return pod["status"].get("phase") != "Succeeded"
 
 
+def containers(status):
+    return (status.get("initContainerStatuses") or []) + (
+        status.get("containerStatuses") or []
+    )
+
+
+def memory(size):
+    """Return an amount of memory such as 512Mi in bytes, or 0 when it has none."""
+    found = re.fullmatch(r"([\d.]+)([KkMGT]?)(i?)", str(size))
+    if not found:
+        return 0
+    number, unit, binary = found.groups()
+    return float(number) * (1024 if binary else 1000) ** " KMGT".index(
+        unit.upper() or " "
+    )
+
+
 def why_not_ready(pod):
     """Return why a pod is not ready, or an empty text."""
     status = pod["status"]
     conditions = {c["type"]: c for c in status.get("conditions") or []}
     if conditions.get("Ready", {}).get("status") == "True":
         return ""
-    every = (status.get("initContainerStatuses") or []) + (
-        status.get("containerStatuses") or []
-    )
-    for container in every:
+    for container in containers(status):
         states = [container.get("state") or {}, container.get("lastState") or {}]
         for state in states:
             for kind in ("waiting", "terminated"):
@@ -155,6 +169,47 @@ def why_not_ready(pod):
                     return f"{container['name']} {about['reason']}"
     scheduled = conditions.get("PodScheduled", {})
     return scheduled.get("message") or status.get("phase") or "not ready"
+
+
+def strained(pods, summaries):
+    """Return the containers killed for memory, and those that restarted or
+    use more than 80% of their memory limit.
+
+    An operator can report ready while its helper pods are killed again and
+    again, so the wait for ready pods does not find this.
+    """
+    killed, tight, limits = [], [], {}
+    for pod in pods:
+        where = f"{pod['metadata']['namespace']}/{pod['metadata']['name']}"
+        for c in pod["spec"]["containers"]:
+            limits[f"{where}/{c['name']}"] = memory(
+                c.get("resources", {}).get("limits", {}).get("memory", "0")
+            )
+        for c in containers(pod["status"]):
+            ends = [
+                (c.get(k) or {}).get("terminated") or {} for k in ("state", "lastState")
+            ]
+            times = f"{where}/{c['name']}, restarts: {c['restartCount']}"
+            if any(e.get("reason") == "OOMKilled" for e in ends):
+                killed.append(times)
+            elif c["restartCount"]:
+                tight.append(f"{times}, last exit code: {ends[1].get('exitCode')}")
+    for pod in (p for s in summaries for p in s.get("pods") or []):
+        where = f"{pod['podRef']['namespace']}/{pod['podRef']['name']}"
+        for c in pod.get("containers") or []:
+            used = (c.get("memory") or {}).get("workingSetBytes", 0)
+            limit = limits.get(f"{where}/{c['name']}")
+            if limit and used > 0.8 * limit:
+                tight.append(
+                    f"{where}/{c['name']} uses {used / limit:.0%} of its memory limit"
+                )
+    return sorted(killed), sorted(tight)
+
+
+WARNS = re.compile(
+    r"\b(warn(ing)?|error|fatal|panic|deprecated|not recommended)\b", re.I
+)
+VARIES = re.compile(r"\x1b\[[\d;]*m|\b[0-9a-f]{8,}\b|\d+")
 
 
 class Test:
@@ -208,8 +263,11 @@ class Test:
         fresh = {"old": "old", "upgrade": "new"}.get(step)
         return calls + ([("write", fresh), ("read", fresh)] if fresh else [])
 
-    def step(self, name, deploy, number):
-        """Deploy one version, then read and write data. Return what happened."""
+    def step(self, name, deploy, number, known):
+        """Deploy one version, then read and write data. Return what happened.
+
+        `known` holds the memory kills that the steps before this one found.
+        """
         tree = self.trees["old" if name in ("old", "going back") else "new"]
         log = self.out / f"{number}-{name.replace(' ', '-')}.log"
         began = time.monotonic()
@@ -232,6 +290,17 @@ class Test:
                     step["error"] = f"{' '.join(call)}: {last}"
                     step["log"] = str(data_log)
                     break
+        killed, step["tight"] = strained(self.get("pods"), self.memory_in_use())
+        step["killed"] = [k for k in killed if k not in known]
+        # Only the new version fails for a kill: a fault of the old version
+        # must not stop the update that may repair it.
+        if step["killed"] and name in ("upgrade", "upgrade again"):
+            passed = False
+            step["error"] = "\n".join(
+                [*filter(None, [step.get("error")]), "killed for memory:"]
+                + step["killed"]
+            )
+        self.warnings(name)
         step["passed"] = passed
         step |= self.running()
         step["seconds"] = round(time.monotonic() - began)
@@ -241,6 +310,43 @@ class Test:
         words = ["kubectl", "--kubeconfig", self.kubeconfig, "get", what]
         done = run(*words, "-A", "-o", "json", check=False)
         return json.loads(done.stdout)["items"] if not done.returncode else []
+
+    def memory_in_use(self):
+        """Return what each node's kubelet measures of its containers."""
+        kubectl = ["kubectl", "--kubeconfig", self.kubeconfig, "get", "--raw"]
+        nodes = [n["metadata"]["name"] for n in self.get("nodes")]
+        answers = [
+            run(*kubectl, f"/api/v1/nodes/{n}/proxy/stats/summary", check=False)
+            for n in nodes
+        ]
+        return [json.loads(a.stdout) for a in answers if not a.returncode]
+
+    def warnings(self, name):
+        """Keep the kinds of warnings in the pods' logs, one line of each.
+
+        After the upgrade, write those that the old version did not have.
+        """
+        found = {}
+        for pod in self.get("pods"):
+            where, meta = ["-n", pod["metadata"]["namespace"]], pod["metadata"]
+            logs = ["kubectl", "--kubeconfig", self.kubeconfig, "logs", *where]
+            for c in pod["spec"]["containers"]:
+                text = run(
+                    *logs, meta["name"], "-c", c["name"], "--tail=2000", check=False
+                ).stdout
+                for x in filter(WARNS.search, text.splitlines()):
+                    found.setdefault(f"{c['name']}: {VARIES.sub('#', x)[:160]}", x)
+        old = self.out / "warnings-old.json"
+        if name == "old":
+            old.write_text(json.dumps(sorted(found)))
+        elif name == "upgrade" and old.exists():
+            known = json.loads(old.read_text())
+            new = [
+                f"{k.split(':')[0]}: {x[:300]}"
+                for k, x in found.items()
+                if k not in known
+            ]
+            (self.out / "new-warnings.txt").write_text("\n".join(new))
 
     def settle(self, quiet=90, limit=900):
         """Wait until every pod is ready and none has changed for a while.
@@ -338,7 +444,8 @@ class Test:
         }
 
         def add(name):
-            step = self.step(name, deploy, STEPS.index(name) + 1)
+            known = [k for s in steps for k in s.get("killed", [])]
+            step = self.step(name, deploy, STEPS.index(name) + 1, known)
             steps.append(step)
             self.save(result)
             print(line(step), flush=True)
@@ -376,6 +483,10 @@ def line(step):
             + step["error"].replace("\n", "\n    ")
             + f"\n    Log: {step['log']}"
         )
+    elif step.get("killed"):
+        text += f"\n    killed for memory: {'; '.join(step['killed'])}"
+    if step.get("tight"):
+        text += f"\n    look at: {'; '.join(step['tight'])}"
     return text
 
 
