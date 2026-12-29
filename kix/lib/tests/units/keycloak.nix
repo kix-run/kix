@@ -20,10 +20,20 @@
   netpolOn,
   alertRulesOf,
   allSelect,
+  kixKeys,
   ...
 }:
 
 let
+  imageTheme = {
+    image = {
+      repository = "registry.example.com/keycloak-theme";
+      tag = "1.4.0";
+      digest = "sha256:${lib.concatStrings (lib.genList (_: "a") 64)}";
+    };
+    path = "/theme/example/";
+  };
+
   keycloakPackage = import ../../../packages/experimental/keycloak;
   secretPackage = import ../../../packages/stable/secret;
 
@@ -115,6 +125,34 @@ let
         instances.mail.smtp.package = eval.mkImport { out = smtp; };
       })
     ];
+
+  # A package's `assertions` or `warnings` (`kind`) for `config`, with
+  # `clusterConfig` and `deps` as the build passes them.
+  failedOf =
+    kind:
+    {
+      package,
+      instanceName ? "keycloak",
+      namespaceName ? "auth",
+      config ? { },
+      clusterConfig ? { },
+      deps ? { },
+    }:
+    let
+      attrs = eval.callPackagePhase1 {
+        inherit package;
+        scope = { inherit instanceName namespaceName; };
+      };
+      evaluated = eval.evaluateInstanceConfig {
+        packageOptions = attrs.options;
+        instCfg.config.imports = [ config ];
+        inherit namespaceName instanceName;
+      };
+    in
+    (attrs.${kind} or (_: [ ])) {
+      config = evaluated;
+      inherit clusterConfig deps;
+    };
 
   deploymentOf = cluster: byName "keycloak" (ofKind "Deployment" (manifests cluster));
   containerOf = cluster: builtins.head (deploymentOf cluster).spec.template.spec.containers;
@@ -478,8 +516,86 @@ in
     )
     || throw "keycloak themes: ${builtins.toJSON template}";
 
+  # A theme from an image is an image volume, beside a folder's ConfigMap.
+  # The Deployment waits for the Job that pulls the image, since `Recreate`
+  # stops the old pods before a new one can fail to pull it.
+  keycloak-themes-from-an-image =
+    let
+      c = clusterWith {
+        config.themes = {
+          example = ../fixtures/keycloak-theme;
+          packed = imageTheme;
+        };
+      };
+      reference = "registry.example.com/keycloak-theme:1.4.0@${imageTheme.image.digest}";
+      deployment = deploymentOf c;
+      volumes = lib.listToAttrs (
+        map (v: lib.nameValuePair v.name v) deployment.spec.template.spec.volumes
+      );
+      mounts = lib.listToAttrs (map (m: lib.nameValuePair m.mountPath m) (containerOf c).volumeMounts);
+      job = byName "keycloak-theme-check" (ofKind "Job" (manifests c));
+      check = builtins.head job.spec.template.spec.containers;
+      themeCheck = builtins.unsafeDiscardStringContext c.instances.auth.keycloak.raw.themeCheck.out.identityHash;
+      plain = clusterWith { config.themes.example = ../fixtures/keycloak-theme; };
+    in
+    (
+      volumes.theme-packed.image.reference == reference
+      && volumes ? keycloak-theme-example
+      && mounts."/opt/keycloak/themes/packed".subPath == "theme/example"
+      && mounts."/opt/keycloak/themes/packed".readOnly
+      && (builtins.head job.spec.template.spec.volumes).image.reference == reference
+      && lib.last check.command == "packed/theme/example"
+      && check.image == (containerOf c).image
+      && lib.hasInfix themeCheck (deployment.metadata.annotations.${kixKeys.dependsOn} or "")
+      && ofKind "Job" (manifests plain) == [ ]
+    )
+    || throw "keycloak image theme: ${
+      builtins.toJSON {
+        inherit volumes mounts job;
+      }
+    }";
+
+  # Image volumes: refused before Kubernetes 1.33, a warning on 1.33 and
+  # 1.34, and nothing after that, without a version, or for a folder.
+  keycloak-themes-image-kubernetes =
+    let
+      messages =
+        kind: theme: k8sVersion:
+        map (a: a.message) (
+          builtins.filter (a: !(a.assertion or false)) (
+            failedOf kind {
+              package = keycloakPackage;
+              config.themes.packed = theme;
+              clusterConfig = lib.optionalAttrs (k8sVersion != null) { inherit k8sVersion; };
+            }
+          )
+        );
+      refused = messages "assertions";
+      warned = messages "warnings";
+      counts = map builtins.length [
+        (refused imageTheme "1.32")
+        (refused imageTheme "1.33")
+        (warned imageTheme "1.34")
+        (warned imageTheme "1.35")
+        (warned imageTheme null)
+        (refused ../fixtures/keycloak-theme "1.32")
+        (warned ../fixtures/keycloak-theme "1.34")
+      ];
+    in
+    counts == [
+      1
+      0
+      1
+      0
+      0
+      0
+      0
+    ]
+    || throw "keycloak image theme on Kubernetes: ${builtins.toJSON counts}";
+
   # Refused: a folder without a theme type in it, a name that is Keycloak's
-  # own, and a name that no volume can have.
+  # own, a name that no volume can have, and
+  # an image without a repository or with a path that leaves it.
   keycloak-themes-refused =
     let
       accepted = lib.attrNames (
@@ -494,6 +610,11 @@ in
             noThemeType.example = ../fixtures/keycloak-theme/login;
             builtIn.keycloak = ../fixtures/keycloak-theme;
             dotted."keycloak.v2" = ../fixtures/keycloak-theme;
+            builtInImage.keycloak = imageTheme;
+            noImage.example.path = "theme/example";
+            outside.example = imageTheme // {
+              path = "theme/../..";
+            };
           }
       );
     in
