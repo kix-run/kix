@@ -3,7 +3,7 @@ import { ArrowUpRight, BookOpen, Play, RotateCcw } from '@lucide/astro';
 import Button from '../Button.astro';
 import { DEMO_CODE_URL, DOCS_URL, INSTALL_URL } from '@/lib/links';
 
-// The six-part homepage tour plays below the hero and auto-advances from clip 1 to clip 6.
+// The homepage tour plays below the hero and auto-advances through these clips in order.
 const VIDEO_TABS = [
   {
     key: 'defineDeploy',
@@ -23,16 +23,6 @@ const VIDEO_TABS = [
     mp4: 'https://media.kix.run/videos/kix-home-offline-checks/v4/kix-home-offline-checks.mp4',
     poster: 'https://media.kix.run/videos/kix-home-offline-checks/v4/poster.webp',
     captions: 'https://media.kix.run/videos/kix-home-offline-checks/v4/captions.en.vtt',
-    codeUrl: '',
-  },
-  {
-    key: 'prPlans',
-    slug: 'kix-home-pr-plans',
-    label: 'Pull request plans',
-    duration: '0:26',
-    mp4: 'https://media.kix.run/videos/kix-home-pr-plans/v5/kix-home-pr-plans.mp4',
-    poster: 'https://media.kix.run/videos/kix-home-pr-plans/v5/poster.webp',
-    captions: 'https://media.kix.run/videos/kix-home-pr-plans/v5/captions.en.vtt',
     codeUrl: '',
   },
   {
