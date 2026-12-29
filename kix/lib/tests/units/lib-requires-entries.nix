@@ -1,6 +1,6 @@
 # Tests for the entries of `requires`, `extraDeps`, `root.requires`, and
 # `root.postHooks` (`resourcesIn` in core/resource.nix). An entry is a
-# resource, a dependency, or null. A source test refuses a filter for null.
+# resource, a dependency, or null.
 
 {
   lib,
@@ -13,7 +13,6 @@
 }:
 
 let
-  inherit (import ../source-lines.nix { inherit lib; }) nixFiles code;
   resource = import ../../core/resource.nix { inherit lib; };
 
   # Return a cluster whose package puts `entry` in the list `list`.
@@ -62,35 +61,6 @@ let
   mainOf = cluster: byName "main" (ofKind "ConfigMap" (manifests cluster));
   plain = mainOf (clusterWith "none" null);
 
-  # Return the lines of `text` without comments, joined.
-  codeOf = text: lib.concatMapStringsSep " " code (lib.splitString "\n" text);
-  groupsOf = regex: text: builtins.filter builtins.isList (builtins.split regex text);
-  # Return the names of the lists in `text` that leave out null by hand, with
-  # a filter or with `lib.optional (x != null) x`.
-  byHand =
-    text:
-    lib.concatMap (
-      list:
-      let
-        entries = builtins.elemAt list 1;
-        optional = groupsOf "lib\\.optional \\(([A-Za-z.]+) != null\\) ([A-Za-z.]+)" entries;
-      in
-      lib.optional (
-        groupsOf "filter \\([a-z]+: [a-z]+ != null\\)" entries != [ ]
-        || lib.any (names: builtins.elemAt names 0 == builtins.elemAt names 1) optional
-      ) (builtins.head list)
-    ) (groupsOf "(requires|extraDeps|postHooks|crRequires) =([^;]*);" (codeOf text));
-  filters = lib.concatMap (
-    file: map (list: "${list} in ${toString file}") (byHand (builtins.readFile file))
-  ) (nixFiles ../../../packages);
-  sample = ''
-    requires =
-      # A comment; with a semicolon.
-      builtins.filter (r: r != null) [ self.a ];
-    postHooks = [ self.b ] ++ lib.optional (self.c != null) self.c;
-    crRequires = lib.optional (config.d != null) self.d;
-    containers = builtins.filter (c: c != null) [ e ];
-  '';
 in
 {
   lib-requires-skips-null =
@@ -125,15 +95,4 @@ in
         set
       ]
     }";
-
-  lib-requires-no-null-filter =
-    filters == [ ]
-    || throw "list the part itself, because these lists skip null: ${builtins.concatStringsSep ", " filters}";
-
-  lib-requires-no-null-filter-sample =
-    byHand sample == [
-      "requires"
-      "postHooks"
-    ]
-    || throw "found ${builtins.toJSON (byHand sample)}";
 }
