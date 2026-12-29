@@ -424,9 +424,7 @@ in
   };
 
   nodeLabels.image = kix.options.image {
-    repository = "docker.io/library/python";
-    tag = "3.13-slim";
-    digest = "sha256:9d2e5553305c7c7b0097999bb17187c69b921ccd6bc9d40e4bb5ebe652c00285";
+    inherit (kix.healthCheck.runtimes.python.image) repository tag digest;
     description = "Image of the `<instance>-node-labels` Job, which copies replica-spread labels from Kubernetes Nodes to Mayastor for each pool node. Must provide `python3`.";
   };
 

@@ -11,6 +11,9 @@ The updates of one day go through a chain of workflows:
     bump-merge.yml   merges it once its checks pass
     nightly.yml      publishes main
 
+Once a week, bump-library-images.yml adds a pull request with the images that
+the library itself runs.
+
 bump-chain.yml runs this script each time one of them ends, and once an hour
 in case an event was lost. The script reads what is running and which pull
 requests are open, and starts the batch or the nightly when it is time. It
@@ -101,7 +104,7 @@ def next_step(s):
     return "nightly", "no update is left to wait for"
 
 
-def problems(s, detects, agents, nightlies, reason=detect.reason):
+def problems(s, detects, agents, nightlies, images=(), reason=detect.reason):
     """Return what went wrong, one line of Markdown for each problem.
 
     Each argument after `s` lists workflow runs, newest first. Only the
@@ -157,6 +160,11 @@ def problems(s, detects, agents, nightlies, reason=detect.reason):
     if nightlies and ended_badly(nightlies[0]):
         out.append(
             f"The last nightly was not published. [Its run]({nightlies[0]['html_url']}) says why."
+        )
+    if images and ended_badly(images[0]):
+        out.append(
+            "The images that the library runs were not updated. "
+            f"[The run]({images[0]['html_url']}) says why. The next one is a week later."
         )
     return out
 
@@ -333,7 +341,8 @@ def read():
     s.publishing = s.publishing or any(
         detect.state(r) in detect.RUNNING for r in builds
     )
-    found = problems(s, detects, agents, builds) + dropped(s, closed, agents)
+    images = runs("bump-library-images.yml")
+    found = problems(s, detects, agents, builds, images) + dropped(s, closed, agents)
     return s, found, failed
 
 
