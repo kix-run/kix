@@ -65,8 +65,8 @@ class CheckSite(unittest.TestCase):
                     f.write(body)
             return check_site.compare_stage(self.base, stage, 2)
 
-    def test_a_short_gateway_error_is_no_failure(self):
-        self.assertEqual(self.failures((502, b""), (504, b""), (200, b"right")), 0)
+    def test_a_short_server_error_is_no_failure(self):
+        self.assertEqual(self.failures((500, b""), (504, b""), (200, b"right")), 0)
 
     def test_an_address_that_keeps_failing_is_a_failure(self):
         self.assertEqual(self.failures((502, b"")), 1)
