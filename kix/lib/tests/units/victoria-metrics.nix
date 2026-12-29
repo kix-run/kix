@@ -661,7 +661,8 @@ in
   # prometheus-default-rules with this operator reads three paths of every
   # node through VMNodeScrapes, with the labels its rules match, and the
   # scrape policy opens the kubelet's port. It leaves out the rules about
-  # prometheus-operator, and the Watchdog that victoria-metrics-alert has.
+  # prometheus-operator, and the Watchdog that victoria-metrics-alert has. The
+  # config-reloader's alert reads the series of this operator's sidecar.
   victoria-metrics-default-rules =
     let
       with' =
@@ -723,6 +724,9 @@ in
       && !(builtins.elem "default-rules-prometheus-operator" rules)
       && lib.hasInfix "TargetDown" general
       && !(lib.hasInfix "Watchdog" general)
+      && lib.hasInfix "(configreloader_last_reload_successful" (
+        builtins.toJSON (byName "default-rules-config-reloaders" (manifests cluster))
+      )
     )
     || throw "default rules: ${
       show {

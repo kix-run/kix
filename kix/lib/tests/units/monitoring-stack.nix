@@ -906,7 +906,8 @@ in
     || throw "grafana volumes: ${show volumes}";
 
   # The rules name the scrape targets' jobs; the Alertmanager group needs an
-  # Alertmanager, and an unknown alert in ruleOverrides is refused.
+  # Alertmanager, and an unknown alert in ruleOverrides is refused. An alert
+  # that is off takes its group along when it is the only one there.
   monitoring-stack-default-rules-jobs =
     let
       rules =
@@ -929,6 +930,15 @@ in
         }
       );
       text = cluster: name: builtins.toJSON (ruleNamed "prometheus-default-rules-${name}" cluster);
+      alertsOff = rules (
+        one "prometheus-default-rules" {
+          ruleOverrides = {
+            ConfigReloaderSidecarErrors.enabled = false;
+            KubeletClientCertificateExpiration.enabled = false;
+          };
+        }
+      );
+      kubelet = text alertsOff "kubernetes-system-kubelet";
     in
     (
       lib.hasInfix ''job=\"ksm\"'' (text full "kube-state-metrics")
@@ -943,6 +953,11 @@ in
       && evalFails (
         rules (one "prometheus-default-rules" { ruleOverrides.NoSuchAlert.labels.severity = "info"; })
       )
+      && evalFails (rules (one "prometheus-default-rules" { ruleOverrides.NoSuchAlert.enabled = false; }))
+      && lib.hasInfix "KubeletServerCertificateExpiration" kubelet
+      && !(lib.hasInfix "KubeletClientCertificateExpiration" kubelet)
+      && lib.hasInfix "(reloader_last_reload_successful" (text (rules { }) "config-reloaders")
+      && ruleNamed "prometheus-default-rules-config-reloaders" alertsOff == null
       && !(evalFails (
         rules (one "prometheus-default-rules" { ruleOverrides.Watchdog.labels.severity = "info"; })
       ))
