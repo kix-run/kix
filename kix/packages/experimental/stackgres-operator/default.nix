@@ -25,12 +25,12 @@
 # cluster-wide, and the webhooks have no namespaceSelector, so they admit
 # every namespace. `onePerCluster` refuses a second instance.
 #
-# The SGConfig sets `deploy.restapi`, `deploy.collector`, and
-# `collector.prometheusOperator.allowDiscovery` to false. The REST API, web
-# console, and OpenTelemetry collector are pods the operator creates from the
-# SGConfig, and Kix gives them no RBAC binding or network policy, so the
-# package does not run them. PostgreSQL metrics come from each cluster's
-# exporter sidecar (stackgres-cluster `metrics`).
+# The SGConfig sets `deploy.restapi`, `deploy.collector`,
+# `collector.prometheusOperator.allowDiscovery`, and `grafana.autoEmbed` to
+# false. The REST API, web console, and OpenTelemetry collector are pods the
+# operator creates from the SGConfig, and Kix gives them no RBAC binding or
+# network policy, so the package does not run them. PostgreSQL metrics come
+# from each cluster's exporter sidecar (stackgres-cluster `metrics`).
 #
 # The operator merges SGCONFIG into the live SGConfig. A key removed from
 # `sgConfig` keeps its old value there; set it explicitly instead.
@@ -355,6 +355,10 @@ in
                 # ClusterRole does not grant, and the reconcile fails on every
                 # pass. Discovery only serves the collector, which is off.
                 collector.prometheusOperator.allowDiscovery = false;
+                # Only the web console, which is off, uses this. With a `true`
+                # left by a Helm install, the operator asks Grafana for each
+                # dashboard on every pass.
+                grafana.autoEmbed = false;
               }
               // lib.optionalAttrs (pullPolicy != null) { imagePullPolicy = pullPolicy; }
             )

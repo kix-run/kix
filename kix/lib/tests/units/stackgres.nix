@@ -336,6 +336,17 @@ in
     in
     !(spec ? nonProductionOptions) || throw "multi-node SGCluster: ${builtins.toJSON spec}";
 
+  # The operator merges SGCONFIG into the live SGConfig, which can come from a
+  # Helm install. Only a key that is set to false switches off what Helm set.
+  stackgres-operator-switches-off-the-console-and-its-grafana =
+    let
+      deployment = byName "stackgres-operator" (ofKind "Deployment" (manifests (sgCluster { })));
+      env = lib.concatMap (c: c.env or [ ]) deployment.spec.template.spec.containers;
+      spec = (builtins.fromJSON (lib.findFirst (e: e.name == "SGCONFIG") null env).value).spec;
+    in
+    (!spec.deploy.restapi && !spec.deploy.collector && !spec.grafana.autoEmbed)
+    || throw "SGCONFIG: ${builtins.toJSON spec}";
+
   # The operator's refusals: a tag other than the release, a repository
   # outside the quay.io layout, SGConfig keys StackGres reads elsewhere, and
   # a variable the package sets.
