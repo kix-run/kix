@@ -19,7 +19,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use miette::{IntoDiagnostic, Result, miette};
+use miette::{IntoDiagnostic, Result, WrapErr, miette};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use kix::eval::store_graph::StoreGraph;
@@ -33,15 +34,11 @@ use kix::manifest::keys;
 
 pub fn run(args: &ComplianceAuditArgs, ctx: &mut CommandContext) -> Result<()> {
     let out_dir = PathBuf::from(&args.out);
-    if out_dir.exists() {
-        if !args.force {
-            return Err(miette!(
-                "output directory '{}' already exists; pass --force to overwrite",
-                args.out
-            ));
-        }
-    } else {
-        fs::create_dir_all(&out_dir).into_diagnostic()?;
+    if out_dir.exists() && !args.force {
+        return Err(miette!(
+            "output directory '{}' already exists; pass --force to overwrite",
+            args.out
+        ));
     }
 
     // Build once, reuse StoreGraph + the cluster output for scorecard data.
@@ -51,16 +48,24 @@ pub fn run(args: &ComplianceAuditArgs, ctx: &mut CommandContext) -> Result<()> {
     // not the StoreGraph, so we run a cached eval in addition to the build.
     // The build has printed the library's warnings already.
     let cluster_output = ctx
-        .evaluator()
-        .ok()
-        .and_then(|e| e.eval_cluster(&args.cluster).ok());
-    let scorecard_findings: Vec<Value> = cluster_output
+        .evaluator()?
+        .eval_cluster(&args.cluster)
+        .into_diagnostic()?;
+    // `None` when the cluster turned the scorecard off, or when Kix could not
+    // read the report, which it has logged.
+    let scorecard = cluster_output
+        .scorecard_report
         .as_ref()
-        .and_then(|o| o.scorecard_report.as_ref())
-        .and_then(|r| r.get("findings").and_then(|f| f.as_array()).cloned())
-        .unwrap_or_default();
+        .map(Scorecard::deserialize)
+        .transpose()
+        .into_diagnostic()
+        .wrap_err("the scorecard report of the build has another form than this Kix reads")?;
+    let scorecard = scorecard.as_ref();
+    let findings = scorecard.map_or(&[][..], |s| &s.findings);
 
-    let sarif = build_sarif(&scorecard_findings);
+    fs::create_dir_all(&out_dir).into_diagnostic()?;
+
+    let sarif = build_sarif(findings);
     write_json(&out_dir.join("scorecard-results.sarif"), &sarif)?;
 
     let sbom = sbom::build_sbom(&graph, &ctx.global.flake);
@@ -70,25 +75,19 @@ pub fn run(args: &ComplianceAuditArgs, ctx: &mut CommandContext) -> Result<()> {
         attest::build_attestation(&graph, &ctx.global.flake, args.builder_id.as_deref(), None);
     write_json(&out_dir.join("provenance.json"), &provenance)?;
 
-    let oscal = build_oscal(&graph, &scorecard_findings, args.framework);
+    let oscal = build_oscal(&graph, scorecard, args.framework);
     write_json(&out_dir.join("assessment-results.json"), &oscal)?;
 
-    let md = build_markdown_summary(&graph, &scorecard_findings, args.framework);
+    let md = build_markdown_summary(&graph, scorecard, args.framework);
     fs::write(out_dir.join("audit-report.md"), md).into_diagnostic()?;
 
-    let (errors, warnings, infos) = count_findings(&scorecard_findings);
     crate::esay!();
     crate::esay!(
         "  {} audit bundle to {}",
         output::green("Wrote"),
         out_dir.display()
     );
-    crate::esay!(
-        "    scorecard: {} errors, {} warnings, {} info",
-        errors,
-        warnings,
-        infos
-    );
+    crate::esay!("    scorecard: {}", scorecard_summary(scorecard));
     crate::esay!("    framework: {}", framework_label(args.framework));
 
     Ok(())
@@ -97,6 +96,65 @@ pub fn run(args: &ComplianceAuditArgs, ctx: &mut CommandContext) -> Result<()> {
 fn write_json(path: &Path, value: &Value) -> Result<()> {
     let s = serde_json::to_string_pretty(value).into_diagnostic()?;
     fs::write(path, s).into_diagnostic()
+}
+
+/// The parts of `kix-scorecard.json` that the audit reads.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Scorecard {
+    findings: Vec<Value>,
+    accepted: Vec<Value>,
+    /// Names of the rules that ran.
+    rules: Vec<String>,
+    rules_off: Vec<RuleOff>,
+}
+
+#[derive(Deserialize)]
+struct RuleOff {
+    rule: String,
+}
+
+fn text<'a>(finding: &'a Value, field: &str) -> &'a str {
+    finding.get(field).and_then(Value::as_str).unwrap_or("")
+}
+
+/// Return true for a finding that someone must fix or accept.
+fn is_open(finding: &Value) -> bool {
+    matches!(text(finding, "severity"), "error" | "warning")
+}
+
+/// Return one line for each group of findings that match `wanted` and that
+/// the cluster or a package accepted, or that the cluster lowered to `info`.
+/// Findings of one rule with one reason share a line.
+fn exceptions(scorecard: &Scorecard, wanted: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut groups: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let lowered = scorecard.findings.iter().filter(|f| {
+        text(f, "severity") == "info" && matches!(text(f, "defaultSeverity"), "error" | "warning")
+    });
+    let accepted = scorecard.accepted.iter().map(|f| {
+        let by = &f["accepted"];
+        let why = match text(by, "reason") {
+            "" => "no reason given",
+            reason => reason,
+        };
+        (f, format!("accepted by the {}: {why}", text(by, "by")))
+    });
+    for (f, how) in accepted.chain(lowered.map(|f| {
+        let how = format!("lowered from {} to info", text(f, "defaultSeverity"));
+        (f, how)
+    })) {
+        let rule = text(f, "rule");
+        if wanted(rule) {
+            *groups.entry((rule.to_string(), how)).or_default() += 1;
+        }
+    }
+    groups
+        .into_iter()
+        .map(|((rule, how), n)| {
+            let s = if n == 1 { "" } else { "s" };
+            format!("`{rule}`, {n} finding{s} {how}")
+        })
+        .collect()
 }
 
 fn count_findings(findings: &[Value]) -> (usize, usize, usize) {
@@ -111,6 +169,23 @@ fn count_findings(findings: &[Value]) -> (usize, usize, usize) {
         }
     }
     (errors, warnings, infos)
+}
+
+/// Return what the scorecard found in words, or that there is no report.
+fn scorecard_summary(scorecard: Option<&Scorecard>) -> String {
+    let Some(s) = scorecard else {
+        return "no scorecard report".into();
+    };
+    let (errors, warnings, infos) = count_findings(&s.findings);
+    let mut summary = format!(
+        "{errors} errors, {warnings} warnings, {infos} info, {} accepted",
+        s.accepted.len()
+    );
+    if !s.rules_off.is_empty() {
+        let off: Vec<&str> = s.rules_off.iter().map(|r| r.rule.as_str()).collect();
+        summary.push_str(&format!("; rules turned off: {}", off.join(", ")));
+    }
+    summary
 }
 
 fn build_sarif(findings: &[Value]) -> Value {
@@ -197,37 +272,56 @@ fn build_sarif(findings: &[Value]) -> Value {
     })
 }
 
-fn build_oscal(graph: &StoreGraph, findings: &[Value], framework: ComplianceFramework) -> Value {
+fn build_oscal(
+    graph: &StoreGraph,
+    scorecard: Option<&Scorecard>,
+    framework: ComplianceFramework,
+) -> Value {
     let activation_hash = shared::activation_identity_hash(graph);
-    let (errors, warnings, infos) = count_findings(findings);
+    let findings = scorecard.map_or(0, |s| s.findings.len());
 
-    let controls = framework_controls(framework);
-    let findings_json: Vec<Value> = controls
-        .iter()
-        .map(|c| {
-            let satisfied = control_satisfied(c.id, findings);
-            json!({
-                "uuid": shared::new_uuid(),
-                "title": format!("{}: {}", c.id.to_uppercase(), c.title),
-                "description": format!(
-                    "{} (cluster {} activation {}). {} scorecard rules evaluated ({} error, {} warning, {} info).",
-                    c.narrative, graph.cluster_name, activation_hash, findings.len(), errors, warnings, infos
-                ),
-                "target": {
-                    "type": "objective-id",
-                    "target-id": c.id,
-                    "status": {
-                        "state": if satisfied { "satisfied" } else { "not-satisfied" },
-                    }
-                }
-            })
-        })
-        .collect();
+    // OSCAL knows only `satisfied` and `not-satisfied`, so a control that Kix
+    // does not check has no finding. `remarks` names it, with what Kix has
+    // for it.
+    let mut findings_json: Vec<Value> = Vec::new();
+    let mut checked: Vec<Value> = Vec::new();
+    let mut not_checked: Vec<String> = Vec::new();
+    for c in framework_controls(framework) {
+        let status = c.status(scorecard);
+        if status == Status::NotChecked {
+            not_checked.push(format!(
+                "{} ({}): {}",
+                c.id.to_uppercase(),
+                c.title,
+                c.narrative
+            ));
+            continue;
+        }
+        checked.push(json!({ "control-id": c.id }));
+        let mut target = json!({ "state": status.oscal_state() });
+        let excepted = scorecard.map_or_else(Vec::new, |s| exceptions(s, |r| c.has_rule(r)));
+        if !excepted.is_empty() {
+            target["remarks"] = json!(format!("Exceptions: {}", excepted.join("; ")));
+        }
+        findings_json.push(json!({
+            "uuid": shared::new_uuid(),
+            "title": format!("{}: {}", c.id.to_uppercase(), c.title),
+            "description": format!(
+                "{} (cluster {} activation {}). Scorecard: {}.",
+                c.narrative, graph.cluster_name, activation_hash, scorecard_summary(scorecard)
+            ),
+            "target": {
+                "type": "objective-id",
+                "target-id": c.id,
+                "status": target,
+            }
+        }));
+    }
 
     let observations = vec![
         json!({
             "uuid": shared::new_uuid(),
-            "description": format!("SARIF report with {} findings", findings.len()),
+            "description": format!("SARIF report with {findings} findings"),
             "methods": ["TEST"],
             "relevant-evidence": [{
                 "href": "./scorecard-results.sarif",
@@ -254,6 +348,27 @@ fn build_oscal(graph: &StoreGraph, findings: &[Value], framework: ComplianceFram
         }),
     ];
 
+    let mut result = json!({
+        "uuid": shared::new_uuid(),
+        "title": "Build-time assessment",
+        "description": format!(
+            "Kix scorecard at build time for activation {}: {}",
+            activation_hash, scorecard_summary(scorecard)
+        ),
+        "start": shared::now_rfc3339(),
+        "end": shared::now_rfc3339(),
+        "reviewed-controls": { "control-selections": [{}] },
+        "observations": observations,
+    });
+    // OSCAL does not allow empty lists.
+    if !checked.is_empty() {
+        result["reviewed-controls"]["control-selections"][0]["include-controls"] = json!(checked);
+        result["findings"] = json!(findings_json);
+    }
+    if !not_checked.is_empty() {
+        result["remarks"] = json!(format!("Not checked by Kix. {}", not_checked.join(" ")));
+    }
+
     json!({
         "assessment-results": {
             "uuid": shared::new_uuid(),
@@ -268,25 +383,7 @@ fn build_oscal(graph: &StoreGraph, findings: &[Value], framework: ComplianceFram
                 "oscal-version": "1.1.2",
             },
             "import-ap": { "href": "./component-definition.json" },
-            "results": [{
-                "uuid": shared::new_uuid(),
-                "title": "Build-time assessment",
-                "description": format!(
-                    "kix evaluated {} scorecard rules at build time for activation {}",
-                    findings.len(), activation_hash
-                ),
-                "start": shared::now_rfc3339(),
-                "end": shared::now_rfc3339(),
-                "reviewed-controls": {
-                    "control-selections": [{
-                        "include-controls": controls.iter()
-                            .map(|c| json!({ "control-id": c.id }))
-                            .collect::<Vec<_>>(),
-                    }]
-                },
-                "findings": findings_json,
-                "observations": observations,
-            }]
+            "results": [result],
         }
     })
 }
@@ -296,36 +393,69 @@ struct Control {
     id: &'static str,
     title: &'static str,
     narrative: &'static str,
-    /// Rule name prefixes (or exact rule IDs) whose error-level findings mark
-    /// the control as not-satisfied. When empty, the control is satisfied by
-    /// the generated bundle artifacts (such as the SBOM) alone.
+    /// Beginnings of scorecard rule names. An open finding of one of these
+    /// rules marks the control as not satisfied. Kix does not check a control
+    /// without any.
     required_rules: &'static [&'static str],
 }
 
-fn control_satisfied(id: &str, findings: &[Value]) -> bool {
-    let controls = framework_controls(ComplianceFramework::Soc2);
-    let all = framework_controls(ComplianceFramework::Iso27001);
-    let dora = framework_controls(ComplianceFramework::Dora);
-    let nis2 = framework_controls(ComplianceFramework::Nis2);
-    for set in [controls, all, dora, nis2] {
-        if let Some(c) = set.iter().find(|c| c.id == id) {
-            if c.required_rules.is_empty() {
-                return true;
-            }
-            let any_error = findings.iter().any(|f| {
-                let sev = f.get("severity").and_then(|s| s.as_str()).unwrap_or("");
-                if sev != "error" {
-                    return false;
-                }
-                let rule = f.get("rule").and_then(|r| r.as_str()).unwrap_or("");
-                c.required_rules
-                    .iter()
-                    .any(|prefix| rule.starts_with(prefix))
-            });
-            return !any_error;
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Status {
+    Satisfied,
+    /// Nothing is open, and some findings are accepted or lowered.
+    SatisfiedWithExceptions,
+    NotSatisfied,
+    NotChecked,
+}
+
+impl Status {
+    fn label(self) -> &'static str {
+        match self {
+            Status::Satisfied => "satisfied",
+            Status::SatisfiedWithExceptions => "satisfied, with exceptions",
+            Status::NotSatisfied => "not-satisfied",
+            Status::NotChecked => "not checked by Kix",
         }
     }
-    true
+
+    /// Return the OSCAL state of a control that Kix checked. OSCAL has no
+    /// state for exceptions, so its `remarks` name them.
+    fn oscal_state(self) -> &'static str {
+        match self {
+            Status::SatisfiedWithExceptions => Status::Satisfied.label(),
+            other => other.label(),
+        }
+    }
+}
+
+impl Control {
+    /// Return true when `rule` is one of the rules of this control.
+    fn has_rule(&self, rule: &str) -> bool {
+        self.required_rules.iter().any(|p| rule.starts_with(p))
+    }
+
+    /// Return what the scorecard says about this control. A control is
+    /// checked when rules of it ran and none of them is off. `scorecard` is
+    /// `None` when the build has no scorecard report.
+    fn status(&self, scorecard: Option<&Scorecard>) -> Status {
+        let Some(s) = scorecard else {
+            return Status::NotChecked;
+        };
+        let open = |f: &&Value| is_open(f) && self.has_rule(text(f, "rule"));
+        if s.findings.iter().any(|f| open(&f)) {
+            Status::NotSatisfied
+        } else if s.rules.iter().any(|r| self.has_rule(r))
+            && !s.rules_off.iter().any(|r| self.has_rule(&r.rule))
+        {
+            if exceptions(s, |r| self.has_rule(r)).is_empty() {
+                Status::Satisfied
+            } else {
+                Status::SatisfiedWithExceptions
+            }
+        } else {
+            Status::NotChecked
+        }
+    }
 }
 
 fn framework_label(f: ComplianceFramework) -> &'static str {
@@ -351,20 +481,20 @@ static SOC2: &[Control] = &[
     Control {
         id: "cc6.1",
         title: "Change Management",
-        narrative: "Every deployment is a content-addressed kix activation traceable to a specific build. SLSA provenance proves the builder identity; scorecard results demonstrate policy checks passed.",
+        narrative: "Kix identifies each build by a hash of its content, and `provenance.json` names the builder. The scorecard's security rules check the objects of every build.",
         required_rules: &["security."],
     },
     Control {
         id: "cc6.2",
         title: "System Component Inventory",
-        narrative: "CycloneDX SBOM enumerates every package, container image, Helm chart, and Nix flake input with versions and hashes.",
+        narrative: "`sbom.json` lists the packages, the container images in their manifests, and the Nix flake inputs.",
         required_rules: &[],
     },
     Control {
         id: "cc6.8",
         title: "Vulnerability Management",
-        narrative: "Scorecard rules enforce image hygiene (pinned tags, no latest, no privileged). SBOM feeds downstream CVE scanning.",
-        required_rules: &["security.image", "security.privileged"],
+        narrative: "The SBOM lists every container image, for a vulnerability scanner to read. Kix scans nothing itself.",
+        required_rules: &[],
     },
     Control {
         id: "cc7.1",
@@ -375,13 +505,13 @@ static SOC2: &[Control] = &[
     Control {
         id: "cc7.2",
         title: "Monitoring System Components",
-        narrative: "Scorecard `observability.*` rules ensure every workload has a ServiceMonitor and logging pipeline.",
-        required_rules: &["observability."],
+        narrative: "The build holds the monitors and alerts of the packages that ship them. No rule requires them.",
+        required_rules: &[],
     },
     Control {
         id: "cc8.1",
         title: "Authorization of Changes",
-        narrative: "Git PR approval + SLSA provenance record the authorized build path. Error-level scorecard rules block unauthorized patterns at build time.",
+        narrative: "`provenance.json` names the builder. The scorecard's security rules check the objects of every build. Kix does not check who approved a change.",
         required_rules: &["security."],
     },
 ];
@@ -390,37 +520,37 @@ static ISO27001: &[Control] = &[
     Control {
         id: "a.8.9",
         title: "Configuration Management",
-        narrative: "Cluster definitions are the baseline; activation hashes prove reproducibility.",
+        narrative: "The cluster definition is the baseline, and a hash identifies each build of it.",
         required_rules: &[],
     },
     Control {
         id: "a.8.25",
         title: "Secure Development Lifecycle",
-        narrative: "Scorecard rules enforce security policy at build time — prevention by construction, not detection.",
+        narrative: "The scorecard's security rules check the objects of every build.",
         required_rules: &["security."],
     },
     Control {
         id: "a.8.8",
         title: "Management of Technical Vulnerabilities",
-        narrative: "SBOM enables vulnerability scanning; scorecard rules guard image hygiene.",
-        required_rules: &["security.image"],
+        narrative: "The SBOM lists every container image, for a vulnerability scanner to read. Kix scans nothing itself.",
+        required_rules: &[],
     },
     Control {
         id: "a.8.22",
         title: "Segregation of Networks",
-        narrative: "NetworkPolicies are auto-derived from the DI graph (kix/lib/plugins/netpol).",
-        required_rules: &["security.network"],
+        narrative: "Kix derives NetworkPolicies from the dependencies between packages when the cluster turns them on.",
+        required_rules: &[],
     },
     Control {
         id: "a.5.9",
         title: "Inventory of Information Assets",
-        narrative: "CycloneDX SBOM is a complete, automatically-maintained asset inventory.",
+        narrative: "`sbom.json` lists the packages, the container images in their manifests, and the Nix flake inputs. Kix knows no other assets.",
         required_rules: &[],
     },
     Control {
         id: "a.8.32",
         title: "Change Management",
-        narrative: "Same evidence as SOC 2 CC6.1 — activation provenance + policy gating.",
+        narrative: "Kix identifies each build by a hash of its content, and `provenance.json` names the builder. The scorecard's security rules check the objects of every build.",
         required_rules: &["security."],
     },
 ];
@@ -429,37 +559,37 @@ static DORA: &[Control] = &[
     Control {
         id: "art.9",
         title: "Protection and Prevention",
-        narrative: "Scorecard rules enforce security standards at build time; network policies derived from the DI graph.",
+        narrative: "The scorecard's security rules check the objects of every build. Kix derives NetworkPolicies from the dependencies between packages when the cluster turns them on.",
         required_rules: &["security."],
     },
     Control {
         id: "art.9.4.c",
         title: "Detection of Anomalous Activities",
-        narrative: "`kix status --check drift` detects changes to what Kix applied; operator reconcile heals drift automatically.",
+        narrative: "`kix status --check drift` compares each live object with what Kix applied, and names the fields that changed.",
         required_rules: &[],
     },
     Control {
         id: "art.10",
         title: "Detection",
-        narrative: "Topology-aware monitoring auto-generates alerts from the dependency graph.",
-        required_rules: &["observability."],
+        narrative: "The build holds the monitors and alerts of the packages that ship them. No rule requires them.",
+        required_rules: &[],
     },
     Control {
         id: "art.11",
         title: "Response and Recovery",
-        narrative: "`kix rollback` provides instant recovery to any previous activation; deterministic builds mean historical state is reproducible.",
+        narrative: "`kix rollback` deploys an earlier build again. Kix does not test recovery.",
         required_rules: &[],
     },
     Control {
         id: "art.12",
         title: "Backup Policies",
-        narrative: "Scorecard rule `reliability.hasBackup` checks stateful packages.",
-        required_rules: &["reliability.hasBackup"],
+        narrative: "Kix does not check whether stateful packages have a backup.",
+        required_rules: &[],
     },
     Control {
         id: "art.28",
         title: "ICT Third-Party Risk Register",
-        narrative: "CycloneDX SBOM lists all third-party components with provenance.",
+        narrative: "`sbom.json` lists the packages, container images, and Nix flake inputs. Kix does not assess who provides them.",
         required_rules: &[],
     },
 ];
@@ -468,41 +598,40 @@ static NIS2: &[Control] = &[
     Control {
         id: "art.21.2.a",
         title: "Risk Management Measures",
-        narrative: "Scorecard rules are the risk management measures; SARIF report is the evidence.",
+        narrative: "The scorecard's security rules check the objects of every build. Kix does not analyze other risks.",
         required_rules: &["security."],
     },
     Control {
         id: "art.21.2.d",
         title: "Supply Chain Security",
-        narrative: "CycloneDX SBOM + SLSA provenance + Nix locked inputs.",
+        narrative: "`sbom.json` lists the packages, container images, and Nix flake inputs, `provenance.json` names the builder, and `flake.lock` pins the inputs.",
         required_rules: &[],
     },
     Control {
         id: "art.21.2.e",
         title: "Security in Acquisition, Development, Maintenance",
-        narrative: "Build-time policy enforcement via scorecard.",
+        narrative: "The scorecard's security rules check the objects of every build.",
         required_rules: &["security."],
     },
     Control {
         id: "art.21.2.h",
         title: "Cryptography and Encryption",
-        narrative: "Content-addressed activation; Ed25519 signing designed in doc 54.",
+        narrative: "Every build is identified by a hash of its content. Kix does not check encryption in transit or at rest.",
         required_rules: &[],
     },
     Control {
         id: "art.21.2.c",
         title: "Business Continuity / Disaster Recovery",
-        narrative: "`kix rollback` + deterministic builds + backup scorecard rules.",
-        required_rules: &["reliability.hasBackup"],
+        narrative: "`kix rollback` deploys an earlier build again. Kix does not check whether stateful packages have a backup.",
+        required_rules: &[],
     },
 ];
 
 fn build_markdown_summary(
     graph: &StoreGraph,
-    findings: &[Value],
+    scorecard: Option<&Scorecard>,
     framework: ComplianceFramework,
 ) -> String {
-    let (errors, warnings, infos) = count_findings(findings);
     let activation_hash = shared::activation_identity_hash(graph);
     let controls = framework_controls(framework);
 
@@ -519,8 +648,8 @@ fn build_markdown_summary(
     s.push_str(&format!("- **Packages:** {}\n", graph.packages.len()));
     s.push_str(&format!("- **Resources:** {}\n", graph.resources.len()));
     s.push_str(&format!(
-        "- **Scorecard findings:** {} errors, {} warnings, {} info\n\n",
-        errors, warnings, infos
+        "- **Scorecard findings:** {}\n\n",
+        scorecard_summary(scorecard)
     ));
 
     s.push_str("## Evidence artifacts\n\n");
@@ -534,32 +663,41 @@ fn build_markdown_summary(
         "## {} control coverage\n\n",
         framework_label(framework)
     ));
-    s.push_str("| Control | Title | Status |\n|---|---|---|\n");
+    s.push_str("| Control | Title | Status | What Kix has for it |\n|---|---|---|---|\n");
     for c in controls {
-        let satisfied = control_satisfied(c.id, findings);
-        let status = if satisfied {
-            "satisfied"
-        } else {
-            "not-satisfied"
-        };
         s.push_str(&format!(
-            "| `{}` | {} | {} |\n",
+            "| `{}` | {} | {} | {} |\n",
             c.id.to_uppercase(),
             c.title,
-            status
+            c.status(scorecard).label(),
+            c.narrative
         ));
     }
-    s.push('\n');
+    s.push_str("\nA control is `satisfied` when the scorecard rules for it ran and reported no error or warning that is still open. `with exceptions` means that the cluster or a package accepted some of their findings, or that the cluster lowered them to `info`; the exceptions are listed below. A control is `not checked by Kix` when Kix has no rule for it, or when the cluster turned one of them off.\n\n");
 
-    if errors > 0 {
-        s.push_str("## Unresolved error findings\n\n");
-        for f in findings
-            .iter()
-            .filter(|f| f.get("severity").and_then(|s| s.as_str()) == Some("error"))
-        {
-            let rule = f.get("rule").and_then(|r| r.as_str()).unwrap_or("?");
-            let msg = f.get("message").and_then(|m| m.as_str()).unwrap_or("");
-            s.push_str(&format!("- **{rule}** — {msg}\n"));
+    let mut open: BTreeMap<&str, usize> = BTreeMap::new();
+    for f in scorecard
+        .iter()
+        .flat_map(|s| &s.findings)
+        .filter(|f| is_open(f))
+    {
+        *open.entry(text(f, "rule")).or_default() += 1;
+    }
+    if !open.is_empty() {
+        s.push_str("## Open findings\n\n`scorecard-results.sarif` holds each finding.\n\n");
+        for (rule, count) in open {
+            s.push_str(&format!("- `{rule}`: {count}\n"));
+        }
+        s.push('\n');
+    }
+
+    let excepted = scorecard.map_or_else(Vec::new, |s| {
+        exceptions(s, |r| controls.iter().any(|c| c.has_rule(r)))
+    });
+    if !excepted.is_empty() {
+        s.push_str("## Exceptions\n\n");
+        for line in excepted {
+            s.push_str(&format!("- {line}\n"));
         }
         s.push('\n');
     }
@@ -570,4 +708,124 @@ fn build_markdown_summary(
         kix::manifest::keys::DOCS_URL
     ));
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FRAMEWORKS: [ComplianceFramework; 4] = [
+        ComplianceFramework::Soc2,
+        ComplianceFramework::Iso27001,
+        ComplianceFramework::Dora,
+        ComplianceFramework::Nis2,
+    ];
+
+    /// Read the names of the scorecard rules from the library's source. Each
+    /// rule is an attribute of `kix/lib/rules/<category>.nix`, indented by two
+    /// spaces.
+    fn rule_names() -> Vec<String> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kix/lib/rules");
+        let mut names = Vec::new();
+        for category in ["architecture", "governance", "reliability", "security"] {
+            let source = fs::read_to_string(dir.join(format!("{category}.nix"))).unwrap();
+            for line in source.lines() {
+                let Some((name, _)) = line.strip_prefix("  ").and_then(|l| l.split_once(" = "))
+                else {
+                    continue;
+                };
+                if name.starts_with(|c: char| c.is_ascii_lowercase()) {
+                    names.push(format!("{category}.{name}"));
+                }
+            }
+        }
+        names
+    }
+
+    #[test]
+    fn every_required_rule_exists() {
+        let names = rule_names();
+        assert!(names.contains(&"security.nonRoot".into()), "{names:?}");
+        for framework in FRAMEWORKS {
+            for c in framework_controls(framework) {
+                for prefix in c.required_rules {
+                    assert!(
+                        names.iter().any(|n| n.starts_with(prefix)),
+                        "control {} names '{prefix}', and no scorecard rule begins so: {names:?}",
+                        c.id
+                    );
+                }
+            }
+        }
+    }
+
+    /// Return a report with one finding of `severity` for `rule`, where the
+    /// rules `rules` ran and `off` are off.
+    fn report(severity: &str, rules: &[&str], off: &[&str]) -> Scorecard {
+        let off: Vec<Value> = off.iter().map(|r| json!({ "rule": r })).collect();
+        Scorecard::deserialize(json!({
+            "findings": [{ "rule": "security.nonRoot", "severity": severity }],
+            "accepted": [],
+            "rules": rules,
+            "rulesOff": off,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_control_is_satisfied_only_when_its_rules_ran_and_found_nothing() {
+        let security = &SOC2[0];
+        let without_rule = SOC2.iter().find(|c| c.id == "cc7.2").unwrap();
+        let ran = ["security.nonRoot", "security.noLatestTag"];
+        let status = |s: Scorecard| security.status(Some(&s));
+        assert_eq!(status(report("info", &ran, &[])), Status::Satisfied);
+        assert_eq!(status(report("warning", &ran, &[])), Status::NotSatisfied);
+        assert_eq!(status(report("error", &ran, &[])), Status::NotSatisfied);
+        assert_eq!(
+            status(report("info", &ran, &["security.hasNetworkPolicy"])),
+            Status::NotChecked
+        );
+        assert_eq!(
+            status(report("info", &["reliability.hasLivenessProbe"], &[])),
+            Status::NotChecked
+        );
+        assert_eq!(security.status(None), Status::NotChecked);
+        assert_eq!(
+            without_rule.status(Some(&report("info", &ran, &[]))),
+            Status::NotChecked
+        );
+    }
+
+    #[test]
+    fn a_control_names_its_exceptions() {
+        let mut s = report("info", &["security.nonRoot"], &[]);
+        s.findings = vec![
+            json!({ "rule": "security.noLatestTag", "severity": "info", "defaultSeverity": "warning" }),
+            json!({ "rule": "security.hasImageDigest", "severity": "info", "defaultSeverity": "info" }),
+        ];
+        let accepted = json!({
+            "rule": "security.nonRoot",
+            "accepted": { "by": "cluster", "reason": "The image needs root." },
+        });
+        let other = json!({
+            "rule": "reliability.hasLivenessProbe",
+            "accepted": { "by": "package", "reason": "x" },
+        });
+        s.accepted = vec![accepted.clone(), accepted, other];
+        let control = &SOC2[0];
+        assert_eq!(control.status(Some(&s)), Status::SatisfiedWithExceptions);
+        assert_eq!(control.status(Some(&s)).oscal_state(), "satisfied");
+        assert_eq!(
+            exceptions(&s, |r| control.has_rule(r)),
+            [
+                "`security.noLatestTag`, 1 finding lowered from warning to info",
+                "`security.nonRoot`, 2 findings accepted by the cluster: The image needs root.",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_report_without_its_fields_is_refused() {
+        assert!(Scorecard::deserialize(json!({ "findings": [] })).is_err());
+    }
 }

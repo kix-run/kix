@@ -867,6 +867,7 @@ in
         if scorecardEnabled then
           scorecard.buildScorecardReport {
             findings = allScorecardFindings;
+            rules = scorecard.rulesRun scorecardConfig;
             rulesOff = scorecard.rulesOff scorecardConfig;
           }
         else

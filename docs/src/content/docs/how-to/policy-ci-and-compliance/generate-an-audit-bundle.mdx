@@ -40,6 +40,20 @@ SOC 2 is the default control mapping. Select another supported framework with
 
 The accepted values are `soc2`, `iso27001`, `dora`, and `nis2`.
 
+## Read the control table
+
+`audit-report.md` gives each control one of these states:
+
+| State | Meaning |
+| --- | --- |
+| `satisfied` | The scorecard rules for this control ran, and they reported no error or warning that is still open. |
+| `satisfied, with exceptions` | As above, but the cluster or a package [accepted](/docs/reference/scorecard-and-rules/#accepted-findings) some findings, or the cluster lowered them to `info`. The section "Exceptions" lists each rule with the reason given. In `assessment-results.json` the state is `satisfied`, and its `remarks` name the exceptions. |
+| `not-satisfied` | One of those rules reported an error or a warning that nobody has fixed or accepted. |
+| `not checked by Kix` | Kix has no scorecard rule for this control, or the cluster turned off one of its rules or the whole scorecard. The last column says what else in the bundle helps, such as the SBOM. |
+
+Kix checks only part of each framework. Backups, monitoring, and encryption,
+for example, are not checked.
+
 ## Replace an existing bundle
 
 Kix refuses to write over an existing output directory. Pass `--force` when
