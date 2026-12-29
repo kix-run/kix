@@ -12,8 +12,8 @@ seconds after a publish.
 byte for byte against URL (for example, https://kix.run).
 --stage DIR fetches every file in DIR from BASE_URL (requesting each index.html
 at its folder URL) and compares it byte for byte with the local file.
-A 502, 503, 504, or lost connection does not show what the site serves, so the
-script asks for that URL up to three more times. A wrong answer counts as a
+A 500, 502, 503, 504, or lost connection does not show what the site serves, so
+the script asks for that URL up to three more times. A wrong answer counts as a
 failure at once.
 Exits with status 1 if any check fails.
 """
@@ -44,7 +44,7 @@ def is_no_answer(status):
 
     `status` is an HTTP status, or the name of a connection error.
     """
-    return isinstance(status, str) or status in (502, 503, 504)
+    return isinstance(status, str) or status in (500, 502, 503, 504)
 
 
 def get(base, path, accept=None):
