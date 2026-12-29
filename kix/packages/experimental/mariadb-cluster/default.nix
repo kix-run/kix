@@ -220,9 +220,8 @@
 # (updateStrategy.mariadbAutoUpgradeEnabled). MariaDB does not start with an
 # older major.minor version on data a newer one has used, so take a backup
 # before the change. A deploy with an older one stops with `[K3398]`. The way
-# back is a restore into a new instance. Kubernetes restarts a server that has
-# not started after ten minutes. When one needs longer, raise
-# `extraSpec.startupProbe.failureThreshold`, and pass a longer timeout, such as
+# back is a restore into a new instance. When a
+# server needs more than a few minutes to start, pass a longer timeout, such as
 # `kix deploy --timeout 20m`. When a deploy runs out of time, the operator
 # carries on, and the next deploy waits for it again.
 #
@@ -1053,16 +1052,6 @@ in
                 podMetadata.labels = dataLabels;
                 podSecurityContext = podSecurity;
                 securityContext = containerSecurity;
-                # Ten minutes to recover after a crash. The operator's own
-                # probe allows less than one.
-                startupProbe = {
-                  periodSeconds = 10;
-                  timeoutSeconds = 5;
-                  failureThreshold = 60;
-                };
-                # A server killed before it has written out its memory has to
-                # recover at the next start.
-                terminationGracePeriodSeconds = 300;
                 updateStrategy = {
                   # The operator fills in this default only when the whole
                   # struct is empty.
@@ -1093,11 +1082,6 @@ in
                   # strict mode and log_slave_updates, the replica knows what
                   # it has applied and stops at the first old transaction.
                   gtidStrictMode = true;
-                  # Without this, Kubernetes restarts a replica whose
-                  # replication has stopped, again and again. That repairs
-                  # nothing, and ends a repair by hand. The readiness probe
-                  # still keeps the replica out of the Services.
-                  standaloneProbes = true;
                   semiSyncEnabled = true;
                   semiSyncWaitPoint = "AfterSync";
                   semiSyncAckTimeout = goDuration config.replication.acknowledgementTimeout;
