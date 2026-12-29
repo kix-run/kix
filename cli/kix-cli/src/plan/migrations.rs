@@ -415,14 +415,14 @@ pub fn diff(pairs: &[Replacement]) -> String {
     out
 }
 
-/// Return the Markdown `kix diff -o markdown` prints for `pairs`.
-pub fn diff_markdown(pairs: &[Replacement]) -> String {
+/// Return the Markdown `kix plan` and `kix diff` print for `pairs`.
+pub fn markdown(pairs: &[Replacement]) -> String {
     let (pairs, older) = split(pairs);
     let mut out = String::new();
     if !older.is_empty() {
         let _ = writeln!(
             out,
-            "### Data that goes back to an older version ({})",
+            "#### Data that goes back to an older version ({})",
             older.len()
         );
         let _ = writeln!(out);
@@ -438,19 +438,24 @@ pub fn diff_markdown(pairs: &[Replacement]) -> String {
         return out;
     }
     if !older.is_empty() {
-        out.push('\n');
+        let _ = writeln!(out);
     }
-    let _ = writeln!(out, "### Stateful workload replacements ({})", pairs.len());
+    let _ = writeln!(out, "#### Stateful workload replacements ({})", pairs.len());
+    let (same, renamed): (Vec<&Replacement>, Vec<&Replacement>) =
+        pairs.into_iter().partition(|p| p.same_name());
+    let no_copy = if renamed.is_empty() {
+        ""
+    } else {
+        "Data migration is not automated: Kix does not copy data, and workloads using the new storage see only data already present there. "
+    };
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "> :warning: Data migration is not automated: Kix does not copy data, and workloads using the new storage see only data already present there. `kix deploy` requires `--accept-migrations`."
+        "> :warning: {no_copy}`kix deploy` requires `--accept-migrations`."
     );
     let _ = writeln!(out);
-    let (same, renamed): (Vec<&Replacement>, Vec<&Replacement>) =
-        pairs.into_iter().partition(|p| p.same_name());
     for p in same {
-        let _ = writeln!(out, "- :warning: {}", p.same_name_fate());
+        let _ = writeln!(out, "- :warning: {}: {}", p.slot, p.same_name_fate());
     }
     if !renamed.is_empty() {
         let _ = writeln!(out, "```diff");
@@ -460,6 +465,11 @@ pub fn diff_markdown(pairs: &[Replacement]) -> String {
             let _ = writeln!(out, "+   {}", p.target);
         }
         let _ = writeln!(out, "```");
+        let _ = writeln!(out);
+        let _ = writeln!(
+            out,
+            "Without `--prune`, each old workload is kept as an orphan. With `--prune` (or the operator), it is deleted after the apply."
+        );
     }
     out
 }
@@ -559,7 +569,7 @@ mod tests {
             plan(&pairs, false),
             plan(&pairs, true),
             diff(&pairs),
-            diff_markdown(&pairs),
+            markdown(&pairs),
         ] {
             assert!(text.contains(GOES_BACK), "{text}");
             assert!(text.contains("SGCluster/postgres@data"), "{text}");
@@ -568,7 +578,7 @@ mod tests {
             accepted(&pairs[1..], false),
             plan(&pairs[1..], false),
             diff(&pairs[1..]),
-            diff_markdown(&pairs[1..]),
+            markdown(&pairs[1..]),
         ] {
             assert!(text.contains(GOES_BACK), "{text}");
             assert!(!text.contains("Stateful workload"), "{text}");
@@ -582,10 +592,13 @@ mod tests {
         let text = diff(&[same_name()]);
         assert!(text.contains("will be deleted and recreated"), "{text}");
         assert!(!text.contains("sees only data already present"), "{text}");
-        let markdown = diff_markdown(&[same_name()]);
-        assert!(markdown.contains("- :warning: "), "{markdown}");
-        assert!(!markdown.contains("```diff"), "{markdown}");
-        let both = diff_markdown(&[same_name(), pair()]);
+        let one = markdown(&[same_name()]);
+        assert!(one.contains("- :warning: "), "{one}");
+        assert!(!one.contains("```diff"), "{one}");
+        assert!(one.contains("- :warning: data/postgres: "), "{one}");
+        assert!(!one.contains("see only data already present"), "{one}");
+        assert!(one.contains("--accept-migrations"), "{one}");
+        let both = markdown(&[same_name(), pair()]);
         assert!(
             both.contains("```diff") && both.contains("- :warning: "),
             "{both}"

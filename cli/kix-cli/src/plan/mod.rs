@@ -808,13 +808,20 @@ pub fn render_plan_orphans(
 /// the object holds data or may hold data, or an empty string. Every list
 /// of deletes marks such objects with it.
 pub fn holds_data_note(held: DataHeld) -> String {
+    match data_held(held) {
+        "" => String::new(),
+        data => format!("  {}", output::yellow(data)),
+    }
+}
+
+/// Return what a plan says of the data an object holds, or nothing for an
+/// object without data.
+fn data_held(held: DataHeld) -> &'static str {
     match held {
-        DataHeld::No => String::new(),
-        DataHeld::Yes => format!("  {}", output::yellow("(holds data)")),
-        DataHeld::NotDeclared => {
-            format!("  {}", output::yellow("(may hold data: not declared)"))
-        }
-        DataHeld::NotRead => format!("  {}", output::yellow("(may hold data: not read)")),
+        DataHeld::No => "",
+        DataHeld::Yes => "(holds data)",
+        DataHeld::NotDeclared => "(may hold data: not declared)",
+        DataHeld::NotRead => "(may hold data: not read)",
     }
 }
 

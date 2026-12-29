@@ -1034,7 +1034,7 @@ fn markdown_output(result: &DiffResult) -> String {
         let _ = writeln!(
             out,
             "{}",
-            crate::plan::migrations::diff_markdown(&crate::plan::migrations::of_pairs(
+            crate::plan::migrations::markdown(&crate::plan::migrations::of_pairs(
                 &result.migration_pairs
             ))
         );

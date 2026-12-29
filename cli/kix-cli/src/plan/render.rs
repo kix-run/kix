@@ -7,10 +7,12 @@
 //! refusals, prune outcomes, unchecked resources, and object write/delete
 //! counts) and three-way drift findings.
 
+use std::borrow::Cow;
 use std::fmt::{self, Write};
 
 use crate::output;
 
+use kix::cluster::migrate::DataHeld;
 use kix::plan::document::{
     AdmissionRefusal, Adoption, BeingDeleted, Checked, DataAnswer, FieldNotKept, LeftBehind,
     LeftObject, MadeBy, NotCheckedReason, NotKept, ObjectWrite, Plan, PruneControllerState,
@@ -142,13 +144,13 @@ fn date_of(at: &str) -> Option<String> {
 /// and `kix rollback`. `noun` names the run, such as "deploy". Empty when
 /// the run raises nothing.
 pub fn render_kix_raise(plan: &Plan, noun: &str) -> String {
-    written(|out| write_kix_raise(out, plan, noun, false))
+    written(|out| write_kix_raise(out, plan, noun, Form::Text))
 }
 
 /// Write that a run of the plan raises the minor of Kix recorded on the
 /// cluster, and what that stops older Kix from doing. Writes nothing when
 /// it raises nothing.
-fn write_kix_raise(out: &mut String, plan: &Plan, noun: &str, markdown: bool) -> fmt::Result {
+fn write_kix_raise(out: &mut String, plan: &Plan, noun: &str, form: Form) -> fmt::Result {
     let Some(raise) = &plan.raises_kix else {
         return Ok(());
     };
@@ -169,7 +171,7 @@ fn write_kix_raise(out: &mut String, plan: &Plan, noun: &str, markdown: bool) ->
         "After this {noun}, Kix versions older than {minor} can no longer deploy, roll back, or garbage-collect cluster {cluster}. \
          Upgrade Kix to {minor} or newer in CI, the Kix operator, and anywhere else that deploys this cluster."
     );
-    if markdown {
+    if form == Form::Markdown {
         writeln!(
             out,
             "#### :warning: This {noun} raises the cluster's minimum Kix version to {minor}"
@@ -186,26 +188,17 @@ fn write_kix_raise(out: &mut String, plan: &Plan, noun: &str, markdown: bool) ->
 /// Render the text plan sections that follow the package diff.
 pub fn render_text(plan: &Plan) -> String {
     written(|out| {
-        write_stops(out, plan)?;
-        write_adopts(out, plan, false)?;
-        write_being_deleted(out, plan)?;
-        write_not_kept(out, plan)?;
-        write_drift(out, plan)?;
-        write_earlier_deploys(out, plan, false)?;
-        write_prune_first(out, plan)?;
-        write_prune(out, plan)?;
-        write_prune_waits(out, plan)?;
-        write_left_behind(out, plan)?;
+        write_sections(out, plan, Form::Text)?;
         write_not_checked(out, plan)?;
         write_objects(out, plan)?;
-        write_metadata_rewrites(out, plan, false)?;
-        write_left_alone(out, plan, false)
+        write_metadata_rewrites(out, plan, Form::Text)?;
+        write_left_alone(out, plan, Form::Text)
     })
 }
 
 /// Write how many objects the deploy moves to this version of Kix's
 /// bookkeeping. Writes nothing when there are none.
-fn write_metadata_rewrites(out: &mut String, plan: &Plan, markdown: bool) -> fmt::Result {
+fn write_metadata_rewrites(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
     let n = plan.metadata_rewrites;
     if n == 0 {
         return Ok(());
@@ -221,11 +214,9 @@ fn write_metadata_rewrites(out: &mut String, plan: &Plan, markdown: bool) -> fmt
         identity = kix::manifest::keys::IDENTITY_HASH,
         activations = kix::manifest::keys::ACTIVATIONS,
     );
-    writeln!(out)?;
-    if markdown {
-        writeln!(out, "> {line}")
-    } else {
-        writeln!(out, "{} {line}", output::yellow("Upgrade:"))
+    match form {
+        Form::Text => writeln!(out, "\n{} {line}", output::yellow("Upgrade:")),
+        Form::Markdown => writeln!(out, "> {line}\n"),
     }
 }
 
@@ -233,23 +224,15 @@ fn write_metadata_rewrites(out: &mut String, plan: &Plan, markdown: bool) -> fmt
 /// and needed by the named ones, and how many objects of the build that
 /// differ from the current deploy record it leaves out. Writes nothing for
 /// a plan of the whole build.
-fn write_left_alone(out: &mut String, plan: &Plan, markdown: bool) -> fmt::Result {
+fn write_left_alone(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
     let (Some(left), Some(flags)) = (&plan.left_alone, &plan.flags) else {
         return Ok(());
     };
-    let code = |s: &str| {
-        if markdown {
-            format!("`{s}`")
-        } else {
-            s.to_string()
-        }
-    };
     let rest = format!("`kix deploy {}`", plan.cluster);
-    writeln!(out)?;
     let mut lines = vec![only_instances(
         flags.only.as_slice(),
         &plan.only_needed,
-        &code,
+        &|s| form.code(s),
     )];
     lines.push(match left.total() {
         0 => format!(
@@ -264,11 +247,15 @@ fn write_left_alone(out: &mut String, plan: &Plan, markdown: bool) -> fmt::Resul
             left.writes, left.orphans
         ),
     });
-    if markdown {
-        writeln!(out, "> {}", lines.join(" "))
-    } else {
-        writeln!(out, "{} {}", output::yellow("Only:"), lines[0])?;
-        writeln!(out, "  {}", lines[1])
+    match form {
+        Form::Text => writeln!(
+            out,
+            "\n{} {}\n  {}",
+            output::yellow("Only:"),
+            lines[0],
+            lines[1]
+        ),
+        Form::Markdown => writeln!(out, "> {}\n", lines.join(" ")),
     }
 }
 
@@ -439,82 +426,205 @@ fn takes_back(plan: &Plan, d: &kix::plan::document::DriftChange) -> bool {
     })
 }
 
-fn write_stops(out: &mut String, plan: &Plan) -> fmt::Result {
-    let conflicts = plan.conflicts.items();
-    let refusals = plan.admission.items();
-    let prune_refused: Vec<_> = plan
+/// Whether a plan is written for a terminal or as Markdown.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form {
+    Text,
+    Markdown,
+}
+
+impl Form {
+    /// Return `s` in `style` for a terminal, and as it is in Markdown.
+    fn paint(self, style: fn(&str) -> Cow<'_, str>, s: &str) -> String {
+        match self {
+            Form::Text => style(s).into_owned(),
+            Form::Markdown => s.to_string(),
+        }
+    }
+
+    /// Return `s` as it is for a terminal, and as code in Markdown.
+    fn code(self, s: &str) -> String {
+        match self {
+            Form::Text => s.to_string(),
+            Form::Markdown => format!("`{}`", s.replace('`', "'")),
+        }
+    }
+
+    /// Return the word that starts a section on a terminal, where a section
+    /// has no heading.
+    fn label(self, s: &str) -> &str {
+        match self {
+            Form::Text => s,
+            Form::Markdown => "",
+        }
+    }
+}
+
+/// One object of a plan section: what the plan says of it, and lines that
+/// follow below.
+struct Entry {
+    resource: String,
+    detail: String,
+    data: DataHeld,
+    notes: Vec<String>,
+}
+
+impl Entry {
+    fn new(resource: &str, detail: String) -> Self {
+        Entry {
+            resource: resource.to_string(),
+            detail,
+            data: DataHeld::No,
+            notes: Vec::new(),
+        }
+    }
+
+    fn holding(self, data: DataHeld) -> Self {
+        Entry { data, ..self }
+    }
+
+    fn with_notes(self, notes: impl IntoIterator<Item = String>) -> Self {
+        Entry {
+            notes: notes.into_iter().collect(),
+            ..self
+        }
+    }
+}
+
+/// Write one section that lists objects. The terminal shows `lead` and then
+/// each object after `mark`. Markdown shows `title` as a heading above them.
+/// Writes nothing when there are no objects.
+fn write_section(
+    out: &mut String,
+    form: Form,
+    title: &str,
+    lead: &str,
+    mark: &str,
+    entries: &[Entry],
+) -> fmt::Result {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    if form == Form::Text {
+        writeln!(out)?;
+        writeln!(out, "{lead}")?;
+        for e in entries {
+            write!(out, "  {mark} {}", e.resource)?;
+            if !e.detail.is_empty() {
+                write!(out, " {}", e.detail)?;
+            }
+            writeln!(out, "{}", crate::plan::holds_data_note(e.data))?;
+            for note in &e.notes {
+                writeln!(out, "      {note}")?;
+            }
+        }
+        return Ok(());
+    }
+    writeln!(out, "#### {title}")?;
+    writeln!(out)?;
+    writeln!(out, "{lead}")?;
+    writeln!(out)?;
+    for e in entries {
+        write!(out, "- {}", form.code(&e.resource))?;
+        if !e.detail.is_empty() {
+            write!(out, ": {}", e.detail)?;
+        }
+        match crate::plan::data_held(e.data) {
+            "" => writeln!(out)?,
+            data => writeln!(out, " {data}")?,
+        }
+        for note in &e.notes {
+            writeln!(out, "  - {}", note.replace('\n', " "))?;
+        }
+    }
+    writeln!(out)
+}
+
+/// Write a line that stands by itself, such as why a check did not run.
+fn write_remark(out: &mut String, form: Form, line: &str) -> fmt::Result {
+    writeln!(out, "{}", form.paint(output::dim, line))?;
+    if form == Form::Markdown {
+        writeln!(out)?;
+    }
+    Ok(())
+}
+
+/// Write a warning as a line of its own.
+fn write_warning(out: &mut String, form: Form, warning: &str) -> fmt::Result {
+    match form {
+        Form::Text => writeln!(out, "{} {}", output::yellow("!"), output::yellow(warning)),
+        Form::Markdown => writeln!(out, ":warning: {warning}\n"),
+    }
+}
+
+/// Write the sections that text and Markdown share. The objects that the dry
+/// run did not check are not among them, because Markdown folds them away.
+fn write_sections(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
+    write_stops(out, plan, form)?;
+    write_adopts(out, plan, form)?;
+    write_being_deleted(out, plan, form)?;
+    write_not_kept(out, plan, form)?;
+    write_drift(out, plan, form)?;
+    write_earlier_deploys(out, plan, form)?;
+    write_prune_first(out, plan, form)?;
+    write_prune(out, plan, form)?;
+    write_prune_waits(out, plan, form)?;
+    write_left_behind(out, plan, form)
+}
+
+/// Write the writes that would stop the deploy, and what to do about a
+/// field that another manager owns.
+fn write_stops(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
+    let conflicts = plan.conflicts.items().iter().map(|c| {
+        let owners = c.owners.iter().map(|o| {
+            let fields: Vec<String> = o.fields.iter().map(|f| form.code(f)).collect();
+            format!("{} owns {}", form.code(&o.manager), fields.join(", "))
+        });
+        let advice = format!(
+            "{} takes the fields; `ownership.cede` on the resource leaves them to the other manager",
+            form.code("--force-conflicts")
+        );
+        Entry::new(
+            &c.resource,
+            form.paint(output::red, "field ownership conflict"),
+        )
+        .with_notes(owners.chain([form.paint(output::dim, &advice)]))
+    });
+    let refusals = plan.admission.items().iter().map(|r| {
+        Entry::new(&r.resource, form.paint(output::red, &refusal_title(r)))
+            .with_notes([form.paint(output::dim, &r.message)])
+    });
+    let prune_refused = plan
         .prune
         .items()
         .iter()
         .filter(|p| p.fate == PruneFate::DeleteRefused)
-        .collect();
-    let count = conflicts.len() + refusals.len() + prune_refused.len();
-    if count == 0 {
-        return Ok(());
-    }
-    writeln!(out)?;
-    writeln!(
+        .map(|p| {
+            Entry::new(&p.resource, form.paint(output::red, "prune delete refused"))
+                .with_notes(p.detail.iter().map(|d| form.paint(output::dim, d)))
+        });
+    let entries: Vec<Entry> = conflicts.chain(refusals).chain(prune_refused).collect();
+    let n = entries.len();
+    let lead = format!(
+        "The deploy would stop on {n} write{}:",
+        if n == 1 { "" } else { "s" }
+    );
+    write_section(
         out,
-        "{}",
-        output::red(&format!(
-            "The deploy would stop on {count} write{}:",
-            if count == 1 { "" } else { "s" }
-        ))
-    )?;
-    for c in conflicts {
-        writeln!(
-            out,
-            "  {} {} {}",
-            output::red("✗"),
-            c.resource,
-            output::red("field ownership conflict"),
-        )?;
-        for o in &c.owners {
-            writeln!(out, "      {} owns {}", o.manager, o.fields.join(", "))?;
-        }
-        writeln!(
-            out,
-            "      {}",
-            output::dim(
-                "--force-conflicts takes the fields; `ownership.cede` on the resource leaves them to the other manager"
-            )
-        )?;
-    }
-    for r in refusals {
-        writeln!(
-            out,
-            "  {} {} {}",
-            output::red("✗"),
-            r.resource,
-            output::red(&refusal_title(r)),
-        )?;
-        writeln!(out, "      {}", output::dim(&r.message))?;
-    }
-    for p in prune_refused {
-        writeln!(
-            out,
-            "  {} {} {}",
-            output::red("✗"),
-            p.resource,
-            output::red("prune delete refused"),
-        )?;
-        if let Some(detail) = &p.detail {
-            writeln!(out, "      {}", output::dim(detail))?;
-        }
-    }
-    Ok(())
+        form,
+        ":x: The deploy would stop on these writes",
+        &form.paint(output::red, &lead),
+        &output::red("✗"),
+        &entries,
+    )
 }
 
 /// How many field managers an adopted object names.
 const MANAGERS_SHOWN: usize = 5;
 
 /// Write the objects the deploy takes over, which no Kix cluster deploys.
-/// Writes nothing when there are none.
-fn write_adopts(out: &mut String, plan: &Plan, markdown: bool) -> fmt::Result {
+fn write_adopts(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
     let adopts = plan.adopts.items();
-    if adopts.is_empty() {
-        return Ok(());
-    }
     let n = adopts.len();
     let (objects, them) = if n == 1 {
         ("1 object".to_string(), "it")
@@ -522,96 +632,74 @@ fn write_adopts(out: &mut String, plan: &Plan, markdown: bool) -> fmt::Result {
         (format!("{n} objects"), "them")
     };
     let line = format!(
-        "This deploy adopts {objects} made outside Kix. No Kix cluster deploys {them} now, and this deploy takes {them} over. Fields the build does not set keep their values."
+        "{}This deploy adopts {objects} made outside Kix. No Kix cluster deploys {them} now, and this deploy takes {them} over. Fields the build does not set keep their values.",
+        form.label("Adopts: ")
     );
     // A field manager's name is whatever the tool that wrote the object
-    // chose: shown as printable text, in a code span in Markdown, and only
-    // the first few.
-    let by = |a: &Adoption, markdown: bool| {
-        let shown = a.managers.iter().take(MANAGERS_SHOWN).map(|m| {
-            let m = kix::text::printable(m);
-            if markdown {
-                format!("`{}`", m.replace('`', "'"))
-            } else {
-                m
-            }
-        });
-        let mut names: Vec<String> = shown.collect();
+    // chose: shown as printable text, and only the first few.
+    let by = |a: &Adoption| {
+        let mut names: Vec<String> = a
+            .managers
+            .iter()
+            .take(MANAGERS_SHOWN)
+            .map(|m| form.code(&kix::text::printable(m)))
+            .collect();
         if a.managers.len() > MANAGERS_SHOWN {
             names.push(format!("and {} more", a.managers.len() - MANAGERS_SHOWN));
         }
         if names.is_empty() {
             String::new()
         } else {
-            format!("made by {}", names.join(", "))
+            form.paint(output::dim, &format!("made by {}", names.join(", ")))
         }
     };
-    if markdown {
-        writeln!(out, "#### :inbox_tray: Adopted objects")?;
-        writeln!(out)?;
-        writeln!(out, "{line}")?;
-        writeln!(out)?;
-        for a in adopts {
-            let by = by(a, true);
-            let by = if by.is_empty() { by } else { format!(": {by}") };
-            let id = kix::text::printable(&a.resource_id().to_string()).replace('`', "'");
-            writeln!(out, "- `{id}`{by}")?;
-        }
-        return writeln!(out);
-    }
-    writeln!(out)?;
-    writeln!(out, "{}", output::yellow(&format!("Adopts: {line}")))?;
-    for a in adopts {
-        writeln!(
-            out,
-            "  {} {} {}",
-            output::yellow("<"),
-            kix::text::printable(&a.resource_id().to_string()),
-            output::dim(&by(a, false)),
-        )?;
-    }
-    Ok(())
+    let entries: Vec<Entry> = adopts
+        .iter()
+        .map(|a| Entry::new(&kix::text::printable(&a.resource_id().to_string()), by(a)))
+        .collect();
+    write_section(
+        out,
+        form,
+        ":inbox_tray: Adopted objects",
+        &form.paint(output::yellow, &line),
+        &output::yellow("<"),
+        &entries,
+    )
 }
 
 /// Write the objects of the build that are being deleted on the cluster. The
 /// deploy waits for each to be gone and then creates it, so this is a
 /// warning, not a stop.
-fn write_being_deleted(out: &mut String, plan: &Plan) -> fmt::Result {
-    if plan.being_deleted.is_empty() {
-        return Ok(());
-    }
-    let n = plan.being_deleted.len();
-    writeln!(out)?;
-    writeln!(
+fn write_being_deleted(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
+    let one = plan.being_deleted.len() == 1;
+    let lead = format!(
+        "{} object{} in the build {} being deleted on the cluster. The deploy will wait until {} gone, then recreate {}:",
+        plan.being_deleted.len(),
+        if one { "" } else { "s" },
+        if one { "is" } else { "are" },
+        if one { "it is" } else { "they are" },
+        if one { "it" } else { "them" },
+    );
+    let entries: Vec<Entry> = plan
+        .being_deleted
+        .iter()
+        .map(|d| {
+            let data = "may hold data: the new object starts empty and keeps none of the old object's data";
+            Entry::new(
+                &d.resource,
+                form.paint(output::dim, &being_deleted_detail(d)),
+            )
+            .with_notes(d.holds_data.then(|| form.paint(output::yellow, data)))
+        })
+        .collect();
+    write_section(
         out,
-        "{}",
-        output::yellow(&format!(
-            "{n} object{} in the build {} being deleted on the cluster. The deploy will wait until {} gone, then recreate {}:",
-            if n == 1 { "" } else { "s" },
-            if n == 1 { "is" } else { "are" },
-            if n == 1 { "it is" } else { "they are" },
-            if n == 1 { "it" } else { "them" },
-        ))
-    )?;
-    for d in &plan.being_deleted {
-        writeln!(
-            out,
-            "  {} {} {}",
-            output::yellow("↻"),
-            d.resource,
-            output::dim(&being_deleted_detail(d)),
-        )?;
-        if d.holds_data {
-            writeln!(
-                out,
-                "      {}",
-                output::yellow(
-                    "may hold data: the new object starts empty and keeps none of the old object's data"
-                )
-            )?;
-        }
-    }
-    Ok(())
+        form,
+        ":warning: These objects are being deleted on the cluster",
+        &form.paint(output::yellow, &lead),
+        &output::yellow("↻"),
+        &entries,
+    )
 }
 
 /// Describe what a delete waits for and since when.
@@ -627,52 +715,51 @@ fn being_deleted_detail(d: &BeingDeleted) -> String {
     }
 }
 
+/// Why Kubernetes can store a field with another value than the build sets.
+const WHY_NOT_KEPT: &str = "a CRD's schema drops a field it does not declare, and a mutating admission webhook can change a value; the deploy still applies the object";
+
 /// Write the fields Kubernetes would not keep as the build sets them. The
 /// deploy goes on, so this is a warning, not a stop.
-fn write_not_kept(out: &mut String, plan: &Plan) -> fmt::Result {
-    if plan.not_kept.is_empty() {
-        return Ok(());
+fn write_not_kept(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
+    let one = plan.not_kept.len() == 1;
+    let lead = format!(
+        "Kubernetes would not keep {} field{} as the build sets {}:",
+        plan.not_kept.len(),
+        if one { "" } else { "s" },
+        if one { "it" } else { "them" },
+    );
+    let mut entries: Vec<Entry> = plan
+        .not_kept
+        .iter()
+        .map(|f| Entry::new(&f.resource, not_kept_detail(f, form)))
+        .collect();
+    if form == Form::Text
+        && let Some(last) = entries.last_mut()
+    {
+        last.notes.push(form.paint(output::dim, WHY_NOT_KEPT));
     }
-    let n = plan.not_kept.len();
-    writeln!(out)?;
-    writeln!(
+    write_section(
         out,
-        "{}",
-        output::yellow(&format!(
-            "Kubernetes would not keep {n} field{} as the build sets {}:",
-            if n == 1 { "" } else { "s" },
-            if n == 1 { "it" } else { "them" },
-        ))
+        form,
+        ":warning: Kubernetes would not keep these fields",
+        &form.paint(output::yellow, &lead),
+        &output::yellow("!"),
+        &entries,
     )?;
-    for f in &plan.not_kept {
-        writeln!(
-            out,
-            "  {} {} {}",
-            output::yellow("!"),
-            f.resource,
-            not_kept_detail(f, false),
-        )?;
+    if form == Form::Markdown && !entries.is_empty() {
+        write_remark(out, form, WHY_NOT_KEPT)?;
     }
-    writeln!(
-        out,
-        "      {}",
-        output::dim(
-            "a CRD's schema drops a field it does not declare, and a mutating admission webhook can change a value; the deploy still applies the object"
-        )
-    )?;
     Ok(())
 }
 
-/// Describe one field Kubernetes would not keep, after its resource. In
-/// Markdown, paths and values are code.
-fn not_kept_detail(f: &FieldNotKept, markdown: bool) -> String {
-    let code = |s: String| if markdown { format!("`{s}`") } else { s };
-    let path = code(f.path.trim_start_matches("$.").to_string());
-    let sent = code(compact(Some(&f.sent)));
+/// Describe one field Kubernetes would not keep, after its resource.
+fn not_kept_detail(f: &FieldNotKept, form: Form) -> String {
+    let path = form.code(f.path.trim_start_matches("$."));
+    let sent = form.code(&compact(Some(&f.sent)));
     match (f.change, &f.stored) {
         (NotKept::Changed, Some(stored)) => format!(
             "{path} changed (sent {sent}, stored {})",
-            code(compact(Some(stored)))
+            form.code(&compact(Some(stored)))
         ),
         _ => format!("{path} dropped (sent {sent})"),
     }
@@ -711,90 +798,99 @@ fn refusal_title(r: &AdmissionRefusal) -> String {
 /// Render the drift section of `plan` as text, for a comparison that found no
 /// other difference.
 pub fn render_drift_text(plan: &Plan) -> String {
-    written(|out| write_drift(out, plan))
+    written(|out| write_drift(out, plan, Form::Text))
 }
 
 /// Render the drift section of `plan` as Markdown, for a comparison that found
 /// no other difference.
 pub fn render_drift_markdown(plan: &Plan) -> String {
-    written(|out| write_drift_markdown(out, plan))
+    written(|out| write_drift(out, plan, Form::Markdown))
 }
 
-fn write_drift(out: &mut String, plan: &Plan) -> fmt::Result {
+fn write_drift(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
+    let force = form.code("--force-conflicts");
+    let reconcile = form.code("--reconcile");
+    let entry = |d: &kix::plan::document::DriftChange| {
+        let managers = form.code(&d.managers.join(", "));
+        let taken_back = takes_back(plan, d) && !d.managers.is_empty();
+        let (style, fate): (fn(&str) -> Cow<'_, str>, String) = match (
+            d.reverted,
+            conflicts(plan, d),
+        ) {
+            (true, true) => (
+                output::yellow,
+                format!(
+                    "the deploy writes this object, which stops on a field ownership conflict with {managers} unless run with {force}"
+                ),
+            ),
+            (true, false) if taken_back => (
+                output::yellow,
+                format!(
+                    "this deploy overwrites the field and takes ownership back from {managers}; if {managers} should keep owning it, list the field in `ownership.cede`"
+                ),
+            ),
+            (true, false) => (
+                output::yellow,
+                "the deploy writes this object and restores the deployed value".into(),
+            ),
+            (false, true) => (
+                output::dim,
+                format!(
+                    "the deploy leaves this object alone; {reconcile} stops on a field ownership conflict with {managers} unless run with {force}"
+                ),
+            ),
+            (false, false) => (
+                output::dim,
+                format!(
+                    "the deploy leaves this object alone ({reconcile} restores the deployed value)"
+                ),
+            ),
+        };
+        Entry::new(&d.resource, drift_detail(d, form)).with_notes([form.paint(style, &fate)])
+    };
     match &plan.drift {
-        Checked::Checked { items } if !items.is_empty() => {
-            writeln!(out)?;
-            writeln!(
+        Checked::Checked { items } => {
+            let lead = format!(
+                "{}{} field(s) on the live cluster differ from the deployed build:",
+                form.label("Drift: "),
+                items.len(),
+            );
+            write_section(
                 out,
-                "{}",
-                output::yellow(&format!(
-                    "Drift: {} field(s) on the live cluster differ from the deployed build:",
-                    items.len(),
-                ))
+                form,
+                "Drift",
+                &form.paint(output::yellow, &lead),
+                &output::yellow("↺"),
+                &items.iter().map(entry).collect::<Vec<_>>(),
             )?;
-            for d in items {
-                writeln!(
-                    out,
-                    "  {} {} {}",
-                    output::yellow("↺"),
-                    d.resource,
-                    drift_detail(d),
-                )?;
-                let fate = match (d.reverted, conflict_with(plan, d)) {
-                    (true, Some(owners)) => output::yellow(&format!(
-                        "the deploy writes this object, which stops on a field ownership conflict with {owners} unless run with --force-conflicts"
-                    ))
-                    .into_owned(),
-                    (true, None) if takes_back(plan, d) && !d.managers.is_empty() => {
-                        let managers = d.managers.join(", ");
-                        output::yellow(&format!(
-                            "this deploy overwrites the field and takes ownership back from {managers}; if {managers} should keep owning it, list the field in `ownership.cede`"
-                        ))
-                        .into_owned()
-                    }
-                    (true, None) => {
-                        output::yellow("the deploy writes this object and restores the deployed value")
-                            .into_owned()
-                    }
-                    (false, Some(owners)) => output::dim(&format!(
-                        "the deploy leaves this object alone; --reconcile stops on a field ownership conflict with {owners} unless run with --force-conflicts"
-                    ))
-                    .into_owned(),
-                    (false, None) => output::dim(
-                        "the deploy leaves this object alone (--reconcile restores the deployed value)",
-                    )
-                    .into_owned(),
-                };
-                writeln!(out, "      {fate}")?;
-            }
         }
         Checked::NotChecked {
             reason: NotCheckedReason::DeployedBuildUnavailable,
         } => {
-            writeln!(out)?;
-            writeln!(
+            if form == Form::Text {
+                writeln!(out)?;
+            }
+            write_remark(
                 out,
-                "{}",
-                output::dim(
-                    "Drift not checked: the deployed build is not on this machine, so Kix cannot tell which differences come from this build and which come from edits on the cluster (the deploy applies everything in the plan)."
-                )
+                form,
+                "Drift not checked: the deployed build is not on this machine, so Kix cannot tell which differences come from this build and which come from edits on the cluster (the deploy applies everything in the plan).",
             )?;
         }
         _ => {}
     }
-    if let Some(line) = drift_unchecked_line(plan) {
-        writeln!(out, "{}", output::dim(&line))?;
+    match drift_unchecked_line(plan) {
+        Some(line) => write_remark(out, form, &line),
+        None => Ok(()),
     }
-    Ok(())
 }
 
-/// Return the managers an apply of `d`'s object would conflict with, joined
-/// for display. Server-side apply refuses to change a field another manager
+/// Return whether an apply of `d`'s object would conflict with the managers
+/// of the field. Server-side apply refuses to change a field another manager
 /// owns unless forced, so a deploy that sets the deployed value back stops
 /// there. A field at the deployed value is shared without a conflict.
-fn conflict_with(plan: &Plan, d: &kix::plan::document::DriftChange) -> Option<String> {
+fn conflicts(plan: &Plan, d: &kix::plan::document::DriftChange) -> bool {
     let forced = plan.flags.as_ref().is_some_and(|f| f.force_conflicts) || takes_back(plan, d);
-    (!d.managers.is_empty() && d.live != d.deployed && !forced).then(|| d.managers.join(", "))
+    !d.managers.is_empty() && d.live != d.deployed && !forced
 }
 
 /// Return the note on how many live objects the drift check could not judge,
@@ -809,9 +905,8 @@ fn drift_unchecked_line(plan: &Plan) -> Option<String> {
 }
 
 /// Describe one drift entry after its resource: the field, its live and
-/// deployed values, and who set it. The deployed value is left out when it is
-/// not known.
-fn drift_detail(d: &kix::plan::document::DriftChange) -> String {
+/// deployed values, and who set it.
+fn drift_detail(d: &kix::plan::document::DriftChange, form: Form) -> String {
     if d.path == "$" {
         return "fields Kix applied changed on the live cluster (no other field manager recorded)"
             .into();
@@ -819,65 +914,66 @@ fn drift_detail(d: &kix::plan::document::DriftChange) -> String {
     let by = if d.managers.is_empty() {
         String::new()
     } else {
-        format!(", set by {}", d.managers.join(", "))
+        let managers: Vec<String> = d.managers.iter().map(|m| form.code(m)).collect();
+        format!(", set by {}", managers.join(", "))
     };
-    let (live, deployed) = compact_pair(d.live.as_ref(), d.deployed.as_ref());
+    let field = field_values(&d.path, d.live.as_ref(), d.deployed.as_ref(), form);
+    format!("{field}{by}")
+}
+
+/// Describe a field with its live and deployed values. The deployed value is
+/// left out when it is not known.
+fn field_values(
+    path: &str,
+    live: Option<&serde_json::Value>,
+    deployed: Option<&serde_json::Value>,
+    form: Form,
+) -> String {
+    let (live, deployed) = compact_pair(live, deployed);
     let deployed = match deployed {
-        Some(v) => format!(", {v} in deployed build"),
+        Some(v) => format!(", {} in deployed build", form.code(&v)),
         None => String::new(),
     };
     format!(
-        "{}: {live} live{deployed}{by}",
-        d.path.trim_start_matches("$."),
+        "{}: {} live{deployed}",
+        form.code(path.trim_start_matches("$.")),
+        form.code(&live)
     )
 }
 
 /// Write the fields where the live cluster differs from the deployed build
 /// because a deploy that did not finish wrote them, with the deploy record
 /// that wrote each one. They are not drift.
-fn write_earlier_deploys(out: &mut String, plan: &Plan, markdown: bool) -> fmt::Result {
-    if plan.earlier_deploys.is_empty() {
-        return Ok(());
-    }
-    writeln!(out)?;
-    let heading = format!(
+fn write_earlier_deploys(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
+    let lead = format!(
         "{} field(s) on the live cluster differ from the deployed build because an earlier unfinished deploy or rollback wrote them:",
         plan.earlier_deploys.len()
     );
-    if markdown {
-        writeln!(
-            out,
-            "#### Written by earlier unfinished deploys or rollbacks"
-        )?;
-        writeln!(out)?;
-        writeln!(out, "{heading}")?;
-        writeln!(out)?;
-    } else {
-        writeln!(out, "{}", output::dim(&heading))?;
-    }
-    for e in &plan.earlier_deploys {
-        let (live, deployed) = compact_pair(e.live.as_ref(), e.deployed.as_ref());
-        let deployed = match deployed {
-            Some(v) => format!(", {v} in deployed build"),
-            None => String::new(),
-        };
-        let what = if e.partly_deployed {
-            "partial deploy with `--only`"
-        } else {
-            "failed deploy"
-        };
-        let line = format!(
-            "{}: {live} live{deployed}, applied by deployment record {} ({what})",
-            e.path.trim_start_matches("$."),
-            e.record
-        );
-        if markdown {
-            writeln!(out, "- `{}` {line}", e.resource)?;
-        } else {
-            writeln!(out, "  {} {} {line}", output::dim("·"), e.resource)?;
-        }
-    }
-    Ok(())
+    let entries: Vec<Entry> = plan
+        .earlier_deploys
+        .iter()
+        .map(|e| {
+            let what = if e.partly_deployed {
+                "partial deploy with `--only`"
+            } else {
+                "failed deploy"
+            };
+            let field = field_values(&e.path, e.live.as_ref(), e.deployed.as_ref(), form);
+            let record = form.code(&e.record);
+            Entry::new(
+                &e.resource,
+                format!("{field}, applied by deployment record {record} ({what})"),
+            )
+        })
+        .collect();
+    write_section(
+        out,
+        form,
+        "Written by earlier unfinished deploys or rollbacks",
+        &form.paint(output::dim, &lead),
+        &output::dim("·"),
+        &entries,
+    )
 }
 
 /// Return the live and deployed values for one line of text. Two strings of
@@ -906,76 +1002,6 @@ fn compact_pair(
         }
     }
     (compact(live), deployed.map(|v| compact(Some(v))))
-}
-
-fn write_drift_markdown(out: &mut String, plan: &Plan) -> fmt::Result {
-    if let Checked::Checked { items } = &plan.drift
-        && !items.is_empty()
-    {
-        writeln!(out, "#### Drift")?;
-        writeln!(out)?;
-        writeln!(
-            out,
-            "Fields where the live cluster differs from the deployed build:"
-        )?;
-        writeln!(out)?;
-        for d in items {
-            let fate = match (d.reverted, conflict_with(plan, d)) {
-                (true, Some(owners)) => format!(
-                    "the deploy writes this object, which stops on a field ownership conflict with `{owners}` unless run with `--force-conflicts`"
-                ),
-                (true, None) if takes_back(plan, d) && !d.managers.is_empty() => {
-                    let managers = d.managers.join(", ");
-                    format!(
-                        "this deploy overwrites the field and takes ownership back from `{managers}`; if `{managers}` should keep owning it, list the field in `ownership.cede`"
-                    )
-                }
-                (true, None) => {
-                    "the deploy writes this object and restores the deployed value".into()
-                }
-                (false, Some(owners)) => format!(
-                    "the deploy leaves this object alone; `--reconcile` stops on a field ownership conflict with `{owners}` unless run with `--force-conflicts`"
-                ),
-                (false, None) => {
-                    "the deploy leaves this object alone; `--reconcile` restores the deployed value"
-                        .into()
-                }
-            };
-            writeln!(
-                out,
-                "- `{}` {} ({fate})",
-                d.resource,
-                drift_detail_markdown(d),
-            )?;
-        }
-        writeln!(out)?;
-    }
-    if let Some(line) = drift_unchecked_line(plan) {
-        writeln!(out, "{line}")?;
-        writeln!(out)?;
-    }
-    Ok(())
-}
-
-fn drift_detail_markdown(d: &kix::plan::document::DriftChange) -> String {
-    if d.path == "$" {
-        return "fields Kix applied changed on the live cluster, no other field manager recorded"
-            .into();
-    }
-    let by = if d.managers.is_empty() {
-        String::new()
-    } else {
-        format!(", set by `{}`", d.managers.join("`, `"))
-    };
-    let deployed = match &d.deployed {
-        Some(v) => format!(", `{}` in deployed build", compact(Some(v))),
-        None => String::new(),
-    };
-    format!(
-        "`{}`: `{}` live{deployed}{by}",
-        d.path.trim_start_matches("$."),
-        compact(d.live.as_ref()),
-    )
 }
 
 /// Format a JSON value on a single line (truncated to 60 characters with byte
@@ -1018,57 +1044,60 @@ fn prune_first_deletes(plan: &Plan) -> Vec<&PruneEntry> {
 
 /// Under `--prune-first`, write the objects the deploy deletes before it
 /// applies anything. Each stops before anything that replaces it starts.
-/// Writes nothing without the flag or when nothing is deleted.
-fn write_prune_first(out: &mut String, plan: &Plan) -> fmt::Result {
-    let deleted = prune_first_deletes(plan);
-    if deleted.is_empty() {
-        return Ok(());
-    }
-    writeln!(out)?;
-    writeln!(
+fn write_prune_first(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
+    let entries: Vec<Entry> = prune_first_deletes(plan)
+        .iter()
+        .map(|p| Entry::new(&p.resource, String::new()).holding(p.data_held()))
+        .collect();
+    let lead = format!(
+        "{}`--prune-first` deletes {} object(s) before applying any changes, so removed resources stop before new ones start:",
+        prune_label(form),
+        entries.len()
+    );
+    write_section(
         out,
-        "{} `--prune-first` deletes {} object(s) before applying any changes, so removed resources stop before new ones start:",
-        output::bold("Prune:"),
-        deleted.len()
-    )?;
-    for p in deleted {
-        writeln!(
-            out,
-            "  {} {}{}",
-            output::red("-"),
-            p.resource,
-            crate::plan::holds_data_note(p.data_held()),
-        )?;
-    }
-    Ok(())
+        form,
+        "Deleted before applying changes (`--prune-first`)",
+        &lead,
+        &output::red("-"),
+        &entries,
+    )
 }
 
-fn write_prune(out: &mut String, plan: &Plan) -> fmt::Result {
-    let items = plan.prune.items();
-    let shared: Vec<_> = items
+/// Return the word that starts the sections on pruned objects on a terminal.
+fn prune_label(form: Form) -> String {
+    match form {
+        Form::Text => format!("{} ", output::bold("Prune:")),
+        Form::Markdown => String::new(),
+    }
+}
+
+/// Write the objects that left the build and stay on the cluster because
+/// something else uses or changed them.
+fn write_prune(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
+    let entries: Vec<Entry> = plan
+        .prune
+        .items()
         .iter()
         .filter(|p| matches!(p.fate, PruneFate::KeptShared | PruneFate::KeptChanged))
+        .map(|p| {
+            let why = p.detail.as_deref().unwrap_or("");
+            Entry::new(&p.resource, form.paint(output::dim, why))
+        })
         .collect();
-    if shared.is_empty() {
-        return Ok(());
-    }
-    writeln!(out)?;
-    writeln!(
+    let lead = format!(
+        "{}{} object(s) that left the build stay on the cluster:",
+        prune_label(form),
+        entries.len()
+    );
+    write_section(
         out,
-        "{} {} object(s) that left the build stay on the cluster:",
-        output::bold("Prune:"),
-        shared.len()
-    )?;
-    for p in shared {
-        writeln!(
-            out,
-            "  {} {} {}",
-            output::yellow("="),
-            p.resource,
-            output::dim(p.detail.as_deref().unwrap_or("")),
-        )?;
-    }
-    Ok(())
+        form,
+        "Removed objects that are shared or changed, and stay",
+        &lead,
+        &output::yellow("="),
+        &entries,
+    )
 }
 
 /// Return the prune deletes that will wait: for finalizers, or for an object
@@ -1158,33 +1187,31 @@ fn controller_warnings(p: &PruneEntry) -> Vec<String> {
 
 /// Write the prune deletes that will wait before their objects are gone,
 /// and a warning for each controller that cannot end the wait.
-fn write_prune_waits(out: &mut String, plan: &Plan) -> fmt::Result {
+fn write_prune_waits(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
     let waits = prune_waits(plan);
-    if waits.is_empty() {
-        return Ok(());
-    }
-    let n = waits.len();
-    writeln!(out)?;
-    writeln!(
-        out,
-        "{} {n} {} will wait for finalizers or ongoing deletion:",
-        output::bold("Prune:"),
+    let entries: Vec<Entry> = waits
+        .iter()
+        .map(|p| {
+            Entry::new(&p.resource, form.paint(output::dim, &prune_wait_detail(p)))
+                .holding(p.data_held())
+        })
+        .collect();
+    let n = entries.len();
+    let lead = format!(
+        "{}{n} {} will wait for finalizers or ongoing deletion:",
+        prune_label(form),
         if n == 1 { "delete" } else { "deletes" },
+    );
+    write_section(
+        out,
+        form,
+        "Prune deletes that will wait",
+        &lead,
+        &output::red("-"),
+        &entries,
     )?;
-    for p in &waits {
-        writeln!(
-            out,
-            "  {} {} {}{}",
-            output::red("-"),
-            p.resource,
-            output::dim(&prune_wait_detail(p)),
-            crate::plan::holds_data_note(p.data_held()),
-        )?;
-    }
-    for p in &waits {
-        for warning in controller_warnings(p) {
-            writeln!(out, "{} {}", output::yellow("!"), output::yellow(&warning))?;
-        }
+    for warning in waits.iter().flat_map(|p| controller_warnings(p)) {
+        write_warning(out, form, &warning)?;
     }
     Ok(())
 }
@@ -1284,24 +1311,22 @@ fn left_object_detail(o: &LeftObject) -> String {
 
 /// Write a warning for each kind that leaves the build while objects of it
 /// stay on the cluster, with the objects it names.
-fn write_left_behind(out: &mut String, plan: &Plan) -> fmt::Result {
+fn write_left_behind(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
+    let item = if form == Form::Text { "    " } else { "- " };
     for (p, left) in left_behind(plan) {
-        writeln!(out)?;
-        writeln!(
-            out,
-            "{} {}",
-            output::yellow("!"),
-            output::yellow(&left_behind_warning(plan, p, left))
-        )?;
+        if form == Form::Text {
+            writeln!(out)?;
+        }
+        write_warning(out, form, &left_behind_warning(plan, p, left))?;
         for o in &left.objects {
-            writeln!(out, "    {}", left_object_detail(o))?;
+            writeln!(out, "{item}{}", form.code(&left_object_detail(o)))?;
         }
         if left.count > left.objects.len() {
-            writeln!(
-                out,
-                "    {}",
-                output::dim(&format!("and {} more", left.count - left.objects.len()))
-            )?;
+            let more = format!("and {} more", left.count - left.objects.len());
+            writeln!(out, "{item}{}", form.paint(output::dim, &more))?;
+        }
+        if form == Form::Markdown {
+            writeln!(out)?;
         }
     }
     Ok(())
@@ -1464,7 +1489,6 @@ pub(crate) fn lock_holder_line(lock: &kix::cluster::head::LockView) -> String {
     line
 }
 
-/// Render the Markdown plan sections that follow the package diff.
 /// Return the closing note of a read-only comparison. A plan that read no
 /// Kubernetes cluster (`kubernetes` is `null`) compared the build with
 /// objects saved to a directory, such as a `kix snapshot`.
@@ -1479,138 +1503,18 @@ fn live_read_note(plan: &Plan) -> &'static str {
     }
 }
 
+/// Render the Markdown plan sections that follow the package diff.
 pub fn render_markdown(plan: &Plan) -> String {
     written(|out| write_markdown(out, plan))
 }
 
 fn write_markdown(out: &mut String, plan: &Plan) -> fmt::Result {
-    write_kix_raise(out, plan, "deploy", true)?;
+    write_kix_raise(out, plan, "deploy", Form::Markdown)?;
     write_lock_holder(out, plan)?;
-    write_metadata_rewrites(out, plan, true)?;
-    write_left_alone(out, plan, true)?;
+    write_metadata_rewrites(out, plan, Form::Markdown)?;
+    write_left_alone(out, plan, Form::Markdown)?;
     write_warnings_markdown(out, plan)?;
-    let conflicts = plan.conflicts.items();
-    let refusals = plan.admission.items();
-    let prune_refused: Vec<_> = plan
-        .prune
-        .items()
-        .iter()
-        .filter(|p| p.fate == PruneFate::DeleteRefused)
-        .collect();
-    if !conflicts.is_empty() || !refusals.is_empty() || !prune_refused.is_empty() {
-        writeln!(out, "#### :x: The deploy would stop on these writes")?;
-        writeln!(out)?;
-        for c in conflicts {
-            let owners: Vec<String> = c
-                .owners
-                .iter()
-                .map(|o| format!("`{}` owns `{}`", o.manager, o.fields.join("`, `")))
-                .collect();
-            writeln!(
-                out,
-                "- `{}`: field ownership conflict, {}",
-                c.resource,
-                owners.join("; ")
-            )?;
-        }
-        for r in refusals {
-            writeln!(out, "- `{}`: {}", r.resource, refusal_title(r))?;
-            writeln!(out, "  > {}", r.message.replace('\n', " "))?;
-        }
-        for p in prune_refused {
-            writeln!(out, "- `{}`: prune delete refused", p.resource)?;
-            if let Some(why) = &p.detail {
-                writeln!(out, "  > {}", why.replace('\n', " "))?;
-            }
-        }
-        writeln!(out)?;
-    }
-    write_adopts(out, plan, true)?;
-    if !plan.being_deleted.is_empty() {
-        writeln!(
-            out,
-            "#### :warning: These objects are being deleted on the cluster"
-        )?;
-        writeln!(out)?;
-        writeln!(
-            out,
-            "The deploy will wait until each object is gone, then recreate it from the build:"
-        )?;
-        writeln!(out)?;
-        for d in &plan.being_deleted {
-            let data = if d.holds_data {
-                " (may hold data: the new object starts empty and keeps none of the old object's data)"
-            } else {
-                ""
-            };
-            writeln!(out, "- `{}`: {}{data}", d.resource, being_deleted_detail(d))?;
-        }
-        writeln!(out)?;
-    }
-    let first = prune_first_deletes(plan);
-    if !first.is_empty() {
-        writeln!(
-            out,
-            "#### Deleted before applying changes (`--prune-first`)"
-        )?;
-        writeln!(out)?;
-        writeln!(
-            out,
-            "The deploy will delete these objects before applying any changes, so removed \
-             resources stop before new ones start:"
-        )?;
-        writeln!(out)?;
-        for p in &first {
-            writeln!(out, "- `{}`", p.resource)?;
-        }
-        writeln!(out)?;
-    }
-    let waits = prune_waits(plan);
-    if !waits.is_empty() {
-        writeln!(out, "#### Prune deletes that will wait")?;
-        writeln!(out)?;
-        writeln!(
-            out,
-            "The deploy will wait until each object is removed from the cluster, and deletes its \
-             dependencies only after it is gone:"
-        )?;
-        writeln!(out)?;
-        for p in &waits {
-            writeln!(out, "- `{}`: {}", p.resource, prune_wait_detail(p))?;
-        }
-        writeln!(out)?;
-        let warnings: Vec<String> = waits.iter().flat_map(|p| controller_warnings(p)).collect();
-        for warning in warnings {
-            writeln!(out, ":warning: {warning}")?;
-            writeln!(out)?;
-        }
-    }
-    for (p, left) in left_behind(plan) {
-        writeln!(out, ":warning: {}", left_behind_warning(plan, p, left))?;
-        writeln!(out)?;
-        for o in &left.objects {
-            writeln!(out, "- `{}`", left_object_detail(o))?;
-        }
-        if left.count > left.objects.len() {
-            writeln!(out, "- and {} more", left.count - left.objects.len())?;
-        }
-        writeln!(out)?;
-    }
-    if !plan.not_kept.is_empty() {
-        writeln!(out, "#### :warning: Kubernetes would not keep these fields")?;
-        writeln!(out)?;
-        writeln!(
-            out,
-            "The deploy still applies these objects, but the fields would not hold the build's values:"
-        )?;
-        writeln!(out)?;
-        for f in &plan.not_kept {
-            writeln!(out, "- `{}` {}", f.resource, not_kept_detail(f, true))?;
-        }
-        writeln!(out)?;
-    }
-    write_drift_markdown(out, plan)?;
-    write_earlier_deploys(out, plan, true)?;
+    write_sections(out, plan, Form::Markdown)?;
     if !plan.not_checked.is_empty() {
         writeln!(
             out,
@@ -2373,7 +2277,7 @@ mod tests {
         );
         assert!(
             markdown
-                .contains("- `Deployment/web@app` `spec.replicas` changed (sent `2`, stored `5`)"),
+                .contains("- `Deployment/web@app`: `spec.replicas` changed (sent `2`, stored `5`)"),
             "{markdown}"
         );
         assert!(!plan.stops() && !plan.has_changes());
@@ -2446,9 +2350,131 @@ mod tests {
         );
         let markdown = render_markdown(&plan);
         assert!(
-            markdown.starts_with("\n> This partial deploy applies 1 selected instance (`app/web`)"),
+            markdown.starts_with("> This partial deploy applies 1 selected instance (`app/web`)"),
             "{markdown}"
         );
+    }
+
+    /// Return a plan in which every section of the object list has an entry.
+    fn plan_with_every_section() -> Plan {
+        use kix::plan::document::{Conflict, ConflictOwner, UncheckedObject};
+        let mut stopped = drift(&["kubectl-scale"], true);
+        stopped.resource = "Deployment/api@app".into();
+        let mut plan = plan_with(vec![
+            stopped,
+            drift(&["kubectl-scale"], false),
+            drift(&[], true),
+            drift(&[], false),
+        ]);
+        plan.made_by = MadeBy::DryRun;
+        plan.drift_unchecked = 2;
+        plan.conflicts = Checked::found(vec![Conflict {
+            resource: "Deployment/api@app".into(),
+            owners: vec![ConflictOwner {
+                manager: "kubectl-scale".into(),
+                fields: vec![".spec.replicas".into(), ".spec.paused".into()],
+            }],
+            message: "Apply failed with 1 conflict".into(),
+        }]);
+        plan.admission = Checked::found(vec![AdmissionRefusal {
+            resource: "Service/web@app".into(),
+            reason: RefusalReason::WebhookDenied,
+            webhook: Some("policy.example.com".into()),
+            message: "spec.type is not allowed\nuse ClusterIP".into(),
+        }]);
+        plan.adopts = Checked::found(vec![Adoption {
+            kind: "ConfigMap".into(),
+            namespace: "app".into(),
+            name: "by-hand".into(),
+            group: String::new(),
+            uid: "u-1".into(),
+            managers: vec!["helm".into(), "kubectl-create".into()],
+        }]);
+        plan.being_deleted = vec![BeingDeleted {
+            resource: "PersistentVolumeClaim/data@app".into(),
+            since: "2026-11-24T15:54:00Z".into(),
+            finalizers: vec!["example.com/hold".into()],
+            holds_data: true,
+        }];
+        plan.not_kept = vec![FieldNotKept {
+            resource: "Widget/w@app".into(),
+            path: "$.spec.colour".into(),
+            change: NotKept::Changed,
+            sent: serde_json::json!("red"),
+            stored: Some(serde_json::json!("blue")),
+        }];
+        plan.earlier_deploys = vec![kix::plan::document::EarlierDeployChange {
+            resource: "ConfigMap/base-cfg@lab".into(),
+            path: "$.data.version".into(),
+            deployed: Some(serde_json::json!("1")),
+            live: Some(serde_json::json!("2")),
+            deployed_sha256: None,
+            live_sha256: None,
+            record: "lab-abc".into(),
+            partly_deployed: false,
+        }];
+        let mut waits = prune_entry("Database.kinda.rocks/app-db@apps", &["db.app-db"]);
+        waits.holds_data = true;
+        waits.controllers = vec![PruneController {
+            resource: "Deployment.apps/db-operator@db".into(),
+            state: PruneControllerState::Missing,
+            detail: None,
+        }];
+        let mut crd = PruneEntry::new(
+            "CustomResourceDefinition.apiextensions.k8s.io/widgets.example.com".into(),
+            PruneFate::KeptNeverPruned,
+            None,
+        );
+        crd.left_behind = Some(LeftBehind {
+            kind: "Widget.example.com".into(),
+            count: 2,
+            with_finalizers: 0,
+            objects: vec![LeftObject {
+                resource: "Widget.example.com/one@app".into(),
+                finalizers: Vec::new(),
+            }],
+        });
+        plan.prune = Checked::found(vec![
+            waits,
+            prune_entry("ConfigMap/plain@app", &[]),
+            crd,
+            PruneEntry::new(
+                "ConfigMap/shared@app".into(),
+                PruneFate::KeptShared,
+                Some("cluster lab also deploys it".into()),
+            ),
+            PruneEntry::new(
+                "ConfigMap/locked@app".into(),
+                PruneFate::DeleteRefused,
+                Some("denied by policy".into()),
+            ),
+        ]);
+        plan.flags = Some(kix::plan::document::PlanFlags {
+            prune: kix::cluster::scheduler::PrunePolicy::Delete,
+            reconcile: false,
+            force_conflicts: false,
+            accept_migrations: false,
+            operator_removed: false,
+            prune_first: true,
+            only: Vec::new(),
+        });
+        plan.metadata_rewrites = 3;
+        plan.not_checked = vec![UncheckedObject {
+            resource: "Widget/c@ns".into(),
+            reason: UncheckedReason::WebhookNoDryRun,
+            because: None,
+            detail: "webhook w does not support dry run".into(),
+        }];
+        plan
+    }
+
+    /// The text and the Markdown of a plan hold the same facts about each
+    /// object, and the same advice.
+    #[test]
+    fn every_section_is_in_text_and_markdown() {
+        let plan = plan_with_every_section();
+        insta::assert_snapshot!("every_section_text", render_text(&plan));
+        insta::assert_snapshot!("every_section_markdown", render_markdown(&plan));
     }
 
     #[test]
