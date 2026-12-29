@@ -214,6 +214,7 @@
 let
   c = import ./common.nix { inherit lib kix scope; };
   inherit (c)
+    name
     release
     ports
     crdSpecs
@@ -221,6 +222,7 @@ let
     pluralOf
     unexposedKinds
     crdOf
+    labelsFor
     ;
 
   # Secret selectors (`{ name; key; namespace?; }`, the upstream
@@ -390,12 +392,7 @@ in
 
     env = kix.options.env;
 
-    webhookCheck.image = kix.options.image {
-      repository = "registry.k8s.io/kubectl";
-      tag = "v1.36.5";
-      digest = "sha256:0667e3f3e6ef435d7cd4c16684244703ebd67314c17511c2a9f87ea44f6cdf6b";
-      description = "Image of the webhook check Job. It runs `kubectl create --dry-run=server`, so any kubectl image whose entrypoint is kubectl works.";
-    };
+    webhookCheck = kix.options.webhookCheck;
 
     metrics = kix.options.monitor;
   };
@@ -634,6 +631,51 @@ in
         };
       }
     )
+
+    (kix.webhookCheck {
+      labels = labelsFor "webhook-check";
+      # One object for each webhook configuration, since the cert-controller
+      # injects the CA into each separately.
+      objects =
+        { self, ... }:
+        [
+          {
+            crd = crdOf self "ExternalSecret";
+            spec = {
+              secretStoreRef = {
+                name = "${name}-webhook-check";
+                kind = "SecretStore";
+              };
+              data = [
+                {
+                  secretKey = "check";
+                  remoteRef.key = "check";
+                }
+              ];
+            };
+          }
+          {
+            crd = crdOf self "SecretStore";
+            # The fake provider needs no credentials; its webhook validation
+            # requires a non-empty key and value in each entry.
+            spec.provider.fake.data = [
+              {
+                key = "check";
+                value = "check";
+              }
+            ];
+          }
+        ];
+      rerunOn =
+        { self, ... }:
+        {
+          webhook-deployment = self.webhookDeployment;
+          webhook-service = self.webhookService;
+          cert-controller = self.certControllerDeployment;
+          secretstore-webhook = self.secretStoreWebhook;
+          externalsecret-webhook = self.externalSecretWebhook;
+        };
+    })
 
     # DI passes a build function only the arguments its formals name, so
     # each wrapper names every argument kix.monitor reads. The controller

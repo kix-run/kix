@@ -1,5 +1,5 @@
-# The admission webhook of mariadb-operator, the cert-controller that issues
-# its certificate, and the Job that checks the webhook answers.
+# The admission webhook of mariadb-operator, and the cert-controller that
+# issues its certificate.
 
 {
   group,
@@ -101,23 +101,6 @@ let
       port = "metrics";
     };
     timeoutSeconds = 5;
-  };
-
-  checkName = "${name}-webhook-check";
-  checkLabels = labelsFor "webhook-check";
-  checkFile = "mariadb.json";
-  checkMariadb = builtins.toJSON {
-    apiVersion = "${group}/v1alpha1";
-    kind = "MariaDB";
-    # A fixed name fails the dry-run when a MariaDB of that name exists.
-    metadata = {
-      generateName = "${checkName}-";
-      namespace = ns;
-    };
-    spec = {
-      rootEmptyPassword = true;
-      storage.size = "1Gi";
-    };
   };
 in
 {
@@ -432,105 +415,4 @@ in
         certControllerLabels
     else
       null;
-
-  webhookCheckServiceAccount = scope.mkResource {
-    apiVersion = "v1";
-    kind = "ServiceAccount";
-    name = checkName;
-    labels = checkLabels;
-    extra.automountServiceAccountToken = true;
-  };
-
-  # A dry-run create needs the create verb; the API server persists nothing.
-  webhookCheckRole = mkRoleSet scope {
-    subjects = subjectsFor self.webhookCheckServiceAccount;
-    labels = checkLabels;
-    roles.${checkName} = grant [ (allow [ "create" ] (rbacGroup group [ "mariadbs" ]).mariadbs) ];
-  };
-
-  webhookCheckManifest = scope.mkResource {
-    apiVersion = "v1";
-    kind = "ConfigMap";
-    name = checkName;
-    labels = checkLabels;
-    data.${checkFile} = checkMariadb;
-  };
-
-  webhookCheck =
-    {
-      name = checkName;
-      labels = checkLabels;
-      # The dry run also passes through the policy that reads volume claims. An
-      # API server that has not loaded the claims yet refuses every create, so
-      # the check holds back the first MariaDB until it has.
-      requires = [ self.existingDataPolicyBinding ] ++ builtins.attrValues self.webhookCheckRole;
-      spec = {
-        # The kubelet restarts the container with a growing delay (10 s
-        # doubling to 5 min), so eight attempts span about 15 minutes.
-        backoffLimit = 8;
-        template = {
-          metadata = {
-            labels = checkLabels;
-            # A Job's pod template is immutable, so the deploy replaces the
-            # Job when its content changes. These put the content of the
-            # webhook and of what serves it into that content, so the check
-            # runs again when any of them changes.
-            annotations = {
-              "checksum/webhook-deployment" = self.webhookDeployment.out.contentHash;
-              "checksum/webhook-service" = self.webhookService.out.contentHash;
-              "checksum/cert-controller" = self.certControllerDeployment.out.contentHash;
-              "checksum/validating-webhook" = self.validatingWebhook.out.contentHash;
-              "checksum/crd" = self.crds.mariadbs.out.contentHash;
-              "checksum/existing-data-policy" = self.existingDataPolicy.out.contentHash;
-            };
-          };
-          spec = {
-            restartPolicy = "OnFailure";
-            serviceAccount = self.webhookCheckServiceAccount;
-            enableServiceLinks = false;
-            # The kubectl image declares user 0.
-            securityContext = podSecurityContext;
-            containers = [
-              {
-                name = "webhook-check";
-                image = kix.image.ref config.webhookCheck.image;
-                imagePullPolicy = config.webhookCheck.image.pullPolicy;
-                args = [
-                  "create"
-                  "--dry-run=server"
-                  "--output=name"
-                  "--filename=/check/${checkFile}"
-                ];
-                # kubectl writes its discovery cache under $HOME.
-                env = kix.mkEnvVars { HOME = "/tmp"; };
-                securityContext = containerSecurityContext;
-                # A ResourceQuota on requests or limits refuses a pod that
-                # does not set them, and every MariaDB waits on this Job.
-                resources = {
-                  requests = {
-                    cpu = "10m";
-                    memory = "32Mi";
-                  };
-                  limits = {
-                    cpu = "200m";
-                    memory = "128Mi";
-                  };
-                };
-              }
-            ];
-          };
-        };
-      };
-    }
-    |> kix.withMounts [
-      (kix.mount.configMap self.webhookCheckManifest {
-        mountPath = "/check";
-        readOnly = true;
-      })
-      (kix.mount.emptyDir {
-        name = "tmp";
-        mountPath = "/tmp";
-      })
-    ]
-    |> scope.mkJob;
 }

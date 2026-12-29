@@ -56,6 +56,7 @@ let
     inherit (mounts) mount withMounts withMountsOn;
     options = import ./options.nix { inherit lib; };
     healthCheck = import ./health-check.nix { inherit lib; };
+    webhookCheck = import ./webhook-check.nix { inherit lib; };
     inherit (exposeModule) ingress httpRoute expose;
     inherit (monitorModule)
       monitor

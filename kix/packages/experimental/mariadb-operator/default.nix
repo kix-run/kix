@@ -316,12 +316,7 @@ in
       description = "Flags added to the controller's arguments, from cmd/controller/main.go in mariadb-operator. The flags the package sets or refuses fail with the reason.";
     };
 
-    webhookCheck.image = kix.options.image {
-      repository = "registry.k8s.io/kubectl";
-      tag = "v1.37.1";
-      digest = "sha256:b7cab618e281b1ee7484e7b706a96e2135fbb6e072c2a573a7dab4e87d7f2385";
-      description = "Image of the webhook-check Job. Its entrypoint must be kubectl.";
-    };
+    webhookCheck = kix.options.webhookCheck;
 
     metrics = kix.options.monitor;
   };
@@ -798,6 +793,34 @@ in
         };
       }
     )
+
+    (kix.webhookCheck {
+      labels = labelsFor "webhook-check";
+      objects =
+        { self, ... }:
+        [
+          {
+            crd = self.crds.mariadbs;
+            spec = {
+              rootEmptyPassword = true;
+              storage.size = "1Gi";
+            };
+          }
+        ];
+      rerunOn =
+        { self, ... }:
+        {
+          webhook-deployment = self.webhookDeployment;
+          webhook-service = self.webhookService;
+          cert-controller = self.certControllerDeployment;
+          validating-webhook = self.validatingWebhook;
+          existing-data-policy = self.existingDataPolicy;
+        };
+      # The dry run also passes through the policy that reads volume claims. An
+      # API server that has not loaded the claims yet refuses every create, so
+      # the check holds back the first MariaDB until it has.
+      requires = { self, ... }: [ self.existingDataPolicyBinding ];
+    })
 
     # DI passes a build function only the arguments its formals name, so each
     # wrapper names every argument kix.monitor reads.

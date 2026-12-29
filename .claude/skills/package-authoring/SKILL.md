@@ -95,8 +95,10 @@ rewrites the later ones.
   unchanged. A field it cannot honour means a different alias, not a `null`
   (`discussions/148_clickhouse_packages_plan.md:39`).
 - CRDs: vendor or `mkCRDRef` markers (crd-vendoring skill §1). An operator
-  with admission webhooks lists a webhook-check Job in `crRequires` on every
-  `scope.mkCRD` or `scope.mkCRDRef` call for the kinds those webhooks admit (C21). Every CRD declaration
+  with admission webhooks lists a Job that
+  proves they answer in `crRequires` on every `scope.mkCRD` or `scope.mkCRDRef` call for the kinds those
+  webhooks admit (C21). `kix.webhookCheck` builds the Job when the package vendors the CRDs and every
+  webhook has `failurePolicy: Fail`. Every CRD declaration
   must set `holdsData` (omitting it fails the build with `[K0951]`): use `true` when deleting a custom
   resource loses data stored nowhere else (such as a database, storage pool, or volume), and `false`
   otherwise (C24). Check what the operator's delete handler removes, and use `true` if you cannot tell.
@@ -769,8 +771,9 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `kix.monitor` with alerts | openbao:423-430; clickhouse:672-675 and `alerts.nix` |
 | `kix.alerts` over a PodMonitor | `cnpg-cluster/alerts.nix`:57 |
 | `kix.targetDownExpr` for the alert that no target answers | coredns, `CoreDNSDown`; `envoy-gateway/alerts.nix` (`job` labels) |
-| `kix.reconcileErrorsAlert` for an operator | cnpg-operator:936; victoria-metrics-operator:358 (`job` labels) |
+| `kix.reconcileErrorsAlert` for an operator | cnpg-operator:807; victoria-metrics-operator:358 (`job` labels) |
 | `kix.healthCheck` with a script file | victoria-metrics-agent:364-381 |
+| `kix.webhookCheck` | the last build entry but one of cnpg-operator |
 | Checksum annotations from `out.contentHash`, `enableServiceLinks = false` | metabase:300-313 |
 | Facade: consumer-namespace Secret, server-namespace Job | clickhouse-database:1-37; stackgres-database |
 | Facade resources in the server's namespace named with the consumer's namespace | clickhouse-database:318 (`serverSideName`) |

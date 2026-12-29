@@ -432,6 +432,7 @@ edge but NO netpol hole. Consequences when authoring:
   can be seconds before the webhook admits anything
   (`stackgres-operator`, `webhookCheck`), or before the operator has
   written the caBundle into configurations Kix rendered (`cnpg-operator`).
+  `kix.webhookCheck` builds the Job.
   A boolean or number status field compares by its JSON text:
   `readiness = { path = "/status/applied"; equals = "true"; }`
   (`cnpg-operator` for Database and DatabaseRole). A resource whose status
