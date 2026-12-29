@@ -219,73 +219,24 @@ in
       # role.
       roles = lib.unique config.roles;
 
-      passwordSecret = kix.contracts.secret.helpers.use {
-        inherit scope;
-        arg = "password";
-        dep = password;
-        keys = [ "password" ];
-      };
-      # With a SOPS file Kix decrypts the password itself, so it renders the
-      # Secrets in both namespaces. Otherwise the site delivers both.
-      sops = passwordSecret.out.sops or null;
-      fromSops = sops != null;
-      _usernameCheck =
-        if fromSops || builtins.elem "username" (passwordSecret.out.keys or [ ]) then
-          null
-        else
-          scope.fail {
-            dependency = "password";
-            message = "The Secret \"${passwordSecret.out.name}\" (instance ${password._meta.namespaceName}/${password._meta.instanceName}) has no `username` key, and the application reads its username from that Secret.";
-            fix = "Put the password in a packages.secret with a SOPS `source`, and Kix adds the username for you. To keep this Secret instead, do both of these: (1) Add the key `username` with the value \"${config.user}\" to the Secret, and add `username` to the `keys` of ${password._meta.namespaceName}/${password._meta.instanceName}. (2) Create a second Secret named \"${serverSideName}-bootstrap-password\" in namespace ${backendScope.namespaceName}, with the same password under the key `password`. The Job that creates the MongoDB user reads it there.";
-          };
-
       labels = {
         "app.kubernetes.io/name" = "percona-mongodb-database";
         "app.kubernetes.io/instance" = name;
       };
-      secretMeta = {
-        classification = "credential";
-        rotationPolicy = "manual";
+      login = kix.loginSecrets {
+        inherit scope password labels;
+        inherit (config) user;
+        serverScope = backendScope;
+        plainKeys = [ "username" ];
+        serverSecret = {
+          name = "${serverSideName}-bootstrap-password";
+          readBy = "The Job that creates the MongoDB user";
+        };
       };
     in
-    builtins.seq _usernameCheck {
-      credentials =
-        if fromSops then
-          scope.mkSecret {
-            name = "${name}-credentials";
-            keys = [
-              "username"
-              "password"
-            ];
-            stringData.username = config.user;
-            plainKeys = [ "username" ];
-            inherit (sops) source;
-            inherit labels;
-            meta = secretMeta;
-          }
-        else
-          scope.mkSecretRef {
-            name = passwordSecret.out.name;
-            keys = [
-              "username"
-              "password"
-            ];
-          };
-
-      bootstrapPassword =
-        if fromSops then
-          backendScope.mkSecret {
-            name = "${serverSideName}-bootstrap-password";
-            keys = [ "password" ];
-            inherit (sops) source;
-            inherit labels;
-            meta = secretMeta;
-          }
-        else
-          backendScope.mkSecretRef {
-            name = "${serverSideName}-bootstrap-password";
-            keys = [ "password" ];
-          };
+    {
+      inherit (login) credentials;
+      bootstrapPassword = login.serverPassword;
 
       # Named after the user it creates, so that two instances that create the
       # same user of the same database on this replica set fail the build as
@@ -370,10 +321,10 @@ in
                         # The end of the script's message about a password it
                         # cannot use.
                         PASSWORD_FIX =
-                          if fromSops then
+                          if login.sops != null then
                             "Change the password in the SOPS file of the instance ${password._meta.namespaceName}/${password._meta.instanceName}, and deploy again."
                           else
-                            "Two Secrets hold this password under the key password: ${passwordSecret.out.name} in namespace ${ns}, and ${serverSideName}-bootstrap-password in namespace ${backendScope.namespaceName}. Put the same new password in both, and in the cluster definition if it sets the password there. Then deploy again.";
+                            "Two Secrets hold this password under the key password: ${password.out.name} in namespace ${ns}, and ${serverSideName}-bootstrap-password in namespace ${backendScope.namespaceName}. Put the same new password in both, and in the cluster definition if it sets the password there. Then deploy again.";
                         ROLES = builtins.toJSON roles;
                       };
                       resources = {

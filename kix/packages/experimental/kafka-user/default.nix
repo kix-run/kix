@@ -307,76 +307,27 @@ in
       kafka = kafkaCluster.out;
       kafkaScope = scope.forService kafkaCluster;
 
-      passwordSecret = kix.contracts.secret.helpers.use {
-        inherit scope;
-        arg = "password";
-        dep = password;
-        keys = [ "password" ];
-      };
-      # With a SOPS file Kix decrypts the password itself, so it renders the
-      # Secrets in both namespaces. Otherwise the site delivers both.
-      sops = passwordSecret.out.sops or null;
-      fromSops = sops != null;
-      _usernameCheck =
-        if fromSops || builtins.elem "username" (passwordSecret.out.keys or [ ]) then
-          null
-        else
-          scope.fail {
-            dependency = "password";
-            message = "The Secret \"${passwordSecret.out.name}\" (instance ${password._meta.namespaceName}/${password._meta.instanceName}) has no `username` key, and the application reads its username from that Secret.";
-            fix = "Put the password in a packages.secret with a SOPS `source`, and Kix adds the username for you. To keep this Secret instead, do both of these: (1) Add the key `username` with the value \"${config.user}\" to the Secret, and add `username` to the `keys` of ${password._meta.namespaceName}/${password._meta.instanceName}. (2) Create a second Secret named \"${passwordName}\" in namespace ${kafkaScope.namespaceName}, with the same password under the key `password`. The Strimzi user operator reads it there.";
-          };
-
       labels = {
         "app.kubernetes.io/name" = "kafka-user";
         "app.kubernetes.io/instance" = name;
       };
-      secretMeta = {
-        classification = "credential";
-        rotationPolicy = "manual";
+      login = kix.loginSecrets {
+        inherit scope password labels;
+        inherit (config) user;
+        serverScope = kafkaScope;
+        plainKeys = [ "username" ];
+        serverSecret = {
+          name = passwordName;
+          readBy = "The Strimzi user operator";
+        };
       };
 
       quotas = lib.filterAttrs (_: v: v != null) config.quotas;
       always = operations: _: operations;
     in
-    builtins.seq _usernameCheck {
-      credentials =
-        if fromSops then
-          scope.mkSecret {
-            name = "${name}-credentials";
-            keys = [
-              "username"
-              "password"
-            ];
-            stringData.username = config.user;
-            plainKeys = [ "username" ];
-            inherit (sops) source;
-            inherit labels;
-            meta = secretMeta;
-          }
-        else
-          scope.mkSecretRef {
-            name = passwordSecret.out.name;
-            keys = [
-              "username"
-              "password"
-            ];
-          };
-
-      serverPassword =
-        if fromSops then
-          kafkaScope.mkSecret {
-            name = passwordName;
-            keys = [ "password" ];
-            inherit (sops) source;
-            inherit labels;
-            meta = secretMeta;
-          }
-        else
-          kafkaScope.mkSecretRef {
-            name = passwordName;
-            keys = [ "password" ];
-          };
+    {
+      inherit (login) credentials;
+      inherit (login) serverPassword;
 
       # Named after the user it creates, as Strimzi requires, so two instances
       # with one user on this Kafka fail the build.
@@ -407,8 +358,8 @@ in
         # the KafkaUser with the password, so the operator acts at once and the
         # deploy waits for it. Strimzi copies the annotation to the Secret it
         # writes for the user.
-        // lib.optionalAttrs fromSops {
-          template.secret.metadata.annotations."kafka-user-password-source" = sops.digest;
+        // lib.optionalAttrs (login.sops != null) {
+          template.secret.metadata.annotations."kafka-user-password-source" = login.sops.digest;
         };
       };
 

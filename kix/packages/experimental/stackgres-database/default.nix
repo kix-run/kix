@@ -196,8 +196,7 @@ in
       self,
       config,
       postgres,
-      # Optional only so that a build with the removed options reaches
-      # _passwordCheck and its message; a missing one fails below.
+      # Required: kix.loginSecrets refuses null and says what to add.
       password ? null,
       scope,
       lib,
@@ -224,43 +223,6 @@ in
         else
           null;
 
-      passwordAdvice = "Give the password as the dependency `password`: a packages.secret instance in this namespace with source set to a SOPS file that holds `password`, and keys = [ \"password\" ], wired with deps.password = ref.<namespace>.<instance>. A secret that Kix does not fill from a SOPS file, such as a secret-ref or an external-secret, must also hold `username`, equal to the database's user, and list it in keys.";
-
-      _passwordCheck =
-        if password == null then
-          scope.fail {
-            message = "has no `password` dependency.";
-            fix = passwordAdvice;
-          }
-        else
-          null;
-
-      # With a SOPS file Kix decrypts the password itself, so it renders the
-      # Secrets in both namespaces. Otherwise the site delivers both.
-      sops = (passwordDep.out.sops or null);
-      fromSops = sops != null;
-      passwordDep =
-        let
-          dep = builtins.seq _passwordCheck (
-            kix.contracts.secret.helpers.use {
-              inherit scope;
-              arg = "password";
-              dep = password;
-              keys = [ "password" ];
-            }
-          );
-          declared = dep.out.keys or [ ];
-        in
-        (
-          if dep.out ? sops || builtins.elem "username" declared then
-            dep
-          else
-            scope.fail {
-              message = "deps.password resolved to secret \"${dep.out.name}\", which Kix does not fill from a SOPS file, so it is also the credentials Secret the app reads.";
-              fix = "Add `username` (equal to user, \"${userName}\") to that secret and to its keys, or use a packages.secret with a SOPS source.";
-            }
-        );
-
       # These carry the context of the cluster's Service reference, so the
       # resources built from them depend on the SGCluster.
       clusterName = postgres.out.name;
@@ -279,61 +241,23 @@ in
         ${kix.keys.dbCluster} = clusterName;
       };
 
-      # In the consumer's namespace. From a SOPS file, the deploy fills
-      # `password`. Otherwise the password dependency is the credentials.
-      credentials =
-        if fromSops then
-          scope.mkSecret {
-            name = "${name}-credentials";
-            keys = [
-              "username"
-              "password"
-              "database"
-              "host"
-              "port"
-            ];
-            stringData = {
-              username = userName;
-              database = dbName;
-              host = clusterFqdn;
-              port = clusterPort;
-            };
-            inherit (sops) source;
-            labels = labels;
-            meta = {
-              classification = "credential";
-              rotationPolicy = "manual";
-            };
-          }
-        else
-          scope.mkSecretRef {
-            name = passwordDep.out.name;
-            keys = [
-              "username"
-              "password"
-            ];
-          };
+      login = kix.loginSecrets {
+        inherit scope password labels;
+        user = userName;
+        serverScope = backendScope;
+        values = {
+          database = dbName;
+          host = clusterFqdn;
+          port = clusterPort;
+        };
+        serverSecret = {
+          name = "${serverSideName}-bootstrap-password";
+          readBy = "The bootstrap Job";
+        };
+      };
 
-      # The role's password in the cluster's namespace, so the Job reads it
-      # by secretKeyRef: rendered from the same SOPS file as `credentials`,
-      # or written there by the site.
-      bootstrapPassword =
-        if fromSops then
-          backendScope.mkSecret {
-            name = "${serverSideName}-bootstrap-password";
-            keys = [ "password" ];
-            inherit (sops) source;
-            labels = labels;
-            meta = {
-              classification = "credential";
-              rotationPolicy = "manual";
-            };
-          }
-        else
-          backendScope.mkSecretRef {
-            name = "${serverSideName}-bootstrap-password";
-            keys = [ "password" ];
-          };
+      inherit (login) credentials;
+      bootstrapPassword = login.serverPassword;
 
       # A stackgres-cluster publishes the Secret StackGres creates for it.
       # An import does not, so this references the Secret StackGres names
@@ -518,42 +442,40 @@ in
         };
       };
     in
-    builtins.seq passwordDep (
-      builtins.seq _extensionsCheck {
-        inherit
-          credentials
-          bootstrapPassword
-          bootstrapJob
-          importedSuperuser
-          ;
+    builtins.seq _extensionsCheck {
+      inherit
+        credentials
+        bootstrapPassword
+        bootstrapJob
+        importedSuperuser
+        ;
 
-        # The postgres dependency's out with the Job added to each value,
-        # and its Service reference as a part, so a consumer of out.host
-        # waits for the Job and gets egress to PostgreSQL (scope.forwardEdges).
-        pg = scope.forwardEdges postgres [ bootstrapJob ];
+      # The postgres dependency's out with the Job added to each value,
+      # and its Service reference as a part, so a consumer of out.host
+      # waits for the Job and gets egress to PostgreSQL (scope.forwardEdges).
+      pg = scope.forwardEdges postgres [ bootstrapJob ];
 
-        root = {
-          resource = credentials;
-          # The Job reaches this instance by two routes, and each covers a
-          # case the other does not. `pg` above carries it to consumers, so a
-          # consumer's workload waits for the Job and gets egress to postgres.
-          # `requires` puts the Job, and what it references (bootstrapPassword,
-          # the superuser Secret, its network policies), in this instance's own forward
-          # closure, so the PackageInstance depends on the Job even when no
-          # consumer reads `out.host`. `credentials` does not reference the Job
-          # and can be applied before the Job runs.
-          requires = [ bootstrapJob ];
+      root = {
+        resource = credentials;
+        # The Job reaches this instance by two routes, and each covers a
+        # case the other does not. `pg` above carries it to consumers, so a
+        # consumer's workload waits for the Job and gets egress to postgres.
+        # `requires` puts the Job, and what it references (bootstrapPassword,
+        # the superuser Secret, its network policies), in this instance's own forward
+        # closure, so the PackageInstance depends on the Job even when no
+        # consumer reads `out.host`. `credentials` does not reference the Job
+        # and can be applied before the Job runs.
+        requires = [ bootstrapJob ];
 
-          out = kix.contracts.postgresDatabase.check scope {
-            host = self.pg.fqdn;
-            port = self.pg.port;
-            database = dbName;
-            username = userName;
-            extensions = extensionNames;
-            credentials = credentials;
-            tls = postgres.out.tls or null;
-          };
+        out = kix.contracts.postgresDatabase.check scope {
+          host = self.pg.fqdn;
+          port = self.pg.port;
+          database = dbName;
+          username = userName;
+          extensions = extensionNames;
+          credentials = credentials;
+          tls = postgres.out.tls or null;
         };
-      }
-    );
+      };
+    };
 }

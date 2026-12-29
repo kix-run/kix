@@ -348,7 +348,7 @@ together.
 | `health-check.nix`, `monitor.nix`, `webhook-check.nix` | `kix.healthCheck`, `kix.monitor`, `kix.alerts`, `kix.webhookCheck`. |
 | `cloud-identity.nix`, `cloud-identity-mechanisms.nix` | `kix.cloudIdentity` and the mechanisms that deliver it. |
 | `image.nix`, `pins.nix` | `kix.image` and committed pin files. |
-| `secret-keys.nix`, `operand-policy.nix`, `endpoints.nix`, `checksums.nix` | Helpers that packages and contracts share. |
+| `secret-keys.nix`, `operand-policy.nix`, `endpoints.nix`, `checksums.nix`, `login-secrets.nix` | Helpers that packages and contracts share. |
 | `service.nix`, `keys.nix` | `kix.port`, `kix.service`, `kix.keys`. |
 | `quantity.nix`, `usage.nix`, `durations.nix` | Quantities, quota use, Prometheus durations. |
 | `storage-class.nix`, `snapshot-class.nix`, `toleration.nix` | Option types for those objects. |

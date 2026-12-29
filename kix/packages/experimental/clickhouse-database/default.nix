@@ -249,8 +249,7 @@ in
       self,
       config,
       clickhouse,
-      # Optional only so that a build with the removed options reaches
-      # _passwordCheck and its message; a missing one fails below.
+      # Required: kix.loginSecrets refuses null and says what to add.
       password ? null,
       scope,
       lib,
@@ -258,43 +257,6 @@ in
       ...
     }:
     let
-
-      passwordAdvice = "Give the password as the dependency `password`: a packages.secret instance in this namespace with source set to a SOPS file that holds `password`, and keys = [ \"password\" ], wired with deps.password = ref.<namespace>.<instance>. A secret that Kix does not fill from a SOPS file, such as a secret-ref or an external-secret, must also hold `username`, equal to the database's user, and list it in keys.";
-
-      _passwordCheck =
-        if password == null then
-          scope.fail {
-            message = "This instance has no `password` dependency, which is required to set the database user's password.";
-            fix = passwordAdvice;
-          }
-        else
-          null;
-
-      # With a SOPS file Kix decrypts the password itself, so it renders the
-      # Secrets in both namespaces. Otherwise the site delivers both.
-      sops = (passwordDep.out.sops or null);
-      fromSops = sops != null;
-      passwordDep =
-        let
-          dep = builtins.seq _passwordCheck (
-            kix.contracts.secret.helpers.use {
-              inherit scope;
-              arg = "password";
-              dep = password;
-              keys = [ "password" ];
-            }
-          );
-          declared = dep.out.keys or [ ];
-        in
-        (
-          if dep.out ? sops || builtins.elem "username" declared then
-            dep
-          else
-            scope.fail {
-              message = "deps.password resolved to secret \"${dep.out.name}\", which Kix does not fill from a SOPS file, so it is also the credentials Secret the app reads.";
-              fix = "Add `username` (equal to user, \"${config.user}\") to that secret and to its keys, or use a packages.secret with a SOPS source.";
-            }
-        );
 
       badGrantKeys = builtins.filter (
         k: builtins.match "(\\*|[A-Za-z_][A-Za-z0-9_]*)\\.(\\*|[A-Za-z_][A-Za-z0-9_]*)" k == null
@@ -320,9 +282,20 @@ in
         "app.kubernetes.io/instance" = name;
       };
 
-      secretMeta = {
-        classification = "credential";
-        rotationPolicy = "manual";
+      login = kix.loginSecrets {
+        inherit scope password labels;
+        user = config.user;
+        serverScope = backendScope;
+        values = {
+          inherit (config) database;
+          inherit (server) host;
+          httpPort = server.ports.http;
+          nativePort = server.ports.native;
+        };
+        serverSecret = {
+          name = "${serverSideName}-bootstrap-password";
+          readBy = "The bootstrap Job";
+        };
       };
 
       grantOn = object: privileges: "${lib.concatStringsSep ", " privileges} ON ${object}";
@@ -393,200 +366,149 @@ in
         echo "clickhouse-database bootstrap complete for ${config.user}@${config.database}"
       '';
     in
-    builtins.seq passwordDep (
-      builtins.seq _grantsCheck {
-        # In the consumer's namespace. From a SOPS file, the deploy fills
-        # `password`. Otherwise the password dependency is the credentials.
-        credentials =
-          if fromSops then
-            scope.mkSecret {
-              name = "${name}-credentials";
-              keys = [
-                "username"
-                "password"
-                "database"
-                "host"
-                "httpPort"
-                "nativePort"
-              ];
-              stringData = {
-                username = config.user;
-                database = config.database;
-                host = server.host;
-                httpPort = server.ports.http;
-                nativePort = server.ports.native;
-              };
-              inherit (sops) source;
-              inherit labels;
-              meta = secretMeta;
-            }
-          else
-            scope.mkSecretRef {
-              name = passwordDep.out.name;
-              keys = [
-                "username"
-                "password"
-              ];
-            };
+    builtins.seq _grantsCheck {
+      inherit (login) credentials;
+      bootstrapPassword = login.serverPassword;
 
-        # The user's password in the server's namespace, so the Job reads it
-        # by secretKeyRef: rendered from the same SOPS file as `credentials`,
-        # or written there by the site.
-        bootstrapPassword =
-          if fromSops then
-            backendScope.mkSecret {
-              name = "${serverSideName}-bootstrap-password";
-              keys = [ "password" ];
-              inherit (sops) source;
-              inherit labels;
-              meta = secretMeta;
-            }
-          else
-            backendScope.mkSecretRef {
-              name = "${serverSideName}-bootstrap-password";
-              keys = [ "password" ];
-            };
-
-        # Named after the user it creates, so that two instances that create
-        # the same user on this server fail the build as duplicates. The hash
-        # tells apart servers, and names that differ only in case or
-        # underscores. Kix accepts two objects with the same content, so the
-        # script starts with the instance it belongs to.
-        bootstrapFiles = backendScope.mkResource {
-          apiVersion = "v1";
-          kind = "ConfigMap";
-          name = lib.concatStringsSep "-" [
-            "clickhouse-user"
-            (lib.toLower (lib.replaceStrings [ "_" ] [ "-" ] config.user))
-            (builtins.substring 0 8 (
-              builtins.hashString "sha256" "${builtins.unsafeDiscardStringContext server.host}/${config.user}"
-            ))
-          ];
-          inherit labels;
-          data = {
-            "bootstrap.sh" = bootstrapScript;
-            "bootstrap.sql" = bootstrapSql;
-            "grants.sql" = grantsSql;
-          };
+      # Named after the user it creates, so that two instances that create
+      # the same user on this server fail the build as duplicates. The hash
+      # tells apart servers, and names that differ only in case or
+      # underscores. Kix accepts two objects with the same content, so the
+      # script starts with the instance it belongs to.
+      bootstrapFiles = backendScope.mkResource {
+        apiVersion = "v1";
+        kind = "ConfigMap";
+        name = lib.concatStringsSep "-" [
+          "clickhouse-user"
+          (lib.toLower (lib.replaceStrings [ "_" ] [ "-" ] config.user))
+          (builtins.substring 0 8 (
+            builtins.hashString "sha256" "${builtins.unsafeDiscardStringContext server.host}/${config.user}"
+          ))
+        ];
+        inherit labels;
+        data = {
+          "bootstrap.sh" = bootstrapScript;
+          "bootstrap.sql" = bootstrapSql;
+          "grants.sql" = grantsSql;
         };
+      };
 
-        schemaFiles =
-          if hasSchema then
-            backendScope.mkResource {
-              apiVersion = "v1";
-              kind = "ConfigMap";
-              name = "${serverSideName}-schema";
-              inherit labels;
-              data = config.schema;
-            }
-          else
-            null;
-
-        bootstrapMount = kix.mount.configMap self.bootstrapFiles {
-          mountPath = "/bootstrap";
-          readOnly = true;
-        };
-        schemaMount = kix.mount.configMap self.schemaFiles {
-          mountPath = "/schema";
-          readOnly = true;
-        };
-        # clickhouse-client keeps its history and scratch files under $HOME.
-        homeMount = kix.mount.emptyDir {
-          name = "home";
-          mountPath = "/home/clickhouse";
-          sizeLimit = "16Mi";
-        };
-
-        bootstrapJob =
-          {
-            name = "${serverSideName}-bootstrap";
+      schemaFiles =
+        if hasSchema then
+          backendScope.mkResource {
+            apiVersion = "v1";
+            kind = "ConfigMap";
+            name = "${serverSideName}-schema";
             inherit labels;
-            spec = {
-              backoffLimit = 10;
-              template = {
-                metadata = {
-                  inherit labels;
-                  # The deploy reruns the Job when its content or the content
-                  # of a Kix-built Secret or ConfigMap it reads changes. The
-                  # server is reached over the network, so its checksum
-                  # annotation reruns the Job when the server changes. An
-                  # imported server has no content hash.
-                  annotations = kix.checksums { server = clickhouse; };
+            data = config.schema;
+          }
+        else
+          null;
+
+      bootstrapMount = kix.mount.configMap self.bootstrapFiles {
+        mountPath = "/bootstrap";
+        readOnly = true;
+      };
+      schemaMount = kix.mount.configMap self.schemaFiles {
+        mountPath = "/schema";
+        readOnly = true;
+      };
+      # clickhouse-client keeps its history and scratch files under $HOME.
+      homeMount = kix.mount.emptyDir {
+        name = "home";
+        mountPath = "/home/clickhouse";
+        sizeLimit = "16Mi";
+      };
+
+      bootstrapJob =
+        {
+          name = "${serverSideName}-bootstrap";
+          inherit labels;
+          spec = {
+            backoffLimit = 10;
+            template = {
+              metadata = {
+                inherit labels;
+                # The deploy reruns the Job when its content or the content
+                # of a Kix-built Secret or ConfigMap it reads changes. The
+                # server is reached over the network, so its checksum
+                # annotation reruns the Job when the server changes. An
+                # imported server has no content hash.
+                annotations = kix.checksums { server = clickhouse; };
+              };
+              spec = {
+                restartPolicy = "OnFailure";
+                automountServiceAccountToken = false;
+                securityContext = {
+                  runAsNonRoot = true;
+                  runAsUser = 101;
+                  runAsGroup = 101;
+                  seccompProfile.type = "RuntimeDefault";
                 };
-                spec = {
-                  restartPolicy = "OnFailure";
-                  automountServiceAccountToken = false;
-                  securityContext = {
-                    runAsNonRoot = true;
-                    runAsUser = 101;
-                    runAsGroup = 101;
-                    seccompProfile.type = "RuntimeDefault";
-                  };
-                  containers = [
-                    {
-                      name = "bootstrap";
-                      image = kix.image.ref config.image;
-                      imagePullPolicy = config.image.pullPolicy;
-                      command = [
-                        "/bin/sh"
-                        "/bootstrap/bootstrap.sh"
-                      ];
-                      env = kix.mkEnvVars {
-                        HOME = "/home/clickhouse";
-                        CH_HOST = server.host;
-                        CH_REPLICA_HOSTS = lib.concatStringsSep " " server.replicaHosts;
-                        CH_PORT = server.ports.native;
-                        CH_ADMIN_USER = server.username;
-                        CH_ADMIN_PASSWORD = server.credentials.out.keyRef "password";
-                        NEW_PASSWORD = self.bootstrapPassword.out.keyRef "password";
+                containers = [
+                  {
+                    name = "bootstrap";
+                    image = kix.image.ref config.image;
+                    imagePullPolicy = config.image.pullPolicy;
+                    command = [
+                      "/bin/sh"
+                      "/bootstrap/bootstrap.sh"
+                    ];
+                    env = kix.mkEnvVars {
+                      HOME = "/home/clickhouse";
+                      CH_HOST = server.host;
+                      CH_REPLICA_HOSTS = lib.concatStringsSep " " server.replicaHosts;
+                      CH_PORT = server.ports.native;
+                      CH_ADMIN_USER = server.username;
+                      CH_ADMIN_PASSWORD = server.credentials.out.keyRef "password";
+                      NEW_PASSWORD = self.bootstrapPassword.out.keyRef "password";
+                    };
+                    resources = {
+                      requests = {
+                        cpu = "50m";
+                        memory = "128Mi";
                       };
-                      resources = {
-                        requests = {
-                          cpu = "50m";
-                          memory = "128Mi";
-                        };
-                        limits = {
-                          cpu = "500m";
-                          memory = "256Mi";
-                        };
+                      limits = {
+                        cpu = "500m";
+                        memory = "256Mi";
                       };
-                      securityContext = {
-                        runAsNonRoot = true;
-                        allowPrivilegeEscalation = false;
-                        readOnlyRootFilesystem = true;
-                        capabilities.drop = [ "ALL" ];
-                      };
-                    }
-                  ];
-                };
+                    };
+                    securityContext = {
+                      runAsNonRoot = true;
+                      allowPrivilegeEscalation = false;
+                      readOnlyRootFilesystem = true;
+                      capabilities.drop = [ "ALL" ];
+                    };
+                  }
+                ];
               };
             };
-          }
-          |> kix.withMounts [
-            self.bootstrapMount
-            self.schemaMount
-            self.homeMount
-          ]
-          |> backendScope.mkJob;
-
-        # The server's outputs with the bootstrap Job riding on every address,
-        # so whoever reads `out.host` waits for the database to exist.
-        ch = scope.forwardEdges clickhouse [ self.bootstrapJob ];
-
-        root = {
-          resource = self.credentials;
-          # The database is ready when its bootstrap has run, not when its
-          # Secret exists.
-          requires = [ self.bootstrapJob ];
-          out = {
-            inherit (self.ch) httpUrl nativeEndpoint host;
-            inherit (server) ports version replicas;
-            replicaHosts = map (scope.augmentEdge [ self.bootstrapJob ]) server.replicaHosts;
-            inherit (config) database privileges grants;
-            username = config.user;
-            credentials = self.credentials;
           };
+        }
+        |> kix.withMounts [
+          self.bootstrapMount
+          self.schemaMount
+          self.homeMount
+        ]
+        |> backendScope.mkJob;
+
+      # The server's outputs with the bootstrap Job riding on every address,
+      # so whoever reads `out.host` waits for the database to exist.
+      ch = scope.forwardEdges clickhouse [ self.bootstrapJob ];
+
+      root = {
+        resource = self.credentials;
+        # The database is ready when its bootstrap has run, not when its
+        # Secret exists.
+        requires = [ self.bootstrapJob ];
+        out = {
+          inherit (self.ch) httpUrl nativeEndpoint host;
+          inherit (server) ports version replicas;
+          replicaHosts = map (scope.augmentEdge [ self.bootstrapJob ]) server.replicaHosts;
+          inherit (config) database privileges grants;
+          username = config.user;
+          credentials = self.credentials;
         };
-      }
-    );
+      };
+    };
 }

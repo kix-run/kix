@@ -330,32 +330,6 @@ in
         else
           null;
 
-      # With a SOPS file Kix decrypts the password itself, so it renders the
-      # Secrets in both namespaces. Otherwise the site delivers both.
-      sops = if usesOwnerSecret then null else passwordDep.out.sops or null;
-      fromSops = sops != null;
-      passwordDep =
-        let
-          dep = kix.contracts.secret.helpers.use {
-            inherit scope;
-            arg = "password";
-            dep = password;
-            keys = [ "password" ];
-          };
-          declared = dep.out.keys or [ ];
-        in
-        builtins.seq _passwordCheck (
-          if usesOwnerSecret then
-            null
-          else if dep.out ? sops || builtins.elem "username" declared then
-            dep
-          else
-            scope.fail {
-              message = "deps.password resolved to secret \"${dep.out.name}\", which Kix does not fill from a SOPS file, so it is also the credentials Secret the app reads.";
-              fix = "Add `username` (equal to user, \"${userName}\") to that secret and to its keys, or use a packages.secret with a SOPS source.";
-            }
-        );
-
       # The cluster's namespace, for the role, the database, and the
       # password Secret the role reads.
       backendScope = scope.forService postgres;
@@ -369,15 +343,34 @@ in
         ${kix.keys.dbCluster} = cluster.clusterName;
       };
 
-      secretMeta = {
-        classification = "credential";
-        rotationPolicy = "manual";
-      };
-
-      # In the consumer's namespace. From a SOPS file, the deploy fills
-      # `password`. Otherwise the password dependency is the credentials.
-      credentials =
+      # Null when the owner's Secret of the cluster is the login.
+      login = builtins.seq _passwordCheck (
         if usesOwnerSecret then
+          null
+        else
+          kix.loginSecrets {
+            inherit scope password labels;
+            user = userName;
+            serverScope = backendScope;
+            values = {
+              database = dbName;
+              host = cluster.fqdn;
+              port = cluster.port;
+            };
+            # CloudNativePG reads a role's password from a basic-auth Secret
+            # whose `username` is the role name.
+            serverSecret = {
+              name = "${backendName}-role";
+              type = "kubernetes.io/basic-auth";
+              readBy = "CloudNativePG";
+            };
+          }
+      );
+
+      credentials =
+        if login != null then
+          login.credentials
+        else
           scope.mkSecretRef {
             name = application.secretName;
             type = "kubernetes.io/basic-auth";
@@ -386,66 +379,9 @@ in
               "password"
             ];
             requires = [ postgres ];
-          }
-        else if fromSops then
-          scope.mkSecret {
-            name = "${name}-credentials";
-            keys = [
-              "username"
-              "password"
-              "database"
-              "host"
-              "port"
-            ];
-            stringData = {
-              username = userName;
-              database = dbName;
-              host = cluster.fqdn;
-              port = cluster.port;
-            };
-            inherit (sops) source;
-            inherit labels;
-            meta = secretMeta;
-          }
-        else
-          scope.mkSecretRef {
-            name = passwordDep.out.name;
-            keys = [
-              "username"
-              "password"
-            ];
           };
 
-      # CloudNativePG reads a role's password from a basic-auth Secret
-      # whose `username` is the role name: rendered from the same SOPS file
-      # as `credentials`, or written there by the site.
-      rolePassword =
-        if usesOwnerSecret then
-          null
-        else if fromSops then
-          backendScope.mkSecret {
-            name = "${backendName}-role";
-            type = "kubernetes.io/basic-auth";
-            keys = [
-              "username"
-              "password"
-            ];
-            stringData = {
-              username = userName;
-            };
-            inherit (sops) source;
-            inherit labels;
-            meta = secretMeta;
-          }
-        else
-          backendScope.mkSecretRef {
-            name = "${backendName}-role";
-            type = "kubernetes.io/basic-auth";
-            keys = [
-              "username"
-              "password"
-            ];
-          };
+      rolePassword = if login == null then null else login.serverPassword;
 
       role =
         if usesOwnerSecret then
@@ -487,7 +423,7 @@ in
         };
       };
     in
-    builtins.seq passwordDep {
+    {
       inherit
         credentials
         rolePassword
