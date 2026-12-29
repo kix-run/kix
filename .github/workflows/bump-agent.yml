@@ -564,6 +564,9 @@ jobs:
       # result, the judge's own test has to show that the update works.
       - name: Check the bump is complete
         run: |
+          # An empty answer means that no whole test is needed, so a failing
+          # `git show` must stop this step.
+          set -o pipefail
           fail=0
           read -ra dirs <<<"$DIRS"
           result=()
@@ -950,11 +953,11 @@ jobs:
 
           # Create the commits through the API, so GitHub signs them.
           python3 "$RUNNER_TEMP/push-signed.py" "$GITHUB_REPOSITORY" "$BRANCH" "$BASE"
-          number=$(jq -n --arg title "Update $PACKAGE to $TARGET" --arg head "$BRANCH" \
+          opened=$(jq -n --arg title "Update $PACKAGE to $TARGET" --arg head "$BRANCH" \
               --rawfile body "$RUNNER_TEMP/body.md" \
               '{title: $title, head: $head, base: "main", body: $body}' \
-            | api POST pulls | jq -r '.number')
-          echo "Opened $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$number"
+            | api POST pulls)
+          echo "Opened $(jq -r .html_url <<<"$opened")"
 
   retry:
     needs: [agent, verify, judge, verdict]

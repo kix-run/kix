@@ -156,6 +156,7 @@ run "change records valid" scripts/change-records.py check
 # Nix files the bump changed, with the tools from this flake's locked
 # nixpkgs. Another nixfmt version formats some files differently.
 mapfile -d '' changed_nix < <(git diff -z --name-only --diff-filter=AM "$base" HEAD -- '*.nix' ':!docs/src/snippets/**')
+wait "$!" || { say FAIL "git could not list the Nix files the bump changed"; fail=1; }
 if [ "${#changed_nix[@]}" -gt 0 ]; then
   run "nix files formatted" "${nix[@]}" shell --inputs-from . nixpkgs#nixfmt -c nixfmt --check "${changed_nix[@]}"
   run "no dead nix code" "${nix[@]}" run --inputs-from . nixpkgs#deadnix -- --fail --no-lambda-pattern-names "${changed_nix[@]}"
