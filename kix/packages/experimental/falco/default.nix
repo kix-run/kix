@@ -615,7 +615,7 @@ in
           FalcoDown = {
             expr = "up{${scoped}} == 0";
             "for" = "5m";
-            severity = "critical";
+            severity = "warning";
             summary = "A Falco agent is down.";
             description = "Prometheus has not scraped Falco at {{ $labels.instance }} for 5 minutes, so system calls on that node may go unwatched.";
           };
