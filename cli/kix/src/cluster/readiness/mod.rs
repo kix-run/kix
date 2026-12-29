@@ -365,8 +365,8 @@ impl ReadySince {
 ///
 /// * **Idle progress timeout** (`timeout` argument): the maximum time to wait
 ///   without observing any progress in the resource's status. The progress
-///   fingerprint combines the readiness message, `observedGeneration`, and
-///   pod-level state (phases, restart counts, and waiting reasons). Whenever
+///   fingerprint combines the readiness message, the status without its times,
+///   and pod-level state (phases, restart counts, and waiting reasons). Whenever
 ///   the fingerprint changes between polls, this timer resets so a slow but
 ///   actively rolling Deployment does not time out.
 /// * **Total limit** ([`total_limit`], 5 minutes, or `timeout` when that is

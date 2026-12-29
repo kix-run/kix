@@ -577,7 +577,6 @@ in
                     )
                   ];
                 };
-                requires = [ self.installation ];
               }
             else
               null;

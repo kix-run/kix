@@ -359,7 +359,6 @@ in
                 )
               ];
             };
-            requires = [ self.pooler ];
           }
         else
           null;

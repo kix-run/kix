@@ -49,6 +49,10 @@ minutes for each resource, or as long as `--timeout` when that is longer.
 Increase it for resources whose normal startup takes longer, such as a database
 restore or a large image pull.
 
+Any change in an object's `status` counts as progress, unless only a time in it
+is new. For example, an operator that updates a database one replica at a time
+and counts the finished replicas in `status` makes progress with each replica.
+
 A Deployment, StatefulSet, or DaemonSet is ready when Kubernetes counts its
 pods as available. A pod counts as available once it has been ready for the
 workload's `spec.minReadySeconds`. A container with no readiness or startup
