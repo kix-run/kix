@@ -128,7 +128,7 @@
 # Upgrades: from 0.11.23, an InfisicalPushSecret with `updatePolicy: None`
 # never changes a key that already exists in Infisical. 0.11.22 overwrote the
 # keys the resource had created, so it replaced a generated password at each
-# operator start. Without `updatePolicy` the operator still overwrites the
+# operator start and resync. Without `updatePolicy` the operator still overwrites the
 # keys the resource created. Upstream states no upgrade path. The release
 # changes no CRD and no RBAC rule. Tested on kind from 0.11.22 against a
 # self-hosted Infisical: 0.11.23 reconciled the InfisicalAuth,
