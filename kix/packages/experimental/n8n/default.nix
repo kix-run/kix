@@ -257,18 +257,18 @@ in
     network.intents.workflows.egress = [ { to = "world"; } ];
   };
 
-  deps.database.assertions = kix.contracts.postgresDatabase.assertions;
+  deps.database.contract = kix.contracts.postgresDatabase;
 
   # n8n has no Sentinel client, and with Sentinel the valkey Service also
   # routes to read-only replicas, so n8n asks its valkey for a standalone
   # pod.
   deps.redis = {
     config.sentinel.enabled = false;
+    contract = kix.contracts.redis;
     # An import is not reached by the injection above.
     assertions =
       dep:
-      kix.contracts.redis.assertions dep
-      ++ lib.optional (kix.contracts.redis.helpers.usesSentinel dep) {
+      lib.optional (kix.contracts.redis.helpers.usesSentinel dep) {
         assertion = false;
         message = "n8n needs a standalone valkey with one pod: it has no Sentinel client, so its queue writes would reach read-only replicas through the valkey Service. Wire a valkey with sentinel.enabled = false.";
       };

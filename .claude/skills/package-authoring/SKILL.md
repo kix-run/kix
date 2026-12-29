@@ -286,7 +286,7 @@ the defaults fails there.
   A contract's own functions sit under its `helpers`, and its option schema
   under `options` (`options.oidc = kix.contracts.oidc.options { ... }`,
   `options.mail = kix.contracts.smtp.options`). Consumers hold the
-  dependency with `assertions`, providers pass `root.out` through `check`
+  dependency with `deps.<x>.contract`, providers pass `root.out` through `check`
   (D30; pattern table, "Contracts").
 - A contract that more than one package shares is a file in
   `kix/contracts/`: `stable/<name>.nix`, or `experimental/<name>.nix` for one
@@ -335,7 +335,7 @@ the defaults fails there.
   the instance's own value.
 - A package that requires PostgreSQL extensions sets `deps.database =
   kix.contracts.postgresDatabase.helpers.requestExtensions [ ... ]`, which
-  populates `config.extensions` and `assertions`. Never set an exact `version`
+  sets `contract`, `config.extensions`, and `assertions`. Never set an exact `version`
   on a request (the database server chooses the installed version, and the
   request has no `version` option). When upstream requires specific extension
   versions, set `minVersion` (inclusive), `belowVersion` (exclusive), and
@@ -438,8 +438,7 @@ pattern table has each form.
   `kix.contracts.smtp.helpers.settings`, and
   `kix.contracts.oidc.helpers.client`). Pass `scope` to `<contract>.check`,
   `<contract>.require`, `<contract>.requireAs`, and
-  `kix.contracts.redis.helpers.requirePlaintext`, and pass only the
-  dependency to `<contract>.assertions`, so errors report the instance and
+  `kix.contracts.redis.helpers.requirePlaintext`, so errors report the instance and
   package automatically (Pr9).
 - Check what happens when the instance is removed. If another component on
   the cluster still reads an object and deleting it would break the cluster,
@@ -764,7 +763,7 @@ that each file and text exists.
 | Migrations at start: Recreate, deadline from `startupSeconds`, probes | `metabase#startupSeconds` |
 | Config injection into a dependency | `metabase#config.extensions`; `stackgres-database#deps.postgres.config`; `cnpg-database#helpers.requests` |
 | PostgreSQL extension requests with version ranges (`requestExtensions`) | `immich#requiredExtensions` |
-| Contracts: consumer `assertions`, provider `check` | `metabase#postgresDatabase.assertions`; `stackgres-database#postgresDatabase.check`; `keycloak#postgresDatabase.assertions`; `tempo#otlpEndpoint.check` |
+| Contracts: consumer `deps.<x>.contract`, provider `check` | `metabase#contract`; `stackgres-database#postgresDatabase.check`; `keycloak#deps.database.contract`; `tempo#otlpEndpoint.check` |
 | `pick` as an option default with `defaultText` | `cnpg-cluster/options.nix#pick` |
 | `pick` inline, header names the instance override (O19) | `keycloak#pick` |
 | `atLeast` | `valkey#atLeast` |

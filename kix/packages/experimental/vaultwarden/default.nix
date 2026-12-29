@@ -130,7 +130,7 @@ in
     owner = "app-team";
   };
 
-  deps.database.assertions = kix.contracts.postgresDatabase.assertions;
+  deps.database.contract = kix.contracts.postgresDatabase;
 
   # Vaultwarden ignores a boolean it cannot read and uses its own default.
   # For SIGNUPS_ALLOWED that is true, while the package sets false.

@@ -4,7 +4,7 @@
 # ElastiCache. Consumers take it as their `redis` dependency.
 #
 # Provider packages call `check`, which requires every field. Consumers
-# validate their dependency with `assertions`, which requires only the
+# validate their dependency with `deps.<name>.contract`, which requires only the
 # `required` fields.
 {
   lib,

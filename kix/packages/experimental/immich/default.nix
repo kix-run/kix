@@ -151,19 +151,6 @@ let
     "pg_trgm"
   ];
 
-  # A kix.mkImport stand-in publishes only the `out` fields its author
-  # wrote, so a missing one fails here with the fields that dependency needs.
-  importFields = {
-    database = "out.host, out.port, out.database, and out.credentials";
-    machineLearning = "out.fqdn and out.port";
-  };
-  depOut =
-    depName: dep: field:
-    dep.out.${field} or (scope.fail {
-      message = "deps.${depName} publishes no out.${field}.";
-      fix = "An import standing in for it sets ${importFields.${depName}}.";
-    });
-
   # Immich also reads each setting of its config file from an environment
   # variable, which overrides the file. Return the variable's name for a
   # settings path: [ "oauth" "issuerUrl" ] gives IMMICH_CONFIG_OAUTH_ISSUER_URL.
@@ -228,7 +215,16 @@ in
   deps = {
     database = kix.contracts.postgresDatabase.helpers.requestExtensions requiredExtensions;
 
-    redis.assertions = kix.contracts.redis.assertions;
+    machineLearning.instanceOf = {
+      package = "experimental.immich-machine-learning";
+      reads = [
+        "fqdn"
+        "port"
+      ];
+      otherwise = "An import whose `out` sets `fqdn` and `port` works too.";
+    };
+
+    redis.contract = kix.contracts.redis;
 
     storage.warnings =
       dep:
@@ -435,15 +431,13 @@ in
               fix = "Set image.tag to the same release on both instances.";
             }
           else
-            "http://${depOut "machineLearning" machineLearning "fqdn"}:${
-              toString (depOut "machineLearning" machineLearning "port")
-            }";
+            "http://${machineLearning.out.fqdn}:${toString machineLearning.out.port}";
 
         # The database assertion guarantees vchord whenever the dependency
         # publishes `out.extensions`. A database that publishes none (an
         # external server) gets no setting, and Immich detects the extension.
         vectorExtension = if database.out ? extensions then "vectorchord" else null;
-        dbCreds = (depOut "database" database "credentials").out;
+        dbCreds = database.out.credentials.out;
 
         # With Sentinel on, the valkey Service also routes to read-only
         # replicas, so the server finds the primary through Sentinel. Immich
@@ -585,9 +579,9 @@ in
           owned = [
             {
               vars = {
-                DB_HOSTNAME = depOut "database" database "host";
-                DB_PORT = toString (depOut "database" database "port");
-                DB_DATABASE_NAME = depOut "database" database "database";
+                DB_HOSTNAME = database.out.host;
+                DB_PORT = toString database.out.port;
+                DB_DATABASE_NAME = database.out.database;
                 DB_USERNAME = dbCreds.keyRef "username";
                 DB_PASSWORD = dbCreds.keyRef "password";
               }

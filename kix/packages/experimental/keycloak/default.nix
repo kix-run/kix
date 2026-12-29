@@ -274,7 +274,7 @@ in
     };
   };
 
-  deps.database.assertions = kix.contracts.postgresDatabase.assertions;
+  deps.database.contract = kix.contracts.postgresDatabase;
 
   inherit (themes) warnings assertions;
 

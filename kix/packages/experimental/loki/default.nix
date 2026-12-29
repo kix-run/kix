@@ -672,7 +672,7 @@ in
 
   options = import ./options.nix { inherit lib kix release; };
 
-  deps.s3Bucket.assertions = kix.contracts.s3Bucket.assertions;
+  deps.s3Bucket.contract = kix.contracts.s3Bucket;
 
   build = [
     (

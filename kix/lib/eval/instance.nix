@@ -55,7 +55,7 @@ let
     callBuild
     ;
   inherit (import_) evaluateImportInstance;
-  inherit (import ./instance-of.nix { inherit lib; }) checkInstanceOf;
+  inherit (import ./dependency-checks.nix { inherit lib; }) checkDependency;
   inherit (import ../core/resource.nix { inherit lib; }) resourcesIn;
   availabilityLib = import ../core/availability.nix { inherit lib; };
   availabilityChecks = import ./availability.nix { inherit lib; };
@@ -275,7 +275,7 @@ in
 
         resolvedDeps = lib.mapAttrs (
           arg: r:
-          checkInstanceOf {
+          checkDependency {
             scope = scope';
             enrichment = depsEnrichment;
           } arg (depValue allInstances r)

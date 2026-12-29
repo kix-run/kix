@@ -3,7 +3,7 @@
 # (`kix.contracts.postgresDatabase`).
 #
 # Provider packages call `check`, which requires every field. Consumers
-# validate their `database` dependency with `assertions`, which requires only
+# validate their `database` dependency with `deps.<name>.contract`, which requires only
 # the `required` fields so a `kix.mkImport` stand-in only needs to publish the
 # connection fields.
 #
@@ -336,11 +336,12 @@ let
         );
 
       # Return the `deps.database` attrset for a consumer that needs the
-      # extensions in `list`: the `config.extensions` request, and
+      # extensions in `list`: the contract, the `config.extensions` request, and
       # `assertions` that check the contract's fields, the request itself,
       # and, where the database publishes `out.extensions`, every requested
       # name and each stated version against its range.
       requestExtensions = list: {
+        inherit contract;
         config.extensions = list;
         assertions =
           dep:

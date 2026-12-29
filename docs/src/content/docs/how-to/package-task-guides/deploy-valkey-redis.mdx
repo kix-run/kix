@@ -179,7 +179,7 @@ Applications take it as their `redis` dependency and read these fields:
 | `out.sentinel` | `null`, or with Sentinel `{ port = "26379"; primarySet = "primary"; }` |
 
 A package checks the dependency with
-`deps.redis.assertions = dep: kix.contracts.redis.assertions who dep;`.
+`deps.redis.contract = kix.contracts.redis;`.
 
 An application in Valkey's namespace gets the instance by itself. An
 application in another namespace names it, see the next section.
@@ -198,11 +198,11 @@ refuses one that runs Sentinel anyway, such as an import:
 
 ```nix title="package default.nix"
 deps.redis = {
+  contract = kix.contracts.redis;
   config.sentinel.enabled = false;
   assertions =
     dep:
-    kix.contracts.redis.assertions who dep
-    ++ lib.optional (kix.contracts.redis.helpers.usesSentinel dep) {
+    lib.optional (kix.contracts.redis.helpers.usesSentinel dep) {
       assertion = false;
       message = "this package has no Sentinel client; set sentinel.enabled = false on the valkey instance.";
     };

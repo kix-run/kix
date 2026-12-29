@@ -240,7 +240,7 @@ in
     database = {
       # Plausible's first PostgreSQL migration runs CREATE EXTENSION citext.
       config.extensions = [ "citext" ];
-      assertions = kix.contracts.postgresDatabase.assertions;
+      contract = kix.contracts.postgresDatabase;
     };
 
     clickhouseDatabase = {

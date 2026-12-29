@@ -76,7 +76,7 @@ let
         description = "PostgreSQL consumer stand-in";
         owner = "app-team";
       };
-      deps.database.assertions = kix.contracts.postgresDatabase.assertions;
+      deps.database.contract = kix.contracts.postgresDatabase;
       build =
         { self, database, ... }:
         {

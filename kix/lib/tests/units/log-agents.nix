@@ -518,27 +518,12 @@ in
       )
     }";
 
-  # A loki dependency without out.serviceUrl has no push address, and the
-  # package says so instead of rendering an empty endpoint.
+  # A loki dependency without out.serviceUrl has no push address.
   log-agents-loki-logs-loki-without-service-url =
-    let
+    evalFails (lokiLogsCluster {
       loki = eval.mkImport { out.fqdn = "loki.example"; };
-      message =
-        (vectorConfigOf "loki-logs" (lokiLogsCluster {
-          package = rendering lokiLogsDir;
-          rendered = true;
-          inherit loki;
-        })).sinks.loki.endpoint.thrown or null;
-    in
-    (
-      evalFails (lokiLogsCluster {
-        inherit loki;
-      })
-      && message != null
-      && lib.hasInfix "deps.loki resolved to an instance with no out.serviceUrl" message
-      && lib.hasInfix "Point deps.loki at a loki instance." message
-    )
-    || throw "loki-logs deps.loki guard: ${builtins.toJSON message}";
+    })
+    || throw "loki-logs takes a loki dependency without out.serviceUrl";
 
   # A priority-class dependency names the pods' class and adds the
   # PriorityClass to the DaemonSet's depends-on annotation.

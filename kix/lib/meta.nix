@@ -478,6 +478,11 @@ rec {
             acc: depName: enrichment:
             let
               dep = resolvedDeps.${depName} or null;
+              # The package's own assertions read an `out` that meets the
+              # contract, so a broken contract is reported alone.
+              broken = lib.optionals (enrichment ? contract) (
+                builtins.filter (a: !a.assertion) (enrichment.contract.assertions dep)
+              );
             in
             if dep == null then
               acc
@@ -491,7 +496,10 @@ rec {
                 assertions =
                   acc.assertions
                   ++ map (aboutDependency depName) (
-                    if enrichment ? assertions then enrichment.assertions dep else [ ]
+                    if broken != [ ] then
+                      broken
+                    else
+                      lib.optionals (enrichment ? assertions) (enrichment.assertions dep)
                   );
               }
           )

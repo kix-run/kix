@@ -540,12 +540,12 @@ in
       fix = "Wire deps.pullonlyGateway to a different Gateway for the pull-only host, and keep the full Harbor's Gateway (deps.gateway) off the internet.";
     };
 
-  deps.database.assertions = kix.contracts.postgresDatabase.assertions;
-  deps.redis.assertions = kix.contracts.redis.assertions;
+  deps.database.contract = kix.contracts.postgresDatabase;
+  deps.redis.contract = kix.contracts.redis;
+  deps.s3Bucket.contract = kix.contracts.s3Bucket;
   deps.s3Bucket.assertions =
     dep:
-    kix.contracts.s3Bucket.assertions dep
-    ++ lib.optional ((dep.out.expireAfterDays or null) != null) {
+    lib.optional ((dep.out.expireAfterDays or null) != null) {
       assertion = false;
       message = "The bucket in deps.s3Bucket deletes every object ${toString dep.out.expireAfterDays} days after it was written. The registry keeps each image layer and manifest in the bucket until Harbor's garbage collection deletes it, and new images reuse old layers, so images would stop pulling.";
       fix = "Turn off expiry on that bucket (on garage-bucket, remove lifecycle.expireAfterDays). To remove old images, use Harbor's tag retention rules and garbage collection.";

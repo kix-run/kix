@@ -43,7 +43,7 @@ in
     description = "Client that writes to a Valkey with Sentinel and records what it confirmed";
     owner = "app-team";
   };
-  deps.redis.assertions = contract.assertions;
+  deps.redis.contract = contract;
   build =
     {
       self,
