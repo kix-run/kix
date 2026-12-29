@@ -44,6 +44,13 @@
 #     valkey-password = { package = packages.secret; aliases = [ "valkeyPassword" ]; config.stringData.password = "<password>"; };
 #   };
 #
+# The first person to open Immich becomes its administrator. Create the administrator before
+# you add the route: deploy with
+# `partsOverlays = [ (_: _: _: { route = null; }) ];` on the instance, and open
+# Immich through `kubectl port-forward -n <namespace> svc/<instance>-server 2283`.
+# Then remove the overlay. `env.IMMICH_ALLOW_SETUP = "false"` keeps the setup
+# closed from then on.
+#
 # `out`: the `<instance>-server` Service on port 2283, and `version`, the
 # Immich release `image.tag` names. The public URL is the instance's
 # `exposure` part.

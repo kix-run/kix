@@ -192,17 +192,32 @@ let
       };
   };
 
-  # The stack under the stub enforcer, with `scrapedApp` in `apps`.
+  # The stack under the stub enforcer, with `scrapedApp` in `apps`, and with
+  # prometheus-default-rules when `defaultRules` is its config.
   netpolStack =
-    args:
+    {
+      defaultRules ? null,
+      ...
+    }@args:
     vmCluster (
-      args
+      removeAttrs args [ "defaultRules" ]
       // {
         extra = [
           { instances.dns = baseInstances.instances.dns; }
           netpolOn
           { instances.apps.web.package = scrapedApp; }
-        ];
+        ]
+        ++ lib.optional (defaultRules != null) (
+          { ref, ... }:
+          {
+            namespaces.kube-system = { };
+            instances.monitoring.default-rules = {
+              package = import ../../../packages/experimental/prometheus-default-rules;
+              deps.prometheusOperator = ref.monitoring.vm-operator;
+              config = defaultRules;
+            };
+          }
+        );
       }
     );
   cnps = cluster: ofKind "CiliumNetworkPolicy" (manifests cluster);
@@ -261,7 +276,6 @@ in
       wide != null
       && lib.all selects (lib.attrValues wide)
       && hasAll [
-        "VMStorageDown"
         "VMInsertDown"
         "VMStorageReplicationLost"
         "VMInsertIncompleteReplication"
@@ -642,6 +656,62 @@ in
         notify
         am
       ]
+    }";
+
+  # prometheus-default-rules with this operator reads three paths of every
+  # node through VMNodeScrapes, with the labels its rules match, and the
+  # scrape policy opens the kubelet's port. It leaves out the rules about
+  # prometheus-operator, and the Watchdog that victoria-metrics-alert has.
+  victoria-metrics-default-rules =
+    let
+      with' =
+        config:
+        netpolStack {
+          alertConfig = { };
+          defaultRules = config;
+        };
+      cluster = with' { };
+      scrapes = ofKind "VMNodeScrape" (manifests cluster);
+      rules = map (m: m.metadata.name) (ofKind "PrometheusRule" (manifests cluster));
+      general = builtins.toJSON (byName "default-rules-general.rules" (manifests cluster));
+      labelsOf =
+        s:
+        builtins.listToAttrs (
+          map (r: lib.nameValuePair r.targetLabel r.replacement) (
+            builtins.filter (r: r ? replacement) s.spec.relabelConfigs
+          )
+        );
+      nodeEgress =
+        c: builtins.filter (r: r.stubRule == "host-network-egress") (scrapeEgress c).spec.egress;
+      noPort = with' { monitors.kubelet.enabled = false; };
+    in
+    (
+      map (s: s.spec.path or "/metrics") scrapes == [
+        "/metrics/cadvisor"
+        "/metrics"
+        "/metrics/probes"
+      ]
+      && lib.all (s: s.spec.port == "10250" && s.spec ? relabelConfigs) scrapes
+      && lib.all (
+        s:
+        labelsOf s == {
+          job = "kubelet";
+          namespace = "kube-system";
+        }
+      ) scrapes
+      && map portsOf (nodeEgress cluster) == [ [ 10250 ] ]
+      && nodeEgress noPort == [ ]
+      && !(builtins.any (lib.hasInfix "VMNodeScrape") (warningsOf cluster))
+      && builtins.elem "default-rules-kubernetes-apps" rules
+      && !(builtins.elem "default-rules-prometheus-operator" rules)
+      && lib.hasInfix "TargetDown" general
+      && !(lib.hasInfix "Watchdog" general)
+    )
+    || throw "default rules: ${
+      show {
+        inherit rules;
+        egress = scrapeEgress cluster;
+      }
     }";
 
   # Targets Kix does not read are named in a warning.

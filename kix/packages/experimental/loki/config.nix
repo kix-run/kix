@@ -181,9 +181,15 @@ let
           # finds on the claim there at start (pkg/compactor/compactor.go).
           deletion_marker_object_store_prefix = "deletion-markers/";
         };
-        query_range.results_cache.cache.embedded_cache = {
-          enabled = true;
-          max_size_mb = 100;
+        # The answers to log and metric queries, and beside them those about
+        # index statistics, volumes, series, and labels. Each of the five
+        # kinds has a cache of this size in memory.
+        query_range = {
+          cache_results = true;
+          results_cache.cache.embedded_cache = {
+            enabled = true;
+            max_size_mb = 50;
+          };
         };
         # Grafana's Logs Drilldown app reads detected patterns from here.
         pattern_ingester.enabled = true;

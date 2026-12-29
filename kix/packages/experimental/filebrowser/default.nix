@@ -97,7 +97,9 @@ in
       pullPolicy = null;
     };
     # Upstream publishes no chart or resource guidance. An idle instance
-    # holds about 15 MiB; the limits leave room for archive downloads.
+    # holds about 15 MiB. The limit is for previews: File Browser decodes
+    # whole photos, two at a time (FB_IMAGE_PROCESSORS below), and eight
+    # upright 48-megapixel photos took up to 771 MiB.
     resources = kix.options.resources {
       requests = {
         cpu = "10m";
@@ -105,7 +107,7 @@ in
       };
       limits = {
         cpu = "500m";
-        memory = "256Mi";
+        memory = "1Gi";
       };
     };
     ingress = kix.options.ingress;
@@ -184,6 +186,16 @@ in
             name = "FB_ROOT";
             value = "/data/files";
           }
+          {
+            name = "FB_TOKEN_EXPIRATION_TIME";
+            value = config.tokenExpirationTime;
+          }
+          # How many photos it decodes at a time. With its default of 4, it
+          # ran out of 1Gi.
+          {
+            name = "FB_IMAGE_PROCESSORS";
+            value = "2";
+          }
         ];
 
         securityContext = {
@@ -247,8 +259,7 @@ in
                 if [ ! -f "$FB_DATABASE" ]; then
                   filebrowser config init
                 fi
-                filebrowser config set --disableExec --root="$FB_ROOT" \
-                  --tokenExpirationTime=${lib.escapeShellArg config.tokenExpirationTime}
+                filebrowser config set --disableExec --root="$FB_ROOT"
               ''
               + lib.concatStrings (lib.imap0 syncUser userNames)
             )
@@ -267,6 +278,16 @@ in
         // lib.optionalAttrs (config.image.pullPolicy != null) {
           imagePullPolicy = config.image.pullPolicy;
         };
+
+        # File Browser answers 404 until its root folder exists.
+        createRootContainer = removeAttrs syncUsersContainer [ "env" ] // {
+          name = "create-root";
+          command = [
+            "mkdir"
+            "-p"
+            "/data/files"
+          ];
+        };
       in
       {
         deployment =
@@ -274,13 +295,21 @@ in
             name = name;
             spec = {
               replicas = 1;
+              template.spec.automountServiceAccountToken = false;
               # The database is a bolt file that one process locks; a
               # rolling update's second pod times out waiting for it.
               strategy.type = "Recreate";
               selector.matchLabels = scope.selectorLabels;
               # Kubernetes default: filebrowser documents no shutdown drain.
               template.spec.terminationGracePeriodSeconds = 30;
-              template.spec.initContainers = lib.optional (userNames != [ ]) syncUsersContainer;
+              # A new volume's top folder can belong to root.
+              template.spec.securityContext = {
+                fsGroup = 1000;
+                fsGroupChangePolicy = "OnRootMismatch";
+              };
+              template.spec.initContainers = [
+                (if userNames != [ ] then syncUsersContainer else createRootContainer)
+              ];
               template.spec.containers = [
                 (
                   {
@@ -342,6 +371,12 @@ in
         };
       }
     )
-    (kix.expose { service = "service"; })
+    (kix.expose {
+      service = "service";
+      # Uploads arrive in parts of 10 MB, and ingress-nginx accepts 1 MB.
+      defaultAnnotations."nginx.ingress.kubernetes.io/proxy-body-size" = "0";
+      # A download can take longer than Envoy's default of 15 seconds.
+      timeouts.request = "0s";
+    })
   ];
 }

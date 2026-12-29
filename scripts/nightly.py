@@ -28,6 +28,7 @@ semver refuses a numeric identifier with a leading zero, such as `0830`.
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import re
 import subprocess
@@ -144,7 +145,10 @@ def decide(stamp: str, once_a_day: bool = False) -> dict:
     tags = _tags()
 
     # Every nightly is committed to the one branch `nightly`, so a new one
-    # would move that branch under a build that is still running.
+    # would move that branch under a build that is still running. GitHub can
+    # lose a run and keep it "queued" for ever, and no build takes 12 hours.
+    now = datetime.datetime.strptime(stamp, "%Y%m%d%H%M")
+    since = now - datetime.timedelta(hours=12)
     building = json.loads(
         _run(
             "gh",
@@ -156,6 +160,8 @@ def decide(stamp: str, once_a_day: bool = False) -> dict:
             "nightly",
             "--limit",
             "20",
+            "--created",
+            f">={since:%Y-%m-%dT%H:%M}:00Z",
             "--json",
             "status,url",
         )

@@ -151,6 +151,7 @@ in
             # must roll the pods.
             template.metadata.annotations."checksum/config" = self.configmap.out.contentHash;
             template.spec = {
+              automountServiceAccountToken = false;
               # nginx drains open connections on the image's SIGQUIT stop
               # signal; the Kubernetes default bounds that wait.
               terminationGracePeriodSeconds = 30;

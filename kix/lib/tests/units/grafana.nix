@@ -4,6 +4,10 @@
 
 {
   lib,
+  eval,
+  evalFails,
+  manifests,
+  storageClassImport,
   ...
 }:
 
@@ -17,9 +21,12 @@ let
     self = ../../../..;
     kixlib = helpers.loadCaught ../../vocab { inherit lib; };
   };
-  failedOf =
-    config:
-    (evalCaught.buildCluster {
+  # Return a cluster with one Grafana, and the instances of `beside` next to
+  # it.
+  clusterWith = clusterFrom evalCaught;
+  clusterFrom =
+    evaluator: beside: config:
+    evaluator.buildCluster {
       name = "test";
       modules = [
         {
@@ -36,10 +43,12 @@ let
                 admin-password = "pw";
               };
             };
-          };
+          }
+          // beside;
         }
       ];
-    }).diagnostics.failedAssertions;
+    };
+  failedOf = config: (clusterWith { } config).diagnostics.failedAssertions;
 in
 {
   # Grafana 13.4.1 ignores the frontend sandbox list, so a non-empty one is
@@ -89,4 +98,62 @@ in
       && variable null == [ ]
     )
     || throw "frontend sandbox: ${builtins.toJSON found}";
+
+  # `grafanaSecretKey` sets the key of both of Grafana's stores, restarts the
+  # pod when it changes, and refuses the same settings elsewhere. An instance
+  # with `storage` and no key warns.
+  grafana-secret-key =
+    let
+      storage = {
+        storage = {
+          package = import ../../../packages/stable/persistent-volume-claim;
+          config = {
+            size = "1Gi";
+            storageClassName = "standard";
+          };
+        };
+        standard-class = storageClassImport "standard";
+      };
+      key = value: {
+        grafana-secret-key = {
+          package = import ../../../packages/stable/secret;
+          aliases = [ "grafanaSecretKey" ];
+          config.stringData.key = value;
+        };
+      };
+      podOf =
+        cluster:
+        (lib.findFirst (m: m.kind == "Deployment" && m.metadata.name == "grafana") null (manifests cluster))
+        .spec.template;
+      settingsOf =
+        cluster:
+        builtins.listToAttrs (
+          map (e: lib.nameValuePair e.name (e.value or e.valueFrom.secretKeyRef))
+            (lib.findFirst (c: c.name == "grafana") null (podOf cluster).spec.containers).env
+        );
+      warnsOf =
+        beside: config:
+        builtins.any (w: w.rule == "package.grafana.defaultSecretKey")
+          (clusterWith beside config).instances.monitoring.grafana._diagnostics.warnings;
+      refused = config: evalFails (clusterFrom eval (key "a") config);
+      with' = settingsOf (clusterWith (key "a") { });
+      hashOf =
+        value: (podOf (clusterWith (key value) { })).metadata.annotations."checksum/grafana-secret-key";
+    in
+    (
+      with'.GF_SECURITY_SECRET_KEY == {
+        name = "grafana-secret-key";
+        key = "key";
+      }
+      && with'.GF_SECRETS_MANAGER_ENCRYPTION_SECRET_KEY_V1_SECRET_KEY == with'.GF_SECURITY_SECRET_KEY
+      && !(settingsOf (clusterWith { } { }) ? GF_SECURITY_SECRET_KEY)
+      && hashOf "a" != hashOf "b"
+      && refused { env.GF_SECURITY_SECRET_KEY = "b"; }
+      && refused { settings.security.secret_key = "b"; }
+      && warnsOf storage { }
+      && !warnsOf storage { settings.security.secret_key = "b"; }
+      && !warnsOf (storage // key "a") { }
+      && !warnsOf { } { }
+    )
+    || throw "grafanaSecretKey: ${builtins.toJSON with'}";
 }

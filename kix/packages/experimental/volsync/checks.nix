@@ -25,6 +25,10 @@ rec {
     builtins.match "@(annually|yearly|monthly|weekly|daily|hourly)" s != null
     || builtins.match "${cronField}( ${cronField}){4}" s != null;
 
+  # Whether the arguments say which snapshots to keep.
+  setsRetention =
+    extraSpec: lib.any (v: v != null) (builtins.attrValues (extraSpec.restic.retain or { }));
+
   # The first problem with mkReplicationSource's arguments, or null.
   replicationSourceProblem =
     {

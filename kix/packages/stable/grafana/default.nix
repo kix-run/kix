@@ -11,9 +11,15 @@
 # Dependencies:
 #   grafanaAdmin (required)      Secret with keys `admin-user` and
 #                                `admin-password`. The sidecars use it to tell
-#                                Grafana to reload. A `secret` change restarts
-#                                the pod; a `secret-ref` has no content hash,
-#                                so a rotated password takes effect on restart.
+#                                Grafana to reload. See "The administrator's
+#                                password" to change it.
+#   grafanaSecretKey (optional)  Secret with key `key`, which encrypts the
+#                                passwords in Grafana's database. Generate it
+#                                once with `openssl rand -hex 32`. Without it
+#                                Grafana uses its default key, and the build
+#                                warns when `storage` is wired. See "The
+#                                encryption key" to add it to an instance that
+#                                exists.
 #   storage (optional)           Claim for /var/lib/grafana (SQLite database
 #                                and plugins). Defaults to an emptyDir.
 #   prometheusServer (optional)  Default Prometheus datasource (`out.serviceUrl`).
@@ -49,7 +55,42 @@
 #       config.source = ./secrets/grafana-admin.sops.yaml;
 #       config.keys = [ "admin-user" "admin-password" ];
 #     };
+#     grafana-secret-key = {
+#       package = packages.secret;
+#       aliases = [ "grafanaSecretKey" ];
+#       config.source = ./secrets/grafana-secret-key.sops.yaml;
+#       config.keys = [ "key" ];
+#     };
 #   };
+#
+# The administrator's password: Grafana reads it from the Secret only when it
+# creates its database. With `storage`, a changed password also has to go into
+# that database, or the old one stays valid and the sidecars cannot make
+# Grafana reload. Change the Secret, wait until the pod runs with it (a
+# `secret` change restarts the pod, a `secret-ref` has no content hash and
+# needs `kubectl rollout restart`), and run:
+#
+#   kubectl exec -n <namespace> deploy/<instance> -c grafana -- sh -c \
+#     'printenv GF_SECURITY_ADMIN_PASSWORD |
+#      grafana cli --config /etc/grafana/grafana.ini \
+#        admin reset-admin-password --password-from-stdin'
+#
+# The encryption key: with another key, Grafana cannot read the passwords
+# that it stored before. Grafana writes the datasources that Kix provisions
+# again when it starts. To give an instance that exists a key of its own:
+#
+#   1. List the datasources and the contact points that people made in the
+#      UI, and have their passwords ready. The address of a Slack webhook
+#      counts as a password.
+#   2. Copy the database.
+#   3. Add `grafanaSecretKey` and deploy. Everybody signs in again. Service
+#      account tokens stay valid.
+#   4. Save each datasource and contact point of the list again, and send a
+#      test notification from every contact point. Do both: until then those
+#      alerts are lost, and only a warning in Grafana's log says so.
+#
+# To go back, remove `grafanaSecretKey` and deploy. Grafana then reads what it
+# stored before the change, and what it stored since has to be saved again.
 #
 # Wired datasources have fixed default uids (`prometheus`, `alertmanager`,
 # `loki`, and `tempo`) so dashboards can reference them portably. The
@@ -123,12 +164,30 @@ let
 in
 {
   meta = {
+    name = "grafana";
     version = release;
     description = "Grafana: observability and data visualization";
     owner = "platform";
     defaultAliases = [ "grafana" ];
     k8s.minVersion = "1.25";
+    warnings.defaultSecretKey.description = "Grafana encrypts the passwords in its database with its default key";
   };
+
+  warnings =
+    { config, deps, ... }:
+    lib.optional
+      (
+        (deps.storage or null) != null
+        && (deps.grafanaSecretKey or null) == null
+        && (config.settings.security.secret_key or null) == null
+        && (config.env.GF_SECURITY_SECRET_KEY or null) == null
+        && (config.env.GF_SECURITY_SECRET_KEY__FILE or null) == null
+      )
+      {
+        rule = "defaultSecretKey";
+        message = "`grafana` stores passwords with Grafana's default key.";
+        fix = "Declare `grafanaSecretKey`; the header has the steps.";
+      };
 
   assertions =
     { config, ... }:
@@ -172,6 +231,7 @@ in
         self,
         config,
         grafanaAdmin,
+        grafanaSecretKey ? null,
         storage ? null,
         prometheusServer ? null,
         alertmanager ? null,
@@ -225,6 +285,17 @@ in
         adminUser = admin.out.keyRef "admin-user";
         adminPassword = admin.out.keyRef "admin-password";
 
+        secretKey =
+          if grafanaSecretKey == null then
+            null
+          else
+            kix.contracts.secret.helpers.use {
+              inherit scope;
+              arg = "grafanaSecretKey";
+              dep = grafanaSecretKey;
+              keys = [ "key" ];
+            };
+
         sidecarResource =
           if config.sidecar.sources.configMaps && config.sidecar.sources.secrets then
             "both"
@@ -248,6 +319,7 @@ in
             self
             adminUser
             adminPassword
+            secretKey
             oidcOn
             oidcProviderInfo
             oidcCredentials
@@ -504,6 +576,8 @@ in
               "checksum/datasources" = self.datasourcesConfigMap.out.contentHash;
               "checksum/config" = self.configMap.out.contentHash;
               "checksum/grafana-admin" = admin.out.contentHash or null;
+              "checksum/grafana-secret-key" =
+                if secretKey != null then secretKey.out.contentHash or null else null;
               "checksum/oidc-client" = if oidcOn then oidcCredentials.out.contentHash or null else null;
               "checksum/smtp" =
                 if relay != null && relay.credentials != null then

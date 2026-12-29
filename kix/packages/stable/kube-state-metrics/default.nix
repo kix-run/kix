@@ -50,10 +50,10 @@
 # on the matching `_info` metric instead. 2.21 also exits at start on flag
 # values it accepted before, such as a malformed allowlist in `extraArgs`.
 #
-# Kubernetes versions: when the cluster sets `k8sVersion`, the package
-# leaves out the collectors whose API that version does not serve, and
-# their kinds from the ClusterRole. Those are the MutatingAdmissionPolicy
-# collectors before 1.36. `--resources` in `extraArgs` replaces that choice.
+# Kubernetes versions: the MutatingAdmissionPolicy collectors, and their
+# kinds in the ClusterRole, are there only when the cluster sets
+# `k8sVersion` to 1.36 or later, because older versions do not serve that
+# API. `--resources` in `extraArgs` replaces that choice.
 #
 # Limits: one replica at every availability level (`availability.max =
 # "none"` on the Deployment), because a second unsharded replica duplicates
@@ -195,12 +195,13 @@ in
           mutatingadmissionpolicies = "1.36";
           mutatingadmissionpolicybindings = "1.36";
         };
-        # A cluster with no `k8sVersion` keeps every collector.
+        # Without a `k8sVersion` they are left out: on a cluster that does not
+        # serve them, kube-state-metrics fails to list them for as long as it
+        # runs, and KubeStateMetricsListErrors fires.
         served =
           collector:
           !(collectorsSince ? ${collector})
-          || k8sVersion == null
-          || kix.versionAtLeast k8sVersion collectorsSince.${collector} != false;
+          || k8sVersion != null && kix.versionAtLeast k8sVersion collectorsSince.${collector} != false;
 
         # Upstream's default collectors (DefaultResources in
         # pkg/options/resource.go). Move the list with `release`.
@@ -571,6 +572,8 @@ in
       service = "service";
       port = "http-metrics";
       honorLabels = true;
+      # Its own failures to list and watch objects.
+      extraEndpoints = [ { port = "telemetry"; } ];
     })
   ];
 }

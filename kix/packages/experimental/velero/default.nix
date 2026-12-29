@@ -20,7 +20,10 @@
 #         objectStorage.bucket = "my-cluster-backups";
 #         config.region = "us-east-1";
 #       };
-#       config.schedules.daily.schedule = "CRON_TZ=UTC 0 2 * * *";
+#       config.schedules.daily = {
+#         schedule = "CRON_TZ=UTC 0 2 * * *";
+#         template.defaultVolumesToFsBackup = true;
+#       };
 #     };
 #   };
 #
@@ -322,7 +325,7 @@ in
 
     schedules = lib.mkOption {
       default = { };
-      description = "Schedules, by name. Each is a Schedule `spec`; keys not listed pass through.";
+      description = "Schedules, by name. Each is a Schedule `spec`; keys not listed pass through. A backup holds the files of a volume only when something selects it: `template.defaultVolumesToFsBackup = true`, `volumePolicies`, a pod's `backup.velero.io/backup-volumes` annotation, or a snapshot. Otherwise it holds the claim without its data, and still ends as `Completed`.";
       type = lib.types.attrsOf (
         lib.types.submodule {
           freeformType = lib.types.attrsOf lib.types.anything;

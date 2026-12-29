@@ -62,6 +62,22 @@ monitoring.grafana.persistence = {
 };
 ```
 
+With persistence, Grafana also stores passwords, such as those of
+datasources that people add. Give it a key to encrypt them, made once with
+`openssl rand -hex 32`:
+
+```nix title="cluster.nix"
+instances.monitoring-system.grafana-secret-key = {
+  package = packages.secret;
+  aliases = [ "grafanaSecretKey" ];
+  config.source = ./secrets/grafana-secret-key.sops.yaml;
+  config.keys = [ "key" ];
+};
+```
+
+If Grafana already has stored passwords, follow "The encryption key" in the
+comment at the top of the `grafana` package first.
+
 Each `persistence` field has its own default (`enabled = true`,
 `size = "10Gi"`, `storageClassName = null`), so setting one field keeps the
 others. `storageClassName` sets the class of Grafana's claim; null leaves the

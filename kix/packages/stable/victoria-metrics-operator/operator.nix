@@ -360,9 +360,10 @@ in
           (kix.port "http" 8080)
           (kix.port "probe" 8081)
         ];
+        # `/ready` waits for the operator's caches. `/health` always answers.
         readinessProbe = {
           httpGet = {
-            path = "/health";
+            path = "/ready";
             port = "probe";
             scheme = "HTTP";
           };

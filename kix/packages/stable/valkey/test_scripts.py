@@ -431,5 +431,40 @@ class PeerHosts(Scripts):
         self.assertNotEqual(self.run_lib(check).returncode, 0)
 
 
+class LivenessProbe(unittest.TestCase):
+    def test_only_a_server_that_does_not_answer_fails(self):
+        for reply, alive in [
+            ("PONG", True),
+            ("LOADING Valkey is loading the dataset in memory", True),
+            ("MASTERDOWN Link with MASTER is down", True),
+            ("MISCONF Errors writing to the AOF file: No space left on device", True),
+            (
+                "Could not connect to Valkey at 127.0.0.1:6379: Connection refused",
+                False,
+            ),
+        ]:
+            with self.subTest(reply), tempfile.TemporaryDirectory() as folder:
+                cli = Path(folder) / "valkey-cli"
+                cli.write_text(f"#!/bin/sh\necho '{reply}'\n")
+                cli.chmod(0o755)
+                # The probe reads lib.sh from the path in the image.
+                probe = Path(folder) / "probe.sh"
+                probe.write_text(
+                    (LIB.parent / "probe.sh")
+                    .read_text()
+                    .replace("/opt/valkey/lib.sh", "/dev/null")
+                )
+                done = subprocess.run(
+                    ["sh", str(probe), "liveness"],
+                    env={
+                        "PATH": f"{folder}:{os.environ['PATH']}",
+                        "VALKEY_PORT": "6379",
+                        "WAITING": f"{folder}/waiting",
+                    },
+                    capture_output=True,
+                )
+                self.assertEqual(done.returncode == 0, alive)
+
+
 if __name__ == "__main__":
     unittest.main()

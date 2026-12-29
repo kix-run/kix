@@ -29,15 +29,18 @@
 #   4. `bootstrapJob`, in the server's namespace, logged in as the server's
 #      administrator from `clickhouse.out.credentials`. It waits until every
 #      replica lists all the others, creates the database and the user, sets
-#      the password, grants the privileges, and then runs the schema files in
-#      name order. Every statement is idempotent. The Job carries `kix.run/rerun: on-change`, so the deploy
+#      the password, replaces the user's grants with `privileges` and
+#      `grants`, and then runs the schema files in name order. Every statement
+#      is idempotent. The Job carries `kix.run/rerun: on-change`, so the deploy
 #      runs it again when its own content changes. Its pod template carries
 #      the content hashes of what it reads, so a new SOPS file, a changed
 #      option or schema file, or a changed server runs it again. That is
 #      why each schema file must be safe to run again.
 #
 # Two users on one database (a writer and a reader, say) are two instances
-# with the same `database` and different `user` and `privileges`.
+# with the same `database` and different `user` and `privileges`. Two
+# instances that name the same user on one server fail the build, because
+# each would set its own password and replace the other's grants.
 #
 # Schema files are the consumer's own SQL. They should be written so they
 # can run twice (`CREATE TABLE IF NOT EXISTS`), use `ON CLUSTER '{cluster}'`
@@ -328,6 +331,20 @@ in
         rotationPolicy = "manual";
       };
 
+      grantOn = object: privileges: "${lib.concatStringsSep ", " privileges} ON ${object}";
+      # One statement for all of them, so that the user keeps what stays
+      # while the statement takes the rest away. It runs on each replica,
+      # because ON CLUSTER would ask the administrator for every privilege
+      # there is, and `access_management` does not give them all.
+      grantsSql =
+        let
+          grants = [
+            (grantOn "`${config.database}`.*" config.privileges)
+          ]
+          ++ lib.mapAttrsToList grantOn (lib.filterAttrs (_: privileges: privileges != [ ]) config.grants);
+        in
+        "GRANT ${lib.concatStringsSep ", " grants} TO `${config.user}` WITH REPLACE OPTION;\n";
+
       # The SQL the package owns. Identifiers are typed options, so they are
       # safe inside backquotes; the password never enters the text, it is
       # bound as {password:String}.
@@ -335,18 +352,10 @@ in
         CREATE DATABASE IF NOT EXISTS `${config.database}` ON CLUSTER '{cluster}';
         CREATE USER IF NOT EXISTS `${config.user}` ON CLUSTER '{cluster}' IDENTIFIED WITH sha256_password BY {password:String};
         ALTER USER `${config.user}` ON CLUSTER '{cluster}' IDENTIFIED WITH sha256_password BY {password:String};
-        GRANT ON CLUSTER '{cluster}' ${lib.concatStringsSep ", " config.privileges} ON `${config.database}`.* TO `${config.user}`;
-      ''
-      + lib.concatStrings (
-        lib.mapAttrsToList (
-          object: privileges:
-          lib.optionalString (privileges != [ ]) ''
-            GRANT ON CLUSTER '{cluster}' ${lib.concatStringsSep ", " privileges} ON ${object} TO `${config.user}`;
-          ''
-        ) config.grants
-      );
+      '';
 
       bootstrapScript = ''
+        # Kix instance ${scope.namespaceName}/${name}
         set -eu
         client() {
           clickhouse-client --host "$host" --port "$CH_PORT" \
@@ -376,6 +385,10 @@ in
 
         echo "ensuring database ${config.database}, user ${config.user} and grants"
         client --multiquery --param_password="$NEW_PASSWORD" < /bootstrap/bootstrap.sql
+        for host in $CH_REPLICA_HOSTS; do
+          client < /bootstrap/grants.sql
+        done
+        host=$CH_HOST
 
         for file in /schema/*.sql; do
           [ -e "$file" ] || continue
@@ -440,14 +453,26 @@ in
               keys = [ "password" ];
             };
 
+        # Named after the user it creates, so that two instances that create
+        # the same user on this server fail the build as duplicates. The hash
+        # tells apart servers, and names that differ only in case or
+        # underscores. Kix accepts two objects with the same content, so the
+        # script starts with the instance it belongs to.
         bootstrapFiles = backendScope.mkResource {
           apiVersion = "v1";
           kind = "ConfigMap";
-          name = "${serverSideName}-bootstrap";
+          name = lib.concatStringsSep "-" [
+            "clickhouse-user"
+            (lib.toLower (lib.replaceStrings [ "_" ] [ "-" ] config.user))
+            (builtins.substring 0 8 (
+              builtins.hashString "sha256" "${builtins.unsafeDiscardStringContext server.host}/${config.user}"
+            ))
+          ];
           inherit labels;
           data = {
             "bootstrap.sh" = bootstrapScript;
             "bootstrap.sql" = bootstrapSql;
+            "grants.sql" = grantsSql;
           };
         };
 

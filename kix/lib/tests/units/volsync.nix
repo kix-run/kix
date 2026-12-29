@@ -93,6 +93,9 @@ let
               // restic;
             }
             // source
+            // {
+              extraSpec = lib.recursiveUpdate { restic.retain.daily = 7; } (source.extraSpec or { });
+            }
           );
           root = self.backup.replicationSource;
         };
@@ -248,6 +251,10 @@ in
     restic-extra = {
       cluster = cluster { source.extraSpec.restic.pruneIntervalDays = 14; };
       builds = true;
+    };
+    no-retention = {
+      cluster = cluster { source.extraSpec.restic.retain.daily = null; };
+      builds = false;
     };
   };
 

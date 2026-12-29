@@ -181,6 +181,28 @@ in
     )
     || throw "clickhouse-keeper: an even replica count rendered, or an odd one was refused";
 
+  # The servers and Keepers run as the image's user, with no Kubernetes token.
+  clickhouse-pods-run-as-101 =
+    let
+      podOf =
+        kind:
+        (builtins.head
+          (builtins.head (ofKind kind (manifests (replicated { })))).spec.templates.podTemplates
+        ).spec;
+      pods = map podOf [
+        "ClickHouseInstallation"
+        "ClickHouseKeeperInstallation"
+      ];
+    in
+    lib.all (
+      pod:
+      pod.securityContext.runAsUser == 101
+      && pod.securityContext.fsGroup == 101
+      && !pod.automountServiceAccountToken
+      && (builtins.head pod.containers).securityContext.capabilities.drop == [ "ALL" ]
+    ) pods
+    || throw "pods: ${builtins.toJSON pods}";
+
   # At `node` each Keeper replica gets a node of its own, through the hard
   # hostname spread and no anti-affinity rule of its own, and the operator's
   # budget lets one replica go at a time. One replica gets no spread.
@@ -754,6 +776,55 @@ in
       }
     }";
 
+  # Two instances for one user on a server are refused, and two users on one
+  # database are not.
+  clickhouse-database-one-instance-per-user =
+    let
+      withUsers =
+        users:
+        bare {
+          modules = [
+            (
+              { ref, ... }:
+              {
+                instances.apps =
+                  lib.mapAttrs (_: user: {
+                    package = databasePackage;
+                    deps = {
+                      clickhouse = ref.db.ch;
+                      password = ref.apps.password;
+                    };
+                    config = {
+                      inherit user;
+                      database = "app";
+                    };
+                  }) users
+                  // {
+                    password = {
+                      package = secretPackage;
+                      config = {
+                        source = ./clickhouse.nix;
+                        keys = [ "password" ];
+                      };
+                    };
+                  };
+              }
+            )
+          ];
+        };
+    in
+    (
+      evalFails (withUsers {
+        one = "app";
+        two = "app";
+      })
+      && !evalFails (withUsers {
+        one = "app";
+        two = "app_reader";
+      })
+    )
+    || throw "clickhouse-database: a second instance for the same user must be refused";
+
   # A password from a secret-ref holding `username` and `password` is the
   # credentials Secret. The package renders no Secret of its own, and the
   # Job reads the password from `<instance>-<namespace>-bootstrap-password`
@@ -810,6 +881,44 @@ in
           ;
       }
     }";
+
+  # ClickHouse Keeper's log cache fits in the default memory limit, and the
+  # servers' probes and log tables do not depend on the operator's defaults.
+  clickhouse-cluster-runs-long =
+    let
+      objects = manifests (replicated { });
+      one = kind: builtins.head (ofKind kind objects);
+      keeper = (one "ClickHouseKeeperInstallation").spec.configuration.settings;
+      server = (one "ClickHouseInstallation").spec;
+      container = builtins.head (builtins.head server.templates.podTemplates).spec.containers;
+      logs = builtins.fromJSON server.configuration.files."config.d/kix-system-logs.yaml";
+      operator = lib.findFirst (m: m.data ? "config.yaml") null (ofKind "ConfigMap" objects);
+      inherit
+        (builtins.head
+          (builtins.fromJSON operator.data."config.yaml").clickhouse.configurationRestartPolicy.rules
+        )
+        rules
+        ;
+      got = {
+        cache = keeper."keeper_server/coordination_settings/latest_logs_cache_size_threshold";
+        liveness = container.livenessProbe.tcpSocket.port;
+        starts = container.startupProbe.periodSeconds * container.startupProbe.failureThreshold;
+        kept = lib.all (table: logs.${table} ? ttl) [
+          "background_schedule_pool_log"
+          "backup_log"
+        ];
+        # The server settings are the files `config.d/kix-*.yaml`.
+        restarts = lib.elem { "files/config.d/*.yaml" = "yes"; } rules;
+      };
+    in
+    got == {
+      cache = "134217728";
+      liveness = 8123;
+      starts = 600;
+      kept = true;
+      restarts = true;
+    }
+    || throw "clickhouse-cluster-runs-long: ${builtins.toJSON got}";
 
   # Both installations and the single server carry the major.minor of their
   # image. The operator copies the annotations of an

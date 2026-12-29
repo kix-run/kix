@@ -47,6 +47,28 @@
 # 26.8.78.4, because the older server does not start while one exists. On
 # amd64 nodes, 26.6 and later need a CPU with AVX2.
 #
+# After a lost volume, or to go back to a backup of the volumes:
+#
+# - One replica lost its volume. It comes back without tables, and Keeper
+#   still lists it, so creating its replicated tables fails with
+#   REPLICA_ALREADY_EXISTS. Ask it for its name with
+#   `SELECT getMacro('replica')`. On a replica that has the data, run
+#   `SYSTEM DROP REPLICA '<name>' FROM DATABASE <database>`. Then create the
+#   tables on the empty one, and it copies the data.
+# - No replica has good data. Put back the volume of one replica only, and
+#   start Keeper and the other replicas with empty volumes, Keeper first.
+#   The tables are then read-only. Run `SYSTEM RESTORE REPLICA <table>` for
+#   each, then create the tables on the other replicas.
+#
+# Do not put back the volumes of several replicas and Keeper together.
+# Copies made at different moments do not fit, and when a server starts
+# before Keeper it does not notice: replicas keep different rows, and
+# writes fail. A server that finds no Keeper at its start tries again once a
+# minute, and until then answers NOT_INITIALIZED.
+#
+# A replica with an empty volume also lacks the databases and users that
+# `clickhouse-database` made. Delete that Job and deploy again.
+#
 # Object storage is not modelled. A serverConfig that adds an S3 disk, and
 # especially one that turns on allow_remote_fs_zero_copy_replication (off
 # by default), is at the cluster's own risk: zero-copy replication has a
@@ -279,6 +301,13 @@ in
           else
             null;
 
+        aliveProbe = {
+          tcpSocket.port = ports.http;
+          periodSeconds = 10;
+          timeoutSeconds = 3;
+          failureThreshold = 3;
+        };
+
         # The lessons of the bare package that the operator's own fragments
         # do not cover: the shipped console log level is trace, most system
         # log tables have no TTL (the operator already gives query_log,
@@ -299,6 +328,8 @@ in
             lib.genAttrs
               [
                 "asynchronous_metric_log"
+                "background_schedule_pool_log"
+                "backup_log"
                 "error_log"
                 "metric_log"
                 "query_metric_log"
@@ -355,6 +386,18 @@ in
               {
                 name = "server";
                 spec = {
+                  # The image's own user. The entrypoint skips its change of
+                  # owner then, so `fsGroup` makes the volume writable.
+                  automountServiceAccountToken = false;
+                  securityContext = {
+                    runAsNonRoot = true;
+                    runAsUser = 101;
+                    runAsGroup = 101;
+                    fsGroup = 101;
+                    # Only the first start changes the owner of every file.
+                    fsGroupChangePolicy = "OnRootMismatch";
+                    seccompProfile.type = "RuntimeDefault";
+                  };
                   containers = [
                     (
                       {
@@ -362,6 +405,19 @@ in
                         image = kix.image.ref config.image;
                         imagePullPolicy = config.image.pullPolicy;
                         inherit (config) resources;
+                        securityContext = {
+                          allowPrivilegeEscalation = false;
+                          capabilities.drop = [ "ALL" ];
+                        };
+                        # The operator's own liveness probe asks `/ping`
+                        # with a timeout of one second, and kills a server
+                        # that is busy, or still loading its parts 90
+                        # seconds after the start. These ask only whether
+                        # the port is open, as in the bare package.
+                        livenessProbe = aliveProbe;
+                        startupProbe = aliveProbe // {
+                          failureThreshold = 60;
+                        };
                       }
                       # A scrape finds only a port the container declares. The
                       # operator adds ClickHouse's own ports to this list.

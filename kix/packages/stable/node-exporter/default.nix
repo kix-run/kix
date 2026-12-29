@@ -129,7 +129,7 @@ in
             # extraArgs replaces either value by setting the same flag.
             {
               defaults = [
-                "--collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs)$"
+                "--collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|erofs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs)$"
                 "--collector.filesystem.mount-points-exclude=^/(dev|proc|sys|var/lib/docker/.+|var/lib/kubelet/.+)($|/)"
               ];
             }
@@ -277,16 +277,18 @@ in
       let
         scoped = ''namespace="${ns}", service="${name}"'';
         fs = ''${scoped}, fstype!="", mountpoint!=""'';
+        # A read-only filesystem can be full for good.
+        writable = "node_filesystem_readonly{${fs}} == 0";
         hostAlerts = lib.optionalAttrs config.metrics.hostAlerts {
           NodeFilesystemSpaceFillingUp = {
-            expr = "predict_linear(node_filesystem_avail_bytes{${fs}}[6h], 24*60*60) < 0 and node_filesystem_avail_bytes{${fs}} / node_filesystem_size_bytes{${fs}} < 0.4";
+            expr = "predict_linear(node_filesystem_avail_bytes{${fs}}[6h], 24*60*60) < 0 and node_filesystem_avail_bytes{${fs}} / node_filesystem_size_bytes{${fs}} < 0.4 and ${writable}";
             "for" = "1h";
             severity = "warning";
             summary = "A filesystem is predicted to run out of space within 24 hours.";
             description = "The filesystem on {{ $labels.device }} at {{ $labels.mountpoint }} on {{ $labels.instance }} will fill within 24 hours at its current write rate. Find what is writing to it, and free space or grow the disk.";
           };
           NodeFilesystemAlmostOutOfSpace = {
-            expr = "node_filesystem_avail_bytes{${fs}} / node_filesystem_size_bytes{${fs}} * 100 < 5";
+            expr = "node_filesystem_avail_bytes{${fs}} / node_filesystem_size_bytes{${fs}} * 100 < 5 and ${writable}";
             "for" = "30m";
             severity = "critical";
             summary = "A filesystem has less than 5% space left.";

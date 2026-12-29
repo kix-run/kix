@@ -669,6 +669,9 @@ in
       service = "service";
       # Rocket.Chat enforces its own limit, the setting FileUpload_MaxFileSize.
       defaultAnnotations."nginx.ingress.kubernetes.io/proxy-body-size" = "0";
+      # Files pass through Rocket.Chat, and can take longer than Envoy's
+      # default of 15 seconds.
+      timeouts.request = "0s";
     })
     (kix.monitor {
       service = "service";

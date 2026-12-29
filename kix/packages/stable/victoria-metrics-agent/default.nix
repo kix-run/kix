@@ -39,17 +39,18 @@
 # the operator's own scrape of the agent:
 #   VMAgentDown                       down, critical. Every target's `up`
 #                                     reaches the store through the agent,
-#                                     so this also fires when vminsert or
-#                                     vmstorage stop accepting writes.
+#                                     so this also fires when vminsert
+#                                     stops accepting writes. With every
+#                                     vmstorage down no rule fires, only
+#                                     the Watchdog heartbeat stops.
 #   VMAgentPersistentQueueDropping    data at risk, critical
 #   VMAgentRemoteWriteDropping        data at risk, warning: vminsert
 #                                     rejected blocks
 #   VMAgentRemoteWriteErrors          stuck state, warning
 #   VMAgentConfigReloadFailed         stuck state, warning
 # Not covered here: other packages' targets failing their scrapes
-# (TargetDown in prometheus-default-rules, which does not run on a cluster
-# without prometheus-operator), one replica of the pair down, and scrape
-# volume and saturation, which belong on a dashboard.
+# (TargetDown in prometheus-default-rules), one replica of the pair down, and
+# scrape volume and saturation, which belong on a dashboard.
 
 {
   scope,
@@ -339,7 +340,7 @@ in
               "for" = "10m";
               severity = "critical";
               summary = "No vmagent replica is scraping.";
-              description = "No replica of vmagent ${ns}/${name} has a fresh `up` sample for 10 minutes, so no target in the cluster is being scraped and stored. If the vmagent pods are running, vminsert or vmstorage is not accepting writes. Check the vmagent-${name} pods, then VMInsertDown and VMStorageDown.";
+              description = "No replica of vmagent ${ns}/${name} has a fresh `up` sample for 10 minutes, so no target in the cluster is being scraped and stored. If the vmagent pods are running, vminsert is not accepting writes. Check the vmagent-${name} pods, then VMInsertDown.";
             };
             # The on-disk queue holds samples vminsert has not accepted yet;
             # a full queue drops the oldest.

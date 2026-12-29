@@ -21,6 +21,13 @@
 #         config.source = ./secrets/grafana-admin.sops.yaml;
 #         config.keys = [ "admin-user" "admin-password" ];
 #       };
+#       # And the key that encrypts the passwords Grafana stores.
+#       instances.monitoring-system.grafana-secret-key = {
+#         package = packages.secret;
+#         aliases = [ "grafanaSecretKey" ];
+#         config.source = ./secrets/grafana-secret-key.sops.yaml;
+#         config.keys = [ "key" ];
+#       };
 #     }
 #   ];
 #

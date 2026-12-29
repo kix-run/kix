@@ -194,7 +194,7 @@ is a finding from the upstream source, not a default.
    rather than doubling up on a surviving node or zone.
 2. Check in source: shared in-memory state and whether a dependency (Postgres,
    Valkey) replaces it; leader election or an HA flag; migrations that are not
-   concurrent-safe (then Recreate, keycloak:89-94, 455); session affinity (a
+   concurrent-safe (then Recreate, keycloak:89-94, 749); session affinity (a
    Service setting, not a ceiling); cron or queue singletons (a ceiling on that
    workload only, or upstream's "run the scheduler in one pod" flag); one RWO
    volume as the state (immich:202-205); one owner of an OS resource,
@@ -740,7 +740,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | Discrete database variables through `keyRef`, owned `_FILE` twins | metabase:224-245 |
 | URL-shaped credential through `$(VAR)` | vaultwarden:243-247, 321-342 |
 | `mergeArgs`, owned flags stated once with their values | `cert-manager/controller.nix`:397-416 |
-| `mergeArgs`, refused flags from owned env groups | keycloak:404-429 |
+| `mergeArgs`, refused flags from owned env groups | keycloak:605-631 |
 | `mergeArgs` with `defaults` that `extraArgs` can override | node-exporter:115-150; a default kept first, `victoria-metrics-operator/operator.nix`:303-317 |
 | `mergeArgs` with `parser = "go"`, `parser = "paerser"`, and `families` | loki:694, conditional `families` `loki/config.nix`:366-384 and `loki/rules.nix`:428-449; traefik:442, 506-509 |
 | `mergeArgs` with `parser = "component-base"` | descheduler:269-272 |
@@ -752,9 +752,9 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | Migrations at start: Recreate, deadline from `startupSeconds`, probes | metabase:131-134, 294-298, 326-331 |
 | Config injection into a dependency | metabase:147-151; stackgres-database:123-131; cnpg-database:388-399 |
 | PostgreSQL extension requests with version ranges (`requestExtensions`) | immich:133-145, 222 |
-| Contracts: consumer `assertions`, provider `check` | metabase:150; stackgres-database:547; keycloak:213; tempo:792 |
+| Contracts: consumer `assertions`, provider `check` | metabase:150; stackgres-database:547; keycloak:346; tempo:792 |
 | `pick` as an option default with `defaultText` | `cnpg-cluster/options.nix`:12-18 |
-| `pick` inline, header names the instance override (O19) | keycloak:269, header 80-81 |
+| `pick` inline, header names the instance override (O19) | keycloak:464, header 80-81 |
 | `atLeast` | valkey:133 |
 | `accept` on a builder call, per container, with pinned version in `reason` | `cert-manager/cainjector.nix`:172-178; multiple containers, `mayastor/node.nix`:80-91 |
 | `accept` on `importChart` (`"<Kind>/<name>"`), guarded so it covers only the expected finding | cilium:439-457, 463-473 |
@@ -845,7 +845,7 @@ Mandatory:
 
 1. `kix/packages/experimental/<pkg>/default.nix`.
 2. `kix/package-eval.nix`: a `settings` entry when the package needs deps or
-   config to evaluate at `none` and `zone` (`:176`; keycloak at `:365-383`),
+   config to evaluate at `none` and `zone` (`:176`; keycloak at `:406-420`),
    and a `refusesWithoutDefaultLimits` entry when the package or one of its
    dependencies requires a default limit to build.
 3. `clusters/test-<pkg>.nix`: every toggle on, each optional dependency
