@@ -22,12 +22,12 @@ spec.loader.exec_module(up)
 RECORD = '+++\nkind = "{}"\npackages = ["thing"]\n+++\n{}\n'
 
 
-def result(old=True, new=True, back=True, again=True, data="x", change=()):
+def result(old=True, new=True, back=True, again=True, data="x"):
     names = zip(up.STEPS, (old, new, back, again))
     return {
         "cluster": "thing",
         "old": {},
-        "new": {"build": "sum", "local_change": list(change)},
+        "new": {"build": "sum"},
         "data": data,
         "steps": [{"step": n, "passed": p} for n, p in names if p is not None],
     }
@@ -42,8 +42,8 @@ class Passed(unittest.TestCase):
         self.assertFalse(up.passed(result(new=None, back=None, again=None)))
 
     def test_the_summary_names_what_failed_and_what_is_missing(self):
-        text = up.summary(result(back=False, data=None, change=["a.nix"]))
-        for part in ("Going back FAILS", "No data was written", "change to a.nix"):
+        text = up.summary(result(back=False, data=None))
+        for part in ("Going back FAILS", "No data was written"):
             self.assertIn(part, text)
 
     def test_a_deploy_that_kix_stops_is_a_way_back_that_fails(self):
@@ -124,7 +124,7 @@ class Advisories(unittest.TestCase):
             ("9.2.2", "9.2.2", ""),
             ("REL_17_2", "17.2", "REL_"),
         ):
-            self.assertEqual(up.tag_prefix(Namespace(tag=tag, new=new)), prefix)
+            self.assertEqual(up.tag_parts(Namespace(tag=tag, new=new))[1], prefix)
 
 
 class Notes(unittest.TestCase):
@@ -154,57 +154,18 @@ class Wait(unittest.TestCase):
         self.assertIn("last", out.getvalue())
 
 
-class Strained(unittest.TestCase):
-    def pod(self, name, limit="100Mi", **status):
-        return {
-            "metadata": {"namespace": "a", "name": name},
-            "spec": {
-                "containers": [
-                    {"name": "c", "resources": {"limits": {"memory": limit}}}
-                ]
-            },
-            "status": {
-                "containerStatuses": [{"name": "c", "restartCount": 0} | status]
-            },
-        }
-
-    def end(self, reason, code):
-        return {"terminated": {"reason": reason, "exitCode": code}}
-
-    def uses(self, name, size):
-        use = [{"name": "c", "memory": {"workingSetBytes": size}}]
-        ref = {"namespace": "a", "name": name}
-        return {"pods": [{"podRef": ref, "containers": use}]}
-
+class Killed(unittest.TestCase):
     def test_a_ready_pod_that_was_killed_for_memory(self):
-        end = self.end("OOMKilled", 137)
-        for status in ({"lastState": end, "restartCount": 4}, {"state": end}):
-            killed, tight = up.strained([self.pod("p", **status)], [])
-            self.assertEqual(len(killed), 1)
-            self.assertIn("a/p/c", killed[0])
-            self.assertEqual(tight, [])
+        def killed(**status):
+            status = {"name": "c", "restartCount": 0} | status
+            meta = {"namespace": "a", "name": "p"}
+            pod = {"metadata": meta, "status": {"containerStatuses": [status]}}
+            return up.killed([pod])
 
-    def test_a_restart_for_another_reason_is_only_named(self):
-        pod = self.pod("p", lastState=self.end("Error", 1), restartCount=1)
-        killed, tight = up.strained([pod], [])
-        self.assertEqual(killed, [])
-        self.assertEqual(tight, ["a/p/c, restarts: 1, last exit code: 1"])
-
-    def test_memory_close_to_the_limit(self):
-        pods = [self.pod("full"), self.pod("half"), self.pod("free", limit="0")]
-        used = [
-            self.uses("full", 90 * 2**20),
-            self.uses("half", 50 * 2**20),
-            self.uses("free", 90 * 2**30),
-        ]
-        self.assertEqual(
-            up.strained(pods, used),
-            ([], ["a/full/c uses 90% of its memory limit"]),
-        )
-
-    def test_amounts_of_memory(self):
-        for size, amount in {"1Gi": 2**30, "1.5M": 1.5e6, "2Ki": 2048, "7": 7}.items():
-            self.assertEqual(up.memory(size), amount)
+        for reason, found in (("OOMKilled", ["a/p/c, restarts: 4"]), ("Error", [])):
+            end = {"terminated": {"reason": reason}}
+            self.assertEqual(killed(lastState=end, restartCount=4), found)
+            self.assertEqual(killed(state=end, restartCount=4), found)
 
 
 class Risk(unittest.TestCase):
@@ -313,25 +274,12 @@ class Check(unittest.TestCase):
         self.assertEqual(self.check(bad, RECORD.format("changed", "New."))[0], 1)
         self.assertEqual(self.check(bad, RECORD.format("silent", "New."))[0], 0)
 
-    def test_a_local_change_must_be_in_a_record(self):
-        local = result(change=["kix/packages/stable/other/default.nix"])
-        self.assertEqual(self.check(local, RECORD.format("changed", "New."))[0], 1)
-        self.assertEqual(
-            self.check(local, RECORD.format("changed", "Change `other` too."))[0], 0
-        )
-
     def test_a_later_change_needs_a_new_test(self):
         status, text = self.check(
             result(), RECORD.format("changed", "New."), build="other"
         )
         self.assertEqual(status, 1)
         self.assertIn("changed after the test", text)
-
-    def test_a_data_version_needs_data(self):
-        status, _ = self.check(
-            result(data=None), RECORD.format("changed", "New."), "{ dataVersion = 1; }"
-        )
-        self.assertEqual(status, 1)
 
 
 class Fields(unittest.TestCase):

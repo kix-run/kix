@@ -61,10 +61,9 @@ scripts/upgrade-package.py test <key> ${BASE} --name ${CLUSTER} --kubeconfig ${K
 - When the package stores something and has no such data script, write one first. The header of `upgrade-package.py` says what it must do, and `clusters/test-valkey.data.sh` is an example. Write data of the kinds that the new version migrates or treats differently.
 - Start it in the background and wait for it as the rules below say. Let it have the machine: create no second kind cluster while it runs, because an overloaded machine makes good versions fail. When you want to see what a new installation gets, create that cluster after the test.
 - To save time, run it with `--only-old` in the background before you read upstream's notes. The same command without that option goes on from there.
-- When another package refuses the new version, first see whether its folder is one of yours. If it is, change it. If not, change it in a patch and test with `--with <patch>`. The result then names that change, and so must a change record or, for `held`, your report.
+- When another package refuses the new version, first see whether its folder is one of yours. If it is, change it. If not, your outcome is `held`, and the report names that package and what to change there.
 - When going back fails, that is a result and not a fault of the test. The last step then shows whether upgrading again repairs the cluster. Find out what a user must do, try it on the cluster, and write it in a `silent` change record.
-- A step with the new version fails when a container was killed for memory. Raise that limit in the package, and test again. Look at each restart and each container above 80% of its memory limit that the test names, and say in the report what you found.
-- Read `${UPGRADE}/new-warnings.txt`. Act on a warning that names a setting, such as one that is deprecated or missing. The others need no word.
+- A step with the new version fails when a container was killed for memory. Raise that limit in the package, and test again.
 - When the script cannot test this package, do the same four steps yourself, with the cluster's own script or, when the package cannot run on kind, in plain containers. Write data before the upgrade and read it after each step. A second agent then tests the update again.
 - Run it again after a change to what the package deploys. `check-bump` refuses a result from before such a change.
 

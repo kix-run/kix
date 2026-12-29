@@ -5,33 +5,23 @@ Run it from the repository root, with your changes committed.
 It uses only the standard library, and `git`, `nix`, `kind`, and `kubectl`.
 
     upgrade-package.py read <package folder> <old version> <new version>
-                       --git <url> --tag <new tag> [--old-tag <tag>] [--out <folder>]
+                       --git <url> --tag <new tag> [--out <folder>]
 
-`read` prints about two pages: the published advisories that the update fixes
-or does not fix, the lines of upstream's notes that often matter, the changes
-that upstream marks as breaking, the files that changed in groups, the changed
-fields of the package's vendored definitions, and what to check again in the
-package. The full texts are in the folder, and each part names its file.
+`read` prints about two pages on what changed upstream and in the package's
+vendored definitions. The full texts are in the folder.
 
-    upgrade-package.py test <cluster> <old commit> [--with <patch>] [--only-old]
+    upgrade-package.py test <cluster> <old commit> [--only-old]
                        [--name <kind name>] [--kubeconfig <file>] [--out <folder>]
 
 `test` creates a kind cluster with scripts/kind-for-test.sh and deploys the
-old commit, HEAD, the old commit, and HEAD again. It writes data at the first
-two steps and reads all of it at each later one. The result is `result.json`
+old commit, HEAD, the old commit, and HEAD again. The result is `result.json`
 in the folder. Going back can be impossible for a package, so a failure there
-is a result and not a failed test. A step passes when the deploy passed, every
-pod has been ready and unchanged for 90 seconds, and the data is right.
+is a result and not a failed test. `--only-old` stops after the first step,
+and a later call goes on from there.
 
-A step with the new version also fails when a container was killed for memory,
-which a pod that is ready again hides. Restarts and containers that use more
-than 80% of their memory limit are only named. `new-warnings.txt` in the
-folder has the kinds of warnings in the pods' logs that the old version did
-not print.
-
-`--only-old` stops after the first step. A later call goes on from there.
-`--with` applies a patch to HEAD for the test, such as one that lets another
-package accept the new version. The result names the files it changes.
+A step passes when the deploy passed, every pod has been ready and unchanged
+for 90 seconds, the data is right, and the new version had no container
+killed for memory.
 
 The data comes from `clusters/test-<cluster>.data.sh`, when that file exists.
 `test` calls it with KUBECONFIG set, and with one of:
@@ -42,40 +32,34 @@ The data comes from `clusters/test-<cluster>.data.sh`, when that file exists.
 
     upgrade-package.py risk <old version> <new version> <package folder>...
 
-`risk` prints why an update needs the whole test, or nothing when it does
-not. The reasons are vendored definitions, stored data, and a version that
-crosses a major or more than one minor release.
+`risk` prints why an update needs that test, or nothing when it does not.
 
     upgrade-package.py cannot-test <commit> <package folder>
 
 `cannot-test` prints why `test` cannot test the package, or nothing when it
 can. It reads the commit and not the checkout, so an update cannot change the
-answer. The reason is the `kind-limit` in .github/bump/sources.toml, or that
-no cluster with a `.kind.json` deploys the package, except those that have
-their own test script.
+answer.
 
     upgrade-package.py check <base commit> <result.json>
 
 `check` holds the commits since the base against the result of a test. It
 fails when the upgrade did not pass, when the package changed after the test,
-and when the result shows something that no change record tells users. It
-prints each new sentence that speaks of a test or of going back, for the
-reader to compare.
+and when going back fails and no change record says so. It prints each new
+sentence that speaks of a test or of going back, for the reader to compare.
 
     upgrade-package.py wait <process id> <log file>
 
 `wait` returns when the process has ended, or after 230 seconds, and prints
 the end of its log. An agent that waits longer in one command pays for its
-whole context again, because the model's cache lasts five minutes. One that
-looks more often pays for each look.
+whole context again, because the model's cache lasts five minutes.
 
 Exit status: 0 when all is well, 1 when a test or a check failed, 2 on a
 usage error, 3 when the cluster has its own test script.
 """
 
 import argparse
+import contextlib
 import hashlib
-import io
 import json
 import os
 import re
@@ -83,7 +67,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 import tomllib
@@ -105,6 +88,17 @@ def git(*args, cwd=None, check=True):
     return run("git", *args, cwd=cwd, check=check).stdout.strip()
 
 
+@contextlib.contextmanager
+def checkout(commit):
+    """Check a commit out in a folder of its own for a while."""
+    folder = Path(tempfile.mkdtemp(prefix="upgrade-"))
+    git("worktree", "add", "-q", "--detach", "--force", str(folder), commit)
+    try:
+        yield folder
+    finally:
+        git("worktree", "remove", "--force", str(folder), check=False)
+
+
 def tail(text, lines=6):
     kept = [x for x in text.splitlines() if x.strip()]
     return "\n".join(x[:300] for x in kept[-lines:])
@@ -115,18 +109,8 @@ def tail(text, lines=6):
 
 def built(tree, cluster):
     """Return a checksum of the cluster's manifests, and why a build failed."""
-    done = run(
-        *NIX,
-        "run",
-        ".#kix",
-        "--",
-        "build",
-        cluster,
-        "-o",
-        "json",
-        cwd=tree,
-        check=False,
-    )
+    words = [*NIX, "run", ".#kix", "--", "build", cluster, "-o", "json"]
+    done = run(*words, cwd=tree, check=False)
     if done.returncode:
         errors = [x for x in done.stderr.splitlines() if not x.startswith("warning:")]
         return None, tail("\n".join(errors), 12)
@@ -150,17 +134,6 @@ def containers(status):
     )
 
 
-def memory(size):
-    """Return an amount of memory such as 512Mi in bytes, or 0 when it has none."""
-    found = re.fullmatch(r"([\d.]+)([KkMGT]?)(i?)", str(size))
-    if not found:
-        return 0
-    number, unit, binary = found.groups()
-    return float(number) * (1024 if binary else 1000) ** " KMGT".index(
-        unit.upper() or " "
-    )
-
-
 def why_not_ready(pod):
     """Return why a pod is not ready, or an empty text."""
     status = pod["status"]
@@ -178,49 +151,24 @@ def why_not_ready(pod):
     return scheduled.get("message") or status.get("phase") or "not ready"
 
 
-def strained(pods, summaries):
-    """Return the containers killed for memory, and those that restarted or
-    use more than 80% of their memory limit.
+def killed(pods):
+    """Return the containers that were killed for memory.
 
     An operator can report ready while its helper pods are killed again and
     again, so the wait for ready pods does not find this.
     """
-    killed, tight, limits = [], [], {}
-    for pod in pods:
-        where = f"{pod['metadata']['namespace']}/{pod['metadata']['name']}"
-        for c in pod["spec"]["containers"]:
-            limits[f"{where}/{c['name']}"] = memory(
-                c.get("resources", {}).get("limits", {}).get("memory", "0")
-            )
-        for c in containers(pod["status"]):
-            ends = [
-                (c.get(k) or {}).get("terminated") or {} for k in ("state", "lastState")
-            ]
-            times = f"{where}/{c['name']}, restarts: {c['restartCount']}"
-            if any(e.get("reason") == "OOMKilled" for e in ends):
-                killed.append(times)
-            elif c["restartCount"]:
-                tight.append(f"{times}, last exit code: {ends[1].get('exitCode')}")
-    for pod in (p for s in summaries for p in s.get("pods") or []):
-        where = f"{pod['podRef']['namespace']}/{pod['podRef']['name']}"
-        for c in pod.get("containers") or []:
-            used = (c.get("memory") or {}).get("workingSetBytes", 0)
-            limit = limits.get(f"{where}/{c['name']}")
-            if limit and used > 0.8 * limit:
-                tight.append(
-                    f"{where}/{c['name']} uses {used / limit:.0%} of its memory limit"
-                )
-    return sorted(killed), sorted(tight)
-
-
-WARNS = re.compile(
-    r"\b(warn(ing)?|error|fatal|panic|deprecated|not recommended)\b", re.I
-)
-VARIES = re.compile(r"\x1b\[[\d;]*m|\b[0-9a-f]{8,}\b|\d+")
+    return sorted(
+        f"{pod['metadata']['namespace']}/{pod['metadata']['name']}/{c['name']}, "
+        f"restarts: {c['restartCount']}"
+        for pod in pods
+        for c in containers(pod["status"])
+        for state in (c.get("state") or {}, c.get("lastState") or {})
+        if (state.get("terminated") or {}).get("reason") == "OOMKilled"
+    )
 
 
 class Test:
-    def __init__(self, args):
+    def __init__(self, args, new, old):
         self.root = Path(git("rev-parse", "--show-toplevel"))
         self.cluster = args.cluster
         self.name = args.name or f"upgrade-{args.cluster}"
@@ -232,21 +180,10 @@ class Test:
         self.file = self.out / "result.json"
         data = self.root / f"clusters/test-{args.cluster}.data.sh"
         self.data = data if data.exists() else None
-        self.trees = {}
-
-    def tree(self, name, commit):
-        """Check a commit out in a folder of its own."""
-        folder = Path(tempfile.mkdtemp(prefix=f"upgrade-{name}-"))
-        git("worktree", "add", "-q", "--detach", "--force", str(folder), commit)
-        self.trees[name] = folder
-        return folder
+        self.trees = {"new": new, "old": old}
 
     def data_sum(self):
         return hashlib.sha256(self.data.read_bytes()).hexdigest() if self.data else None
-
-    def clean_up(self):
-        for folder in self.trees.values():
-            git("worktree", "remove", "--force", str(folder), check=False)
 
     def kind(self, *more):
         script = str(self.root / "scripts/kind-for-test.sh")
@@ -280,7 +217,7 @@ class Test:
         began = time.monotonic()
         passed, last = self.command(["env", *deploy], log, tree)
         step = {"step": name, "deploy": "passed" if passed else "failed"}
-        step |= {"command": shlex.join(deploy), "log": str(log), "data": []}
+        step |= {"log": str(log), "data": []}
         if not passed:
             step["error"] = why_stopped(log.read_text()) or last
         elif wrong := self.settle():
@@ -297,8 +234,7 @@ class Test:
                     step["error"] = f"{' '.join(call)}: {last}"
                     step["log"] = str(data_log)
                     break
-        killed, step["tight"] = strained(self.get("pods"), self.memory_in_use())
-        step["killed"] = [k for k in killed if k not in known]
+        step["killed"] = [k for k in killed(self.get("pods")) if k not in known]
         # Only the new version fails for a kill: a fault of the old version
         # must not stop the update that may repair it.
         if step["killed"] and name in ("upgrade", "upgrade again"):
@@ -307,9 +243,7 @@ class Test:
                 [*filter(None, [step.get("error")]), "killed for memory:"]
                 + step["killed"]
             )
-        self.warnings(name)
         step["passed"] = passed
-        step |= self.running()
         step["seconds"] = round(time.monotonic() - began)
         return step
 
@@ -317,43 +251,6 @@ class Test:
         words = ["kubectl", "--kubeconfig", self.kubeconfig, "get", what]
         done = run(*words, "-A", "-o", "json", check=False)
         return json.loads(done.stdout)["items"] if not done.returncode else []
-
-    def memory_in_use(self):
-        """Return what each node's kubelet measures of its containers."""
-        kubectl = ["kubectl", "--kubeconfig", self.kubeconfig, "get", "--raw"]
-        nodes = [n["metadata"]["name"] for n in self.get("nodes")]
-        answers = [
-            run(*kubectl, f"/api/v1/nodes/{n}/proxy/stats/summary", check=False)
-            for n in nodes
-        ]
-        return [json.loads(a.stdout) for a in answers if not a.returncode]
-
-    def warnings(self, name):
-        """Keep the kinds of warnings in the pods' logs, one line of each.
-
-        After the upgrade, write those that the old version did not have.
-        """
-        found = {}
-        for pod in self.get("pods"):
-            where, meta = ["-n", pod["metadata"]["namespace"]], pod["metadata"]
-            logs = ["kubectl", "--kubeconfig", self.kubeconfig, "logs", *where]
-            for c in pod["spec"]["containers"]:
-                text = run(
-                    *logs, meta["name"], "-c", c["name"], "--tail=2000", check=False
-                ).stdout
-                for x in filter(WARNS.search, text.splitlines()):
-                    found.setdefault(f"{c['name']}: {VARIES.sub('#', x)[:160]}", x)
-        old = self.out / "warnings-old.json"
-        if name == "old":
-            old.write_text(json.dumps(sorted(found)))
-        elif name == "upgrade" and old.exists():
-            known = json.loads(old.read_text())
-            new = [
-                f"{k.split(':')[0]}: {x[:300]}"
-                for k, x in found.items()
-                if k not in known
-            ]
-            (self.out / "new-warnings.txt").write_text("\n".join(new))
 
     def settle(self, quiet=90, limit=900):
         """Wait until every pod is ready and none has changed for a while.
@@ -378,22 +275,6 @@ class Test:
                 return "\n".join(bad[:6]) or "the pods still change"
             time.sleep(5)
 
-    def running(self):
-        """Return the versions and images that the cluster runs."""
-        versions = {
-            f"{i['metadata']['namespace']}/{i['metadata']['name']}": i["spec"][
-                "version"
-            ]
-            for i in self.get("packageinstances.kix.run")
-            if (i.get("spec") or {}).get("version")
-        }
-        images = {
-            s["image"]
-            for pod in self.get("pods")
-            for s in (pod.get("status") or {}).get("containerStatuses") or []
-        }
-        return {"versions": versions, "images": sorted(images)}
-
     def run(self, args):
         dry = self.kind("--dry-run")
         if dry.returncode:
@@ -403,11 +284,7 @@ class Test:
 
         head = git("rev-parse", "HEAD")
         old = git("rev-parse", f"{args.old}^{{commit}}")
-        new_tree, old_tree = self.tree("new", head), self.tree("old", old)
-        changed = []
-        if args.patch:
-            git("apply", "--index", str(Path(args.patch).resolve()), cwd=new_tree)
-            changed = git("diff", "--cached", "--name-only", cwd=new_tree).splitlines()
+        new_tree, old_tree = self.trees["new"], self.trees["old"]
 
         # The update may repair the test cluster, so the old version takes
         # its definition too, unless that needs something only HEAD has.
@@ -445,7 +322,7 @@ class Test:
         result = {
             "cluster": self.cluster,
             "old": was,
-            "new": {"commit": head, "local_change": changed},
+            "new": {"commit": head},
             "data": str(self.data.relative_to(self.root)) if self.data else None,
             "steps": steps,
         }
@@ -464,17 +341,14 @@ class Test:
             return 0
         result["new"]["build"], refused = built(new_tree, self.cluster)
         if refused:
-            result["refused"] = refused
-            self.save(result)
             print(
                 f"HEAD does not build:\n{refused}\n\nIf another package refuses the new "
-                "version, change that package in a patch, and test with `--with <patch>`."
+                "version, the update has to change that package too."
             )
             return 1
         if add("upgrade"):
             add("going back")
             add("upgrade again")
-        self.save(result)
         print(f"\n{summary(result)}\nThe result is in {self.file}.")
         return 0 if passed(result) else 1
 
@@ -492,8 +366,6 @@ def line(step):
         )
     elif step.get("killed"):
         text += f"\n    killed for memory: {'; '.join(step['killed'])}"
-    if step.get("tight"):
-        text += f"\n    look at: {'; '.join(step['tight'])}"
     return text
 
 
@@ -533,9 +405,6 @@ def summary(result):
         )
     if not result["data"]:
         parts.append("No data was written, because the cluster has no data script.")
-    if result["new"]["local_change"]:
-        files = ", ".join(result["new"]["local_change"])
-        parts.append(f"Tested with a local change to {files}.")
     return " ".join(parts)
 
 
@@ -574,22 +443,6 @@ def risk(args):
     return 0
 
 
-def files_at(commit, *paths):
-    """Return the text of each file at a commit, with links followed."""
-    words = ["git", "archive", "--format=tar", commit, *paths]
-    done = subprocess.run(words, stdout=subprocess.PIPE, check=True)
-    texts, links = {}, {}
-    with tarfile.open(fileobj=io.BytesIO(done.stdout)) as tar:
-        for entry in tar:
-            if entry.issym():
-                links[entry.name] = os.path.join(
-                    os.path.dirname(entry.name), entry.linkname
-                )
-            elif entry.isfile():
-                texts[entry.name] = tar.extractfile(entry).read().decode()
-    return texts | {k: texts.get(os.path.normpath(v), "") for k, v in links.items()}
-
-
 def reads(files, name, seen):
     """Return the code of a cluster and of the files it imports."""
     # Nearly every cluster imports the approvals, which name many packages.
@@ -624,7 +477,10 @@ def why_not_testable(files, folder):
 
 
 def cannot_test(args):
-    files = files_at(args.commit, "clusters", ".github/bump/sources.toml")
+    with checkout(args.commit) as tree:
+        paths = [*tree.glob("clusters/**/*.nix"), *tree.glob("clusters/*.json")]
+        paths.append(tree / ".github/bump/sources.toml")
+        files = {str(f.relative_to(tree)): f.read_text() for f in paths}
     if why := why_not_testable(files, args.folder):
         print(why)
     return 0
@@ -662,33 +518,17 @@ def check(args):
     if not passed(result):
         failed.append("The upgrade test did not pass.")
     now, refused = built(git("rev-parse", "--show-toplevel"), result["cluster"])
-    if refused and not result["new"]["local_change"]:
+    if refused:
         failed.append(f"The test cluster does not build:\n{refused}")
-    elif now and now != result["new"].get("build"):
+    elif now != result["new"].get("build"):
         failed.append("What the package deploys changed after the test. Run it again.")
     records = added_records(args.base)
-    for file in result["new"]["local_change"]:
-        package = re.match(r"kix/packages/\w+/([^/]+)/", file)
-        name = package[1] if package else file
-        if not any(name in r for r in records):
-            failed.append(
-                f"The test needed a local change to {file}, and no change record "
-                f"names {name}."
-            )
     kinds = [tomllib.loads(r.split("+++")[1]).get("kind") for r in records]
     if of(result, "going back") is False and "silent" not in kinds:
         failed.append(
             "Going back fails, so users need a change record of the kind `silent` "
             "that says so."
         )
-    changed = git("diff", "--name-only", args.base, "HEAD", "--", "kix/packages")
-    for folder in sorted({"/".join(f.split("/")[:4]) for f in changed.splitlines()}):
-        main = Path(folder, "default.nix")
-        if not result["data"] and main.exists() and "dataVersion" in main.read_text():
-            failed.append(
-                f"{folder} has a `dataVersion`, and the test wrote no data. Add "
-                f"clusters/test-{result['cluster']}.data.sh and run the test again."
-            )
     if found := claims(args.base):
         print("review these sentences against the test:")
         print("\n".join(f"         {c}" for c in found[:20]))
@@ -724,11 +564,14 @@ def github(path):
         return json.load(response)
 
 
-def tag_prefix(args):
-    """Return what stands before the version in the tag, such as v or n8n@."""
+def tag_parts(args):
+    """Return the version as the tag spells it, what stands before it, and its sign.
+
+    A project can write 17.2 as REL_17_2, and n8n writes 3.7.6 as n8n@3.7.6.
+    """
     for sign in "._-":
         if (version := args.new.replace(".", sign)) in args.tag:
-            return args.tag[: args.tag.index(version)]
+            return version, args.tag[: args.tag.index(version)], sign
     sys.exit(f"the tag {args.tag} does not hold the version {args.new}")
 
 
@@ -839,7 +682,7 @@ def read_notes(args, out):
         print("\nUpstream is not on GitHub. Look for its notes in the changed files.")
         return
     old, new = numbers(args.old), numbers(args.new)
-    prefix = tag_prefix(args)
+    _, prefix, _ = tag_parts(args)
     releases = [
         r
         for page in (1, 2)
@@ -859,16 +702,14 @@ def read_notes(args, out):
     args.ids = security_ids(dict(zip(versions, texts)), args.new)
     if links := changelogs(notes):
         print("The notes link to a changelog. Read it too:", *links[:5], sep="\n  ")
-    strong = (
-        r"break|remov|deprecat|migrat|default|require|rename|no longer|must|security"
-    )
-    items = [
-        f"{version}: {x.strip(' *-\r')}"
-        for version, text in zip(versions, texts)
-        for x in text.splitlines()
-        if re.search(strong, x, re.I) and not x.startswith("#")
+    marked = re.compile(r"\w+(\([^)]*\))?!:|\bbreaking\b", re.I)
+    breaking = [f"{v}: {x}" for v, t in zip(versions, texts) for x in under_breaking(t)]
+    breaking += [
+        f"{v}: {x.strip(' *-')}"
+        for v, t in zip(versions, texts)
+        for x in t.splitlines()
+        if marked.search(x) and not x.startswith("#")
     ]
-    show("Lines that often matter", items, out / "notes-that-matter.txt", 20, 200)
     titles = []
     for page in range(1, 6):
         path = f"{repository}/compare/{args.old_tag}...{args.tag}"
@@ -878,17 +719,11 @@ def read_notes(args, out):
         ]
         if len(commits) < 100:
             break
-    dull = re.compile(r"\w+ (chore|test|ci|docs?|build|merge)\b|.*\((deps|ci)\)", re.I)
-    telling = re.compile(
-        r"\w+ (\w+(\(.*?\))?!:|feat)|.*(break|remov|default|migrat)", re.I
-    )
-    marked = re.compile(r"\w+(\([^)]*\))?!:|\bbreaking\b", re.I)
-    breaking = [f"{v}: {x}" for v, t in zip(versions, texts) for x in under_breaking(t)]
-    breaking += [x for x in items + titles if marked.search(x) and x not in breaking]
-    if breaking:
-        show("MARKED breaking by upstream", breaking, out / "marked.txt", 25)
-    titles.sort(key=lambda t: 2 if dull.match(t) else 0 if telling.match(t) else 1)
-    show("Commits, dull ones last", titles, out / "commits.txt", most=6)
+    breaking += filter(marked.search, titles)
+    breaking = list(dict.fromkeys(breaking))
+    show("MARKED breaking by upstream", breaking, out / "marked.txt", 25)
+    (out / "commits.txt").write_text("\n".join(titles) + "\n")
+    print(f"\nThe titles of {len(titles)} commits are in commits.txt.")
 
 
 def read_files(args, out):
@@ -897,15 +732,8 @@ def read_files(args, out):
         git("init", "-q", "--bare", str(repository))
         git("remote", "add", "origin", args.git, cwd=repository)
     tags = [f"refs/tags/{t}:refs/tags/{t}" for t in (args.old_tag, args.tag)]
-    git(
-        "fetch",
-        "-q",
-        "--depth=1",
-        "--filter=blob:none",
-        "origin",
-        *tags,
-        cwd=repository,
-    )
+    shallow = ["-q", "--depth=1", "--filter=blob:none"]
+    git("fetch", *shallow, "origin", *tags, cwd=repository)
     between = [f"refs/tags/{args.old_tag}", f"refs/tags/{args.tag}"]
     names = git("diff", "--no-renames", "--name-only", *between, cwd=repository)
     names = [n for n in names.splitlines() if not NOT_DEPLOYED.search(n)]
@@ -927,7 +755,6 @@ def read_files(args, out):
         ]
         show(group.capitalize(), lines, out / f"{group.replace(' ', '-')}.txt", most=8)
         print(f"  The changes are in {file.name} ({file.stat().st_size} bytes).")
-    show("Other changed files", names, out / "other-files.txt", most=5)
 
 
 def fields(schema, path=""):
@@ -984,9 +811,7 @@ def read_definitions(args, out):
     package = Path(args.package)
     if not (package / "crds/sources.txt").exists():
         return
-    folder = Path(tempfile.mkdtemp(prefix="upgrade-crds-"))
-    git("worktree", "add", "-q", "--detach", "--force", str(folder), "HEAD")
-    try:
+    with checkout("HEAD") as folder:
         for source in (folder / package).glob("*/sources.txt"):
             source.write_text(source.read_text().replace(args.old, args.new))
         uv = ["uv"] if shutil.which("uv") else [*NIX, "shell", "nixpkgs#uv", "-c", "uv"]
@@ -997,14 +822,10 @@ def read_definitions(args, out):
             return
         lines = []
         for part in ("crds", "rbac"):
-            before = {
-                f.name: json.loads(f.read_text())
-                for f in (package / part).glob("*.json")
-            }
-            after = {
-                f.name: json.loads(f.read_text())
-                for f in (folder / package / part).glob("*.json")
-            }
+            before, after = (
+                {f.name: json.loads(f.read_text()) for f in p.glob("*.json")}
+                for p in (package / part, folder / package / part)
+            )
             for name in sorted(before.keys() | after.keys()):
                 a, b = before.get(name), after.get(name)
                 if a == b:
@@ -1019,8 +840,6 @@ def read_definitions(args, out):
                     lines += changed_fields(name, a, b)
         lines.sort(key=lambda x: (x.startswith("added"), not x.startswith("NEEDS")))
         show("Changes in the package's definitions", lines, out / "crds.txt", most=20)
-    finally:
-        git("worktree", "remove", "--force", str(folder), check=False)
 
 
 def changed_fields(name, a, b):
@@ -1055,79 +874,28 @@ def changed_fields(name, a, b):
     return lines or [f"changed outside the fields: {name}"]
 
 
-def read_package(args, out):
-    package = Path(args.package)
-    print("\n## To check again in the package")
-    accepts = git(
-        "grep", "-n", "accept", "--", f"{package}/*.nix", check=False
-    ).splitlines()
-    print(
-        f"- {len(accepts)} line(s) with `accept`"
-        + "".join(f"\n  {a[:140]}" for a in accepts[:8])
-    )
-    old = re.escape(args.old)
-    history = (
-        "changes",
-        "CHANGELOG.md",
-        "housekeeping",
-        "discussions",
-        "cli",
-        "*/crds/*",
-    )
-    places = git(
-        "grep",
-        "-nP",
-        rf"(?<![0-9.]){old}(?![0-9])",
-        "--",
-        ".",
-        *(f":!{h}" for h in history),
-        ":!docs/src/command-output",
-        check=False,
-    ).splitlines()
-    show(
-        f"Places that name {args.old}",
-        [p[:200] for p in places],
-        out / "old-version.txt",
-    )
-
-
 def old_tag(args):
     """Return upstream's tag of the old version, by the form of the new tag."""
     listed = git("ls-remote", "--tags", "--refs", args.git)
     tags = [x.split("refs/tags/")[1] for x in listed.splitlines()]
-    for sign in "._-":
-        old, new = (v.replace(".", sign) for v in (args.old, args.new))
-        if new not in args.tag:
-            continue
-        start = args.tag[: args.tag.index(new)] + old
-        same = args.tag.replace(new, old)
-        if same in tags:
-            return same
-        for tag in tags:
-            if re.fullmatch(re.escape(start) + r"([^0-9.].*)?", tag):
-                return tag
-    sys.exit(
-        f"{args.git} has no tag for {args.old} like {args.tag}. Name it with --old-tag."
-    )
+    new, prefix, sign = tag_parts(args)
+    old = args.old.replace(".", sign)
+    form = re.compile(re.escape(prefix + old) + r"([^0-9.].*)?")
+    same = args.tag.replace(new, old)
+    if found := [t for t in tags if t == same] or list(filter(form.fullmatch, tags)):
+        return found[0]
+    sys.exit(f"{args.git} has no tag for {args.old} like {args.tag}")
 
 
 def read(args):
-    out = Path(
-        args.out or f"{tempfile.gettempdir()}/upstream-{Path(args.package).name}"
-    )
-    out = out.resolve()
+    name = f"upstream-{Path(args.package).name}"
+    out = Path(args.out or Path(tempfile.gettempdir(), name)).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    args.old_tag = args.old_tag or old_tag(args)
+    args.old_tag = old_tag(args)
     print(f"# {Path(args.package).name}: {args.old} to {args.new}")
     print(f"The full texts are in {out}")
     failed = False
-    for part in (
-        read_notes,
-        read_advisories,
-        read_definitions,
-        read_files,
-        read_package,
-    ):
+    for part in (read_notes, read_advisories, read_definitions, read_files):
         try:
             part(args, out)
         except (Exception, SystemExit) as error:
@@ -1160,12 +928,10 @@ def main():
         p.add_argument(name)
     for name in ("--git", "--tag"):
         p.add_argument(name, required=True)
-    for name in ("--old-tag", "--out"):
-        p.add_argument(name)
+    p.add_argument("--out")
     p = commands.add_parser("test")
     p.add_argument("cluster")
     p.add_argument("old")
-    p.add_argument("--with", dest="patch")
     p.add_argument("--only-old", action="store_true")
     for name in ("--name", "--kubeconfig", "--out"):
         p.add_argument(name)
@@ -1183,21 +949,17 @@ def main():
     p.add_argument("process", type=int)
     p.add_argument("log")
     args = parser.parse_args()
-    if args.command == "read":
-        return read(args)
-    if args.command != "test":
-        commands = {
-            "risk": risk,
-            "cannot-test": cannot_test,
-            "check": check,
-            "wait": wait,
-        }
-        return commands[args.command](args)
-    test = Test(args)
-    try:
-        return test.run(args)
-    finally:
-        test.clean_up()
+    if args.command == "test":
+        with checkout("HEAD") as new, checkout(args.old) as old:
+            return Test(args, new, old).run(args)
+    commands = {
+        "read": read,
+        "risk": risk,
+        "cannot-test": cannot_test,
+        "check": check,
+        "wait": wait,
+    }
+    return commands[args.command](args)
 
 
 if __name__ == "__main__":

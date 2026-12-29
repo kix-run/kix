@@ -218,9 +218,7 @@ scripts/upgrade-package.py read kix/packages/stable/valkey 9.2.1 9.2.2 \
 scripts/upgrade-package.py test valkey origin/main
 ```
 
-`read` prints about two pages: the published advisories that the update fixes or does not fix, the lines of upstream's notes that often matter, the changes upstream marks as breaking, the changed files in groups, the changed fields of the package's vendored definitions, and what to check again in the package. The full texts are in a folder that it names.
-
-`test` creates a kind cluster and deploys the old commit, `HEAD`, the old commit, and `HEAD` again. When `clusters/test-<key>.data.sh` exists, it writes data with the first two versions and reads it after each later deploy. It writes `result.json`. A step with the new version also fails when a container was killed for memory, and restarts and memory close to the limit are named. `new-warnings.txt` lists the kinds of log warnings that the old version did not print. Going back is allowed to fail, and the result then says so. `check-bump.sh` takes the result as its fourth argument and fails when no change record tells users what the test showed. `cannot-test` prints why `test` cannot test a package, such as a cluster with its own test script. `wait` returns when a background process ends, or after 230 seconds, and prints the end of its log.
+`read` prints about two pages on what changed upstream: the advisories that the update fixes or does not fix, the changes that upstream marks as breaking, the changed files, and the changed fields of the package's vendored definitions. `test` deploys the old version, the new one, the old one again, and the new one again on one kind cluster, and writes what happened to `result.json`. `check-bump.sh` takes that file as its fourth argument. The script's header describes these and the other commands: `risk`, `cannot-test`, `check`, and `wait`.
 
 ## Check change records and write the changelog
 
