@@ -193,13 +193,13 @@ meta = {
 | `availability` | `{ max; reason?; }` | None | Highest availability level the package supports (`max`: `"none"`, `"pod"`, `"node"`, or `"zone"`), plus a `reason` string shown when Kix caps availability or rejects multiple replicas under `"none"`. `reason` is required when `max` (`"pod"` or `"node"`) caps a multi-replica or autoscaled workload below a requested `"node"` or `"zone"` level (`[K6847]`), and cannot be empty or whitespace. |
 | `compatibleWith` | attrset of `{ minVersion?; maxVersion?; reason?; }` | `{ }` | Version bounds for upstream dependencies keyed by dependency argument name. |
 | `k8s` | `{ minVersion?; maxVersion?; reason?; supported?; }` | None | Kubernetes version bounds checked against [`k8sVersion`](/docs/reference/cluster-configuration/). Top-level `minVersion` and `maxVersion` fail the build outside that range; `supported = { minVersion?; maxVersion?; source?; }` emits a warning without stopping the build. |
-| `conflictsWith` | list of strings or `{ key; reason; }` | `[ ]` | Packages that cannot coexist with this package (`"<name>"` for same-namespace, `"cluster:<name>"` for cluster-wide), with an optional `reason` included in conflict errors. |
+| `onePerCluster` | string | unset | Says that a cluster can run only one instance of the package, and why. See [`meta.onePerCluster`](#metaonepercluster). |
 | `annotationDomains` | list of strings | `[ ]` | Annotation domain prefixes (such as `"cert-manager.io"`) owned and consumed by this package. |
 | `loadBalancerClass` | string | unset | The one `spec.loadBalancerClass` that a package with the `"loadBalancer"` role serves, such as `"service.k8s.aws/nlb"`. A `Service` of this class depends on the instance, so `kix deploy --prune` deletes the `Service` before the controller. A `LoadBalancer` `Service` without a class gets the warning `library.loadBalancerClassMissing`. |
 | `dnsPeers` | list | unset | DNS endpoints allowed on UDP and TCP port 53 by generated network policies when this package claims the `"dns"` role. Each entry is `{ namespace?; podSelector; }` (`namespace` defaults to the instance's namespace) or `{ cidr; }` (rejected by the `cilium` enforcer). When unset, policies allow pods labeled `k8s-app: kube-dns` in `kube-system`. See [DNS peers](/docs/reference/cluster-configuration/#dns-peers). |
 | `network` | attrset | `{ }` | Ambient network intents (`intents.<part>.{egress,ingress}`) and `externalIngressEntities`. |
 | `lifecycle` | `"stateful"` | None | Sets `spec.lifecycle: stateful` on the `PackageInstance` and `spec.slot.lifecycle` on the instance's [revision](/docs/reference/annotations-crds-and-receipts/#packageinstancerevision). |
-| `scope` | `"cluster"` \| `"namespace"` | unset | `"cluster"`: consumers in every namespace find an instance by name, and auto-instantiation places the package once per cluster in `autoNamespace` or the catalog entry's `namespace` (without either, evaluation fails; declare the instance under `instances` or set `autoNamespace`). `"namespace"`: an instance is never used from another namespace, not even with `ref` (cannot be combined with `meta.roles`, because a cluster role serves every namespace). Unset: an instance in another namespace is used only when the consumer names it with `deps.<arg> = ref.<namespace>.<instance>`. Packages that claim a role or declare a `cluster:` conflict still serve the whole cluster, as do instances that Kix creates from `availablePackages` or enables via `optional = true` to satisfy a dependency. A `kix.mkImport` stand-in defaults to `"cluster"`. |
+| `scope` | `"cluster"` \| `"namespace"` | unset | `"cluster"`: consumers in every namespace find an instance by name, and auto-instantiation places the package once per cluster in `autoNamespace` or the catalog entry's `namespace` (without either, evaluation fails; declare the instance under `instances` or set `autoNamespace`). `"namespace"`: an instance is never used from another namespace, not even with `ref` (cannot be combined with `meta.roles`, because a cluster role serves every namespace). Unset: an instance in another namespace is used only when the consumer names it with `deps.<arg> = ref.<namespace>.<instance>`. Packages that claim a role or set `onePerCluster` still serve the whole cluster, as do instances that Kix creates from `availablePackages` or enables via `optional = true` to satisfy a dependency. A `kix.mkImport` stand-in defaults to `"cluster"`. |
 | `owner` | string | None | Team or owner identifier used by `governance.hasOwner` and the `owner` target in `scorecard.exceptions`. Built-in packages use `"platform"` for cluster infrastructure and `"app-team"` for applications, so you can set different rule severities for each. |
 | `deprecated` | `{ message; replacement?; }` | None | Emits an evaluation warning when the package is instantiated. |
 | `warnings` | attrset of `{ description; level?; }` | `{ }` | Named warnings declared by the package, keyed by `lowerCamelCase` short name (`level`: `"info"`, `"warning"` by default, or `"error"`). Requires `meta.name`. See [Naming a warning](#naming-a-warning). |
@@ -328,25 +328,22 @@ meta.k8s = {
 
 Each Kix release supports a range of Kubernetes versions (1.36 and 1.37 in this release). Every stable package accepts all versions in that range, so a cluster on Kubernetes 1.36 or 1.37 builds with any combination of stable packages. Setting `k8sVersion` outside that range emits a warning without stopping the build.
 
-### `meta.conflictsWith`
+### `meta.onePerCluster`
 
-Entries in `meta.conflictsWith` prevent incompatible packages from being deployed together:
-- `"<pkg>"` forbids another instance of `<pkg>` in the **same namespace**.
-- `"cluster:<pkg>"` forbids `<pkg>` anywhere in the **same cluster**.
-- Listing the package's own name in `"cluster:<self>"` enforces a cluster-wide singleton.
-
-An instance counts when it answers `<pkg>` by its name or its aliases, or when its package lists `<pkg>` in `meta.defaultAliases`. The last case holds even when the instance sets its own `aliases`, so two instances of a singleton package fail whatever aliases they set.
-
-An entry can also be `{ key; reason; }`, where `key` is `"<pkg>"` or `"cluster:<pkg>"` and `reason` (one or more complete sentences) explains why the instances cannot coexist. Kix prints `Reason: <reason>` in the conflict error:
+Set `meta.onePerCluster` when a cluster can run only one instance of the package, for example because its operator watches every namespace. The value is one or more complete sentences that say why:
 
 ```nix
-conflictsWith = [
-  {
-    key = "cluster:tailscale";
-    reason = "The operator watches cluster-wide tailscale.com resources, Services with loadBalancerClass \"tailscale\", and Ingresses with IngressClass \"tailscale\" across all namespaces, so two instances would compete for the same objects.";
-  }
-];
+meta = {
+  defaultAliases = [ "tailscale" ];
+  onePerCluster = "The operator watches cluster-wide tailscale.com resources, so two instances would compete for the same objects.";
+};
 ```
+
+- The build fails when a cluster has a second instance, and the error prints the reason.
+- Kix finds the other instances by the first name in the package's `meta.defaultAliases`, so set at least one. An instance counts even when it sets its own `aliases`. An import or an instance of another package, such as a fork, counts when it answers that name or has it as a default alias.
+- The package serves the whole cluster: a consumer in any namespace finds the instance by name.
+
+If the limit is not one instance per cluster but one instance per database user, bucket, or other name on a server, use [`scope.claim`](/docs/reference/resources-and-out/#scopeclaim).
 
 ### Pod security needs
 

@@ -208,7 +208,8 @@ in
       self,
       config,
       mongodb,
-      password,
+      # Required: kix.loginSecrets refuses null and says what to add.
+      password ? null,
       ...
     }:
     let
@@ -238,12 +239,13 @@ in
       inherit (login) credentials;
       bootstrapPassword = login.serverPassword;
 
-      # Named after the user it creates, so that two instances that create the
-      # same user of the same database on this replica set fail the build as
-      # duplicates. The names are in it for the reader of that error, and the
-      # hash tells apart names that differ only in case or underscores. Kix
-      # accepts two objects with the same content, so the script starts with
-      # the instance it belongs to.
+      userClaim = scope.claim {
+        what = "the MongoDB user \"${config.user}\" of the database \"${config.database}\" on ${backendScope.namespaceName}/${server.clusterName}";
+        fix = "Set `user` to a different name in all but one of them.";
+      };
+
+      # Named after the user it creates. The hash tells apart names that
+      # differ only in case or underscores.
       bootstrapFiles = backendScope.mkResource {
         apiVersion = "v1";
         kind = "ConfigMap";

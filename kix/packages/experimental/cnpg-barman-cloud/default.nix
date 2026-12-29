@@ -20,7 +20,7 @@
 # plugin also creates a Role and RoleBinding in each such Cluster's
 # namespace so the sidecar can read the ObjectStore and its Secrets.
 #
-# A cluster runs one instance (`conflictsWith`): the plugin's name
+# A cluster runs one instance (`onePerCluster`): the plugin's name
 # (barman-cloud.cloudnative-pg.io) and its leader-election lease are fixed
 # in the binary, and the definition and ClusterRole are cluster-wide.
 #
@@ -153,7 +153,7 @@ in
     description = "Barman Cloud plugin for CloudNativePG: WAL archiving and base backups to object storage";
     owner = "platform";
     defaultAliases = [ "barmanCloud" ];
-    conflictsWith = [ "cluster:barmanCloud" ];
+    onePerCluster = "The plugin has a fixed name, `barman-cloud.cloudnative-pg.io`, and its CustomResourceDefinition exists once per cluster.";
     # The plugin states only a minimum: `minKubeVersion` in the
     # ClusterServiceVersion of its OLM bundle
     # (config/olm/bases/plugin-barman-cloud.clusterserviceversion.yaml

@@ -42,7 +42,7 @@
 #     };
 #   };
 #
-# One instance per cluster (`conflictsWith`): Kix renders the cluster-wide
+# One instance per cluster (`onePerCluster`): Kix renders the cluster-wide
 # GarageNode definition, and a second instance would render it again. A
 # garage-bucket in any namespace finds the instance by its alias.
 #
@@ -310,12 +310,7 @@ in
     owner = "platform";
     lifecycle = "stateful";
     defaultAliases = [ "garage" ];
-    conflictsWith = [
-      {
-        key = "cluster:garage";
-        reason = "Each `garage` instance creates the cluster-wide `garagenodes.deuxfleurs.fr` CustomResourceDefinition for pod discovery, so two instances cannot share a cluster.";
-      }
-    ];
+    onePerCluster = "Each `garage` instance creates the cluster-wide `garagenodes.deuxfleurs.fr` CustomResourceDefinition for pod discovery, so two instances cannot share a cluster.";
   };
 
   assertions =

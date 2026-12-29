@@ -258,6 +258,7 @@ in
 
       inherit (login) credentials;
       bootstrapPassword = login.serverPassword;
+      server = "${backendScope.namespaceName}/${clusterName}";
 
       # A stackgres-cluster publishes the Secret StackGres creates for it.
       # An import does not, so this references the Secret StackGres names
@@ -449,6 +450,27 @@ in
         bootstrapJob
         importedSuperuser
         ;
+
+      # Two instances may give one role access to two databases, if they set
+      # the same password. Kix can compare only passwords from SOPS files.
+      userClaim =
+        if login.sops == null then
+          null
+        else
+          scope.claim {
+            what = "the PostgreSQL role \"${userName}\" on ${server}";
+            value = login.sops.digest;
+            fix = "Set `user` to a different name in all but one of them, or take the password of all of them from the same SOPS file.";
+          };
+      ownerClaim =
+        if config.owner then
+          scope.claim {
+            what = "the owner of the PostgreSQL database \"${dbName}\" on ${server}";
+            value = userName;
+            fix = "Set `owner = false` in all but one of them, or `database` to a different name.";
+          }
+        else
+          null;
 
       # The postgres dependency's out with the Job added to each value,
       # and its Service reference as a part, so a consumer of out.host

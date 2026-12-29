@@ -1,17 +1,18 @@
 # Tests for auto-instantiating a catalog package that runs once per cluster
-# (a `cluster:<own key>` meta.conflictsWith entry, or a meta.roles claim).
+# (`meta.onePerCluster`, or a meta.roles claim).
 # Auto-instantiation needs a namespace for it (the catalog entry's
 # `namespace`, or `autoNamespace`), refuses to place it beside its only
 # consumer (eval/auto.nix besideConsumerRefusals), and refuses a cluster
 # that would place it in more than one namespace (spreadRefusals). A declared instance that answers the dependency serves
-# every namespace. A declared instance that claims the same key without
-# answering the consumer is refused by conflictsWith. Two instances that
+# every namespace. A declared instance of the package that does not answer
+# the consumer is refused by onePerCluster. Two instances that
 # render the same cluster-scoped object, such as a CRD, fail evaluation
 # (eval/checks/shared-objects.nix).
 
 {
   lib,
   mkCluster,
+  mkClusterCaught,
   mkCmPackage,
   manifests,
   ofKind,
@@ -25,7 +26,7 @@ let
     name = "op";
     metaExtra = {
       defaultAliases = [ "op" ];
-      conflictsWith = [ "cluster:op" ];
+      onePerCluster = "Two would change the same objects.";
     };
     out.who = "op";
   };
@@ -279,8 +280,8 @@ in
     || throw "transitive declared op placed in ${builtins.toJSON (opNamespaces ms)}";
 
   # ops/myop replaces its default aliases, so it does not answer `op` and
-  # the consumer's demand places a/op beside it. ops/myop's conflictsWith
-  # entry refuses the cluster.
+  # the consumer's demand places a/op beside it. ops/myop's
+  # onePerCluster refuses the cluster.
   singleton-auto-declared-instance-not-answering-fails =
     fails (mkCluster [
       (catalogWith singleton)
@@ -306,6 +307,27 @@ in
     ])
     || throw "a consumer with two candidate instances in other namespaces evaluated";
 
+  # A package that still sets the removed `meta.conflictsWith` gets the error
+  # that names it, also when Kix adds the instance.
+  singleton-auto-names-the-removed-key =
+    let
+      old = mkCmPackage {
+        name = "op";
+        metaExtra = {
+          defaultAliases = [ "op" ];
+          conflictsWith = [ "cluster:op" ];
+        };
+        out.who = "op";
+      };
+      failed =
+        (mkClusterCaught [
+          (catalogWith old)
+          { instances.a.consumer.package = consumer; }
+        ]).diagnostics.failedAssertions;
+    in
+    builtins.any (a: (a.id or null) == "K8891") failed
+    || throw "conflictsWith on an added instance: ${builtins.toJSON failed}";
+
   # With autoNamespace, two singletons demanded from two namespaces are
   # each placed once, in that namespace.
   singleton-auto-two-singletons-auto-namespace =
@@ -314,7 +336,7 @@ in
         name = "op2";
         metaExtra = {
           defaultAliases = [ "op2" ];
-          conflictsWith = [ "cluster:op2" ];
+          onePerCluster = "Two would change the same objects.";
         };
       };
       both = {
@@ -446,7 +468,7 @@ in
     ]
     || throw "plain catalog package placed in ${builtins.toJSON (opNamespaces ms)}";
 
-  # One instance of a CRD owner evaluates without any conflictsWith entry;
+  # One instance of a CRD owner evaluates without onePerCluster;
   # two in different namespaces render the same CRD and fail.
   singleton-auto-shared-crd-fails =
     let

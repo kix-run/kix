@@ -23,7 +23,7 @@
 # its certificate. The webhook configurations require the webhook
 # Deployment, because the webhook server neither reads nor patches them.
 #
-# A cluster runs one instance (`conflictsWith`): the definitions and the
+# A cluster runs one instance (`onePerCluster`): the definitions and the
 # webhook configurations are cluster-wide, a DbInstance is cluster-scoped,
 # and two controllers would reconcile the same resources.
 #
@@ -206,12 +206,7 @@ in
     description = "DB Operator controller and admission webhook for provisioning databases and users";
     owner = "platform";
     defaultAliases = [ "dbOperator" ];
-    conflictsWith = [
-      {
-        key = "cluster:dbOperator";
-        reason = "DB Operator installs cluster-wide CRDs and admission webhooks, and two controllers would act on the same DbInstance, Database, and DbUser resources";
-      }
-    ];
+    onePerCluster = "DB Operator installs cluster-wide CRDs and admission webhooks, and two controllers would act on the same DbInstance, Database, and DbUser resources.";
     # The controller reads kinda.rocks annotations on Databases and
     # DbInstances (pkg/consts/consts.go upstream).
     annotationDomains = [ group ];

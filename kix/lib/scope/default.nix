@@ -208,6 +208,7 @@ rec {
         mkCronJob
         mkHelmWorkload
         createdPods
+        claim
         mkOptional
         mkWebhookService
         mkCRD
@@ -321,6 +322,9 @@ rec {
         # Declare the controls of pods the instance creates at runtime, which
         # Kix never renders, such as an operator's pods.
         inherit createdPods;
+
+        # Declare a thing outside Kubernetes that only one instance manages.
+        inherit claim;
 
         inherit
           crd

@@ -300,7 +300,8 @@ in
       self,
       config,
       kafkaCluster,
-      password,
+      # Required: kix.loginSecrets refuses null and says what to add.
+      password ? null,
       ...
     }:
     let
@@ -329,8 +330,12 @@ in
       inherit (login) credentials;
       inherit (login) serverPassword;
 
-      # Named after the user it creates, as Strimzi requires, so two instances
-      # with one user on this Kafka fail the build.
+      userClaim = scope.claim {
+        what = "the Kafka user \"${config.user}\" on ${kafkaScope.namespaceName}/${kafka.clusterName}";
+        fix = "Set `user` to a different name in all but one of them.";
+      };
+
+      # Strimzi requires the name of the user.
       user = kafkaScope.mkCR kafka.crds.KafkaUser {
         name = config.user;
         labels = labels // {

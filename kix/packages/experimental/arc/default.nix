@@ -7,7 +7,7 @@
 # `arc-runner-set` package, or from `out.mkAutoscalingRunnerSet` in a package
 # of your own.
 #
-# A cluster runs one instance: the CRDs and the ClusterRole are cluster-wide,
+# A cluster runs one instance: the CRDs are cluster-wide,
 # and runner sets in any namespace find the controller through the `arc`
 # alias. A second instance, including one auto-instantiated in another
 # namespace, fails evaluation with an error naming both.
@@ -282,8 +282,7 @@ in
     description = "GitHub Actions Runner Controller (gha-runner-scale-set-controller), which reconciles AutoscalingRunnerSets into listener pods and ephemeral runner pods";
     owner = "platform";
     defaultAliases = [ "arc" ];
-    # One instance per cluster; see the header.
-    conflictsWith = [ "cluster:arc" ];
+    onePerCluster = "The controller serves runner sets in every namespace, so two would act on the same runner sets.";
     annotationDomains = [ "actions.github.com" ];
     network.intents.github.egress = githubEgress;
   };

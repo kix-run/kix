@@ -18,7 +18,7 @@
 #     package = packages.experimental.strimzi-kafka-operator;
 #   };
 #
-# A cluster runs one instance (`conflictsWith`): the definitions are
+# A cluster runs one instance (`onePerCluster`): the definitions are
 # cluster-wide, the operator binds three ClusterRoles by fixed names, and two
 # operators that watch every namespace would both reconcile each Kafka.
 #
@@ -192,12 +192,7 @@ in
     description = "Strimzi cluster operator: runs Apache Kafka clusters declared as Kafka and KafkaNodePool resources";
     owner = "platform";
     defaultAliases = [ "strimziKafkaOperator" ];
-    conflictsWith = [
-      {
-        key = "cluster:strimziKafkaOperator";
-        reason = "each Strimzi operator watches every namespace, so two would reconcile the same Kafka clusters";
-      }
-    ];
+    onePerCluster = "Each Strimzi operator watches every namespace, so two would reconcile the same Kafka clusters.";
     annotationDomains = [ "strimzi.io" ];
     k8s.supported = {
       minVersion = "1.32";

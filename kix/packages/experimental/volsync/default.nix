@@ -12,7 +12,7 @@
 #
 # The operator watches every namespace and creates ServiceAccounts, Roles,
 # RoleBindings, Secrets, and claims in them, so a cluster runs one instance
-# (`conflictsWith`).
+# (`onePerCluster`).
 #
 # Minimal instance:
 #
@@ -190,8 +190,7 @@ in
     description = "VolSync, which replicates PersistentVolumeClaims to object storage or another cluster (ReplicationSource, ReplicationDestination)";
     owner = "platform";
     defaultAliases = [ "volsync" ];
-    # One instance per cluster; see the header.
-    conflictsWith = [ "cluster:volsync" ];
+    onePerCluster = "The operator watches every namespace, so two would run the same backups.";
     # Upstream's chart states 1.20 and later. The mover policies select
     # pods by the batch.kubernetes.io/job-name label, which the Job
     # controller sets from 1.27, so Kix asks for 1.27.

@@ -230,15 +230,15 @@ rec {
         name:
         let
           packageMeta = availableMetas.${name};
-          clusterConflicts = builtins.filter (lib.hasPrefix "cluster:") (meta.conflictKeys packageMeta);
           quoted = xs: builtins.concatStringsSep ", " (map builtins.toJSON xs);
         in
-        if !(meta.servesCluster packageMeta) then
+        # `checkMetaStatic` refuses `conflictsWith` once the instance is placed.
+        if packageMeta ? conflictsWith || !(meta.servesCluster packageMeta) then
           null
         else if (packageMeta.scope or null) == "cluster" then
           "meta.scope \"cluster\""
-        else if clusterConflicts != [ ] then
-          "meta.conflictsWith ${quoted clusterConflicts}"
+        else if (packageMeta.onePerCluster or null) != null then
+          "meta.onePerCluster"
         else
           "meta.roles ${quoted packageMeta.roles}";
 
@@ -489,7 +489,7 @@ rec {
       placementsByName = builtins.groupBy (p: p.instName) autoInstanceList;
 
       # Record every requester of `<ns>/<inst>` for error messages that report an
-      # auto-instantiated instance (meta.nix conflictsWith,
+      # auto-instantiated instance (meta.nix onePerCluster,
       # roles.findRoleProvider, and eval/checks/shared-objects.nix).
       requestersOf = builtins.mapAttrs (_: ps: lib.unique (map (p: p.requester) ps)) (
         builtins.groupBy (p: instKey p.ns p.instName) autoInstanceList

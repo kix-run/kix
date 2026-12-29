@@ -59,7 +59,7 @@ rewrites the later ones.
 | 2 | Upstream research | the facts every later decision is derived from | every decision made on a guess |
 | 3 | Availability | the `pick` table per workload, ceilings and their evidence, strategy | every builder and the header (W1, W4, O19) |
 | 4 | Contracts consumed, provider fixes | build args, the contract holding each, what providers must add | every consumer wire and the `out` shape (D5, D30) |
-| 5 | Contract provided | `out`, alias, `meta.scope`, `meta.lifecycle`, `conflictsWith` | every consumer written against it (D9, D25, M6) |
+| 5 | Contract provided | `out`, alias, `meta.scope`, `meta.lifecycle`, `onePerCluster` | every consumer written against it (D9, D25, M6) |
 | 6 | Secrets | purpose-named secret deps, keys, how the program reads them, rollout | options, env, args guard, and fixtures at once (S1, S2) |
 | 7 | Escape hatches and locks | which hatches exist and what each may not touch | a re-read of the whole wiring (E3, E6, E8) |
 | 8 | Option surface | which upstream knobs are typed, required inputs, refused combinations | descriptions, docs, fixtures, and tests (O6, O7, O9) |
@@ -374,10 +374,10 @@ the defaults fails there.
 - `meta.defaultAliases` when others consume it (M8); `meta.scope = "cluster"`
   when consumers in every namespace should find its one instance by name
   (an operator, an ingress controller, or an issuer) and it claims no role and
-  no `cluster:` conflict (M16); `meta.scope = "namespace"`
+  no `onePerCluster` (M16); `meta.scope = "namespace"`
   when it hands consumers a Secret (S9); `meta.lifecycle = "stateful"` when it
   provides state others depend on (M6), and then every custom resource it
-  renders is built with `scope.mkCR` from a declaration with `holdsData`; `meta.conflictsWith` only for a
+  renders is built with `scope.mkCR` from a declaration with `holdsData`; `meta.onePerCluster` only for a
   genuine one-per-cluster package (M9).
 - Publish every `out` field at every toggle, null when off (D25).
 - Publish `out.version = kix.image.version config.image;` when the package

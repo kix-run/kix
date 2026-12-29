@@ -550,6 +550,12 @@ in
               ];
             }).assertions
         );
+      refusedFor =
+        other: messages:
+        builtins.length messages == 1
+        && lib.hasInfix "only one instance of this package, and this cluster also has ${other}." (
+          builtins.head messages
+        );
       got = {
         kubevirt = conflict kubevirtPackage "kubevirt";
         cdi = conflict cdiPackage "cdi";
@@ -565,10 +571,8 @@ in
       ];
     in
     (
-      got.kubevirt == [
-        "It conflicts with 'kubevirt' (cluster-wide). Conflicting instances: kubevirt2/kubevirt2."
-      ]
-      && got.cdi == [ "It conflicts with 'cdi' (cluster-wide). Conflicting instances: cdi2/cdi2." ]
+      refusedFor "kubevirt2/kubevirt2" got.kubevirt
+      && refusedFor "cdi2/cdi2" got.cdi
       && evalFails kv2
       && evalFails cdi2
     )

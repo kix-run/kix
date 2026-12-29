@@ -381,6 +381,8 @@ in
             requires = [ postgres ];
           };
 
+      server = "${backendScope.namespaceName}/${cluster.clusterName}";
+
       rolePassword = if login == null then null else login.serverPassword;
 
       role =
@@ -430,6 +432,21 @@ in
         role
         database
         ;
+
+      databaseClaim = scope.claim {
+        what = "the PostgreSQL database \"${dbName}\" on ${server}";
+        fix = "Set `database` to a different name in all but one of them.";
+      };
+      # Null for the owner that the cluster creates, whose role no instance
+      # manages.
+      userClaim =
+        if role == null then
+          null
+        else
+          scope.claim {
+            what = "the PostgreSQL role \"${userName}\" on ${server}";
+            fix = "Set `user` to a different name in all but one of them.";
+          };
 
       # The postgres dependency's out with the Database added to each
       # value, and its Service reference as a part, so a consumer of

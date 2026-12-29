@@ -6,7 +6,7 @@
 # `tailscale`, and network policies for the operand pods the operator creates
 # in this namespace.
 #
-# A cluster runs one instance. `meta.conflictsWith` gives the reason.
+# A cluster runs one instance. `meta.onePerCluster` gives the reason.
 #
 # Tailscale setup before first deploy:
 #   - In the tailnet policy file, add `tag:k8s-operator` and `tag:k8s`, with
@@ -148,12 +148,7 @@ in
     description = "Tailscale Kubernetes operator: exposes Services and Ingresses on a tailnet and runs subnet routers, egress proxies, and API server proxies from tailscale.com resources";
     owner = "platform";
     defaultAliases = [ "tailscale" ];
-    conflictsWith = [
-      {
-        key = "cluster:tailscale";
-        reason = "The operator watches cluster-wide tailscale.com resources, Services with loadBalancerClass \"tailscale\", and Ingresses with IngressClass \"tailscale\" across all namespaces, so two instances would compete for the same objects.";
-      }
-    ];
+    onePerCluster = "The operator watches cluster-wide tailscale.com resources, Services with loadBalancerClass \"tailscale\", and Ingresses with IngressClass \"tailscale\" across all namespaces, so two instances would compete for the same objects.";
     annotationDomains = [ "tailscale.com" ];
     availability = {
       max = "none";

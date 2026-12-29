@@ -19,7 +19,7 @@
 # `spec.override.statefulSet` asks for host access or privileges
 # (internal/webhook/v1beta1/rabbitmqcluster_webhook.go upstream).
 #
-# A cluster runs one instance (`conflictsWith`): the definition and the
+# A cluster runs one instance (`onePerCluster`): the definition and the
 # webhook configurations are cluster-wide, and the operator's
 # leader-election lease name is fixed in the binary (cmd/main.go upstream).
 # The operator watches every namespace, as upstream ships it;
@@ -151,7 +151,7 @@ in
     description = "RabbitMQ Cluster Operator: runs RabbitMQ clusters declared as rabbitmq.com RabbitmqCluster resources";
     owner = "platform";
     defaultAliases = [ "rabbitmqOperator" ];
-    conflictsWith = [ "cluster:rabbitmqOperator" ];
+    onePerCluster = "The operator watches every namespace, so two would act on the same RabbitmqClusters.";
     # The operator reads rabbitmq.com annotations on RabbitmqClusters
     # (api/v1beta1/rabbitmqcluster_types.go upstream).
     annotationDomains = [ "rabbitmq.com" ];

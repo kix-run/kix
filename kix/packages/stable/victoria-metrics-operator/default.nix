@@ -19,9 +19,8 @@
 # one runs v0.75.2 again: it ignores the VMEstimator CRD, which stays on
 # the cluster, and it reconciles the same objects.
 #
-# No conflictsWith entry for prometheus-operator: mixed clusters are
-# legitimate, and DI ambiguity on the `prometheus` alias is the guard
-# against wiring both at once.
+# prometheus-operator may run in the same cluster. DI ambiguity on the
+# `prometheus` alias is the guard against wiring both at once.
 #
 # Exposes CRD builder functions via `out`:
 #   out.mkServiceMonitor / mkPodMonitor / mkPrometheusRule / mkProbe

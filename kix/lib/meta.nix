@@ -16,6 +16,7 @@ let
   packageLib = import ./core/package.nix { inherit lib; };
   packageWarnings = import ./core/package-warnings.nix { inherit lib; };
   inherit (import ./core/util.nix { inherit lib; }) instanceLabel reasonSentence;
+  inherit (import ./core/availability.nix { inherit lib; }) isReason;
 
   failedAssertion = message: {
     assertion = false;
@@ -142,52 +143,14 @@ rec {
     in
     if builtins.elem scope scopeValues then scope else null;
 
-  # Return a package's `meta.conflictsWith` entries as `{ key; reason; }`.
-  # An entry is a key, such as "cluster:tailscale", or `{ key; reason; }`,
-  # where `reason` is a sentence that says why two such instances cannot
-  # run together.
-  conflictEntries =
-    packageMeta:
-    map (
-      e:
-      if builtins.isString e then
-        {
-          key = e;
-          reason = null;
-        }
-      else if
-        builtins.isAttrs e
-        && builtins.isString (e.key or null)
-        && builtins.isString (e.reason or "")
-        &&
-          removeAttrs e [
-            "key"
-            "reason"
-          ] == { }
-      then
-        {
-          inherit (e) key;
-          reason = e.reason or null;
-        }
-      else
-        errors.fail {
-          message = "meta.conflictsWith contains an invalid entry: ${builtins.toJSON e}.";
-          fix = "Write each entry as a string (\"<name>\" or \"cluster:<name>\") or as { key = \"...\"; reason = \"...\"; }.";
-        }
-    ) (packageMeta.conflictsWith or [ ]);
-
-  # Return the keys of a package's `meta.conflictsWith` entries.
-  conflictKeys = packageMeta: map (e: e.key) (conflictEntries packageMeta);
-
   # Return whether a package serves every namespace. Dependency resolution
   # binds an instance of such a package from any namespace, and
   # auto-instantiation places it once per cluster. A package serves the whole
   # cluster when it sets `meta.scope = "cluster"`, claims a role in
-  # `meta.roles`, or declares `meta.conflictsWith` on a `cluster:` key.
-  # `meta.scope = "namespace"` wins over a conflict, and role lookup
-  # refuses it together with a role. A package that sets none of these is
-  # used from another namespace only when the cluster definition names it
-  # with `ref`.
+  # `meta.roles`, or sets `meta.onePerCluster`. `meta.scope = "namespace"`
+  # wins over `onePerCluster`, and role lookup refuses it together with a
+  # role. A package that sets none of these is used from another namespace
+  # only when the cluster definition names it with `ref`.
   servesCluster =
     packageMeta:
     let
@@ -198,7 +161,10 @@ rec {
       scope != "namespace"
       && (
         (packageMeta.roles or [ ]) != [ ]
-        || builtins.any (lib.hasPrefix "cluster:") (conflictKeys packageMeta)
+        || (packageMeta.onePerCluster or null) != null
+        # `checkMetaStatic` refuses this key. Without this line, a consumer in
+        # another namespace fails first, and its error hides the cause.
+        || packageMeta ? conflictsWith
       )
     );
 
@@ -344,50 +310,56 @@ rec {
 
       versionDiags = [ k8sDiag ] ++ compatDiags;
 
-      conflictAssertions = builtins.concatMap (
-        entry:
+      onePerCluster = packageMeta.onePerCluster or null;
+      defaultAliases = packageMeta.defaultAliases or [ ];
+      # The other instances of the package. An import or a fork that answers
+      # to the package's name counts too.
+      others =
         let
-          conflict = entry.key;
-          isClusterWide = lib.hasPrefix "cluster:" conflict;
-          name = if isClusterWide then lib.removePrefix "cluster:" conflict else conflict;
-          isSelf = c: c.instName == instanceName && c.namespace == namespaceName;
-          # An instance whose package declares `name` as a default alias
-          # conflicts even when its own `aliases` replace that default.
-          byKey = resolutionIndex.byKey.${name} or [ ];
-          sameInstance = a: b: a.instName == b.instName && a.namespace == b.namespace;
+          alias = builtins.head defaultAliases;
           candidates =
-            byKey
-            ++ builtins.filter (c: !(builtins.any (sameInstance c) byKey)) (
-              resolutionIndex.byDefaultAlias.${name} or [ ]
-            );
-          matching =
-            if isClusterWide then
-              builtins.filter (c: !(isSelf c)) candidates
-            else
-              builtins.filter (c: c.namespace == namespaceName && !(isSelf c)) candidates;
-          scope = if isClusterWide then "(cluster-wide)" else "in namespace '${namespaceName}'";
-          isAuto = c: (c.meta.autoInstantiatedFor or null) != null;
-          label = c: instanceLabel "${c.namespace}/${c.instName}" (c.meta.autoInstantiatedFor or null);
-          instances = builtins.concatStringsSep ", " (map label matching);
-          autoAdvice = lib.optionalString (builtins.any isAuto matching) (
-            " An auto-instantiated instance is created for a required dependency that no declared instance answers. "
-            + "Make ${namespaceName}/${instanceName} answer '${name}' (instances.${namespaceName}.${instanceName}.aliases), "
-            + "or bind the consumers to it with deps.<arg> = ref.${namespaceName}.${instanceName}."
-          );
+            (resolutionIndex.byKey.${alias} or [ ]) ++ (resolutionIndex.byDefaultAlias.${alias} or [ ]);
+          byInstance = builtins.groupBy (c: "${c.namespace}/${c.instName}") candidates;
         in
-        lib.optional (matching != [ ]) {
-          assertion = false;
-          message =
-            "It conflicts with '${name}' ${scope}. Conflicting instances: ${instances}."
-            + lib.optionalString (entry.reason != null) " ${reasonSentence entry.reason}"
-            + autoAdvice;
-          fix =
-            if isClusterWide then
-              "Remove either ${namespaceName}/${instanceName} or the conflicting instances so only one runs in the cluster (if Kix auto-instantiated one, alias or wire the kept instance as shown above). One declared instance of a cluster-wide package serves every namespace."
-            else
-              "Remove ${namespaceName}/${instanceName}, or move or remove the conflicting instances so they do not share a namespace.";
-        }
-      ) (conflictEntries packageMeta);
+        map builtins.head (
+          builtins.attrValues (removeAttrs byInstance [ "${namespaceName}/${instanceName}" ])
+        );
+      autoInstantiatedFor = c: c.meta.autoInstantiatedFor or null;
+      onePerClusterAssertions =
+        if onePerCluster == null then
+          [ ]
+        else if !(isReason onePerCluster) then
+          [
+            {
+              assertion = false;
+              message = "`meta.onePerCluster` must be a sentence that says why a cluster can run only one instance, got ${builtins.toJSON onePerCluster}.";
+              fix = "Write the reason, such as `onePerCluster = \"The operator watches every namespace, so two would change the same objects.\";`.";
+            }
+          ]
+        else if defaultAliases == [ ] then
+          [
+            {
+              assertion = false;
+              message = "The package sets `meta.onePerCluster` and has no `meta.defaultAliases`, by which Kix finds its other instances.";
+              fix = "Add `defaultAliases = [ \"<name>\" ];` to `meta`, with the argument name that other packages use for this one.";
+            }
+          ]
+        else
+          lib.optional (others != [ ]) {
+            assertion = false;
+            message =
+              "A cluster can run only one instance of this package, and this cluster also has ${
+                builtins.concatStringsSep ", " (
+                  map (c: instanceLabel "${c.namespace}/${c.instName}" (autoInstantiatedFor c)) others
+                )
+              }. ${reasonSentence onePerCluster}"
+              + lib.optionalString (builtins.any (c: autoInstantiatedFor c != null) others) (
+                " Kix added the auto-instantiated one because no declared instance answers '${builtins.head defaultAliases}'. "
+                + "Make ${namespaceName}/${instanceName} answer it (instances.${namespaceName}.${instanceName}.aliases), "
+                + "or bind the consumers to it with deps.<arg> = ref.${namespaceName}.${instanceName}."
+              );
+            fix = "Keep one of these instances and remove the others.";
+          };
 
       # Validate `meta.scope` up front, because resolution reads it only for
       # a dependency from another namespace.
@@ -408,6 +380,13 @@ rec {
           failedAssertion "`meta.podSecurity` was removed. Remove `meta.podSecurity` from `meta`. Kix now derives each namespace's Pod Security level from `cluster.podSecurity` and the `instances.<namespace>.<name>.approve` entries of active instances in that namespace (or uses `namespaces.<name>.podSecurity` when set)."
         )
       );
+
+      conflictsWithAssertions = lib.optional (packageMeta ? conflictsWith) {
+        assertion = false;
+        id = "K8891";
+        message = "`meta.conflictsWith` was removed.";
+        fix = "If a cluster can run only one instance of the package, write `onePerCluster = \"<reason>\";` in `meta` instead. If two instances must not manage the same thing, such as one database user, call `scope.claim` in `build`.";
+      };
 
       # Refuse a `meta.warnings` entry or a `meta.name` in the wrong form.
       warningNameAssertions = map (
@@ -432,7 +411,8 @@ rec {
       assertions = lib.concatLists [
         (builtins.concatMap (d: d.assertions) versionDiags)
         supportedAssertions
-        conflictAssertions
+        onePerClusterAssertions
+        conflictsWithAssertions
         scopeAssertions
         removedKeyAssertions
         warningNameAssertions
@@ -568,7 +548,6 @@ rec {
       clusterName,
       allInstancesList,
       extraAssertions ? [ ],
-      extraWarnings ? [ ],
       # The names outside the registry of findings that an error's `rule`
       # may hold, as an attribute set: the warnings the cluster's packages
       # declare, by full name, and the cluster's own scorecard rules.
@@ -577,7 +556,7 @@ rec {
     let
       collect =
         field: builtins.concatMap (inst: (inst._diagnostics or noDiagnostics).${field}) allInstancesList;
-      warnings = collect "warnings" ++ extraWarnings;
+      warnings = collect "warnings";
       assertions = collect "assertions" ++ extraAssertions;
       failedAssertions = collect "failedAssertions" ++ builtins.filter (a: !a.assertion) extraAssertions;
       assertionCheck =

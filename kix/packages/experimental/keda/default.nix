@@ -58,7 +58,7 @@
 # is admitted without validation, so custom resources do not wait for the
 # webhooks.
 #
-# A cluster runs one instance (`conflictsWith`): the API server routes
+# A cluster runs one instance (`onePerCluster`): the API server routes
 # external.metrics.k8s.io to one APIService, whose name the group and
 # version fix, and the operator watches every namespace.
 #
@@ -293,12 +293,7 @@ in
     description = "Kubernetes Event-driven Autoscaling (KEDA) for scaling Deployments, StatefulSets, and Jobs from external metrics and queues";
     owner = "platform";
     defaultAliases = [ "keda" ];
-    conflictsWith = [
-      {
-        key = "cluster:keda";
-        reason = "Only one v1beta1.external.metrics.k8s.io APIService can exist in a cluster, and the KEDA operator watches all namespaces.";
-      }
-    ];
+    onePerCluster = "Only one v1beta1.external.metrics.k8s.io APIService can exist in a cluster, and the KEDA operator watches all namespaces.";
     # The annotations KEDA reads on ScaledObjects and ScaledJobs (the
     # *.keda.sh keys in apis/keda/v1alpha1 upstream).
     annotationDomains = [

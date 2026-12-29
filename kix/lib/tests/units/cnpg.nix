@@ -1428,6 +1428,47 @@ in
     )
     || throw "cnpg-cluster extension image provides: ${builtins.toJSON { inherit rendered; }}";
 
+  # Two instances that name one role or one database of a cluster are refused.
+  cnpg-database-one-instance-per-name =
+    let
+      withSecond =
+        config:
+        cnpg {
+          extra =
+            { ref, ... }:
+            {
+              instances.shop = {
+                app-db = {
+                  package = databasePackage;
+                  deps.postgres = ref.data.postgres;
+                  deps.password = ref.shop.app-db-password;
+                  inherit config;
+                };
+                app-db-password = {
+                  package = secretPackage;
+                  config = {
+                    source = ./cnpg.nix;
+                    keys = [ "password" ];
+                  };
+                };
+              };
+            };
+        };
+    in
+    (
+      evalFails (withSecond {
+        user = "shop";
+      })
+      && evalFails (withSecond {
+        database = "shop";
+      })
+      && !evalFails (withSecond {
+        user = "shop";
+        database = "shop";
+      })
+    )
+    || throw "cnpg-database: two instances for one role or database were accepted";
+
   # The password checks of cnpg-database, and the reserved role and
   # database names.
   cnpg-database-refusals =

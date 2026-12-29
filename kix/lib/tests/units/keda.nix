@@ -370,7 +370,7 @@ in
 
   # A second instance, here in another namespace, is refused; one builds.
   # The annotation-domain check fires first on two instances, so the
-  # conflictsWith entry is tested with the domains removed.
+  # onePerCluster check is tested with the domains removed.
   keda-one-per-cluster =
     let
       withoutDomains = lib.setFunctionArgs (

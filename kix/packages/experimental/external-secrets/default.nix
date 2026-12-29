@@ -23,7 +23,7 @@
 # ConfigMaps, and mints ServiceAccount tokens (for the Kubernetes provider
 # and Kubernetes auth methods), as upstream's chart grants by default.
 # Every instance watches every namespace and the webhook configurations are
-# cluster-wide, so a cluster runs one: `conflictsWith` refuses a second
+# cluster-wide, so a cluster runs one: `onePerCluster` refuses a second
 # instance.
 #
 # Minimal instance:
@@ -268,8 +268,7 @@ in
     description = "External Secrets Operator, which syncs secrets from external stores into Kubernetes Secrets";
     owner = "platform";
     defaultAliases = [ "externalSecrets" ];
-    # One instance per cluster; see the header.
-    conflictsWith = [ "cluster:externalSecrets" ];
+    onePerCluster = "The operator watches every namespace, so two would write the same Secrets.";
     # Upstream states the Kubernetes versions it supports for each release
     # in a table in docs/introduction/stability-support.md and tests no
     # others. The table does not say that other versions fail. The CRD rules

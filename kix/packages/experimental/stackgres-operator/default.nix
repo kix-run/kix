@@ -23,7 +23,7 @@
 #
 # A cluster runs one instance: the definitions and webhook configurations are
 # cluster-wide, and the webhooks have no namespaceSelector, so they admit
-# every namespace. `conflictsWith` refuses a second instance.
+# every namespace. `onePerCluster` refuses a second instance.
 #
 # The SGConfig sets `deploy.restapi`, `deploy.collector`, and
 # `collector.prometheusOperator.allowDiscovery` to false. The REST API, web
@@ -200,7 +200,7 @@ in
     description = "StackGres operator: runs PostgreSQL clusters declared as stackgres.io resources";
     owner = "platform";
     defaultAliases = [ "stackgresOperator" ];
-    conflictsWith = [ "cluster:stackgresOperator" ];
+    onePerCluster = "The operator's webhooks act on every namespace, so two would act on the same databases.";
     k8s.minVersion = "1.25";
     k8s.supported = {
       minVersion = "1.25";

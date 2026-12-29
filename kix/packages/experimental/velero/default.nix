@@ -27,8 +27,8 @@
 #     };
 #   };
 #
-# One instance per cluster (`meta.conflictsWith`): the CRDs, the
-# cluster-admin binding, and the node-agent DaemonSet are cluster singletons.
+# One instance per cluster (`meta.onePerCluster`): the CRDs are
+# cluster-wide, and Velero acts on every namespace.
 # Velero finds its own workloads by fixed names in its namespace, so they
 # keep them whatever the instance is called: repository maintenance copies
 # the Deployment named `velero`, and the data path reads the DaemonSet named
@@ -201,7 +201,7 @@ in
     description = "Velero backup and restore: server, node-agent, a default backup location, and scheduled backups";
     owner = "platform";
     defaultAliases = [ "velero" ];
-    conflictsWith = [ "cluster:velero" ];
+    onePerCluster = "Velero acts on every namespace, and its CustomResourceDefinitions exist once per cluster.";
     # The matrix names no version that fails, so the package refuses none.
     k8s.supported = {
       minVersion = "1.18";

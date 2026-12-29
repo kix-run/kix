@@ -1,7 +1,7 @@
 # Tests that evaluation errors name the instance, the requester, and the
 # dependency they are about, and give the reason and the fix:
 # eval/resolve.nix `resolveArg` (an instance Kix added, a missing role),
-# meta.nix (`deps.<name>.assertions` and `meta.conflictsWith`),
+# meta.nix (`deps.<name>.assertions` and `meta.onePerCluster`),
 # scope/default.nix `forNamespace`, vocab/contract.nix `require`, and
 # eval/auto.nix (`spreadRefusals` and the ambiguous-provider refusal).
 # Thrown messages are read from files loaded through `caught` (caught.nix).
@@ -69,12 +69,7 @@ let
     name = "op";
     metaExtra = {
       defaultAliases = [ "op" ];
-      conflictsWith = [
-        {
-          key = "cluster:op";
-          reason = "Its CRDs are cluster-wide.";
-        }
-      ];
+      onePerCluster = "Its CRDs are cluster-wide.";
     };
   };
 
@@ -162,7 +157,7 @@ in
         }
       ];
       failed = builtins.filter (
-        a: lib.hasInfix "It conflicts with 'op'" a.message
+        a: lib.hasInfix "A cluster can run only one instance of this package" a.message
       ) cluster.diagnostics.failedAssertions;
     in
     (
@@ -170,25 +165,41 @@ in
       && builtins.all (
         a:
         lib.hasInfix "Reason: Its CRDs are cluster-wide." a.message
-        && lib.hasPrefix "Remove either " (a.fix or "")
+        && lib.hasPrefix "Keep one of these instances" (a.fix or "")
       ) failed
     )
     || throw "conflict: ${builtins.toJSON failed}";
 
-  # A conflictsWith entry that is neither a key nor `{ key; reason; }` is
-  # refused with the form it should take.
-  lib-eval-messages-conflict-entry-form =
+  # `meta.conflictsWith` and a `meta.onePerCluster` that Kix cannot use are
+  # refused with the text to write instead.
+  lib-eval-messages-one-per-cluster-form =
     let
-      entries = (helpers.caught ../../meta.nix { inherit lib; }).conflictEntries {
-        conflictsWith = [ { name = "cluster:op"; } ];
-      };
-      text = (builtins.head entries).thrown or "";
+      failedOf =
+        metaExtra:
+        (mkClusterCaught [
+          {
+            instances.a.op.package = mkCmPackage {
+              name = "op";
+              inherit metaExtra;
+            };
+          }
+        ]).diagnostics.failedAssertions;
+      refused = metaExtra: fix: builtins.any (a: lib.hasInfix fix (a.fix or "")) (failedOf metaExtra);
     in
     (
-      lib.hasInfix "meta.conflictsWith contains an invalid entry: {\"name\":\"cluster:op\"}." text
-      && lib.hasInfix "{ key = " text
+      refused { conflictsWith = [ "cluster:op" ]; } "write `onePerCluster = \"<reason>\";` in `meta`"
+      && refused {
+        defaultAliases = [ "op" ];
+        onePerCluster = " ";
+      } "Write the reason"
+      && refused { onePerCluster = "It is alone."; } "Add `defaultAliases"
+      &&
+        failedOf {
+          defaultAliases = [ "op" ];
+          onePerCluster = "It is alone.";
+        } == [ ]
     )
-    || throw "conflictsWith entry form: ${text}";
+    || throw "a wrong onePerCluster was accepted, or a right one was refused";
 
   # forNamespace on a namespace the cluster does not have names the
   # instance that asked for it, and the namespaces the cluster has.
@@ -268,7 +279,7 @@ in
         }).thrown or "";
     in
     (
-      lib.hasInfix "op runs once per cluster (meta.conflictsWith \"cluster:op\"), but no namespace is set for it, so Kix refused to create separate copies in 2 namespaces" text
+      lib.hasInfix "op runs once per cluster (meta.onePerCluster), but no namespace is set for it, so Kix refused to create separate copies in 2 namespaces" text
       && lib.hasInfix "Or set `availablePackages.op.namespace = \"<namespace>\";` to place just this package there, or `autoNamespace = \"<namespace>\";` to place all auto-instantiated packages there." text
       && !(lib.hasInfix "kix: op" text)
     )

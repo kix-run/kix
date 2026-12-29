@@ -444,11 +444,12 @@ in
   # build of that minor; unknown, unpublished, and `latest` versions throw.
   # Two stackgres-database instances named alike in two namespaces, on one
   # cluster, put their bootstrap Secret and Job in the cluster's namespace
-  # under names that carry their own namespace, so both render.
+  # under names that carry their own namespace, so both render. Both creating
+  # one role with passwords from different files, or both owning one database, is refused.
   stackgres-database-same-name-two-namespaces =
     let
       dbIn =
-        ns:
+        configOf: ns:
         { ref, ... }:
         {
           instances.${ns} = {
@@ -456,6 +457,7 @@ in
               package = databasePackage;
               deps.postgres = ref.data.postgres;
               deps.password = ref.${ns}.app-db-password;
+              config = configOf ns;
             };
             app-db-password = {
               package = secretPackage;
@@ -466,12 +468,36 @@ in
             };
           };
         };
-      cluster = sgCluster {
-        extra.imports = [
-          (dbIn "team-a")
-          (dbIn "team-b")
-        ];
-      };
+      clusterWith =
+        configOf:
+        sgCluster {
+          extra.imports = map (dbIn configOf) namespaces;
+        };
+      cluster = clusterWith (ns: {
+        user = ns;
+        database = ns;
+      });
+      # Both create the role `app`, with passwords from `sourceOf ns`.
+      oneRole =
+        sourceOf:
+        sgCluster {
+          extra.imports =
+            map (dbIn (ns: {
+              user = "app";
+              database = ns;
+            })) namespaces
+            ++ [
+              {
+                instances = lib.genAttrs namespaces (ns: {
+                  app-db-password.config.source = lib.mkForce (sourceOf ns);
+                });
+              }
+            ];
+        };
+      namespaces = [
+        "team-a"
+        "team-b"
+      ];
       inData =
         kind:
         map (m: m.metadata.name) (
@@ -485,6 +511,21 @@ in
       && builtins.elem "app-db-team-b-bootstrap" jobs
       && builtins.elem "app-db-team-a-bootstrap-password" secrets
       && builtins.elem "app-db-team-b-bootstrap-password" secrets
+      && evalFails (oneRole (ns: if ns == "team-a" then ./stackgres.nix else ./cnpg.nix))
+      && !evalFails (oneRole (_: ./stackgres.nix))
+      && evalFails (
+        clusterWith (ns: {
+          user = ns;
+          database = "app";
+        })
+      )
+      && !evalFails (
+        clusterWith (ns: {
+          user = ns;
+          database = "app";
+          owner = ns == "team-a";
+        })
+      )
     )
     || throw "stackgres-database same name: jobs ${builtins.toJSON jobs}, secrets ${builtins.toJSON secrets}";
 

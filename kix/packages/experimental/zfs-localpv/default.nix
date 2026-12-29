@@ -69,7 +69,7 @@ in
     description = "OpenEBS LocalPV-ZFS CSI driver: PersistentVolumes as ZFS datasets or zvols on each node's existing pool";
     owner = "platform";
     defaultAliases = [ "zfsLocalPv" ];
-    conflictsWith = [ "cluster:zfsLocalPv" ];
+    onePerCluster = "Each instance registers the same CSI driver, `zfs.csi.openebs.io`.";
     k8s = {
       minVersion = "1.23";
       reason = "zfs-localpv ${release} supports Kubernetes 1.23 and later, as the supported-system table in its README states";
