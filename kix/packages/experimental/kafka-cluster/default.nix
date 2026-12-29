@@ -470,6 +470,14 @@ in
       fix = "Set paused = false as soon as the work that needs the pause is done.";
     };
 
+  deps.strimziKafkaOperator.instanceOf = {
+    package = "experimental.strimzi-kafka-operator";
+    reads = [
+      "crds.Kafka"
+      "operandSelectors.pool"
+    ];
+  };
+
   options = import ./options.nix { inherit lib kix availability; };
 
   build = [
@@ -485,15 +493,7 @@ in
         ...
       }:
       let
-        operator =
-          if strimziKafkaOperator.out ? operandSelectors then
-            strimziKafkaOperator.out
-          else
-            scope.fail {
-              dependency = "strimziKafkaOperator";
-              message = "The strimziKafkaOperator dependency is not a strimzi-kafka-operator instance (for example, because it uses kix.mkImport), so Kix cannot create the Kafka resource.";
-              fix = "Set deps.strimziKafkaOperator = ref.<namespace>.<instance> to a packages.experimental.strimzi-kafka-operator instance.";
-            };
+        operator = strimziKafkaOperator.out;
         operatorScope = scope.forService strimziKafkaOperator;
 
         kafkaVersion =

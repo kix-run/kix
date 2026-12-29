@@ -328,13 +328,14 @@ in
       }
     ];
 
-  # An imported operator has no out.release; the build refuses it first.
-  deps.rabbitmqOperator.assertions = dep: [
-    {
-      assertion = !(dep.out ? release) || lib.versions.majorMinor dep.out.release == supportedRelease;
-      message = "this package writes the RabbitmqCluster fields of the RabbitMQ Cluster Operator ${supportedRelease}, and the rabbitmqOperator dependency runs ${dep.out.release}. Update kix/packages/experimental/rabbitmq-cluster for that release.";
-    }
-  ];
+  deps.rabbitmqOperator.instanceOf = {
+    package = "experimental.rabbitmq-operator";
+    reads = [
+      "crds.RabbitmqCluster"
+      "operandSelectors.cluster"
+    ];
+    release = supportedRelease;
+  };
 
   # The operator writes `disk_free_limit.absolute = 2GB` into every node's
   # rabbitmq.conf. Below 5GB a fresh volume leaves too little headroom over
@@ -466,14 +467,7 @@ in
         ...
       }:
       let
-        operator =
-          if rabbitmqOperator.out ? operandSelectors then
-            rabbitmqOperator.out
-          else
-            scope.fail {
-              message = "the rabbitmqOperator dependency has no out.operandSelectors, as with an import. This package reads the operator's CRD handle and pod labels from it.";
-              fix = "Wire a managed rabbitmq-operator instance with deps.rabbitmqOperator = ref.<namespace>.<instance>.";
-            };
+        operator = rabbitmqOperator.out;
 
         operandSelector = operator.operandSelectors.cluster name;
 

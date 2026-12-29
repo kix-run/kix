@@ -185,6 +185,15 @@ in
       })
     ];
 
+  deps.certManager.instanceOf = {
+    package = "experimental.cert-manager";
+    reads = [
+      "crds.Certificate"
+      "crds.Issuer"
+    ];
+    otherwise = "An import that declares the Certificate and Issuer CRDs in its crds works too.";
+  };
+
   options = {
     image = kix.options.image {
       repository = "ghcr.io/rabbitmq/cluster-operator";
@@ -260,11 +269,7 @@ in
           } config.env
         );
 
-        certCrds =
-          certManager.out.crds or (scope.fail {
-            message = "the certManager dependency has no out.crds, as with an import.";
-            fix = "Wire a managed cert-manager instance with deps.certManager = ref.<namespace>.<instance>.";
-          });
+        certCrds = certManager.out.crds;
 
         subjects = [
           {

@@ -183,6 +183,21 @@ in
           "user"
         ];
 
+  deps.mariadb.instanceOf = {
+    package = "experimental.mariadb-cluster";
+    reads = [ "clusterName" ];
+    otherwise = "If Kix does not run the server, remove this instance and give the application a kix.mkImport with out.host, out.port, out.database, out.credentials, out.server, and out.version.";
+  };
+
+  deps.mariadbOperator.instanceOf = {
+    package = "experimental.mariadb-operator";
+    reads = [
+      "crds.Grant"
+      "crds.Database"
+      "crds.User"
+    ];
+  };
+
   options = {
     database = lib.mkOption {
       type = identifier;
@@ -245,24 +260,8 @@ in
       ...
     }:
     let
-      server =
-        if mariadb.out ? clusterName then
-          mariadb.out
-        else
-          scope.fail {
-            dependency = "mariadb";
-            message = "The mariadb dependency is not a mariadb-cluster instance, so Kix does not know which MariaDB resource to create the database on (out.clusterName).";
-            fix = "Set deps.mariadb = ref.<namespace>.<instance> to a packages.experimental.mariadb-cluster instance. If Kix does not run the server, remove this instance and give the application a kix.mkImport with out.host, out.port, out.database, out.credentials, out.server, and out.version.";
-          };
-      crds =
-        if mariadbOperator.out ? operandSelectors then
-          mariadbOperator.out.crds
-        else
-          scope.fail {
-            dependency = "mariadbOperator";
-            message = "The mariadbOperator dependency is not a mariadb-operator instance (for example, because it uses kix.mkImport), so Kix cannot create the Database, User, and Grant resources.";
-            fix = "Set deps.mariadbOperator = ref.<namespace>.<instance> to a packages.experimental.mariadb-operator instance.";
-          };
+      server = mariadb.out;
+      crds = mariadbOperator.out.crds;
       backendScope = scope.forService mariadb;
 
       passwordSecret = kix.contracts.secret.helpers.use {

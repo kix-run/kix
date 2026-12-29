@@ -421,12 +421,19 @@ in
       }
     ];
 
-  deps.cnpgOperator.assertions = dep: [
-    {
-      assertion = !(dep.out ? release) || lib.versions.majorMinor dep.out.release == supportedRelease;
-      message = "this package writes the Cluster fields of CloudNativePG ${supportedRelease}, and the cnpgOperator dependency runs ${dep.out.release}. Update kix/packages/stable/cnpg-cluster for that release.";
-    }
-  ];
+  deps.barmanCloud.instanceOf = {
+    package = "experimental.cnpg-barman-cloud";
+    reads = [ "mkObjectStore" ];
+  };
+
+  deps.cnpgOperator.instanceOf = {
+    package = "cnpg-operator";
+    reads = [
+      "crds.Cluster"
+      "operandSelectors.cluster"
+    ];
+    release = supportedRelease;
+  };
 
   options = import ./options.nix {
     inherit
@@ -457,15 +464,7 @@ in
         ...
       }:
       let
-        operator =
-          if cnpgOperator.out ? operandSelectors then
-            cnpgOperator.out
-          else
-            scope.fail {
-              dependency = "cnpgOperator";
-              message = "the cnpgOperator dependency has no out.operandSelectors, as with an import.";
-              fix = "This package reads the operator's CRD handle and pod labels from it. Wire a managed cnpg-operator instance with deps.cnpgOperator = ref.<namespace>.<instance>.";
-            };
+        operator = cnpgOperator.out;
         crds = operator.crds;
 
         # Null when the tag carries no version. The assertion on the tag
@@ -511,12 +510,6 @@ in
               option = "backup";
               message = "backup is set and no barmanCloud dependency resolved.";
               fix = "Add a cnpg-barman-cloud instance in the operator's namespace, or set backup = null.";
-            }
-          else if !(barmanCloud.out ? mkObjectStore) then
-            scope.fail {
-              dependency = "barmanCloud";
-              message = "the barmanCloud dependency has no out.mkObjectStore, as with an import.";
-              fix = "Wire a cnpg-barman-cloud instance with deps.barmanCloud = ref.<namespace>.<instance>.";
             }
           else
             barmanCloud.out;

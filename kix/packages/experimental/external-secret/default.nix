@@ -128,6 +128,11 @@ in
       }
     ];
 
+  deps.externalSecrets.instanceOf = {
+    package = "experimental.external-secrets";
+    reads = [ "mkExternalSecret" ];
+  };
+
   options = {
     store = {
       name = mkOption {
@@ -176,31 +181,21 @@ in
       externalSecrets,
       ...
     }:
-    let
-      operatorOut = externalSecrets.out or { };
-    in
     {
-      externalSecret =
-        if !(operatorOut ? mkExternalSecret) then
-          scope.fail {
-            message = "the externalSecrets dependency has no out.mkExternalSecret, so it is not an external-secrets instance.";
-            fix = "Wire packages.experimental.external-secrets as externalSecrets.";
-          }
-        else
-          operatorOut.mkExternalSecret scope {
-            name = scope.instanceName;
-            spec = {
-              secretStoreRef = {
-                inherit (config.store) name kind;
-              };
-              inherit (config) refreshInterval;
-              target.template.type = config.type;
-              data = lib.mapAttrsToList (secretKey: ref: {
-                inherit secretKey;
-                remoteRef = remoteRefOf ref;
-              }) config.keys;
-            };
+      externalSecret = externalSecrets.out.mkExternalSecret scope {
+        name = scope.instanceName;
+        spec = {
+          secretStoreRef = {
+            inherit (config.store) name kind;
           };
+          inherit (config) refreshInterval;
+          target.template.type = config.type;
+          data = lib.mapAttrsToList (secretKey: ref: {
+            inherit secretKey;
+            remoteRef = remoteRefOf ref;
+          }) config.keys;
+        };
+      };
       secretRef = self.externalSecret.out.secretRef { keys = builtins.attrNames config.keys; };
       root = self.secretRef;
     };

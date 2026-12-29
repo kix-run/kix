@@ -140,6 +140,11 @@ in
     scope = "cluster";
   };
 
+  deps.dbOperator.instanceOf = {
+    package = "experimental.db-operator";
+    reads = [ "crds.DbInstance" ];
+  };
+
   options = {
     auth = {
       usernameKey = lib.mkOption {
@@ -181,12 +186,7 @@ in
       ...
     }:
     let
-      crds =
-        dbOperator.out.crds or (scope.fail {
-          dependency = "dbOperator";
-          message = "deps.dbOperator is missing out.crds (for example, because it uses kix.mkImport instead of packages.experimental.db-operator), so Kix cannot create the DbInstance resource.";
-          fix = "Point deps.dbOperator at a packages.experimental.db-operator instance: deps.dbOperator = ref.<namespace>.<instance>.";
-        });
+      crds = dbOperator.out.crds;
 
       server =
         if postgres.out ? fqdn && postgres.out ? port then

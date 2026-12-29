@@ -102,6 +102,11 @@ in
     defaultAliases = [ "s3Bucket" ];
   };
 
+  deps.cephObjectStore.instanceOf = {
+    package = "experimental.ceph-object-store";
+    reads = [ "crds.CephObjectStoreUser" ];
+  };
+
   options = {
     bucket = lib.mkOption {
       type = lib.types.strMatching "[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]";
@@ -155,14 +160,7 @@ in
       ...
     }:
     let
-      store =
-        if cephObjectStore.out ? crds.CephObjectStoreUser then
-          cephObjectStore.out
-        else
-          scope.fail {
-            message = "the cephObjectStore dependency has no out.crds, as with an import. This package creates a user in the object store's namespace with Rook's definitions.";
-            fix = "Wire a managed ceph-object-store instance with deps.cephObjectStore = ref.<namespace>.<instance>.";
-          };
+      store = cephObjectStore.out;
       storeScope = scope.forService cephObjectStore;
       # Instances in different namespaces may share a name and an object
       # store, so what this package puts there carries its own namespace.

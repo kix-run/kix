@@ -140,6 +140,8 @@ in
           }
         );
 
+  deps.cephCluster.instanceOf = pools.instanceOf;
+
   options = pools.options // {
     metadataServers = {
       active = lib.mkOption {

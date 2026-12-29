@@ -149,6 +149,10 @@ in
   };
 
   deps = {
+    clickhouseOperator.instanceOf = {
+      package = "experimental.clickhouse-operator";
+      reads = [ "mkClickHouseInstallation" ];
+    };
     credentials.assertions =
       dep:
       lib.optional (!(builtins.elem passwordKey (dep.out.keys or [ ]))) {

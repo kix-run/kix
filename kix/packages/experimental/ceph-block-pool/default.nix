@@ -93,6 +93,8 @@ in
           }
         );
 
+  deps.cephCluster.instanceOf = pools.instanceOf;
+
   options = pools.options // {
     storageClasses = lib.mkOption {
       type = lib.types.attrsOf (

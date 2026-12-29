@@ -190,6 +190,12 @@ in
       }
     ];
 
+  deps.kafkaCluster.instanceOf = {
+    package = "experimental.kafka-cluster";
+    reads = [ "crds.KafkaUser" ];
+    otherwise = "For a Kafka that Kix does not run, remove this instance and give the application a kix.mkImport with out.bootstrapServers, out.securityProtocol, out.saslMechanism, and out.credentials.";
+  };
+
   options = {
     user = lib.mkOption {
       type = lib.types.strMatching "[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*";
@@ -298,15 +304,7 @@ in
       ...
     }:
     let
-      kafka =
-        if kafkaCluster.out ? crds then
-          kafkaCluster.out
-        else
-          scope.fail {
-            dependency = "kafkaCluster";
-            message = "The kafkaCluster dependency is not a kafka-cluster instance, so no user operator runs there that could create the user \"${config.user}\".";
-            fix = "Set deps.kafkaCluster = ref.<namespace>.<instance> to a packages.experimental.kafka-cluster instance. For a Kafka that Kix does not run, remove this instance and give the application a kix.mkImport with out.bootstrapServers, out.securityProtocol, out.saslMechanism, and out.credentials.";
-          };
+      kafka = kafkaCluster.out;
       kafkaScope = scope.forService kafkaCluster;
 
       passwordSecret = kix.contracts.secret.helpers.use {

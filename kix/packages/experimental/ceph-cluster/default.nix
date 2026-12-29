@@ -536,17 +536,11 @@ in
       })
     ];
 
-  # An imported operator has no out.release; the build refuses it first.
-  deps.rookCephOperator.assertions = dep: [
-    {
-      assertion =
-        !(dep.out ? release)
-        ||
-          lib.versions.majorMinor (lib.removePrefix "v" dep.out.release)
-          == lib.versions.majorMinor (lib.removePrefix "v" rookRelease);
-      message = "ceph-cluster writes the CephCluster fields and roles of Rook ${rookRelease}, and the rookCephOperator dependency runs ${dep.out.release}. Use the two packages from the same version of Kix.";
-    }
-  ];
+  deps.rookCephOperator.instanceOf = {
+    package = "experimental.rook-ceph-operator";
+    reads = [ "crds.CephCluster" ];
+    release = lib.versions.majorMinor (lib.removePrefix "v" rookRelease);
+  };
 
   options =
     lib.recursiveUpdate
@@ -592,14 +586,7 @@ in
         ...
       }:
       let
-        operator =
-          if rookCephOperator.out ? crds.CephCluster then
-            rookCephOperator.out
-          else
-            scope.fail {
-              message = "the rookCephOperator dependency has no out.crds, as with an import. This package reads Rook's definitions and roles from it.";
-              fix = "Wire a managed rook-ceph-operator instance with deps.rookCephOperator = ref.<namespace>.<instance>.";
-            };
+        operator = rookCephOperator.out;
         operatorScope = scope.forService rookCephOperator;
         operatorNamespace = operatorScope.namespaceName;
 

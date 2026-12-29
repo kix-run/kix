@@ -44,11 +44,7 @@ let
   selfInit = config.seal.type == "static";
   metricsOn = config.metrics.enabled && prometheus != null;
 
-  certCrds =
-    certManager.out.crds or (scope.fail {
-      message = "the certManager dependency has no out.crds, as with an import.";
-      fix = "Wire a managed cert-manager instance with deps.certManager = ref.<namespace>.<instance>.";
-    });
+  certCrds = certManager.out.crds;
 
   unseal =
     if !selfInit then

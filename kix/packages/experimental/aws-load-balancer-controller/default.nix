@@ -254,6 +254,15 @@ in
     };
   };
 
+  deps.certManager.instanceOf = {
+    package = "experimental.cert-manager";
+    reads = [
+      "crds.Certificate"
+      "crds.Issuer"
+    ];
+    otherwise = "An import that declares the Certificate and Issuer CRDs in its crds works too.";
+  };
+
   options = {
     image = kix.options.image {
       repository = "public.ecr.aws/eks/aws-load-balancer-controller";
@@ -436,12 +445,7 @@ in
           else
             { };
 
-        certCrds =
-          certManager.out.crds or (scope.fail {
-            dependency = "certManager";
-            message = "The certManager dependency has no `out.crds`, as with an import.";
-            fix = "Set `deps.certManager = ref.<namespace>.<instance>;` to a cert-manager instance that Kix manages.";
-          });
+        certCrds = certManager.out.crds;
 
         subjects = [
           {

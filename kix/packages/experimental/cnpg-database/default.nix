@@ -218,6 +218,17 @@ in
       }
     ];
 
+  deps.cnpgOperator.instanceOf = {
+    package = "cnpg-operator";
+    reads = [ "crds.DatabaseRole" ];
+  };
+
+  deps.postgres.instanceOf = {
+    package = "cnpg-cluster";
+    reads = [ "clusterName" ];
+    otherwise = "A cnpg-pooler in front of one works too.";
+  };
+
   options = {
     database = lib.mkOption {
       type = identifier;
@@ -286,22 +297,8 @@ in
       requests = postgresDatabase.helpers.requests config.extensions;
       versions = config.extensionVersions // clusterVersions { inherit postgres; };
 
-      cluster =
-        if postgres.out ? clusterName then
-          postgres.out
-        else
-          scope.fail {
-            message = "the postgres dependency publishes no out.clusterName, as with an import or a stackgres-cluster. This package creates a DatabaseRole and a Database for a cnpg-cluster.";
-            fix = "Wire one, or a cnpg-pooler in front of one, with deps.postgres = ref.<namespace>.<instance>.";
-          };
-      crds =
-        if cnpgOperator.out ? crds then
-          cnpgOperator.out.crds
-        else
-          scope.fail {
-            message = "the cnpgOperator dependency publishes no out.crds, as with an import.";
-            fix = "Wire a managed cnpg-operator instance with deps.cnpgOperator = ref.<namespace>.<instance>.";
-          };
+      cluster = postgres.out;
+      crds = cnpgOperator.out.crds;
 
       passwordAdvice = "Give the password as the dependency `password`: a packages.secret instance in this namespace with source set to a SOPS file that holds `password`, and keys = [ \"password\" ], wired with deps.password = ref.<namespace>.<instance>. A secret that Kix does not fill from a SOPS file, such as a secret-ref or an external-secret, must also hold `username`, equal to the database's user, and list it in keys.";
 

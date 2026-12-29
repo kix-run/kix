@@ -690,8 +690,7 @@ in
     }";
 
   # An operator dependency without the operator's out (an import) is
-  # refused; the managed operator (rabbitmq-cluster-out) evaluates. An
-  # operator of another minor is refused by the dependency assertion.
+  # refused; the managed operator (rabbitmq-cluster-out) evaluates.
   rabbitmq-cluster-operator-dependency =
     let
       imported = mkCluster [
@@ -703,27 +702,8 @@ in
           instances.messaging.rabbitmq.package = clusterPackage;
         }
       ];
-      depCheck =
-        release:
-        builtins.filter (a: !a.assertion) (
-          (clusterPackage {
-            scope = {
-              instanceName = "rabbitmq";
-              namespaceName = "messaging";
-            };
-            inherit lib;
-            kix = kixlib;
-            availability = "none";
-          }).deps.rabbitmqOperator.assertions
-            { out.release = release; }
-        );
     in
-    (
-      evalFails imported
-      && says "runs 2.22.5" (map (a: a.message) (depCheck "2.22.5"))
-      && depCheck "2.23.4" == [ ]
-    )
-    || throw "rabbitmq-cluster operator dependency: the import passed, or the release check is wrong";
+    evalFails imported || throw "rabbitmq-cluster operator dependency: the import passed";
 
   # The rules select the PodMonitor's job, need a prometheus dependency and
   # metrics.enabled, and add the majority and identity rules from two
