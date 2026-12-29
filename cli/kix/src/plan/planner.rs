@@ -45,9 +45,11 @@ use crate::manifest::kinds::{self, GroupKind};
 use super::baseline::Baseline;
 use super::data_versions::Before;
 use super::decide::{self, Label, Ledger};
-use super::document::{DriftChange, LeftAlone, Objects, PlanFlags, WriteChange, WriteReason};
+use super::document::{
+    DriftChange, LeftAlone, LiveValueKept, Objects, PlanFlags, WriteChange, WriteReason,
+};
 use super::objects;
-use super::origin::FoldedBy;
+use super::origin::{FoldedBy, value_at};
 use super::server::Overlay;
 use super::{PackageDiff, PlanError, PlanEvent, UnknownInstances, diff_sent};
 use crate::build_source::InstallableBuild;
@@ -74,6 +76,7 @@ use crate::cluster::ops::ResourceIo;
 use crate::cluster::ops::{
     Cluster, DryRun, Force, KubeResources, RecordConfig, kept_orphans_revision,
 };
+use crate::cluster::owned_view::{LIVE_VALUE_NOT_SHOWN, hide_unbuilt};
 use crate::cluster::platform_grant::{self, ConsumerBuild, GrantError};
 use crate::cluster::preview::{DryRunAnswer, DryRunOutcome, PruneAnswer};
 use crate::cluster::revision::RevisionSet;
@@ -1207,6 +1210,55 @@ impl Planned {
                 annotate(manifest);
             }
         }
+    }
+
+    /// Run [`hide_unbuilt`] on `answers`, against the new build and those the
+    /// cluster ran. Also return the hidden values the deploy leaves in place.
+    pub fn hide_live_values(
+        &self,
+        answers: &[DryRunAnswer],
+    ) -> (Vec<DryRunAnswer>, Vec<LiveValueKept>) {
+        let mut builds: HashMap<ResourceId, Vec<&Value>> = HashMap::new();
+        for m in self.baseline.ran().chain(&self.new_manifests) {
+            builds.entry(ResourceId::from_value(m)).or_default().push(m);
+        }
+        let mut kept = Vec::new();
+        let answers = answers
+            .iter()
+            .map(|answer| {
+                let mut answer = answer.clone();
+                let builds = builds.get(&answer.rid).map_or(&[][..], Vec::as_slice);
+                match &mut answer.outcome {
+                    DryRunOutcome::Applied(p) => {
+                        let before = p.live.clone();
+                        let result = hide_unbuilt(&mut p.result, builds, before.as_ref());
+                        if let Some(live) = &mut p.live {
+                            let live = hide_unbuilt(live, builds, None);
+                            let same = |path: &str| {
+                                value_at(&p.result, path).is_some_and(|v| v == LIVE_VALUE_NOT_SHOWN)
+                            };
+                            kept.extend(
+                                result
+                                    .into_iter()
+                                    .filter(|path| live.contains(path) && same(path))
+                                    .map(|path| LiveValueKept {
+                                        resource: answer.rid.display_id(),
+                                        path,
+                                    }),
+                            );
+                        }
+                    }
+                    DryRunOutcome::Replaced { live, .. } | DryRunOutcome::BeingDeleted { live } => {
+                        if let Some(live) = live {
+                            hide_unbuilt(live, builds, None);
+                        }
+                    }
+                    DryRunOutcome::Refused(_) | DryRunOutcome::Pruned(_) => {}
+                }
+                answer
+            })
+            .collect();
+        (answers, kept)
     }
 
     /// Replace the package diff's entries with what the apiserver answered
@@ -3262,6 +3314,44 @@ mod tests {
             migration_pairs: Vec::new(),
             checked,
         }
+    }
+
+    #[test]
+    fn a_live_value_no_build_sets_is_named_and_not_shown() {
+        let mut p = planned();
+        let built = json!({"apiVersion": "v1", "kind": "ConfigMap",
+            "metadata": {"name": "adopted", "namespace": "app"}, "data": {"k": "ours"}});
+        p.new_manifests.push(built.clone());
+        let mut live = built.clone();
+        live["data"] = json!({"k": "made-up-1", "theirs": "made-up-2", "by-webhook": "made-up-3"});
+        let mut result = live.clone();
+        result["data"]["k"] = json!("ours");
+        result["data"]["by-webhook"] = json!("made-up-4");
+        let answer = DryRunAnswer {
+            rid: ResourceId::from_value(&built),
+            outcome: DryRunOutcome::Applied(Box::new(crate::cluster::apply::ApplyPreview {
+                live: Some(live),
+                result,
+                not_kept: Vec::new(),
+            })),
+        };
+        let (answers, kept) = p.hide_live_values(&[answer]);
+        let DryRunOutcome::Applied(shown) = &answers[0].outcome else {
+            panic!("{answers:?}");
+        };
+        let hidden = LIVE_VALUE_NOT_SHOWN;
+        assert_eq!(
+            shown.live.as_ref().unwrap()["data"],
+            json!({"k": hidden, "theirs": hidden, "by-webhook": hidden})
+        );
+        let changed = crate::cluster::owned_view::LIVE_VALUE_CHANGED_NOT_SHOWN;
+        assert_eq!(
+            shown.result["data"],
+            json!({"k": "ours", "theirs": hidden, "by-webhook": changed})
+        );
+        let resource = "ConfigMap/adopted@app".to_string();
+        let path = "$.data.theirs".to_string();
+        assert_eq!(kept, [LiveValueKept { resource, path }]);
     }
 
     /// Return the value of annotation `key` on the build's manifests, the

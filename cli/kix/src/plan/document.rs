@@ -123,6 +123,10 @@ pub struct Plan {
     /// a mutating admission webhook changes. Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_kept: Vec<FieldNotKept>,
+    /// Live values that are not in the build and that the deploy leaves on
+    /// their objects. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub live_values_kept: Vec<LiveValueKept>,
     /// Objects of the build that are being deleted on the cluster, from the
     /// dry run of `kix plan`. The deploy waits until each is gone, then
     /// creates it again from the build, so the new object keeps nothing
@@ -1074,6 +1078,15 @@ pub struct FieldNotKept {
     pub stored: Option<Value>,
 }
 
+/// A value on a live object that no build sets and that the deploy leaves
+/// there: an environment variable, a `command` or `args` item, or a ConfigMap
+/// key. The plan names it and does not show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LiveValueKept {
+    pub resource: String,
+    pub path: String,
+}
+
 /// An object of the build that is being deleted on the cluster. The deploy
 /// waits until it is gone, then creates it again.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -1394,6 +1407,7 @@ impl Plan {
             drift: Checked::not_checked(reason),
             drift_unchecked: 0,
             not_kept: Vec::new(),
+            live_values_kept: Vec::new(),
             being_deleted: Vec::new(),
             prune: Checked::not_checked(reason),
             not_checked: Vec::new(),

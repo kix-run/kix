@@ -66,7 +66,7 @@ pub struct Snapshot {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedObject {
-    /// The object as served, with its `Secret` values redacted.
+    /// The object as served, redacted ([`Observed::redacted`]).
     pub object: DynamicObject,
     /// [`Observed::applied`], computed before the redaction.
     pub applied_hash: Option<String>,
@@ -74,12 +74,13 @@ pub struct SavedObject {
 
 impl Snapshot {
     /// Return the state file for the Kix cluster `cluster`, whose state
-    /// `tenancy` read, holding `objects` with their `Secret` values redacted.
+    /// `tenancy` read, holding `objects` redacted ([`Observed::redacted`]).
     pub fn of(
         cluster: &str,
         tenancy: &Tenancy,
         objects: impl IntoIterator<Item = Observed>,
     ) -> Snapshot {
+        let manager = tenancy.manager_of(cluster);
         Snapshot {
             format: FORMAT,
             cluster: cluster.to_string(),
@@ -87,7 +88,7 @@ impl Snapshot {
             objects: objects
                 .into_iter()
                 .map(|o| {
-                    let o = o.redacted();
+                    let o = o.redacted(&manager);
                     SavedObject {
                         object: o.obj,
                         applied_hash: o.applied,

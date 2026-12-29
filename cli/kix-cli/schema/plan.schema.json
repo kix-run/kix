@@ -1116,6 +1116,22 @@
       ],
       "type": "object"
     },
+    "LiveValueKept": {
+      "description": "A value on a live object that no build sets and that the deploy leaves\nthere: an environment variable, a `command` or `args` item, or a ConfigMap\nkey. The plan names it and does not show it.",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "resource": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "resource",
+        "path"
+      ],
+      "type": "object"
+    },
     "LockView": {
       "description": "What a command that only reads says about a lock: who holds it and how\nlong ago it was renewed by this machine's clock.",
       "properties": {
@@ -2344,6 +2360,13 @@
         }
       ],
       "description": "What a deploy with `--only` (`flags.only`) leaves for a later deploy\nof the whole build. `packages`, `objects`, and `prune` show only what\nthis deploy does. Left out for a deploy of the whole build."
+    },
+    "live_values_kept": {
+      "description": "Live values that are not in the build and that the deploy leaves on\ntheir objects. Left out when there are none.",
+      "items": {
+        "$ref": "#/$defs/LiveValueKept"
+      },
+      "type": "array"
     },
     "made_by": {
       "$ref": "#/$defs/MadeBy"

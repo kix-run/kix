@@ -217,7 +217,21 @@ deploy recreates.
 
 A Secret value reads `(secret, not shown)`, or `(secret, changed, not shown)`
 on the new side when the value changes. Secret hashes and `checksum/*`
-annotations read `(hash, not shown)` or `(hash, changed, not shown)`.
+annotations read `(hash, not shown)` or `(hash, changed, not shown)`. The
+`kubectl.kubernetes.io/last-applied-configuration` annotation reads
+`(secret, not shown)` on every kind.
+
+Kix shows a live value only if the build sets it. This covers the environment
+variables, `command`, and `args` of containers, and the `data` and `binaryData`
+of ConfigMaps. A live value counts as set when the new build, the deployed
+build, or an unfinished deploy sets the same value in the same place. When Kix
+cannot find the deployed build, the fields that Kix owns on the object stand in
+for it, including a value that an admission webhook changed when Kix applied the
+object. Any other
+value reads `(live value differs from the build, not shown)`, or
+`(live value differs from the build, changed, not shown)` on the new side when
+the API server would store a different one. The variable, argument, or key is
+still listed as added, removed, or changed.
 
 When an added, removed, or modified object or an added or removed list exceeds
 16 KiB (such as a new section of a CustomResourceDefinition schema), Kix splits

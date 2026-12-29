@@ -1,5 +1,5 @@
 //! A live object as a comparison with a build sees it: the fields Kix's
-//! server-side apply owns, with Secret values redacted.
+//! server-side apply owns, with every value hidden that no build sets.
 
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
@@ -21,6 +21,10 @@ pub(crate) fn normalize_for_diff(obj: &mut DynamicObject) {
     obj.metadata.creation_timestamp = None;
     obj.metadata.generation = None;
     obj.metadata.managed_fields = None;
+    if let Some(annotations) = obj.metadata.annotations.as_mut() {
+        annotations.remove(LAST_APPLIED);
+    }
+    obj.metadata.annotations = obj.metadata.annotations.take().filter(|a| !a.is_empty());
 
     if let Some(data) = obj.data.as_object_mut() {
         if let Some(meta) = data.get_mut("metadata").and_then(|m| m.as_object_mut()) {
@@ -55,19 +59,19 @@ pub(crate) fn normalize_for_diff(obj: &mut DynamicObject) {
 /// under a separate `Update` entry and are also excluded.
 ///
 /// Objects without a Kix `Apply` entry fall back to the full object with server
-/// metadata stripped.
+/// metadata stripped and the values [`hide_unbuilt`] covers hidden.
 ///
-/// Every `data` key on a `Secret` is replaced with [`HIDDEN_SECRET_VALUE`] (see
-/// [`redact_secret`]).
+/// Every `data` key on a `Secret` is replaced with [`LIVE_VALUE_NOT_SHOWN`] (see
+/// [`redact`]).
 /// [`kix_owned_manifests_against`] compares both against a build.
 pub(crate) fn kix_owned_view(obj: &DynamicObject, manager: &FieldManager) -> serde_json::Value {
     let mut view = unredacted_view(obj, manager);
-    redact_secret(&mut view, obj, None, manager);
+    redact(&mut view, obj, None, manager);
     view
 }
 
-/// Build [`kix_owned_view`] before running [`redact_secret`]. Because `Secret`
-/// values remain unredacted, this value must not leave the module.
+/// Build [`kix_owned_view`] before running [`redact`]. Because live values
+/// remain unredacted, this value must not leave the module.
 fn unredacted_view(obj: &DynamicObject, manager: &FieldManager) -> serde_json::Value {
     let Some(mut view) = super::fieldsv1::kix_owned_projection(obj, manager) else {
         let mut fallback = obj.clone();
@@ -95,17 +99,123 @@ fn unredacted_view(obj: &DynamicObject, manager: &FieldManager) -> serde_json::V
     view
 }
 
-/// Placeholder for a live `Secret` value that differs from the build, so a diff
-/// shows the key as changed without printing the live value.
-pub const HIDDEN_SECRET_VALUE: &str = "(live value differs from the build, not shown)";
+/// Placeholder for a live value that no build sets, so a diff shows the key as
+/// changed without printing the live value.
+pub const LIVE_VALUE_NOT_SHOWN: &str = "(live value differs from the build, not shown)";
 
-/// Replace live `Secret` values in `view` with build values when equal, or
-/// [`HIDDEN_SECRET_VALUE`] when different.
+/// [`LIVE_VALUE_NOT_SHOWN`] on the new side, when the old side differs.
+pub const LIVE_VALUE_CHANGED_NOT_SHOWN: &str =
+    "(live value differs from the build, changed, not shown)";
+
+/// Hide each value in `live` that no manifest of `builds` sets at the same
+/// place, and return the path of each value hidden. `before` is the object's
+/// old side when `live` is its new side.
+///
+/// A plan is read by people who cannot read the object, so it shows only what
+/// the build already says in these places:
+///
+/// - the `value` of a container's environment variable
+/// - an item of a `command` or `args` list, which counts as set by a build
+///   that has the same text anywhere in that list
+/// - a value under a ConfigMap's `data` or `binaryData`
+///
+/// Names stay, so a diff still says which variable, argument, or key differs.
+/// A `Secret` is left as it is, because plan output hides all its values.
+pub(crate) fn hide_unbuilt(
+    live: &mut serde_json::Value,
+    builds: &[&serde_json::Value],
+    before: Option<&serde_json::Value>,
+) -> Vec<String> {
+    let mut hidden = Vec::new();
+    let config_map = live["kind"] == "ConfigMap" && live["apiVersion"] == "v1";
+    hide_under("$", "", config_map, live, builds, before, &mut hidden);
+    hidden
+}
+
+fn hide(
+    path: String,
+    value: &mut serde_json::Value,
+    before: Option<&serde_json::Value>,
+    hidden: &mut Vec<String>,
+) {
+    let marker = if before.is_some_and(|b| b != value) {
+        LIVE_VALUE_CHANGED_NOT_SHOWN
+    } else {
+        LIVE_VALUE_NOT_SHOWN
+    };
+    *value = marker.into();
+    hidden.push(path);
+}
+
+/// Run [`hide_unbuilt`] on `node`, which is under the key `field` or an item of
+/// the list there.
+fn hide_under(
+    path: &str,
+    field: &str,
+    config_map: bool,
+    node: &mut serde_json::Value,
+    builds: &[&serde_json::Value],
+    before: Option<&serde_json::Value>,
+    hidden: &mut Vec<String>,
+) {
+    use serde_json::Value;
+
+    match node {
+        Value::Object(map) => {
+            let variable = field == "env" && map.contains_key("name");
+            let config_values = config_map && ["$.data", "$.binaryData"].contains(&path);
+            for (key, child) in map.iter_mut() {
+                let builds: Vec<&Value> = builds.iter().filter_map(|b| b.get(key)).collect();
+                let before = before.and_then(|b| b.get(key));
+                let at = format!("{path}.{key}");
+                let covered = config_values || (variable && key == "value");
+                if !covered {
+                    hide_under(&at, key, config_map, child, &builds, before, hidden);
+                } else if !builds.contains(&&*child) {
+                    hide(at, child, before, hidden);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for (i, item) in items.iter_mut().enumerate() {
+                let name = item.get("name").and_then(Value::as_str).map(str::to_string);
+                let at = format!("{path}[{}]", name.clone().unwrap_or_else(|| i.to_string()));
+                let same = |list: &'_ Value| -> Option<usize> {
+                    match &name {
+                        Some(name) => list
+                            .as_array()?
+                            .iter()
+                            .position(|o| o.get("name").and_then(Value::as_str) == Some(name)),
+                        None => Some(i),
+                    }
+                };
+                let before = before.and_then(|b| b.get(same(b)?));
+                if !(["command", "args"].contains(&field) && item.is_string()) {
+                    let builds: Vec<&Value> =
+                        builds.iter().filter_map(|b| b.get(same(b)?)).collect();
+                    hide_under(&at, field, config_map, item, &builds, before, hidden);
+                } else if !builds
+                    .iter()
+                    .any(|b| b.as_array().is_some_and(|list| list.contains(item)))
+                {
+                    hide(at, item, before, hidden);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Replace each live value in `view` that `built` does not set with
+/// [`LIVE_VALUE_NOT_SHOWN`].
+///
+/// On a `Secret`, a live value equal to the build's takes the build's
+/// spelling:
 ///
 /// Each key under `view`'s `data` moves to `stringData` when `built` sets it
 /// there, and takes `built`'s value when the decoded live bytes match it.
 /// Every other key, and every key when `built` is `None`, becomes
-/// [`HIDDEN_SECRET_VALUE`].
+/// [`LIVE_VALUE_NOT_SHOWN`].
 ///
 /// Kix applies a Secret's values as `data`, so it owns each key there. A key
 /// that `built` takes from its SOPS file (`kix.run/secret-sources`) has no
@@ -117,7 +227,10 @@ pub const HIDDEN_SECRET_VALUE: &str = "(live value differs from the build, not s
 /// declared in `built` and listed in Kix's fieldset, the decoded live `data`
 /// value is compared and restored under `stringData` (or omitted if missing or
 /// not valid UTF-8).
-fn redact_secret(
+///
+/// On any other object, [`hide_unbuilt`] runs only when there is no Kix `Apply`
+/// entry, because the view otherwise holds only what Kix applied.
+fn redact(
     view: &mut serde_json::Value,
     obj: &DynamicObject,
     built: Option<&serde_json::Value>,
@@ -126,9 +239,12 @@ fn redact_secret(
     use serde_json::{Map, Value};
 
     if !crate::manifest::types::is_secret(&obj.data) {
+        if super::fieldsv1::kix_fieldset(obj, manager).is_none() {
+            hide_unbuilt(view, built.as_slice(), None);
+        }
         return;
     }
-    let hidden = || Value::String(HIDDEN_SECRET_VALUE.into());
+    let hidden = || Value::String(LIVE_VALUE_NOT_SHOWN.into());
     let built_data = built.and_then(|b| b.get("data")).and_then(Value::as_object);
     let built_string_data = built
         .and_then(|b| b.get("stringData"))
@@ -255,15 +371,17 @@ impl Observed {
         Observed { obj, applied }
     }
 
-    /// Return this object with every `Secret` value replaced by
-    /// [`HIDDEN_SECRET_VALUE`] and the `last-applied-configuration`
-    /// annotation removed, which can hold the values too. The applied hash
-    /// stays as it was read. A comparison reads the values only to show
-    /// how a `Secret` the build changes differs, and a hidden value then
-    /// shows as changed.
-    pub fn redacted(mut self) -> Observed {
+    /// Return this object without the `last-applied-configuration` annotation
+    /// and with every `Secret` value, and every value [`hide_unbuilt`] covers
+    /// that `manager` did not apply, hidden. The applied hash stays as it was
+    /// read. A comparison reads the values only to show how an object the build
+    /// changes differs, and a hidden value then shows as changed.
+    pub fn redacted(mut self, manager: &FieldManager) -> Observed {
+        if let Some(annotations) = self.obj.metadata.annotations.as_mut() {
+            annotations.remove(LAST_APPLIED);
+        }
         if crate::manifest::types::is_secret(&self.obj.data) {
-            let hidden = serde_json::Value::String(HIDDEN_SECRET_VALUE.into());
+            let hidden = serde_json::Value::String(LIVE_VALUE_NOT_SHOWN.into());
             if let Some(data) = self
                 .obj
                 .data
@@ -275,9 +393,9 @@ impl Observed {
             if let Some(map) = self.obj.data.as_object_mut() {
                 map.remove("stringData");
             }
-            if let Some(annotations) = self.obj.metadata.annotations.as_mut() {
-                annotations.remove(LAST_APPLIED);
-            }
+        } else {
+            let applied = super::fieldsv1::kix_owned_projection(&self.obj, manager);
+            hide_unbuilt(&mut self.obj.data, applied.as_ref().as_slice(), None);
         }
         self
     }
@@ -325,7 +443,7 @@ pub fn kix_owned_manifests_against(
 /// live object matches an applied hash a revision holds for another build,
 /// because another deploy wrote it then.
 ///
-/// All other objects use their Kix-owned view after running [`redact_secret`]
+/// All other objects use their Kix-owned view after running [`redact`]
 /// against the matching build manifest.
 pub fn kix_owned_manifests_of(
     objects: impl IntoIterator<Item = Observed>,
@@ -348,7 +466,7 @@ pub fn kix_owned_manifests_of(
             {
                 return manifest.clone();
             }
-            redact_secret(&mut view, &observed.obj, build, manager);
+            redact(&mut view, &observed.obj, build, manager);
             view
         })
         .collect()
@@ -471,6 +589,122 @@ mod tests {
     /// Verify that only Kix's `Apply` fieldset survives in the view, excluding
     /// Kix's `Update` bookkeeping patch, controller-owned fields, and unowned
     /// server defaults.
+    fn web(command: &[&str], args: &[&str], env: Value) -> Value {
+        json!({
+            "apiVersion": "apps/v1", "kind": "Deployment",
+            "metadata": {"name": "web", "namespace": "app"},
+            "spec": {"template": {"spec": {"containers": [{
+                "name": "web", "image": "web:1", "args": args, "env": env,
+                "livenessProbe": {"exec": {"command": command}},
+            }]}}},
+        })
+    }
+
+    #[test]
+    fn a_live_value_stays_only_where_a_build_sets_it() {
+        let deployed = web(&[], &["--old"], json!([{"name": "OLD", "value": "o"}]));
+        let new = web(
+            &["check"],
+            &["--port=80", "--verbose"],
+            json!([{"name": "MODE", "value": "fast"}, {"name": "OTHER", "value": "made-up-1"}]),
+        );
+        let mut live = web(
+            &["check", "made-up-2"],
+            &["--verbose", "--password=made-up-3", "--old"],
+            json!([
+                {"name": "PASSWORD", "value": "made-up-1"},
+                {"name": "MODE", "value": "fast"},
+                {"name": "OLD", "value": "o"},
+                {"name": "FROM", "valueFrom": {"fieldRef": {"fieldPath": "spec.nodeName"}}},
+            ]),
+        );
+        let hidden = hide_unbuilt(&mut live, &[&deployed, &new], None);
+        assert_eq!(
+            live,
+            web(
+                &["check", LIVE_VALUE_NOT_SHOWN],
+                &["--verbose", LIVE_VALUE_NOT_SHOWN, "--old"],
+                json!([
+                    {"name": "PASSWORD", "value": LIVE_VALUE_NOT_SHOWN},
+                    {"name": "MODE", "value": "fast"},
+                    {"name": "OLD", "value": "o"},
+                    {"name": "FROM", "valueFrom": {"fieldRef": {"fieldPath": "spec.nodeName"}}},
+                ]),
+            )
+        );
+        let container = "$.spec.template.spec.containers[web]";
+        assert_eq!(
+            hidden,
+            [
+                format!("{container}.args[1]"),
+                format!("{container}.env[PASSWORD].value"),
+                format!("{container}.livenessProbe.exec.command[1]"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_config_map_value_no_build_sets_is_hidden_and_a_change_still_shows() {
+        let of = |kind: &str, data: Value| json!({"apiVersion": "v1", "kind": kind, "data": data});
+        let built = of("ConfigMap", json!({"a": "1"}));
+        let before = of(
+            "ConfigMap",
+            json!({"a": "1", "same": "made-up-1", "other": "made-up-2"}),
+        );
+        let mut after = of(
+            "ConfigMap",
+            json!({"a": "1", "same": "made-up-1", "other": "made-up-3", "added": "made-up-4"}),
+        );
+        hide_unbuilt(&mut after, &[&built], Some(&before));
+        assert_eq!(
+            after["data"],
+            json!({
+                "a": "1",
+                "same": LIVE_VALUE_NOT_SHOWN,
+                "other": LIVE_VALUE_CHANGED_NOT_SHOWN,
+                "added": LIVE_VALUE_NOT_SHOWN,
+            })
+        );
+        let mut widget = of("Widget", json!({"a": "2"}));
+        assert_eq!(hide_unbuilt(&mut widget, &[], None), Vec::<String>::new());
+        assert_eq!(widget["data"]["a"], "2");
+    }
+
+    #[test]
+    fn a_view_and_a_snapshot_hide_what_kix_did_not_apply() {
+        let live = |entries: Value| -> DynamicObject {
+            let mut obj: DynamicObject = serde_json::from_value(json!({
+                "apiVersion": "v1", "kind": "ConfigMap",
+                "metadata": {"name": "c", "namespace": "app", "managedFields": entries,
+                    "annotations": {LAST_APPLIED: "{\"data\":{\"theirs\":\"made-up-1\"}}"}},
+                "data": {"ours": "1", "theirs": "made-up-1"},
+            }))
+            .unwrap();
+            // A read of the cluster keeps the kind in the data.
+            obj.data["apiVersion"] = json!("v1");
+            obj.data["kind"] = json!("ConfigMap");
+            obj
+        };
+        let manager = FieldManager::of("a");
+        let made_by_another_tool = live(json!([]));
+        let view = kix_owned_view(&made_by_another_tool, &manager);
+        assert!(!view.to_string().contains("made-up-1"), "{view}");
+
+        let applied = live(json!([managed(
+            manager.name(),
+            "Apply",
+            None,
+            json!({"f:data": {"f:ours": {}}})
+        )]));
+        let saved = Observed::read(applied, &manager).redacted(&manager).obj;
+        assert_eq!(
+            saved.data["data"],
+            json!({"ours": "1", "theirs": LIVE_VALUE_NOT_SHOWN})
+        );
+        let text = serde_json::to_string(&saved).unwrap();
+        assert!(!text.contains("made-up-1"), "{text}");
+    }
+
     #[test]
     fn kix_owned_view_keeps_only_the_applied_fieldset() {
         let f_identity = format!("f:{}", keys::IDENTITY_HASH);
@@ -1095,7 +1329,7 @@ mod tests {
         let changed = compare_with_build(string_data_secret("cm90YXRlZA==", json!({})), &built);
         assert_eq!(
             changed["stringData"],
-            json!({"user": "admin", "password": HIDDEN_SECRET_VALUE})
+            json!({"user": "admin", "password": LIVE_VALUE_NOT_SHOWN})
         );
         assert!(!changed.to_string().contains("rotated"));
 
@@ -1195,7 +1429,7 @@ mod tests {
 
         let without_other = built("user=inline,password=sops");
         let compared = compare_with_build(live(), &without_other);
-        assert_eq!(compared["data"], json!({"other": HIDDEN_SECRET_VALUE}));
+        assert_eq!(compared["data"], json!({"other": LIVE_VALUE_NOT_SHOWN}));
         assert_no_live_value(&compared);
     }
 
@@ -1237,7 +1471,7 @@ mod tests {
 
     /// Verify that a `Secret` applied through `data` that the build changes
     /// exposes no live values, keeping matching build values and replacing
-    /// changed ones with [`HIDDEN_SECRET_VALUE`].
+    /// changed ones with [`LIVE_VALUE_NOT_SHOWN`].
     #[test]
     fn a_secret_applied_with_data_holds_no_live_value() {
         let live = || {
@@ -1254,7 +1488,7 @@ mod tests {
         );
         assert_eq!(
             view["data"],
-            json!({"user": HIDDEN_SECRET_VALUE, "password": HIDDEN_SECRET_VALUE})
+            json!({"user": LIVE_VALUE_NOT_SHOWN, "password": LIVE_VALUE_NOT_SHOWN})
         );
         assert_no_live_value(&view);
 
@@ -1268,7 +1502,7 @@ mod tests {
         let compared = compare_with_build(live(), &built);
         assert_eq!(
             compared["data"],
-            json!({"user": "YWRtaW4=", "password": HIDDEN_SECRET_VALUE})
+            json!({"user": "YWRtaW4=", "password": LIVE_VALUE_NOT_SHOWN})
         );
         assert_no_live_value(&compared);
     }
@@ -1291,8 +1525,8 @@ mod tests {
         );
         assert_eq!(
             view["data"],
-            json!({"user": HIDDEN_SECRET_VALUE, "password": HIDDEN_SECRET_VALUE,
-                   "other": HIDDEN_SECRET_VALUE})
+            json!({"user": LIVE_VALUE_NOT_SHOWN, "password": LIVE_VALUE_NOT_SHOWN,
+                   "other": LIVE_VALUE_NOT_SHOWN})
         );
         assert_no_live_value(&view);
         assert_no_live_value(
@@ -1309,9 +1543,9 @@ mod tests {
         let compared = compare_with_build(live(), &built);
         assert_eq!(
             compared["stringData"],
-            json!({"user": "admin", "password": HIDDEN_SECRET_VALUE})
+            json!({"user": "admin", "password": LIVE_VALUE_NOT_SHOWN})
         );
-        assert_eq!(compared["data"], json!({"other": HIDDEN_SECRET_VALUE}));
+        assert_eq!(compared["data"], json!({"other": LIVE_VALUE_NOT_SHOWN}));
         assert_no_live_value(&compared);
     }
 
@@ -1349,7 +1583,7 @@ mod tests {
         let compared = compare_with_build(live(), &built("new"));
         assert_eq!(
             compared["stringData"],
-            json!({"password": HIDDEN_SECRET_VALUE})
+            json!({"password": LIVE_VALUE_NOT_SHOWN})
         );
         assert_eq!(
             compared["data"],
@@ -1359,7 +1593,8 @@ mod tests {
     }
 
     /// When an object has no Kix `Apply` entry, [`kix_owned_view`] falls back
-    /// to the full object with server metadata stripped.
+    /// to the full object with server metadata stripped, and hides the values
+    /// that nothing says a build set.
     #[test]
     fn kix_owned_view_falls_back_without_an_apply_entry() {
         let obj = DynamicObject {
@@ -1382,7 +1617,7 @@ mod tests {
             &obj,
             &crate::cluster::field_manager::FieldManager::unmigrated("a"),
         );
-        assert_eq!(view["data"], json!({"k": "v"}));
+        assert_eq!(view["data"], json!({"k": LIVE_VALUE_NOT_SHOWN}));
         assert_eq!(view["metadata"]["name"], json!("cm"));
         assert!(view["metadata"].get("uid").is_none());
         assert!(view["metadata"].get("managedFields").is_none());

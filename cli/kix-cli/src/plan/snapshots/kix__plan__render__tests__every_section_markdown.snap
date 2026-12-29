@@ -37,6 +37,12 @@ Kubernetes would not keep 1 field as the build sets it:
 
 a CRD's schema drops a field it does not declare, and a mutating admission webhook can change a value; the deploy still applies the object
 
+#### Live values that are not in the build
+
+1 live value is not in the build. The deploy leaves it on its object:
+
+- `Deployment.apps/api@app`: `spec.template.spec.containers[api].env[DB_PASSWORD].value`
+
 #### Drift
 
 4 field(s) on the live cluster differ from the deployed build:
