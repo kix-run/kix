@@ -337,6 +337,8 @@ in
           }
         ]
       && (reportOf (web { })).rulesOff == [ ]
+      && !(builtins.elem probes report.rules)
+      && builtins.elem probes (reportOf (web { })).rules
     )
     || throw "rule off: ${builtins.toJSON report.rulesOff}";
 

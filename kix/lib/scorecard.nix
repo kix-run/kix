@@ -1099,6 +1099,14 @@ rec {
       ) (settings.levels or { })
     );
 
+  # Return the names of the scorecard rules that run: the cluster's rule set
+  # without the rules that are off.
+  rulesRun =
+    settings:
+    lib.subtractLists (map (r: r.rule) (rulesOff settings)) (
+      map (r: r.name) (flattenRules (settings.rules or { }))
+    );
+
   # Return what is wrong with `scorecard.levels` and `scorecard.exceptions`,
   # as error records. `settings` is the cluster's `scorecard` option set.
   # `packageWarnings` maps each warning name the cluster's packages declare
@@ -1308,6 +1316,7 @@ rec {
     {
       findings,
       totalChecks ? builtins.length findings,
+      rules ? [ ],
       rulesOff ? [ ],
     }:
     let
@@ -1332,7 +1341,7 @@ rec {
         ) { } items;
     in
     {
-      inherit rulesOff;
+      inherit rules rulesOff;
       findings = map public listed;
       accepted = map public (builtins.filter isAccepted findings);
       summary = {

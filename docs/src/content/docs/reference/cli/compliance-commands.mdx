@@ -84,12 +84,14 @@ The directory contains:
 | `scorecard-results.sarif` | Scorecard findings as SARIF 2.1.0 |
 | `sbom.json` | The same SBOM as `kix compliance sbom` |
 | `provenance.json` | The same statement as `kix compliance attest` |
-| `assessment-results.json` | OSCAL assessment results. A control is `not-satisfied` when an error-level scorecard finding matches one of the rules it requires. |
+| `assessment-results.json` | OSCAL assessment results. `findings` holds the controls that Kix checked, each `satisfied` or `not-satisfied`. `remarks` lists the controls that Kix did not check. See [Read the control table](/docs/how-to/policy-ci-and-compliance/generate-an-audit-bundle/#read-the-control-table) for what each state means. |
 | `audit-report.md` | A Markdown summary suitable for a pull request comment |
 
-The audit bundle includes only unaccepted scorecard findings (`findings` in
-`kix-scorecard.json`); [accepted findings](/docs/reference/scorecard-and-rules/#accepted-findings)
-from package `accept` entries or cluster `scorecard.exceptions` are omitted.
+The SARIF file holds only the scorecard findings that nobody accepted
+(`findings` in `kix-scorecard.json`). `audit-report.md` and
+`assessment-results.json` also name the
+[accepted findings](/docs/reference/scorecard-and-rules/#accepted-findings),
+from package `accept` entries or cluster `scorecard.exceptions`, as exceptions.
 
 ## Exit status
 
