@@ -169,13 +169,15 @@ class Killed(unittest.TestCase):
 
 
 class Risk(unittest.TestCase):
-    def risk(self, old, new, text="{ }"):
-        with tempfile.TemporaryDirectory() as folder:
-            Path(folder, "default.nix").write_text(text)
+    def risk(self, old, new, text="{ }", name="thing"):
+        with tempfile.TemporaryDirectory() as parent:
+            folder = Path(parent, name)
+            folder.mkdir()
+            (folder / "default.nix").write_text(text)
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                up.risk(Namespace(old=old, new=new, folders=[folder]))
-            return out.getvalue().strip().removeprefix(folder)
+                up.risk(Namespace(old=old, new=new, folders=[str(folder)], base=None))
+            return out.getvalue().strip().removeprefix(str(folder))
 
     def test_versions(self):
         self.assertEqual(self.risk("v1.2.3", "1.3.0"), "")
@@ -183,8 +185,39 @@ class Risk(unittest.TestCase):
         self.assertIn("minor", self.risk("1.2.0", "1.4.0"))
 
     def test_data(self):
-        for text in ("storage ? null,", "config.storage.size", "dataVersion = 1;"):
-            self.assertIn("keeps data", self.risk("1.2.3", "1.2.4", text))
+        self.assertIn("stores data", self.risk("1.2.3", "1.2.4", "dataVersion = 1;"))
+
+    def test_an_operator(self):
+        self.assertIn("operator", self.risk("1.2.3", "1.2.4", name="db-operator"))
+
+
+class StoresData(unittest.TestCase):
+    def stores(self, text, name="thing"):
+        with tempfile.TemporaryDirectory() as parent:
+            folder = Path(parent, name)
+            folder.mkdir()
+            (folder / "default.nix").write_text(text)
+            return up.stores_data([folder])
+
+    def test_text(self):
+        self.assertTrue(self.stores("dataVersion = 1;"))
+        self.assertTrue(self.stores("(kix.mount.pvc storage { })"))
+        self.assertTrue(self.stores('kind = "PersistentVolumeClaim";'))
+        self.assertTrue(self.stores("kix.contracts.experimental.mongodbDatabase"))
+        self.assertFalse(self.stores("# kix.mount.pvc\n(kix.mount.emptyDir { })"))
+
+    def test_an_operator_names_the_volumes_of_other_pods(self):
+        self.assertFalse(self.stores("volumeClaimTemplates = [ ];", "db-operator"))
+        self.assertTrue(self.stores("dataVersion = 1;", "db-operator"))
+
+    def test_packages(self):
+        def of(name):
+            return up.stores_data((HERE.parents[1] / "kix/packages").glob(f"*/{name}"))
+
+        for name in ("garage", "grafana", "loki", "plausible", "prometheus", "tempo"):
+            self.assertTrue(of(name), name)
+        for name in ("descheduler", "traefik", "cnpg-operator"):
+            self.assertFalse(of(name), name)
 
 
 class CannotTest(unittest.TestCase):

@@ -571,7 +571,7 @@ jobs:
           read -ra dirs <<<"$DIRS"
           result=()
           risk=$(git show "$BASE:scripts/upgrade-package.py" \
-            | python3 - risk "$PINNED" "$TARGET" "${dirs[@]}")
+            | python3 - risk "$PINNED" "$TARGET" "${dirs[@]}" --base "$BASE")
           if [ -n "$risk" ]; then
             cannot=$(git show "$BASE:scripts/upgrade-package.py" \
               | python3 - cannot-test "$BASE" "${dirs[0]}")

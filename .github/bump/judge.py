@@ -34,6 +34,7 @@ names the missing proof in `not_tested`. When the package also stores data,
 only a patch release can be good.
 """
 
+import importlib.util
 import json
 import re
 import subprocess
@@ -43,6 +44,14 @@ import tomllib
 from pathlib import Path
 
 import detect
+
+# `stores_data` is in that script and not in a module of its own, because the
+# workflow also reads the script from the base commit and runs it alone.
+SPEC = importlib.util.spec_from_file_location(
+    "upgrade_package", Path(__file__).parents[2] / "scripts/upgrade-package.py"
+)
+upgrade_package = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(upgrade_package)
 
 VERDICTS = ["good", "repair", "keep"]
 
@@ -58,11 +67,6 @@ def records(base):
     return [
         tomllib.loads(Path(n).read_text().split("+++")[1]) for n in names.splitlines()
     ]
-
-
-def has_data_version(dirs):
-    files = [f for d in dirs for f in Path(d).rglob("*.nix")]
-    return any(re.search(r"\bdataVersion\b", f.read_text()) for f in files)
 
 
 def why(pinned, target, report, moved, headers, data):
@@ -129,7 +133,9 @@ def limit(name):
     return tomllib.loads(text).get(name, {}).get("kind-limit")
 
 
-def judged(verdict, evidence, headers, data, limit=None, step="patch"):
+def judged(
+    verdict, evidence, headers, stored=False, versioned=False, limit=None, step="patch"
+):
     """Return the verdict that counts, as a dict with the judge's findings."""
     if not isinstance(verdict, dict) or verdict.get("verdict") not in VERDICTS:
         verdict = {
@@ -143,7 +149,7 @@ def judged(verdict, evidence, headers, data, limit=None, step="patch"):
         "findings": texts(verdict.get("findings")),
     }
     if out["verdict"] == "good" and not evidence and limit:
-        if data and step != "patch":
+        if stored and step != "patch":
             out["verdict"] = "keep"
             out["findings"].append(
                 f"The package stores data, and kind cannot test it: {limit}. "
@@ -159,7 +165,7 @@ def judged(verdict, evidence, headers, data, limit=None, step="patch"):
             "The records of the judge's test cluster do not show a deploy of the "
             "old version and, after it, a deploy of the new version."
         )
-    if any(h.get("touches-data") for h in headers) and not data:
+    if any(h.get("touches-data") for h in headers) and not versioned:
         missing.append(
             "A change record sets `touches-data`, but no package folder of the "
             "update sets a `dataVersion`."
@@ -188,7 +194,12 @@ def main():
         text = Path(report).read_text(errors="replace")
         headers = records(base)
         found = why(
-            pinned, target, text, read_json(images), headers, has_data_version(dirs)
+            pinned,
+            target,
+            text,
+            read_json(images),
+            headers,
+            upgrade_package.stores_data(dirs, base),
         )
         print(json.dumps(found))
         return 0
@@ -214,9 +225,10 @@ def main():
             verdict,
             evidence,
             records(base),
-            has_data_version(dirs),
-            limit(name),
-            detect.step(pinned, target),
+            stored=upgrade_package.stores_data(dirs, base),
+            versioned=upgrade_package.has_data_version(dirs),
+            limit=limit(name),
+            step=detect.step(pinned, target),
         )
         print(json.dumps(result))
         return 0
