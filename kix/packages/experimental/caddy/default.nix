@@ -287,6 +287,7 @@ in
             template.metadata.annotations = configAnnotations;
             template.spec = {
               serviceAccountName = self.serviceAccount.out.name;
+              automountServiceAccountToken = false;
               # Caddy's `grace_period` is unbounded by default, so the
               # Kubernetes default of 30s is what ends a drain.
               terminationGracePeriodSeconds = 30;

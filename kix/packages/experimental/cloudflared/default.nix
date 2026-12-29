@@ -185,6 +185,7 @@ in
               "checksum/tunnel-token" = token.out.contentHash;
             };
             template.spec = {
+              automountServiceAccountToken = false;
               # Matches cloudflared's `--grace-period` default of 30s, the
               # time it waits for in-flight requests after SIGTERM.
               terminationGracePeriodSeconds = 30;

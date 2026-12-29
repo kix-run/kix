@@ -154,6 +154,14 @@ in
       let
         resources = scope.helm.importChart {
           inherit chart scope releaseName;
+          # The chart has no value for this.
+          patchResources = map (
+            r:
+            if r.kind == "DaemonSet" then
+              lib.recursiveUpdate r { spec.template.spec.automountServiceAccountToken = false; }
+            else
+              r
+          );
           values = lib.recursiveUpdate defaultValues config.values // {
             extraInstances = map (lib.recursiveUpdate daemonSetDefaults) (config.values.extraInstances or [ ]);
           };

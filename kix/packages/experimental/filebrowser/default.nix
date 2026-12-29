@@ -295,6 +295,7 @@ in
             name = name;
             spec = {
               replicas = 1;
+              template.spec.automountServiceAccountToken = false;
               # The database is a bolt file that one process locks; a
               # rolling update's second pod times out waiting for it.
               strategy.type = "Recreate";

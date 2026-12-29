@@ -101,6 +101,7 @@ in
             selector.matchLabels = scope.selectorLabels;
             # Kubernetes default: a scrape in flight is the only work lost.
             template.spec.terminationGracePeriodSeconds = 30;
+            template.spec.automountServiceAccountToken = false;
             template.spec.containers = [
               {
                 name = "dns-exporter";
