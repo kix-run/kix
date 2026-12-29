@@ -270,6 +270,7 @@ in
                       "checksum/smtp" = relay.credentials.out.contentHash;
                     };
               template.spec = {
+                automountServiceAccountToken = false;
                 # Kubernetes default: Rocket's own shutdown grace is a few
                 # seconds.
                 terminationGracePeriodSeconds = 30;
