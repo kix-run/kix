@@ -817,6 +817,23 @@ def read_advisories(args, out):
     file.write_text("\n\n".join(texts) + "\n")
 
 
+def under_breaking(text):
+    """Return the list items of `text` that stand under a heading on breaking changes."""
+    found, inside = [], False
+    for line in text.splitlines():
+        if line.startswith("#"):
+            inside = re.search(r"\bbreaking\b", line, re.I)
+        elif inside and re.match(r"\s*[*-] ", line):
+            found.append(line.strip(" *-\r"))
+    return found
+
+
+def changelogs(text):
+    """Return the links in `text` to a changelog that is not a comparison of tags."""
+    links = re.findall(r"https?://[^\s)>\]\"']*change-?log[^\s)>\]\"']*", text, re.I)
+    return sorted({x for x in links if "/compare/" not in x})
+
+
 def read_notes(args, out):
     if not (repository := github_name(args.git)):
         print("\nUpstream is not on GitHub. Look for its notes in the changed files.")
@@ -840,6 +857,8 @@ def read_notes(args, out):
     versions = [r["tag_name"].removeprefix(prefix) for r in releases]
     texts = [r["body"] or "" for r in releases]
     args.ids = security_ids(dict(zip(versions, texts)), args.new)
+    if links := changelogs(notes):
+        print("The notes link to a changelog. Read it too:", *links[:5], sep="\n  ")
     strong = (
         r"break|remov|deprecat|migrat|default|require|rename|no longer|must|security"
     )
@@ -864,7 +883,8 @@ def read_notes(args, out):
         r"\w+ (\w+(\(.*?\))?!:|feat)|.*(break|remov|default|migrat)", re.I
     )
     marked = re.compile(r"\w+(\([^)]*\))?!:|\bbreaking\b", re.I)
-    breaking = [x for x in items + titles if marked.search(x)]
+    breaking = [f"{v}: {x}" for v, t in zip(versions, texts) for x in under_breaking(t)]
+    breaking += [x for x in items + titles if marked.search(x) and x not in breaking]
     if breaking:
         show("MARKED breaking by upstream", breaking, out / "marked.txt", 25)
     titles.sort(key=lambda t: 2 if dull.match(t) else 0 if telling.match(t) else 1)

@@ -127,6 +127,19 @@ class Advisories(unittest.TestCase):
             self.assertEqual(up.tag_prefix(Namespace(tag=tag, new=new)), prefix)
 
 
+class Notes(unittest.TestCase):
+    def test_what_stands_under_a_heading_on_breaking_changes(self):
+        text = "### Features\n- A\n### Breaking changes\n\n- **API:** Drop x\n* B\n### Fixes\n- C"
+        self.assertEqual(up.under_breaking(text), ["API:** Drop x", "B"])
+
+    def test_a_changelog_elsewhere(self):
+        text = (
+            "[Full Changelog](https://example.org/changelog/66#v661)\n"
+            "**Full Changelog**: https://github.com/a/b/compare/v1...v2"
+        )
+        self.assertEqual(up.changelogs(text), ["https://example.org/changelog/66#v661"])
+
+
 class Wait(unittest.TestCase):
     def test_it_returns_when_the_process_ends_and_prints_the_end_of_its_log(self):
         with tempfile.TemporaryDirectory() as folder:
