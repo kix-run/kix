@@ -21,8 +21,8 @@ let
   compiledIn = lib.importJSON ../kix-core/runtime/programs.json;
   helmVersions = lib.importJSON ../../kix/lib/helm-versions.json;
 
-  kubectlVersion = "1.37.2";
-  sopsVersion = "3.12.1";
+  kubectlVersion = "1.38.0";
+  sopsVersion = "3.13.3";
 
   # Upstream names for each target platform.
   upstream =
@@ -49,18 +49,18 @@ let
   # project publishes beside it. Helm's live in kix/lib/helm-versions.json,
   # which the Kix library reads too.
   hashes = {
-    "kubectl-1.37.2" = {
-      x86_64-linux = "sha256-wESHUj56p9FJP3gIF0yJnbk9epz1dTFCDNdrm9QV+PQ=";
-      aarch64-linux = "sha256-/MFvYxhmWdlyIBS34C1f3S1OZpy4wKtmNl19O4ugNQk=";
-      aarch64-darwin = "sha256-VXAa8NUYFe4zXyQOSKzwlZw8IwF+0/qBbogMSpK65YE=";
+    "kubectl-1.38.0" = {
+      x86_64-linux = "sha256-GSYWnnzGtNtBFX6lRPtSPvK/YQYC0mhYOeVij+qcbN0=";
+      aarch64-linux = "sha256-Iht+F+dVaKa2X4xz6MLbU5J4TACDMouD6cgOYDgX7uA=";
+      aarch64-darwin = "sha256-amhNNd+IBKY2ERRDgLkYy8wIdKMW8MQZF/uxwWeyuXg=";
     };
-    "kubectl-1.37.2-LICENSE" = "sha256-z8d0m5b2O9McPEK1xHG/dWgUBT6EfBDz6wA0F7xSPTA=";
-    "sops-3.12.1" = {
-      x86_64-linux = "sha256-zzE20gpgBEBcmGpI4XnDx6cx93f78QWje9XaxckEcQA=";
-      aarch64-linux = "sha256-x5BNB78fs//cMpsBA85w/2qISqeveTFCdAK+oMCcxSI=";
-      aarch64-darwin = "sha256-OiPDiOLXub7/MG9IF9GXaYsdnd8BwQAgRwyUIlQ16QE=";
+    "kubectl-1.38.0-LICENSE" = "sha256-z8d0m5b2O9McPEK1xHG/dWgUBT6EfBDz6wA0F7xSPTA=";
+    "sops-3.13.3" = {
+      x86_64-linux = "sha256-5b7DNGqHOukdhxVQ8+aYwarZYq/0YqCA5A8l/eF/72s=";
+      aarch64-linux = "sha256-U7CrrNOO8bEqZtbBAJVmkbnO/OAY2R+B5z3fdDi5TXc=";
+      aarch64-darwin = "sha256-uXwNQ0qrV33EAxDo0i/55F7vTIBjirl42q6bRoHFkoY=";
     };
-    "sops-3.12.1-LICENSE" = "sha256-HyVuytGSiAUQ6ErWBHTqt1iSGHhLmlC8fO7jTCuR8dU=";
+    "sops-3.13.3-LICENSE" = "sha256-HyVuytGSiAUQ6ErWBHTqt1iSGHhLmlC8fO7jTCuR8dU=";
   };
 
   hashOf =

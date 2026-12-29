@@ -43,7 +43,7 @@ kix.helmChart {
 | `version` | string | Required | Chart version string (also used as default `meta.version`). |
 | `hash` | string | Required | Fixed-output Nix SRI hash (`"sha256-..."`) of the fetched chart tarball. |
 | `releaseName` | string | `name` | Helm release name passed to `helm template`. |
-| `helmVersion` | `"3"` or `"4"` | `"4"` | Major version of the Helm in the Kix runtime used to render the chart (`"4"` is `4.3.1`, `"3"` is `3.19.1`; see [Helm versions](#helm-versions)). |
+| `helmVersion` | `"3"` or `"4"` | `"4"` | Major version of the Helm in the Kix runtime used to render the chart (`"4"` is `4.3.3`, `"3"` is `3.22.2`; see [Helm versions](#helm-versions)). |
 | `root` | `{ kind, name }` or `null` | `null` | Explicit root resource selector; when `null`, Kix selects the primary `Service` or workload automatically (`chart.autoRoot`). |
 | `includeCrds` | bool | `true` | Whether to pass `--include-crds` to `helm template`. |
 | `includeHooks` | bool | `true` | When `false`, passes `--no-hooks` to `helm template` (test hooks are always dropped). |
@@ -125,7 +125,7 @@ in
 | `values` | attrset | `{ }` | Nix attribute set serialized to `values.yaml` and passed to `helm template --values`. |
 | `releaseName` | string | `"release"` | Release name passed to `helm template`. |
 | `namespace` | string | `scope.namespaceName` | Namespace passed to `helm template --namespace`. |
-| `helmVersion` | `"3"` or `"4"` | `"4"` | Major version of the Helm in the Kix runtime used to render the chart (`"4"` is `4.3.1`, `"3"` is `3.19.1`; see [Helm versions](#helm-versions)). |
+| `helmVersion` | `"3"` or `"4"` | `"4"` | Major version of the Helm in the Kix runtime used to render the chart (`"4"` is `4.3.3`, `"3"` is `3.22.2`; see [Helm versions](#helm-versions)). |
 | `includeCrds` | bool | `true` | Passes `--include-crds` and wraps rendered CRDs with `scope.mkCRD`. |
 | `includeHooks` | bool | `true` | When `false`, passes `--no-hooks` to `helm template`. Chart test hooks (`helm.sh/hook` containing `"test"`) are always dropped when wrapping resources. |
 | `extraFlags` | list of strings | `[ ]` | Extra CLI arguments appended to `helm template`, one argument per list element (for example, `[ "--api-versions" "monitoring.coreos.com/v1" ]`). Passing `--values` (`-f`), `--namespace` (`-n`), `--include-crds`, `--no-hooks`, or `--kube-version` fails the build (`[K5336]`) because Kix sets those flags itself. Use `values`, `namespace`, `includeCrds`, `includeHooks`, or `kubeVersion` instead. |
@@ -285,7 +285,7 @@ crdList = scope.helm.importChartCrds {
 
 ### Helm versions
 
-`kix.helmChart`, `scope.helm.importChart`, and `scope.helm.importChartCrds` render charts with **Helm 4** (`4.3.1`) by default. If an upstream chart relies on template behavior that changed in Helm 4, set `helmVersion = "3";` to render that chart with **Helm 3** (`3.19.1`). Upstream Helm 3 receives security fixes until 10 February 2027. Passing any other major version fails evaluation and lists the shipped versions.
+`kix.helmChart`, `scope.helm.importChart`, and `scope.helm.importChartCrds` render charts with **Helm 4** (`4.3.3`) by default. If an upstream chart relies on template behavior that changed in Helm 4, set `helmVersion = "3";` to render that chart with **Helm 3** (`3.22.2`). Upstream Helm 3 receives security fixes until 10 February 2027. Passing any other major version fails evaluation and lists the shipped versions.
 
 The exact Helm release for each major version is pinned in `kix/lib/helm-versions.json` and shipped with Kix. A new version of Kix can change a Helm version in the Kix runtime (for example, a Helm security or patch update). Because `helm template` output feeds into resource identity hashes (`kix.run/identity-hash`), the Kix library and Kix must name the same Helm version. Each cluster pinned to a version of Kix builds with the matching version of the Kix library, and Kix stops when they differ (see [When the Kix library does not match Kix](/docs/how-to/start-and-inspect/install-and-run-the-kix-cli/#when-the-kix-library-does-not-match-kix)). [`kix upgrade`](/docs/reference/cli/upgrade/) updates the Kix library tag in `flake.nix` and `flake.lock` when upgrading to a new version of Kix.
 
@@ -302,24 +302,24 @@ Kix passes `--include-crds` when `includeCrds = true` (the default), `--no-hooks
 | Chart feature | Behavior in Kix | How to configure |
 | --- | --- | --- |
 | Hooks | Kix renders hooks by default (`includeHooks = true`), drops test hooks (`helm.sh/hook` containing `test`), and strips `helm.sh/*` annotations (`strip.helmAnnotations = true`). Remaining hook objects are applied as ordinary resources: Kix ignores hook phases (`pre-install`, `post-upgrade`, and so on), weights, and delete policies, and chart workloads do not wait for hook Jobs automatically. Kix also strips `ttlSecondsAfterFinished` from Jobs and skips unchanged resources on later deploys, so finished hook Jobs stay on the cluster and do not rerun. | On `scope.helm.importChart` or `kix.helmChart`, pass `extraEdges = [ { from = { kind = "Deployment"; name = "my-app"; }; to = { kind = "Job"; name = "my-app-migrate"; }; } ];` to make a workload wait for a migration Job, or set `includeHooks = false` to omit hooks. |
-| `lookup` | Always returns an empty map (`{}`) in both Helm `3.19.1` and `4.3.1`. Templates that branch on `lookup` (for example, to reuse an existing generated password) take the empty branch on every build. | Not configurable; Kix cannot query cluster resources from `lookup` today. |
+| `lookup` | Always returns an empty map (`{}`) in both Helm `3.22.2` and `4.3.3`. Templates that branch on `lookup` (for example, to reuse an existing generated password) take the empty branch on every build. | Not configurable; Kix cannot query cluster resources from `lookup` today. |
 | `.Release.IsInstall` / `.Release.IsUpgrade` | `.Release.IsInstall` is always `true`, and `.Release.IsUpgrade` is always `false`. | Not configurable. |
-| `.Capabilities.KubeVersion` | Uses Helm's compiled-in default (`v1.37.0` in Helm `4.3.1`, `v1.34.0` in Helm `3.19.1`) unless overridden, and does not track the cluster's Kubernetes version. `scope.helm.importChartCrds` always passes `--kube-version 1.32.0`. | Set `kubeVersion` on `scope.helm.importChart` or `kix.helmChart`. |
+| `.Capabilities.KubeVersion` | Uses Helm's compiled-in default (`v1.37.0` in both Helm `4.3.3` and `3.22.2`) unless overridden, and does not track the cluster's Kubernetes version. `scope.helm.importChartCrds` always passes `--kube-version 1.32.0`. | Set `kubeVersion` on `scope.helm.importChart` or `kix.helmChart`. |
 | `.Capabilities.APIVersions` | Contains only built-in Kubernetes API groups (such as `apps/v1`). Custom resource groups (such as `monitoring.coreos.com/v1`) are absent, so `.Capabilities.APIVersions.Has` checks for CRDs evaluate to `false`. | Pass `extraFlags = [ "--api-versions" "monitoring.coreos.com/v1" ];` on `scope.helm.importChart`. When the CRD belongs to another Kix package, build the custom resource in Kix instead (for example, with `kix.monitor`), because a chart-rendered custom resource lacks a dependency link to the other package's CRD and fails [validation check 21](/docs/reference/validation-checks/#check-21-custom-resources-and-their-crd-declarations). |
 | CRDs in `crds/` | Helm never templates files in `crds/`. By default (`includeCrds = true`), Kix passes `--include-crds` and manages those CRDs like any other resource: creating them on first deploy and updating them via server-side apply when they change (unlike [upstream `helm install`](https://helm.sh/docs/chart_best_practices/custom_resource_definitions/), which skips existing CRDs and never upgrades or deletes them). Kix never deletes CRDs automatically during prune or `kix gc`. Templated CRDs under `templates/` are always included. | Set `includeCrds = false` to omit files in `crds/`. |
 
 #### Adopting a chart written for Helm 3
 
-- **Chart compatibility:** Kix renders charts with Helm 4 (`4.3.1`) by default. According to the upstream [Helm overview](https://helm.sh/docs/overview/), charts deployable with Helm 3 should be deployable with Helm 4, and `apiVersion: v2` charts in `Chart.yaml` continue to work.
-- **Default `KubeVersion`:** Helm `4.3.1` defaults `.Capabilities.KubeVersion` to `v1.37.0` (up from `v1.34.0` in Helm `3.19.1`). If a chart sets a `kubeVersion` constraint in `Chart.yaml` or branches on `.Capabilities.KubeVersion`, set `kubeVersion` on `scope.helm.importChart` to match your cluster's Kubernetes version.
+- **Chart compatibility:** Kix renders charts with Helm 4 (`4.3.3`) by default. According to the upstream [Helm overview](https://helm.sh/docs/overview/), charts deployable with Helm 3 should be deployable with Helm 4, and `apiVersion: v2` charts in `Chart.yaml` continue to work.
+- **Default `KubeVersion`:** Helm `4.3.3` and `3.22.2` both default `.Capabilities.KubeVersion` to `v1.37.0`. If a chart sets a `kubeVersion` constraint in `Chart.yaml` or branches on `.Capabilities.KubeVersion`, set `kubeVersion` on `scope.helm.importChart` to match your cluster's Kubernetes version.
 - **Install-time Helm 4 changes:** Helm 4 moved post-renderers into plugins and made server-side apply the default for new installs ([Helm overview](https://helm.sh/docs/overview/)). Neither change affects Kix, which runs `helm template` without post-renderers and applies manifests itself.
-- **Pinning Helm 3:** If a chart renders differently under Helm 4, set `helmVersion = "3";` to render it with Helm `3.19.1`.
+- **Pinning Helm 3:** If a chart renders differently under Helm 4, set `helmVersion = "3";` to render it with Helm `3.22.2`.
 
 ### How project builders fetch and render charts
 
 How `fetchHelmChart` and `importChart` run depends on the project's builder in [`kix.toml`](/docs/reference/kix-toml/):
 
-- **`builder = "kix"` (default):** Kix runs the `helm` programs in the Kix runtime (`3.19.1` or `4.3.1`) to pull each chart tarball, verify its SRI `hash`, run `helm template`, and store the rendered manifests in Kix's local store (`~/.cache/kix/store`).
+- **`builder = "kix"` (default):** Kix runs the `helm` programs in the Kix runtime (`3.22.2` or `4.3.3`) to pull each chart tarball, verify its SRI `hash`, run `helm template`, and store the rendered manifests in Kix's local store (`~/.cache/kix/store`).
 - **`builder = "nix"`:** The machine's Nix fetches the chart and runs the same Helm release (`kix/lib/helm-versions.json`) with the same `helm template` flags during evaluation (`allow-import-from-derivation` must be `true`, the Nix default). A chart renders the same way under either builder.
 
 ---
