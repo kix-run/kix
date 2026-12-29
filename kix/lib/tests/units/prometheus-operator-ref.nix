@@ -157,6 +157,7 @@ in
       ]
       &&
         markersOf victoria == [
+          "VMNodeScrape"
           "VMPodScrape"
           "VMProbe"
           "VMRule"

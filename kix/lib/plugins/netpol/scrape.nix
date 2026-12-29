@@ -1,7 +1,7 @@
 # Derive network policies for the scrape paths from each scraper to the
 # targets it selects: a Prometheus server to its ServiceMonitors,
 # PodMonitors, and Alertmanagers, and a VictoriaMetrics VMAgent to its
-# VMServiceScrapes and VMPodScrapes.
+# VMServiceScrapes, VMPodScrapes, and VMNodeScrapes.
 #
 # The netpol cluster processor runs this pass after all instances are built
 # because scrape discovery is a cluster-wide label join. A scraper selects
@@ -34,7 +34,7 @@
 # no rendered container declares. Under default deny these are build errors
 # because the scrape traffic would be blocked. When default deny is
 # disabled they are reported as warnings. Scrape sources Kix does not read
-# (additional scrape configs, probes, static and node scrapes, scrape
+# (additional scrape configs, probes, static scrapes, scrape
 # configs) are always warnings: their targets are free-form addresses, and
 # the path may be opened outside the join, such as by a platform intent.
 #
@@ -379,6 +379,32 @@ in
         lib.optional ((mon.spec.selector or { }) ? matchExpressions)
           "${kind} ${plain (nsOfRaw mon)}/${plain mon.metadata.name}: its selector uses matchExpressions, which Kix does not turn into a network policy selector, so no scrape policy opens its pods. Under default deny the scrape is dropped. Select the pods with matchLabels only.";
 
+      # A VMNodeScrape reads its port on every node, so its targets are on the
+      # host network. Without a port the operator takes the one the node
+      # reports, which Kix does not know.
+      nodeScrapeTargets =
+        scrape:
+        lib.optional (isNumeric (scrape.spec.port or "")) {
+          key = "nodes-${plain scrape.metadata.name}";
+          id = "nodes/${plain (nsOfRaw scrape)}/${plain scrape.metadata.name}";
+          namespace = nsOfRaw scrape;
+          podSelector = { };
+          policySelector = { };
+          podLabelSets = [ ];
+          hostNetwork = true;
+          ports = [
+            {
+              port = lib.toInt scrape.spec.port;
+              protocol = "TCP";
+            }
+          ];
+        };
+
+      nodeScrapeBreakage =
+        scrape:
+        lib.optional (nodeScrapeTargets scrape == [ ])
+          "VMNodeScrape ${plain (nsOfRaw scrape)}/${plain scrape.metadata.name}: it sets no port number, so Kix does not know which port of the nodes it reads, and no scrape policy opens one. Under default deny the scrape is dropped. Set spec.port to the number, such as \"10250\" for the kubelets.";
+
       alertmanagerTargets =
         prom:
         builtins.concatMap (
@@ -443,13 +469,13 @@ in
         ++ ofKind monitoringGroup "PodMonitor" (podScrapeTargets "pods") (podScrapeBreakage "PodMonitor")
         ++ ofKind vmGroup "VMServiceScrape" serviceMonitorTargets noBreakage
         ++ ofKind vmGroup "VMPodScrape" (podScrapeTargets "vmpodscrape") (podScrapeBreakage "VMPodScrape")
+        ++ ofKind vmGroup "VMNodeScrape" nodeScrapeTargets nodeScrapeBreakage
         # Kinds Kix opens no path for. A scraper that selects one is warned.
         ++ ofKind monitoringGroup "Probe" noTargets noBreakage
         ++ ofKind monitoringGroup "ScrapeConfig" noTargets noBreakage
         ++ builtins.concatMap (k: ofKind vmGroup k noTargets noBreakage) [
           "VMProbe"
           "VMStaticScrape"
-          "VMNodeScrape"
           "VMScrapeConfig"
         ];
 
@@ -565,12 +591,12 @@ in
           slots = {
             serviceScrape = [ "VMServiceScrape" ];
             podScrape = [ "VMPodScrape" ];
+            nodeScrape = [ "VMNodeScrape" ];
           };
           slotGroup = vmGroup;
           unread = {
             probe = [ "VMProbe" ];
             staticScrape = [ "VMStaticScrape" ];
-            nodeScrape = [ "VMNodeScrape" ];
             scrapeConfig = [ "VMScrapeConfig" ];
           };
           unreadFields = [

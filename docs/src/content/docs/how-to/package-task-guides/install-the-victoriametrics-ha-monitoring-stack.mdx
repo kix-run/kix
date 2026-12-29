@@ -69,6 +69,34 @@ externally managed
 Secrets](/docs/how-to/platform-capabilities/use-externally-managed-secrets/)
 for the Kix pattern.
 
+## Add the general Kubernetes alerts
+
+The packages above alert on VictoriaMetrics itself. For alerts such as a pod
+that does not start, a full volume, or a failed Job, add
+`prometheus-default-rules` with the two exporters its rules read:
+
+```nix
+default-rules = {
+  package = packages.experimental.prometheus-default-rules;
+  # Turn off the components whose metrics the agent cannot reach.
+  config.monitors = {
+    etcd.enabled = false;
+    kubeControllerManager.enabled = false;
+    kubeProxy.enabled = false;
+    kubeScheduler.enabled = false;
+  };
+};
+kube-state-metrics.package = packages.kube-state-metrics;
+node-exporter = {
+  package = packages.node-exporter;
+  # default-rules has the same disk alerts.
+  config.metrics.hostAlerts = false;
+};
+```
+
+It also makes the agent read every kubelet, which adds the metrics of
+containers and volumes.
+
 ## Install beside an existing prometheus-operator
 
 The operator package installs four CRDs from the `monitoring.coreos.com`

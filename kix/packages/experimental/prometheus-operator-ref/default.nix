@@ -35,7 +35,7 @@
 #                                `kix.alerts` call them.
 #   mkProbe                      the same for a Probe, with
 #                                `kinds = "prometheus-operator"`.
-#   mkVMServiceScrape, mkVMPodScrape, mkVMRule, mkVMProbe
+#   mkVMServiceScrape, mkVMPodScrape, mkVMNodeScrape, mkVMRule, mkVMProbe
 #                                builders for specs in VictoriaMetrics' own
 #                                form, with `kinds = "victoria-metrics"`.
 #
@@ -90,23 +90,16 @@ let
         inherit (vmCrdDefs)
           vmServiceScrapes
           vmPodScrapes
+          vmNodeScrapes
           vmRules
           vmProbes
           ;
       };
 
-  # ServiceMonitor and PodMonitor fields that VictoriaMetrics' kinds spell
-  # differently (EndpointScrapeParams and EndpointRelabelings in the
-  # operator's api/operator/v1beta1).
-  specNames.attachMetadata = "attach_metadata";
-  endpointNames = specNames // {
-    bodySizeLimit = "max_scrape_size";
-    followRedirects = "follow_redirects";
-    metricRelabelings = "metricRelabelConfigs";
-    proxyUrl = "proxyURL";
-    relabelings = "relabelConfigs";
-  };
-  rename = names: lib.mapAttrs' (name: lib.nameValuePair (names.${name} or name));
+  inherit (import ../../stable/victoria-metrics-operator/monitor-fields.nix { inherit lib; })
+    renameSpec
+    renameEndpoint
+    ;
 
   # Return a builder that takes the spec of a ServiceMonitor or PodMonitor and
   # writes `crd`. `endpoints` is the field that lists the endpoints.
@@ -115,8 +108,8 @@ let
     crd.out.mkCR consumerScope (
       args
       // {
-        spec = rename specNames args.spec // {
-          ${endpoints} = map (rename endpointNames) args.spec.${endpoints};
+        spec = renameSpec args.spec // {
+          ${endpoints} = map renameEndpoint args.spec.${endpoints};
         };
       }
     );
@@ -157,6 +150,7 @@ in
               {
                 VMServiceScrape = self.crds.vmServiceScrapes;
                 VMPodScrape = self.crds.vmPodScrapes;
+                VMNodeScrape = self.crds.vmNodeScrapes;
                 VMRule = self.crds.vmRules;
                 VMProbe = self.crds.vmProbes;
               }
@@ -176,6 +170,7 @@ in
               mkPrometheusRule = self.crds.vmRules.out.mkCR;
               mkVMServiceScrape = self.crds.vmServiceScrapes.out.mkCR;
               mkVMPodScrape = self.crds.vmPodScrapes.out.mkCR;
+              mkVMNodeScrape = self.crds.vmNodeScrapes.out.mkCR;
               mkVMRule = self.crds.vmRules.out.mkCR;
               mkVMProbe = self.crds.vmProbes.out.mkCR;
             }

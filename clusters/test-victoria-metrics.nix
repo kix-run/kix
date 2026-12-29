@@ -21,6 +21,8 @@
 # 6. The stack runs under Cilium default deny: the packages' policies for
 #    the operator's pods, and the scrape join's paths from vmagent to every
 #    scrape object it selects, the operator's own VMServiceScrapes included.
+# 7. prometheus-default-rules works with this operator: it reads the kubelets
+#    through VMNodeScrapes, and the policies let vmagent reach them.
 #
 # Build:  kix build victoria-metrics
 # Kind:   scripts/kind-for-test.sh victoria-metrics
@@ -181,6 +183,18 @@ kix.buildCluster {
         scrape-consumer = {
           package = scrapeConsumerPackage;
         };
+        # The general Kubernetes alerts. kind binds the metrics of these four
+        # components to 127.0.0.1.
+        default-rules = {
+          package = packages.experimental.prometheus-default-rules;
+          config.monitors = {
+            etcd.enabled = false;
+            kubeControllerManager.enabled = false;
+            kubeProxy.enabled = false;
+            kubeScheduler.enabled = false;
+          };
+        };
+        kube-state-metrics.package = packages.kube-state-metrics;
       };
     }
   ];
