@@ -125,17 +125,21 @@
 # custom resource. Without either, the deploy waits on the connection's
 # IsReady until it times out.
 #
-# Upgrades: 0.11.22 adds the v1beta1 kind InfisicalDynamicSecretLease, whose
-# controller starts with the manager, and the RBAC rules for it. It changes no
-# other CRD schema and reads the objects 0.11.20 left behind. Upstream states
-# no upgrade path. Tested on kind from 0.11.20: the InfisicalAuth and
-# InfisicalStaticSecret written on 0.11.20 were reconciled by 0.11.22
-# unchanged. Going back to 0.11.20 is a deploy of the older package. Kix
-# keeps the InfisicalDynamicSecretLease CRD and every lease on the cluster,
-# and the older operator ignores the kind. It neither renews nor revokes a
-# lease, and a lease deleted under it stays on its finalizer. Delete each
-# InfisicalDynamicSecretLease while 0.11.22 still runs, so the operator
-# revokes the lease and removes the finalizer. Then delete the CRD by hand.
+# Upgrades: from 0.11.23, an InfisicalPushSecret with `updatePolicy: None`
+# never changes a key that already exists in Infisical. 0.11.22 overwrote the
+# keys the resource had created, so it replaced a generated password at each
+# operator start. Without `updatePolicy` the operator still overwrites the
+# keys the resource created. Upstream states no upgrade path. The release
+# changes no CRD and no RBAC rule. Tested on kind from 0.11.22 against a
+# self-hosted Infisical: 0.11.23 reconciled the InfisicalAuth,
+# InfisicalStaticSecret, and InfisicalPushSecrets that 0.11.22 left behind.
+# Going back is a deploy of the older package. At its first start, 0.11.22
+# overwrites the keys that `updatePolicy: None` kept.
+# From 0.11.22, the operator serves InfisicalDynamicSecretLease. 0.11.20
+# ignores the kind and neither renews nor revokes a lease. Before you go back
+# that far, delete each InfisicalDynamicSecretLease while the newer operator
+# still runs, so that it revokes the lease and removes the finalizer. Kix
+# keeps the CRD, so delete it by hand afterwards.
 # From 0.11.20, `spec.gcpIdToken.workloadIdentity` is in the InfisicalAuth
 # CRD. Going back to 0.11.19 drops it from every InfisicalAuth the next time
 # the object is written, and the older operator then signs in as its own
@@ -158,7 +162,7 @@ let
   # The upstream release: meta.version, the default image.tag, the CRD tag
   # in crds/sources.txt (the test infisical-operator-sources-match-release
   # checks it), and the RBAC rules in the build.
-  release = "v0.11.22";
+  release = "v0.11.23";
 
   name = scope.instanceName;
   ns = scope.namespaceName;
@@ -270,7 +274,7 @@ in
     image = kix.options.image {
       repository = "docker.io/infisical/kubernetes-operator";
       tag = release;
-      digest = "sha256:b6b28266cdfa8b8a410fbce1bc7594ee0eaab2a588153fe02dd722170420fb01";
+      digest = "sha256:2048a986eccd75f1929e00deffa46a30503b5988f804f57ccee9978b96de88a5";
     };
 
     address = lib.mkOption {
