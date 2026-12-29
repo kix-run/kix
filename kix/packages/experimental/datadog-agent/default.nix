@@ -280,13 +280,11 @@ in
     };
   };
 
-  deps.datadogOperator.assertions = dep: [
-    {
-      assertion = !(dep.out ? release) || lib.versions.majorMinor dep.out.release == operatorRelease;
-      message = "deps.datadogOperator runs Datadog Operator ${dep.out.release}. This package builds a DatadogAgent resource for Datadog Operator ${operatorRelease}.";
-      fix = "Point deps.datadogOperator at a matching Datadog Operator instance, or update kix/packages/experimental/datadog-agent for that operator version.";
-    }
-  ];
+  deps.datadogOperator.instanceOf = {
+    package = "experimental.datadog-operator";
+    reads = [ "crds.DatadogAgent" ];
+    release = operatorRelease;
+  };
 
   assertions =
     { config, ... }:
@@ -468,15 +466,7 @@ in
         ...
       }:
       let
-        operator =
-          if datadogOperator.out ? operandSelectors then
-            datadogOperator.out
-          else
-            scope.fail {
-              dependency = "datadogOperator";
-              message = "deps.datadogOperator does not expose out.operandSelectors. This package needs the DatadogAgent CRD and pod labels from a managed datadog-operator instance.";
-              fix = "Point deps.datadogOperator at a packages.experimental.datadog-operator instance in the same namespace with deps.datadogOperator = ref.<namespace>.<instance>.";
-            };
+        operator = datadogOperator.out;
         operatorNamespace = (scope.forService datadogOperator).namespaceName;
         _sameNamespace =
           if operatorNamespace == ns then

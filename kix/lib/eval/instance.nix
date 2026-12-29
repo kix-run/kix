@@ -55,6 +55,7 @@ let
     callBuild
     ;
   inherit (import_) evaluateImportInstance;
+  inherit (import ./instance-of.nix { inherit lib; }) checkInstanceOf;
   availabilityLib = import ../core/availability.nix { inherit lib; };
   availabilityChecks = import ./availability.nix { inherit lib; };
   packageLib = import ../core/package.nix { inherit lib; };
@@ -271,7 +272,13 @@ in
 
         bound = lib.filterAttrs (_: r: r.found) resolutions;
 
-        resolvedDeps = lib.mapAttrs (_: depValue allInstances) bound;
+        resolvedDeps = lib.mapAttrs (
+          arg: r:
+          checkInstanceOf {
+            scope = scope';
+            enrichment = depsEnrichment;
+          } arg (depValue allInstances r)
+        ) bound;
 
         resolutionWarnings = builtins.concatMap (r: r.warnings or [ ]) (builtins.attrValues resolutions);
 

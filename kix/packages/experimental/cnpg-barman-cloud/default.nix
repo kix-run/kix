@@ -185,6 +185,16 @@ in
       }
     );
 
+  deps.certManager.instanceOf = {
+    package = "experimental.cert-manager";
+    reads = [ "crds.Certificate" ];
+  };
+
+  deps.cnpgOperator.instanceOf = {
+    package = "cnpg-operator";
+    reads = [ "podSelector" ];
+  };
+
   options = {
     image = kix.options.image {
       repository = "ghcr.io/cloudnative-pg/plugin-barman-cloud";
@@ -239,14 +249,7 @@ in
       ...
     }:
     let
-      operator =
-        if cnpgOperator.out ? podSelector then
-          cnpgOperator.out
-        else
-          scope.fail {
-            message = "the cnpgOperator dependency has no out.podSelector, as with an import. The package opens the operator's traffic to the plugin from it.";
-            fix = "Wire a managed cnpg-operator instance with deps.cnpgOperator = ref.${ns}.<instance>.";
-          };
+      operator = cnpgOperator.out;
       operatorNamespace = (scope.forService cnpgOperator).namespaceName;
       _sameNamespace =
         if operatorNamespace != ns then
@@ -257,11 +260,7 @@ in
         else
           null;
 
-      certCrds =
-        certManager.out.crds or (scope.fail {
-          message = "the certManager dependency has no out.crds, as with an import.";
-          fix = "Wire a managed cert-manager instance with deps.certManager = ref.<namespace>.<instance>.";
-        });
+      certCrds = certManager.out.crds;
 
       sidecarImage = kix.image.ref config.sidecar.image;
 

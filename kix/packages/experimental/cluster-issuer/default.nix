@@ -320,6 +320,12 @@ in
     scope = "cluster";
   };
 
+  deps.certManager.instanceOf = {
+    package = "experimental.cert-manager";
+    reads = [ "clusterIssuerSpecSchema" ];
+    otherwise = "For a cert-manager installed outside Kix, declare the existing ClusterIssuer as a kix.mkImport { out.withCert = ...; } instance with aliases = [ \"clusterIssuer\" ] instead.";
+  };
+
   options.spec = lib.mkOption {
     # Read structurally, and checked against the vendored CRD schema in the
     # build.
@@ -402,20 +408,7 @@ in
       };
       secret = credentials.secret;
 
-      # A `kix.mkImport` answering certManager has none of these.
-      cmOut =
-        let
-          out = certManager.out or { };
-        in
-        if
-          out ? clusterIssuerSpecSchema && out ? clusterResourceNamespace && (out.crds or { }) ? ClusterIssuer
-        then
-          out
-        else
-          scope.fail {
-            message = "deps.certManager resolved to an instance whose out has no clusterIssuerSpecSchema, clusterResourceNamespace, or crds.ClusterIssuer, such as a kix.mkImport. This package needs the cert-manager package.";
-            fix = "For a cert-manager installed outside Kix, declare the existing ClusterIssuer as a kix.mkImport { out.withCert = ...; } instance with aliases = [ \"clusterIssuer\" ] instead.";
-          };
+      cmOut = certManager.out;
       schema = cmOut.clusterIssuerSpecSchema;
       cmNs = cmOut.clusterResourceNamespace;
       issuerTypes = builtins.attrNames schema.properties;

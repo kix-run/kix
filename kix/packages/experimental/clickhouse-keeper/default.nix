@@ -111,6 +111,11 @@ in
     k8s.minVersion = "1.25";
   };
 
+  deps.clickhouseOperator.instanceOf = {
+    package = "experimental.clickhouse-operator";
+    reads = [ "mkKeeperInstallation" ];
+  };
+
   options = {
     image = kix.options.image {
       repository = "docker.io/clickhouse/clickhouse-keeper";

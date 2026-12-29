@@ -149,6 +149,8 @@ in
       }
     ];
 
+  deps.cephCluster.instanceOf = pools.instanceOf;
+
   options = pools.options // {
     gateways = {
       count = lib.mkOption {

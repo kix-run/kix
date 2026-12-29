@@ -96,7 +96,9 @@ fixpoint lets a `deps.<arg>.config` function read a consumer's config without
 building anything. The instance fixpoint lets an instance read another's
 `out`, and the parts fixpoint lets an instance's parts refer to each other.
 Phase 1 and the instance call the package with the same availability and
-`kix` (`packageInputs`).
+`kix` (`packageInputs`). The instance checks a dependency against
+`deps.<arg>.instanceOf` (`eval/instance-of.nix`) when something reads its
+`out`, so the check comes before the code that needs the fields.
 
 ## The sealed resource
 

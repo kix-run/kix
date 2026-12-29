@@ -403,6 +403,11 @@ in
       }
     ];
 
+  deps.perconaMongodbOperator.instanceOf = {
+    package = "experimental.percona-mongodb-operator";
+    reads = [ "crds.PerconaServerMongoDB" ];
+  };
+
   options = import ./options.nix { inherit lib kix availability; };
 
   build = [
@@ -424,15 +429,7 @@ in
         ...
       }:
       let
-        operator =
-          if perconaMongodbOperator.out ? operandSelectors then
-            perconaMongodbOperator.out
-          else
-            scope.fail {
-              dependency = "perconaMongodbOperator";
-              message = "The perconaMongodbOperator dependency is not a percona-mongodb-operator instance (for example, because it uses kix.mkImport), so Kix cannot create the PerconaServerMongoDB resource.";
-              fix = "Set deps.perconaMongodbOperator = ref.<namespace>.<instance> to a packages.experimental.percona-mongodb-operator instance.";
-            };
+        operator = perconaMongodbOperator.out;
         operatorScope = scope.forService perconaMongodbOperator;
         instanceOf = dep: "${dep._meta.namespaceName}/${dep._meta.instanceName}";
 

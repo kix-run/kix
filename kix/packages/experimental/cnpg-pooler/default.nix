@@ -148,13 +148,19 @@ in
       }
     ];
 
-  # An imported operator has no out.release; the build refuses it first.
-  deps.cnpgOperator.assertions = dep: [
-    {
-      assertion = !(dep.out ? release) || lib.versions.majorMinor dep.out.release == supportedRelease;
-      message = "this package writes the Pooler fields of CloudNativePG ${supportedRelease}, and the cnpgOperator dependency runs ${dep.out.release}. Update kix/packages/experimental/cnpg-pooler for that release.";
-    }
-  ];
+  deps.postgres.instanceOf = {
+    package = "cnpg-cluster";
+    reads = [
+      "clusterName"
+      "selector"
+    ];
+  };
+
+  deps.cnpgOperator.instanceOf = {
+    package = "cnpg-operator";
+    reads = [ "crds.Pooler" ];
+    release = supportedRelease;
+  };
 
   options = {
     instances = lib.mkOption {
@@ -226,22 +232,8 @@ in
       ...
     }:
     let
-      cluster =
-        if postgres.out ? clusterName && postgres.out ? selector then
-          postgres.out
-        else
-          scope.fail {
-            message = "the postgres dependency publishes no out.clusterName, as with an import or a stackgres-cluster. A Pooler fronts a cnpg-cluster.";
-            fix = "Wire one with deps.postgres = ref.${ns}.<instance>.";
-          };
-      operator =
-        if cnpgOperator.out ? crds then
-          cnpgOperator.out
-        else
-          scope.fail {
-            message = "the cnpgOperator dependency publishes no out.crds, as with an import.";
-            fix = "Wire a managed cnpg-operator instance with deps.cnpgOperator = ref.<namespace>.<instance>.";
-          };
+      cluster = postgres.out;
+      operator = cnpgOperator.out;
 
       clusterNamespace = (scope.forService postgres).namespaceName;
       _sameNamespace =

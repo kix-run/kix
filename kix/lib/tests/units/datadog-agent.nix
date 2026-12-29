@@ -120,20 +120,6 @@ let
     );
   policy = c: n: byName n (ofKind "CiliumNetworkPolicy" (manifests c));
   outOf = c: c.instances.dd.datadog.out;
-
-  # The package's dependency assertions, called directly, so a test reads
-  # the release check alone.
-  releaseAccepted =
-    release:
-    builtins.all (a: a.assertion) (
-      (agentPackage {
-        scope = { };
-        lib = lib;
-        kix = { };
-        availability = null;
-      }).deps.datadogOperator.assertions
-        { out.release = release; }
-    );
 in
 {
   # The operator watches its own namespace, sends nothing to Datadog, and
@@ -507,11 +493,6 @@ in
       operatorNs = "elsewhere";
     })
     || throw "datadog-agent: a DatadogAgent outside the operator's namespace was accepted";
-
-  # The DatadogAgent fields are those of operator 1.33.
-  datadog-agent-operator-release =
-    (releaseAccepted "1.33.0" && releaseAccepted "1.33.4" && !(releaseAccepted "1.32.4"))
-    || throw "datadog-agent: the operator release check is wrong";
 
   # Under an enforcer: what each operand policy allows, and the Cluster
   # Agents' peer rules from `node` up.

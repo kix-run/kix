@@ -270,13 +270,12 @@ in
       }
     ];
 
-  # An imported operator carries no release to check.
-  deps.stackgresOperator.assertions = dep: [
-    {
-      assertion = !(dep.out ? release) || lib.versions.majorMinor dep.out.release == "1.19";
-      message = "this package writes the SGObjectStorage fields of StackGres 1.19, and the stackgresOperator dependency runs ${dep.out.release}. Update kix/packages/experimental/stackgres-object-storage for that release.";
-    }
-  ];
+  deps.stackgresOperator.instanceOf = {
+    package = "experimental.stackgres-operator";
+    reads = [ "crds.SGObjectStorage" ];
+    release = "1.19";
+    otherwise = "An import that declares the SGObjectStorage CRD in its crds works too.";
+  };
 
   options = {
     type = lib.mkOption {
@@ -437,16 +436,9 @@ in
           443;
     in
     builtins.seq _inClusterType {
-      objectStorage =
-        scope.mkCR
-          (stackgresOperator.out.crds.SGObjectStorage or (scope.fail {
-            message = "the stackgresOperator dependency has no out.crds.SGObjectStorage.";
-            fix = "Wire a stackgres-operator instance, or an import that declares the SGObjectStorage CRD in its crds.";
-          })
-          )
-          {
-            inherit name spec;
-          };
+      objectStorage = scope.mkCR stackgresOperator.out.crds.SGObjectStorage {
+        inherit name spec;
+      };
 
       root = {
         resource = self.objectStorage;

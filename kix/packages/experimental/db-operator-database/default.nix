@@ -216,6 +216,11 @@ in
       }
     ];
 
+  deps.dbOperator.instanceOf = {
+    package = "experimental.db-operator";
+    reads = [ "crds.Database" ];
+  };
+
   options = {
     extensions = lib.mkOption {
       type = lib.types.listOf postgresDatabase.helpers.extensionRequest;
@@ -274,12 +279,7 @@ in
       ...
     }:
     let
-      crds =
-        dbOperator.out.crds or (scope.fail {
-          dependency = "dbOperator";
-          message = "deps.dbOperator is missing out.crds (for example, because it uses kix.mkImport instead of packages.experimental.db-operator), so Kix cannot create the Database resource.";
-          fix = "Point deps.dbOperator at a packages.experimental.db-operator instance: deps.dbOperator = ref.<namespace>.<instance>.";
-        });
+      crds = dbOperator.out.crds;
 
       instance =
         if

@@ -490,6 +490,11 @@ in
           }
         ];
 
+  deps.mariadbOperator.instanceOf = {
+    package = "experimental.mariadb-operator";
+    reads = [ "crds.MariaDB" ];
+  };
+
   options = import ./options.nix { inherit lib kix availability; };
 
   deps.s3Bucket.assertions = kix.contracts.s3Bucket.assertions;
@@ -510,15 +515,7 @@ in
         ...
       }:
       let
-        operator =
-          if mariadbOperator.out ? operandSelectors then
-            mariadbOperator.out
-          else
-            scope.fail {
-              dependency = "mariadbOperator";
-              message = "The mariadbOperator dependency is not a mariadb-operator instance (for example, because it uses kix.mkImport), so Kix cannot create the MariaDB resource.";
-              fix = "Set deps.mariadbOperator = ref.<namespace>.<instance> to a packages.experimental.mariadb-operator instance.";
-            };
+        operator = mariadbOperator.out;
         operatorScope = scope.forService mariadbOperator;
         instanceOf = dep: "${dep._meta.namespaceName or "?"}/${dep._meta.instanceName or "?"}";
 

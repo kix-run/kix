@@ -88,17 +88,6 @@ let
 
   freeform = lib.types.attrsOf lib.types.anything;
 
-  karpenterOut =
-    karpenter:
-    if karpenter.out ? crds.NodePool then
-      karpenter.out
-    else
-      scope.fail {
-        dependency = "karpenter";
-        message = "the `karpenter` dependency publishes no NodePool definition, as with an import.";
-        fix = "Set `deps.karpenter = ref.<namespace>.<instance>` to an instance of packages.experimental.karpenter.";
-      };
-
   # The operating system of a pool's nodes. Karpenter takes it from the image
   # family: `amiFamily`, or else the family in `alias`.
   osOf =
@@ -160,6 +149,11 @@ in
       latestImage.description = "`nodeClass.amiSelectorTerms` follows the newest AMI, so Karpenter replaces nodes when AWS publishes one";
       spotWithoutQueue.description = "The pool allows Spot instances, and Karpenter reads no interruption queue";
     };
+  };
+
+  deps.karpenter.instanceOf = {
+    package = "experimental.karpenter";
+    reads = [ "crds.NodePool" ];
   };
 
   options = {
@@ -348,7 +342,7 @@ in
       ...
     }:
     let
-      controller = karpenterOut karpenter;
+      controller = karpenter.out;
       inherit (config) nodeClass nodePool;
 
       discovery = [ { tags."karpenter.sh/discovery" = controller.clusterName; } ];

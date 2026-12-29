@@ -246,6 +246,11 @@ in
       })
     ];
 
+  deps.certManager.instanceOf = {
+    package = "experimental.cert-manager";
+    reads = [ "crds.Certificate" ];
+  };
+
   options = {
     image = kix.options.image {
       repository = "ghcr.io/db-operator/db-operator";
@@ -369,12 +374,7 @@ in
           } config.webhook.env
         );
 
-        certCrds =
-          certManager.out.crds or (scope.fail {
-            dependency = "certManager";
-            message = "deps.certManager is missing out.crds (for example, because it uses kix.mkImport instead of packages.experimental.cert-manager), so Kix cannot create the webhook's Issuer and Certificate.";
-            fix = "Point deps.certManager at a packages.experimental.cert-manager instance: deps.certManager = ref.<namespace>.<instance>.";
-          });
+        certCrds = certManager.out.crds;
 
         controllerSubjects = [
           {

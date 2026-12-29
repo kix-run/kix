@@ -294,6 +294,11 @@ in
       }
     ];
 
+  deps.certManager.instanceOf = {
+    package = "experimental.cert-manager";
+    reads = [ "crds.Certificate" ];
+  };
+
   options = {
     image = kix.options.image {
       repository = "quay.io/openbao/openbao";

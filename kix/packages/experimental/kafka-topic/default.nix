@@ -87,6 +87,12 @@ in
       }
     ];
 
+  deps.kafkaCluster.instanceOf = {
+    package = "experimental.kafka-cluster";
+    reads = [ "crds.KafkaTopic" ];
+    otherwise = "For a Kafka that Kix does not run, remove this instance and create the topic with that Kafka's own tools.";
+  };
+
   options = {
     name = lib.mkOption {
       type = topicName;
@@ -135,15 +141,7 @@ in
       ...
     }:
     let
-      kafka =
-        if kafkaCluster.out ? crds then
-          kafkaCluster.out
-        else
-          scope.fail {
-            dependency = "kafkaCluster";
-            message = "The kafkaCluster dependency is not a kafka-cluster instance, so no topic operator runs there that could create the topic \"${config.name}\".";
-            fix = "Set deps.kafkaCluster = ref.<namespace>.<instance> to a packages.experimental.kafka-cluster instance. For a Kafka that Kix does not run, remove this instance and create the topic with that Kafka's own tools.";
-          };
+      kafka = kafkaCluster.out;
       kafkaScope = scope.forService kafkaCluster;
 
       replicas = if config.replicas != null then config.replicas else kafka.replicationFactor;

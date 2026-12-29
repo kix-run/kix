@@ -231,12 +231,11 @@ in
       message = "an sgObjectStorage instance resolved in ${ns} but backups is null, so this cluster takes no backups.";
     };
 
-  deps.stackgresOperator.assertions = dep: [
-    {
-      assertion = !(dep.out ? release) || lib.versions.majorMinor dep.out.release == supportedRelease;
-      message = "this package writes the SGCluster fields of StackGres ${supportedRelease}, and the stackgresOperator dependency runs ${dep.out.release}. Update kix/packages/experimental/stackgres-cluster for that release.";
-    }
-  ];
+  deps.stackgresOperator.instanceOf = {
+    package = "experimental.stackgres-operator";
+    reads = [ "resolvePostgres" ];
+    release = supportedRelease;
+  };
 
   options = import ./options.nix {
     inherit lib kix availability;
@@ -257,14 +256,7 @@ in
         ...
       }:
       let
-        operator =
-          if stackgresOperator.out ? resolvePostgres then
-            stackgresOperator.out
-          else
-            scope.fail {
-              message = "the stackgresOperator dependency has no out.resolvePostgres, as with an import. This package reads the operator's release, operand images, and pod labels from it.";
-              fix = "Wire a managed stackgres-operator instance with deps.stackgresOperator = ref.<namespace>.<instance>.";
-            };
+        operator = stackgresOperator.out;
         pg = operator.resolvePostgres {
           inherit scope;
           inherit (config.postgres) version;

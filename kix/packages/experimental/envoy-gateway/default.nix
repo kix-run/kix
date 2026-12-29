@@ -188,6 +188,12 @@ in
       message = "option '${option}' was removed. envoy-gateway now creates a Gateway managed by the envoy-gateway-controller package.";
     }) removedOptions;
 
+  deps.envoyGateway.instanceOf = {
+    package = "experimental.envoy-gateway-controller";
+    reads = [ "crds.EnvoyProxy" ];
+    otherwise = "If another instance answers `envoyGateway`, remove that alias from it. If Envoy Gateway is installed outside Kix, replace this `envoy-gateway` instance with a `kix.mkImport { out.gatewayRef = { name = \"<gateway>\"; namespace = \"<namespace>\"; }; }` instance with `aliases = [ \"gateway\" ];`.";
+  };
+
   options = {
     listeners = lib.mkOption {
       type = lib.types.listOf gatewayListeners.type;
@@ -647,33 +653,17 @@ in
               message = "this envoy-gateway instance requires the Envoy Gateway controller, but no envoy-gateway-controller instance in the cluster provides it. envoy-gateway creates a Gateway, while envoy-gateway-controller deploys the controller and GatewayClass.";
               fix = "Add `instances.envoy-gateway-system.envoy-gateway-controller.package = packages.experimental.envoy-gateway-controller;`.";
             }
-          else if
-            out ? gatewayClassName
-            && out ? namespace
-            && out ? proxyImage
-            && out ? proxyLabels
-            && out ? controlPlane
-            && out ? serviceAccount
-            && out ? infraManagerRules
-            && out ? version
-            && (out.crds or { }) ? EnvoyProxy
-          then
-            # A controller that does not watch this namespace never sees
-            # the Gateway, which then never becomes Programmed.
-            if out.watchNamespaces or null != null && !(builtins.elem ns out.watchNamespaces) then
-              scope.fail {
-                dependency = "envoyGateway";
-                message = "this envoy-gateway instance is in namespace '${ns}', which the envoy-gateway-controller instance does not watch (its `watchNamespaces` is ${builtins.toJSON out.watchNamespaces}). The controller would never see this Gateway.";
-                fix = "Add \"${ns}\" to `watchNamespaces` on the envoy-gateway-controller instance.";
-              }
-            else
-              out
           else
+          # A controller that does not watch this namespace never sees
+          # the Gateway, which then never becomes Programmed.
+          if out.watchNamespaces or null != null && !(builtins.elem ns out.watchNamespaces) then
             scope.fail {
               dependency = "envoyGateway";
-              message = "the 'envoyGateway' dependency is not an envoy-gateway-controller instance. envoy-gateway requires the envoy-gateway-controller package and cannot use kix.mkImport or another package in its place.";
-              fix = "Add `instances.${ns}.envoy-gateway-controller.package = packages.experimental.envoy-gateway-controller;` and remove the `envoyGateway` alias from any other instance. If Envoy Gateway is installed outside Kix, replace this `envoy-gateway` instance with a `kix.mkImport { out.gatewayRef = { name = \"<gateway>\"; namespace = \"<namespace>\"; }; }` instance with `aliases = [ \"gateway\" ];`.";
-            };
+              message = "this envoy-gateway instance is in namespace '${ns}', which the envoy-gateway-controller instance does not watch (its `watchNamespaces` is ${builtins.toJSON out.watchNamespaces}). The controller would never see this Gateway.";
+              fix = "Add \"${ns}\" to `watchNamespaces` on the envoy-gateway-controller instance.";
+            }
+          else
+            out;
 
         # The wired issuers, by ClusterIssuer name. deps.clusterIssuer takes
         # one instance or a list.

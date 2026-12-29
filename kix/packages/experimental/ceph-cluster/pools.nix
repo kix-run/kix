@@ -188,6 +188,12 @@ rec {
       inherit cluster;
     };
 
+  # `deps.cephCluster.instanceOf` of a package that calls `use`.
+  instanceOf = {
+    package = "experimental.ceph-cluster";
+    reads = [ "domains" ];
+  };
+
   # Return the ceph-cluster's `out` with this instance's number of `copies`,
   # or fail when the cluster cannot hold them.
   use =
@@ -221,15 +227,7 @@ rec {
           fix = "Set `availability = \"zone\"` on both instances, or remove `portable` from the volume sets.";
         };
     in
-    if !(cluster ? crds.CephBlockPool && cluster ? domains) then
-      scope.fail {
-        message = "the cephCluster dependency has no out.domains, as with an import. This package reads the cluster's disks and definitions from it.";
-        fix = "Wire a managed ceph-cluster instance with deps.cephCluster = ref.${ns}.<instance>.";
-      }
-    else if problems != [ ] then
-      scope.fail problems
-    else
-      cluster // { inherit copies; };
+    if problems != [ ] then scope.fail problems else cluster // { inherit copies; };
 
   # StorageClass parameters that belong to the package, by driver.
   classParameters = {

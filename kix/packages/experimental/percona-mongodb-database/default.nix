@@ -161,6 +161,12 @@ in
           "user"
         ];
 
+  deps.mongodb.instanceOf = {
+    package = "experimental.percona-mongodb-cluster";
+    reads = [ "systemUsers" ];
+    otherwise = "If Kix does not run the MongoDB server, remove this instance and give the application a kix.mkImport with out.hosts, out.replicaSet, out.database, and out.credentials.";
+  };
+
   options = {
     database = lib.mkOption {
       type = identifier;
@@ -206,15 +212,7 @@ in
       ...
     }:
     let
-      server =
-        if mongodb.out ? systemUsers then
-          mongodb.out
-        else
-          scope.fail {
-            dependency = "mongodb";
-            message = "The mongodb dependency is not a percona-mongodb-cluster instance, so it has no administrator login (out.systemUsers) to create the user with.";
-            fix = "Set deps.mongodb = ref.<namespace>.<instance> to a packages.experimental.percona-mongodb-cluster instance. If Kix does not run the MongoDB server, remove this instance and give the application a kix.mkImport with out.hosts, out.replicaSet, out.database, and out.credentials.";
-          };
+      server = mongodb.out;
       backendScope = scope.forService mongodb;
 
       # An application's request and the cluster definition may name the same
