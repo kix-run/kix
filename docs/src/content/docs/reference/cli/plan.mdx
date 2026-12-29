@@ -107,9 +107,10 @@ immediately.
 
 | Section | Content |
 | --- | --- |
-| Field changes | For each object the dry run answered, the live object compared with the object the apiserver says the apply would produce. Server-maintained metadata and `status` are left out, and Secret values are not shown. A package the build comparison called unchanged becomes changed when the apiserver says it would change. |
+| Field changes | For each object the dry run answered, the live object compared with the object the apiserver says the apply would produce. Server-maintained metadata and `status` are left out, and Secret values are not shown. A live value in a container's environment variables, `command`, or `args`, or in a ConfigMap, is shown only if the build sets it (see [`kix diff` JSON and YAML](/docs/reference/cli/diff/#json-and-yaml)). A package the build comparison called unchanged becomes changed when the apiserver says it would change. |
 | Writes the deploy would stop on | Field ownership conflicts, with the manager that owns each field; admission webhook denials; ValidatingAdmissionPolicy denials; validation errors; changes to immutable fields that Kix does not [replace](/docs/reference/cli/deploy/#objects-kix-replaces); RBAC refusals; missing namespaces and unknown kinds the build does not create; SOPS Secrets that do not decrypt; and refused prune deletes. |
 | Adopted objects | Objects of the build that are already on the cluster although no Kix cluster deploys them, such as a Namespace made with `kubectl create` to hold a Secret before the first deploy. Each shows the field managers that made it. The deploy applies the build to each and takes it over. Fields the build does not set keep their values, and a field the build sets to a different value than another manager holds is a conflict. An object another Kix cluster deploys is not adopted. Shown as a notice; does not stop the deploy. |
+| Live values that are not in the build | The names of the environment variables, `command` and `args` items, and ConfigMap keys whose live value no build sets and the deploy leaves on the object. The values are not shown. Shown as a notice; does not stop the deploy. |
 | Objects being deleted | Objects this deploy applies that are already being deleted on the cluster (including objects that did not change in the build), showing when deletion started and any finalizers holding them. The deploy waits for each old object to be removed and then creates a new one from the build. Any object that may hold data, such as a PersistentVolumeClaim, carries a warning that the new object starts empty and keeps none of the old object's data. Shown as a warning; does not stop the deploy. |
 | Deletes data | Pruned objects whose deletion deletes or may delete stored data, and what happens to each object's data. Shown first in text and Markdown output. See [Data deleted by pruning](#data-deleted-by-pruning). |
 | Prune | Each orphan and what the deploy does with it. See [Prune fates](#prune-fates). |
@@ -212,7 +213,8 @@ and Kix Enterprise read. It holds:
 - the old and new manifest of each changed, added, or removed object, each
   as its own file named by its SHA-256. For an object the dry run checked,
   the old manifest is the live object and the new one the dry-run result.
-  Secret values are hidden as in [field changes](#field-change-labels), and
+  Secret values and live values the build does not set are hidden as in
+  [field changes](#field-change-labels), and
   each manifest is whole up to 3 MiB, the apiserver's limit on a request,
   so only a build manifest the cluster would refuse is replaced by a size note.
 

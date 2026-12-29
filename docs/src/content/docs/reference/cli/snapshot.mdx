@@ -71,9 +71,15 @@ The YAML files omit:
 
 `kix snapshot` never writes `Secret` values to either the YAML files or
 `kix-snapshot.json`. On `Secret` resources, it replaces every `data` value with
-`"(live value differs from the build, not shown)"` and removes `stringData` and
-the `kubectl.kubernetes.io/last-applied-configuration` annotation. `ConfigMap`
-data and literal values in other resources are written as applied.
+`"(live value differs from the build, not shown)"` and removes `stringData`.
+
+On other resources, the values that Kix owns are written as the API server
+stores them, including a value that an admission webhook changed when Kix
+applied the resource. In
+`kix-snapshot.json`, a container's environment variable, `command`, or `args`
+value, or a `ConfigMap` value, that Kix does not own is replaced by the same
+text. The `kubectl.kubernetes.io/last-applied-configuration` annotation is
+removed from every resource.
 
 ## The state file
 
@@ -85,9 +91,9 @@ offline:
 - the `ActivationHead`, `Activation`, and `PackageInstanceRevision` objects of
   every Kix cluster on the Kubernetes cluster;
 - every resource of the named cluster as returned by the API server, including
-  `metadata.managedFields`, with `Secret` values redacted as described above;
+  `metadata.managedFields`, with values redacted as described above;
 - the hash of the fields Kix owns on each resource, computed before redacting
-  `Secret` values. Revisions record this same hash during `kix deploy`, so Kix
+  values. Revisions record this same hash during `kix deploy`, so Kix
   can tell whether a resource still matches what it last applied without storing
   plaintext secrets.
 

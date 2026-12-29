@@ -24,6 +24,9 @@ Kubernetes would not keep 1 field as the build sets it:
   ! Widget/w@app spec.colour changed (sent "red", stored "blue")
       a CRD's schema drops a field it does not declare, and a mutating admission webhook can change a value; the deploy still applies the object
 
+1 live value is not in the build. The deploy leaves it on its object:
+  ! Deployment.apps/api@app spec.template.spec.containers[api].env[DB_PASSWORD].value
+
 Drift: 4 field(s) on the live cluster differ from the deployed build:
   ↺ Deployment/api@app spec.replicas: 3 live, 1 in deployed build, set by kubectl-scale
       the deploy writes this object, which stops on a field ownership conflict with kubectl-scale unless run with --force-conflicts

@@ -564,6 +564,7 @@ fn write_sections(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
     write_adopts(out, plan, form)?;
     write_being_deleted(out, plan, form)?;
     write_not_kept(out, plan, form)?;
+    write_live_values_kept(out, plan, form)?;
     write_drift(out, plan, form)?;
     write_earlier_deploys(out, plan, form)?;
     write_prune_first(out, plan, form)?;
@@ -750,6 +751,28 @@ fn write_not_kept(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
         write_remark(out, form, WHY_NOT_KEPT)?;
     }
     Ok(())
+}
+
+fn write_live_values_kept(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
+    let n = plan.live_values_kept.len();
+    let lead = if n == 1 {
+        "1 live value is not in the build. The deploy leaves it on its object:".to_string()
+    } else {
+        format!("{n} live values are not in the build. The deploy leaves them on their objects:")
+    };
+    let entries: Vec<Entry> = plan
+        .live_values_kept
+        .iter()
+        .map(|v| Entry::new(&v.resource, form.code(v.path.trim_start_matches("$."))))
+        .collect();
+    write_section(
+        out,
+        form,
+        "Live values that are not in the build",
+        &form.paint(output::yellow, &lead),
+        &output::yellow("!"),
+        &entries,
+    )
 }
 
 /// Describe one field Kubernetes would not keep, after its resource.
@@ -2402,6 +2425,10 @@ mod tests {
             change: NotKept::Changed,
             sent: serde_json::json!("red"),
             stored: Some(serde_json::json!("blue")),
+        }];
+        plan.live_values_kept = vec![kix::plan::document::LiveValueKept {
+            resource: "Deployment.apps/api@app".into(),
+            path: "$.spec.template.spec.containers[api].env[DB_PASSWORD].value".into(),
         }];
         plan.earlier_deploys = vec![kix::plan::document::EarlierDeployChange {
             resource: "ConfigMap/base-cfg@lab".into(),

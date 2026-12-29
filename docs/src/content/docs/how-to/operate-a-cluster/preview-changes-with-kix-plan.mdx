@@ -165,8 +165,13 @@ on the new side for objects the dry run checked. A manifest
 larger than 3 MiB (the apiserver's limit on a request) reads
 `(N bytes, not shown)`. See the
 [`kix diff` JSON and YAML reference](/docs/reference/cli/diff/#json-and-yaml)
-for canonical JSON rules and split limits. A password written as a literal container `env`
-value or into a ConfigMap is shown as it is, so keep secrets in Secrets.
+for canonical JSON rules and split limits.
+
+Kix shows a live value of a container's environment variable, `command`, or
+`args`, or of a ConfigMap, only if the build sets it. Any other value reads
+`(live value differs from the build, not shown)`. The names of the variables
+and keys are always shown. A value that your build sets is shown as it is, so
+keep secrets in Secrets.
 
 ## Confirm a clean result
 

@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::cluster::apply::{Seg, ceded_fields};
+use crate::cluster::owned_view::hide_unbuilt;
 use crate::manifest::diff::engine::structural_diff;
 use crate::manifest::diff::equivalence::same_quantity;
 use crate::manifest::diff::{DiffConfig, DiffKind, Difference};
@@ -72,7 +73,8 @@ pub enum NotKept {
 /// - the field is at or under a path `sent` cedes in `kix.run/cede-fields`.
 ///
 /// `sent` is the manifest as the apply sent it, so a Secret's values are
-/// under `data`. Secret values are never returned.
+/// under `data`. Secret values are never returned, and a stored value that
+/// [`hide_unbuilt`] covers is hidden when `sent` does not set it.
 pub fn not_kept(sent: &Value, stored: &Value) -> Vec<NotKeptField> {
     // The server answers in the version the request names. Another version
     // would make every renamed field look dropped.
@@ -80,6 +82,9 @@ pub fn not_kept(sent: &Value, stored: &Value) -> Vec<NotKeptField> {
     {
         return Vec::new();
     }
+    let mut stored = stored.clone();
+    hide_unbuilt(&mut stored, &[sent], None);
+    let stored = &stored;
     let builtin = types::is_builtin_api(sent);
     let secret = types::is_secret(sent);
     let sent_view = sent_view(sent, stored, secret);
@@ -365,6 +370,20 @@ mod tests {
             "metadata": {"name": "w", "namespace": "app"},
             "spec": spec,
         })
+    }
+
+    #[test]
+    fn a_stored_value_the_build_does_not_set_is_not_shown() {
+        let sent = json!({"apiVersion": "v1", "kind": "ConfigMap",
+            "metadata": {"name": "c", "namespace": "app"}, "data": {"k": "ours"}});
+        let mut stored = sent.clone();
+        stored["data"] = json!({"k": "made-up-1", "theirs": "made-up-2"});
+        let text = describe("ConfigMap/c@app", &not_kept(&sent, &stored));
+        assert!(
+            text.contains("data.k changed (sent \"ours\", stored "),
+            "{text}"
+        );
+        assert!(!text.contains("made-up-"), "{text}");
     }
 
     #[test]

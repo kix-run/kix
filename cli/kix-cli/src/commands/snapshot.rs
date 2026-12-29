@@ -338,7 +338,7 @@ mod tests {
         write_resources(dir.path(), resources).unwrap();
 
         let text = std::fs::read_to_string(dir.path().join("app/creds-secret.yaml")).unwrap();
-        assert!(text.contains(owned_view::HIDDEN_SECRET_VALUE), "{text}");
+        assert!(text.contains(owned_view::LIVE_VALUE_NOT_SHOWN), "{text}");
         assert!(!text.contains("aHVudGVyMg=="), "{text}");
     }
 

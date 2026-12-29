@@ -295,7 +295,9 @@ pub fn live_drift(
         let applied = applied.map(sent::of);
         let new = sent::of(new);
         let new = &*new;
-        let served = crate::cluster::fieldsv1::merge_typed_metadata(obj);
+        let mut served = crate::cluster::fieldsv1::merge_typed_metadata(obj);
+        let builds: Vec<&Value> = applied.as_deref().into_iter().chain([new]).collect();
+        crate::cluster::owned_view::hide_unbuilt(&mut served, &builds, None);
         let secret = types::is_secret(new);
         let max = super::MAX_SHOWN_VALUE_BYTES;
         let shown = |path: &str, v: Option<&Value>, before: Option<&Value>| {
@@ -792,6 +794,31 @@ mod tests {
                 reverted: true,
             }]
         );
+    }
+
+    #[test]
+    fn a_variable_edited_by_hand_shows_as_drift_without_its_value() {
+        let edited = json!({"f:spec": {"f:template": {"f:spec": {"f:containers": {
+            "k:{\"name\":\"web\"}": {"f:env": {"k:{\"name\":\"MODE\"}": {"f:value": {}}}}
+        }}}}});
+        let (report, mut obj) = drifted_deployment(
+            "web:1",
+            json!({"f:replicas": {}}),
+            json!([{"manager": "kubectl-edit", "operation": "Update", "fieldsV1": edited}]),
+        );
+        let env = |value: &str| json!([{"name": "MODE", "value": value}]);
+        obj.data["spec"]["template"]["spec"]["containers"][0]["env"] = env("made-up-1");
+        let mut new = new_build("web:1");
+        new["spec"]["template"]["spec"]["containers"][0]["env"] = env("fast");
+        let new = [(report.rid.clone(), &new)].into();
+        let found = live_drift(&[(report, obj)], &new, Some(&new), &FieldManager::of("a"));
+        assert_eq!(
+            found[0].path,
+            "$.spec.template.spec.containers[web].env[MODE].value"
+        );
+        assert_eq!(found[0].deployed, Some(json!("fast")));
+        let hidden = crate::cluster::owned_view::LIVE_VALUE_NOT_SHOWN;
+        assert_eq!(found[0].live, Some(json!(hidden)));
     }
 
     /// A field another manager took over at the build's own value is drift in

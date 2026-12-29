@@ -548,6 +548,8 @@ pub(crate) fn document(p: &mut Planned, report: Option<&DryRunReport>, manifests
         MadeBy::Builds
     };
     let answers: &[DryRunAnswer] = report.map(|r| r.answers.as_slice()).unwrap_or(&[]);
+    let (answers, live_values_kept) = p.hide_live_values(answers);
+    let answers = answers.as_slice();
     let drift = p.overlay(answers);
 
     // Built only for `--detail manifests`. Without the deployed build the
@@ -585,6 +587,7 @@ pub(crate) fn document(p: &mut Planned, report: Option<&DryRunReport>, manifests
         &p.migration_pairs,
         NotCheckedReason::BuildsOnly,
     );
+    doc.live_values_kept = live_values_kept;
     doc.warnings = p.build.warnings().to_vec();
     doc.kubernetes = p.connected.as_ref().map(|c| (&c.connection).into());
     doc.head = p

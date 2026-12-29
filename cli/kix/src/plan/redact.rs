@@ -109,8 +109,8 @@ impl<'a> ManifestIndex<'a> {
 }
 
 /// Placeholder for a secret value omitted from the JSON diff: a Secret's
-/// `data` and `stringData` values and its
-/// `kubectl.kubernetes.io/last-applied-configuration`.
+/// `data` and `stringData` values, and the
+/// `kubectl.kubernetes.io/last-applied-configuration` of any object.
 pub const SECRET_NOT_SHOWN: &str = "(secret, not shown)";
 
 /// Placeholder for a secret value on the new side when the old side has a
@@ -510,11 +510,16 @@ fn hide_secrets(is_secret: bool, path: &str, value: &mut Value, old: Option<&Val
 /// Because annotation keys contain dots and slashes that diff paths do not
 /// escape, keys are matched by their suffix after `annotations.`.
 ///
-/// On a Secret, this also covers `kubectl.kubernetes.io/last-applied-configuration`
-/// and the content and applied hashes under every domain Kix has stamped.
+/// This covers `kubectl.kubernetes.io/last-applied-configuration` on every
+/// kind, because it repeats the values of the whole object. On a Secret, it
+/// also covers the content and applied hashes under every domain Kix has
+/// stamped.
 fn hidden_at(is_secret: bool, path: &str) -> Option<Hidden> {
     if path.contains(".annotations.checksum/") {
         return Some(Hidden::Hash);
+    }
+    if path.strip_prefix("$.metadata.annotations.") == Some(LAST_APPLIED) {
+        return Some(Hidden::Secret);
     }
     if !is_secret {
         return None;
@@ -525,9 +530,6 @@ fn hidden_at(is_secret: bool, path: &str) -> Option<Hidden> {
     let Some(annotation) = path.strip_prefix("$.metadata.annotations.") else {
         return (under("$.data") || under("$.stringData")).then_some(Hidden::Secret);
     };
-    if annotation == LAST_APPLIED {
-        return Some(Hidden::Secret);
-    }
     [keys::CONTENT_HASH, keys::APPLIED_HASH]
         .iter()
         .any(|k| {
@@ -563,6 +565,19 @@ mod tests {
             a_value: Some(a),
             b_value: Some(b),
         }
+    }
+
+    #[test]
+    fn last_applied_is_hidden_on_every_kind() {
+        let d = added(
+            "$.metadata.annotations",
+            json!({ LAST_APPLIED: "{\"data\":{\"k\":\"made-up-1\"}}", "note": "n" }),
+        );
+        let shown = without_secrets(false, &d).b_value.unwrap();
+        assert_eq!(
+            shown,
+            json!({ LAST_APPLIED: SECRET_NOT_SHOWN, "note": "n" })
+        );
     }
 
     fn budget(bytes: usize) -> SplitBudget {
