@@ -220,6 +220,25 @@ class CannotTest(unittest.TestCase):
         self.assertIn("no test cluster", self.why("stable/elsewhere"))
 
 
+class CannotTestCommit(unittest.TestCase):
+    def test_a_cluster_in_a_folder_of_its_own_counts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tree = Path(folder)
+            (tree / ".github/bump").mkdir(parents=True)
+            (tree / ".github/bump/sources.toml").write_text("")
+            (tree / "clusters/many").mkdir(parents=True)
+            (tree / "clusters/many/main.nix").write_text("packages.thing")
+            (tree / "clusters/many/main.kind.json").write_text("{}")
+            out = io.StringIO()
+            with (
+                contextlib.redirect_stdout(out),
+                mock.patch.object(up, "checkout", contextlib.nullcontext),
+            ):
+                args = Namespace(commit=tree, folder="kix/packages/stable/thing")
+                up.cannot_test(args)
+        self.assertEqual(out.getvalue(), "")
+
+
 class Check(unittest.TestCase):
     """Hold an update in a small repository against a result."""
 

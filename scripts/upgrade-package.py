@@ -478,8 +478,9 @@ def why_not_testable(files, folder):
 
 def cannot_test(args):
     with checkout(args.commit) as tree:
-        paths = [*tree.glob("clusters/**/*.nix"), *tree.glob("clusters/*.json")]
-        paths.append(tree / ".github/bump/sources.toml")
+        paths = [tree / ".github/bump/sources.toml"]
+        for form in ("*.nix", "*.kind.json"):
+            paths += tree.glob(f"clusters/**/{form}")
         files = {str(f.relative_to(tree)): f.read_text() for f in paths}
     if why := why_not_testable(files, args.folder):
         print(why)
