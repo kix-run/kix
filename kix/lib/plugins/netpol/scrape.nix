@@ -26,12 +26,13 @@
 # without a ServiceRef marker gets no rule. A monitor whose targets run on
 # the nodes' network names their port in the annotation
 # `kix.run/scrapes-node-port`, and its egress rule is for that port on the
-# nodes. A Service without a selector is scraped at the addresses of its
-# Endpoints object. When one workload backs a
-# target, the target selects by that workload's selector plus more labels,
-# and no other workload in the build matches the workload's selector, the
-# policies select by the workload's selector, so a roll that adds a label
-# to the pods and to the Service keeps every pod scrapeable.
+# nodes, unless a workload in the build backs its Service. A Service
+# without a selector is scraped at the addresses of its Endpoints object.
+# When one workload backs a target, the target selects by that workload's
+# selector plus more labels, and no other workload in the build matches
+# the workload's selector, the policies select by the workload's selector,
+# so a roll that adds a label to the pods and to the Service keeps every
+# pod scrapeable.
 #
 # Unresolvable scrape paths include scrapers without a `podSelector`, pod
 # scrape selectors that use `matchExpressions`, and named target ports that
@@ -192,7 +193,8 @@ in
         lib.optional (service != null) {
           inherit namespace name;
           labels = service.rawManifest.metadata.labels or { };
-          subsets = raw.subsets or [ ];
+          # A subset can hold only addresses that are not ready.
+          subsets = builtins.filter (subset: subset.addresses or [ ] != [ ]) (raw.subsets or [ ]);
         }
       ) (builtins.filter (r: (r.kind or "") == "Endpoints") resources);
 
@@ -306,15 +308,16 @@ in
               podSelector;
         };
 
-      # Build a scrape target record for `port` on the nodes, or on `cidrs`.
-      # Neither is a pod that a policy can select, so it gets no ingress policy.
+      # Build a scrape target record for `ports` on `cidrs`, or on the nodes
+      # when `cidrs` is null. Neither is a pod that a policy can select, so it
+      # gets no ingress policy.
       mkNodeTarget =
         {
           key,
           id,
           namespace,
           ports,
-          cidrs ? [ ],
+          cidrs ? null,
         }:
         {
           inherit
@@ -357,7 +360,10 @@ in
         if sel.any or false then
           lib.unique (
             map plain (
-              realNsNames ++ builtins.filter (n: n != null) (map (s: s.namespace) services ++ [ (nsOfRaw mon) ])
+              realNsNames
+              ++ builtins.filter (n: n != null) (
+                map (s: s.namespace) (services ++ addressServices) ++ [ (nsOfRaw mon) ]
+              )
             )
           )
         else if names != [ ] then
@@ -407,25 +413,25 @@ in
                   map podPortOf svc.ports
               ) endpoints
             );
-        in
-        if nodePort != null then
-          [
-            (mkNodeTarget {
-              key = "nodes-${plain mon.metadata.name}";
-              id = "nodes/${plain (nsOfRaw mon)}/${plain mon.metadata.name}";
-              namespace = nsOfRaw mon;
-              ports = [ (lib.toInt nodePort) ];
-            })
-          ]
-        else
-          builtins.concatMap (
+          serviceTargets = builtins.concatMap (
             svc:
             let
               ports = podPortsFor svc;
             in
             lib.optional (ports != [ ]) (serviceTarget svc ports)
-          ) matched
-          ++ builtins.concatMap addressTargets (matching addressServices);
+          ) matched;
+        in
+        if nodePort != null && !(builtins.any (t: t.podLabelSets != [ ]) serviceTargets) then
+          [
+            (mkNodeTarget {
+              key = "nodes-${plain mon.metadata.name}";
+              id = "nodes/${plain (nsOfRaw mon)}/${plain mon.metadata.name}";
+              namespace = nsOfRaw mon;
+              ports = [ nodePort ];
+            })
+          ]
+        else
+          serviceTargets ++ builtins.concatMap addressTargets (matching addressServices);
 
       # Build scrape targets for a pod scrape object (PodMonitor or
       # VMPodScrape, which share the spec shape). Skip objects whose selector
@@ -879,7 +885,7 @@ in
                 t:
                 if numericPorts t == [ ] then
                   [ ]
-                else if t.cidrs or [ ] != [ ] then
+                else if t.cidrs or null != null then
                   enforcerApi.mkAddressEgressRules {
                     inherit (t) cidrs;
                     ports = numericPorts t;

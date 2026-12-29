@@ -226,7 +226,11 @@ let
         type = lib.types.nullOr (lib.types.attrsOf lib.types.str);
         default = null;
         defaultText = lib.literalExpression (lib.generators.toPretty { } c.selector);
-        description = "Labels of the ${c.component} pods in kube-system that the bridge Service selects. A value replaces the default as a whole; null uses the default.";
+        description =
+          "Labels of the ${c.component} pods in kube-system that the bridge Service selects. A value replaces the default as a whole; null uses the default."
+          +
+            lib.optionalString (c.onNodes or true)
+              " The generated network policy opens the port on the nodes, or on the pods when Kix builds the workload with these labels.";
       };
       port = lib.mkOption {
         type = lib.types.port;
