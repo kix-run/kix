@@ -57,10 +57,16 @@ const repoSourceRefPattern =
   /(?<![a-zA-Z0-9_./-])((?:kix|cli|clusters|scripts|docs|\.claude|kix-cli|kix-kube|kix-helm)\/[a-zA-Z0-9_{}.,/-]+\.(?:nix|rs|py|sh|mdx|md|json|toml))(?:\b|(?=:))(?::(\d+)(?:[-–](\d+))?)?/g;
 const placeholderPaths = new Set([
   'kix/packages/stable/pkg/default.nix',
+  'kix/packages/stable/pkg/file.nix',
   'kix/packages/experimental/pkg/default.nix',
   'kix/packages/stable/foo/default.nix',
   'kix/packages/stable/bar/default.nix',
 ]);
+// Matches `pkg#name` and `pkg/file.nix#name`, but no flake reference such as `nixpkgs#uv`.
+const packageNamePattern = /`(?!nixpkgs#)([a-z0-9-]+)(\/[a-zA-Z0-9_./-]+)?#([^`]+)`/g;
+// Matches `pkg:12` and `kix/packages/stable/pkg/file.nix`:12, but no image tag such as `pkg:1.2`.
+const packageLinePattern =
+  /(?<![a-zA-Z0-9_./-])(?:kix\/packages\/)?(?:(?:stable|experimental)\/)?([a-z0-9-]+)(\/[a-zA-Z0-9_./-]+)?`?:\d+(?![a-zA-Z0-9_]|\.\d)/g;
 const docsUrlPattern = /(?:https:\/\/kix\.run)?\/docs\/([a-zA-Z0-9_./-]*)/g;
 const generatedFiles = new Set(['llms.txt', 'llms-small.txt', 'llms-full.txt', 'sitemap-0.xml']);
 const lineCountCache = new Map();
@@ -70,6 +76,14 @@ function getLineCount(absPath) {
     lineCountCache.set(absPath, readFileSync(absPath, 'utf8').split('\n').length);
   }
   return lineCountCache.get(absPath);
+}
+
+function isFile(absPath) {
+  return statSync(absPath, { throwIfNoEntry: false })?.isFile() ?? false;
+}
+
+function packageFiles(name, file = '/default.nix') {
+  return ['stable', 'experimental'].map((level) => `kix/packages/${level}/${name}${file}`);
 }
 
 const errors = [];
@@ -146,6 +160,33 @@ for (const file of filesToCheck) {
             );
           }
         }
+      }
+    }
+  }
+
+  if (relFile.startsWith('.claude/skills/')) {
+    for (const [citation, pkg, subPath, name] of source.matchAll(packageNamePattern)) {
+      const candidates = packageFiles(pkg, subPath);
+      if (candidates.some((path) => placeholderPaths.has(path))) continue;
+      checkedCount += 1;
+      const target = candidates.find((path) => isFile(join(repoRoot, path)));
+      if (!target) {
+        errors.push(`${relFile}: no package file for ${citation}: "${candidates.join('" or "')}"`);
+        continue;
+      }
+      const word = new RegExp(`(?<![\\w-])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`);
+      if (!word.test(readFileSync(join(repoRoot, target), 'utf8'))) {
+        errors.push(`${relFile}: name "${name}" does not occur in "${target}"`);
+      }
+    }
+  }
+
+  if (relFile === '.claude/skills/package-authoring/SKILL.md') {
+    for (const [citation, pkg, subPath] of source.matchAll(packageLinePattern)) {
+      if (packageFiles(pkg, subPath).some((path) => isFile(join(repoRoot, path)))) {
+        errors.push(
+          `${relFile}: "${citation}" cites a package by line number; use \`pkg#name\` (or, for an image tag or a port, words)`,
+        );
       }
     }
   }
