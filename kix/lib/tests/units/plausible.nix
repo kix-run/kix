@@ -420,13 +420,14 @@ in
       cluster = clusterWith { };
       cm = byName "plausible-db-extensions" (ofKind "ConfigMap" (manifests cluster));
       sql =
-        (byName "plausible-events-web-bootstrap" (ofKind "ConfigMap" (manifests cluster)))
-        .data."bootstrap.sql";
+        (lib.findFirst (m: m.data ? "grants.sql") null (ofKind "ConfigMap" (manifests cluster)))
+        .data."grants.sql";
     in
     (
       cm.data.extensions == "citext"
-      && lib.hasInfix "GRANT ON CLUSTER '{cluster}' CREATE FUNCTION, DROP FUNCTION, CLUSTER ON *.* TO `web_plausible_events`;" sql
-      && lib.hasInfix "GRANT ON CLUSTER '{cluster}' SELECT ON system.replicas TO `web_plausible_events`;" sql
+      && lib.hasInfix ".*, CREATE FUNCTION, DROP FUNCTION, CLUSTER ON *.*, " sql
+      && lib.hasInfix ", SELECT ON system.replicas" sql
+      && lib.hasInfix " TO `web_plausible_events` WITH REPLACE OPTION;" sql
     )
     || throw "plausible privileges: extensions ${builtins.toJSON cm.data}, sql ${sql}";
 
@@ -752,9 +753,7 @@ in
         builtins.filter (d: d.metadata.name == "plausible") (ofKind "Deployment" (manifests cluster))
       );
       bootstrapSql = map (c: c.data."bootstrap.sql") (
-        builtins.filter (c: lib.hasPrefix "plausible-events-" c.metadata.name && c ? data."bootstrap.sql") (
-          ofKind "ConfigMap" (manifests cluster)
-        )
+        builtins.filter (c: c ? data."bootstrap.sql") (ofKind "ConfigMap" (manifests cluster))
       );
     in
     (
