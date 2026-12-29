@@ -912,7 +912,7 @@ in
       repository = "ghcr.io/loft-sh/kubernetes";
       tag = "v1.36.8";
       digest = "sha256:1be6869612bb3d3a1965b61b29753a4fba8465f739a841743b1854c9f88c6ce7";
-      description = "Container image providing the Kubernetes control-plane binaries (`kube-apiserver` and `kube-controller-manager`). Its `tag` sets the virtual cluster's Kubernetes version (vCluster ${release} defaults to `v1.36.6`).";
+      description = "Container image providing the Kubernetes control-plane binaries (`kube-apiserver` and `kube-controller-manager`). Its `tag` sets the virtual cluster's Kubernetes version (vCluster ${release} defaults to `v1.36.8`).";
     };
 
     coredns.image = kix.options.image {

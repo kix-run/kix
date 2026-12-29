@@ -56,12 +56,15 @@
 # supported Kubernetes versions, so the package sets no `meta.k8s`.
 #
 # Limits: without `storage`, each pod keeps its own certificates on an
-# emptyDir, so a new pod requests them again and can reach the ACME
-# issuer's rate limits. Several replicas share `storage` only when its
-# claim is ReadWriteMany (`out.accessModes`). Any other claim mounts on one
-# node, so Caddy then runs one replica (`availability.max = "none"` on the
-# Deployment, with its reason), rolls out with `Recreate`, and gets no
-# HorizontalPodAutoscaler; setting `replicas` above 1 fails the build.
+# emptyDir, so a new pod requests them again and can reach the ACME issuer's
+# rate limits. With several replicas, the issuer's HTTP or TLS check can
+# reach a pod that did not ask for the certificate, and then fails, so give
+# them a shared `storage` or use the DNS check. Several replicas share
+# `storage` only when its claim is ReadWriteMany (`out.accessModes`). Any
+# other claim mounts on one node, so Caddy then runs one replica
+# (`availability.max = "none"` on the Deployment, with its reason), rolls out
+# with `Recreate`, and gets no HorizontalPodAutoscaler; setting `replicas`
+# above 1 fails the build.
 
 {
   scope,
@@ -177,16 +180,14 @@ in
       type = lib.types.submodule {
         options = {
           minReplicas = lib.mkOption {
-            type = lib.types.int;
-            # The floor follows the replicas default, so the autoscaler
-            # never undoes the availability level.
-            default = replicasForLevel;
-            description = "HorizontalPodAutoscaler `spec.minReplicas`. Defaults from the cluster's availability level.";
+            type = lib.types.nullOr lib.types.int;
+            default = null;
+            description = "HorizontalPodAutoscaler `spec.minReplicas`. When `null` (the default), it is the number of replicas the `Deployment` starts with, up to `hpa.maxReplicas`, so the autoscaler undoes neither `replicas` nor the availability level.";
           };
           maxReplicas = lib.mkOption {
             type = lib.types.nullOr lib.types.int;
             default = null;
-            description = "HorizontalPodAutoscaler `spec.maxReplicas`. When `null` (the default), it is the number of replicas the declared zones can hold at availability `zone` (one per zone, unless `replicasPerDomain` allows more), and 10 otherwise.";
+            description = "HorizontalPodAutoscaler `spec.maxReplicas`. When `null` (the default), it is the number of replicas the declared zones can hold at availability `zone` (one per zone, unless `replicasPerDomain` allows more), and 10 otherwise, or `hpa.minReplicas` when that is higher.";
           };
           targetCPUUtilization = lib.mkOption {
             type = lib.types.int;
@@ -238,6 +239,14 @@ in
         else
           replicasForLevel;
 
+      minReplicas =
+        if config.hpa.minReplicas != null then
+          config.hpa.minReplicas
+        else if config.hpa.maxReplicas != null then
+          lib.min replicas config.hpa.maxReplicas
+        else
+          replicas;
+
       zones = clusterConfig.cluster.capabilities.availabilityZones or null;
       zoneLimit = lib.findFirst (
         c: c.topologyKey == clusterConfig.cluster.topology.zoneKey && c.whenUnsatisfiable == "DoNotSchedule"
@@ -248,9 +257,9 @@ in
         if config.hpa.maxReplicas != null then
           config.hpa.maxReplicas
         else if zoneLimit != null && builtins.isList zones then
-          lib.max config.hpa.minReplicas (builtins.length zones * zoneLimit.maxSkew)
+          lib.max minReplicas (builtins.length zones * zoneLimit.maxSkew)
         else
-          10;
+          lib.max minReplicas 10;
 
       dataVolume =
         if storage != null then
@@ -483,8 +492,7 @@ in
                 kind = "Deployment";
                 name = self.deployment.out.name;
               };
-              minReplicas = config.hpa.minReplicas;
-              inherit maxReplicas;
+              inherit minReplicas maxReplicas;
               metrics = [
                 {
                   type = "Resource";

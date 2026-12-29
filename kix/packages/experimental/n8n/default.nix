@@ -218,6 +218,17 @@ let
     timeoutSeconds = 1;
     failureThreshold = 3;
   };
+
+  # As patient as upstream's chart. A restart ends the running workflows, and
+  # a heavy one can keep the process from answering for a while.
+  livenessProbe =
+    port:
+    httpProbe port "/healthz"
+    // {
+      periodSeconds = 20;
+      timeoutSeconds = 5;
+      failureThreshold = 6;
+    };
 in
 {
   meta = {
@@ -573,7 +584,7 @@ in
             startupProbe = httpProbe "http" "/healthz" // {
               failureThreshold = 30;
             };
-            livenessProbe = httpProbe "http" "/healthz";
+            livenessProbe = livenessProbe "http";
             readinessProbe = httpProbe "http" "/healthz/readiness";
             resources = if role == "main" then config.resources else config.worker.resources;
             securityContext = hardening;
@@ -612,7 +623,9 @@ in
           image = kix.image.ref config.runners.image;
           ports = [ (kix.port "health" launcherHealthPort) ];
           env = runnerEnv;
-          livenessProbe = httpProbe "health" "/healthz";
+          livenessProbe = livenessProbe "health" // {
+            timeoutSeconds = 30;
+          };
           readinessProbe = httpProbe "health" "/healthz";
           resources = config.runners.resources;
           securityContext = hardening;
