@@ -119,10 +119,10 @@ let
 
   # Pooler spec paths the package writes.
   locked = [
-    [ "cluster" ]
-    [ "type" ]
-    [ "instances" ]
-    [ "template" ]
+    "cluster"
+    "type"
+    "instances"
+    "template"
   ];
 in
 {

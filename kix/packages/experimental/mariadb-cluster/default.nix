@@ -741,19 +741,16 @@ in
                         use = "deps.${arg}";
                       })
                       [
-                        [ "bucket" ]
-                        [ "endpoint" ]
-                        [ "region" ]
-                        [ "accessKeyIdSecretKeyRef" ]
-                        [ "secretAccessKeySecretKeyRef" ]
-                        [
-                          "tls"
-                          "enabled"
-                        ]
+                        "bucket"
+                        "endpoint"
+                        "region"
+                        "accessKeyIdSecretKeyRef"
+                        "secretAccessKeySecretKeyRef"
+                        "tls.enabled"
                       ]
                     ++ [
                       {
-                        path = [ "prefix" ];
+                        path = "prefix";
                         use =
                           if arg == "s3Bucket" && option == "backup.extraStorage" then "backup.prefix" else "restore.prefix";
                       }
@@ -873,167 +870,102 @@ in
               inherit scope;
               locked = [
                 {
-                  path = [ "replicas" ];
+                  path = "replicas";
                   use = "replicas";
                 }
                 {
-                  path = [ "image" ];
+                  path = "image";
                   use = "image";
                 }
                 {
-                  path = [ "resources" ];
+                  path = "resources";
                   use = "resources";
                 }
                 {
-                  path = [ "myCnf" ];
+                  path = "myCnf";
                   use = "settings";
                 }
                 {
-                  path = [ "myCnfConfigMapKeyRef" ];
+                  path = "myCnfConfigMapKeyRef";
                   use = "settings";
                 }
                 {
-                  path = [
-                    "storage"
-                    "size"
-                  ];
+                  path = "storage.size";
                   use = "storage.size";
                 }
                 {
-                  path = [
-                    "storage"
-                    "storageClassName"
-                  ];
+                  path = "storage.storageClassName";
                   use = "storage.storageClass";
                 }
-                [
-                  "storage"
-                  "volumeClaimTemplate"
-                ]
-                [
-                  "storage"
-                  "ephemeral"
-                ]
+                "storage.volumeClaimTemplate"
+                "storage.ephemeral"
                 # Its Delete values remove the volumes with the MariaDB.
-                [
-                  "storage"
-                  "pvcRetentionPolicy"
-                ]
+                "storage.pvcRetentionPolicy"
                 {
-                  path = [ "rootPasswordSecretKeyRef" ];
+                  path = "rootPasswordSecretKeyRef";
                   use = "deps.systemPasswords";
                 }
-                [ "rootEmptyPassword" ]
+                "rootEmptyPassword"
                 {
-                  path = [
-                    "tls"
-                    "required"
-                  ];
+                  path = "tls.required";
                   use = "tls.required";
                 }
-                [
-                  "tls"
-                  "enabled"
-                ]
+                "tls.enabled"
                 {
-                  path = [
-                    "replication"
-                    "enabled"
-                  ];
+                  path = "replication.enabled";
                   use = "replicas";
                 }
                 # The operator moves this to the server it promotes.
                 {
-                  path = [
-                    "replication"
-                    "primary"
-                    "podIndex"
-                  ];
+                  path = "replication.primary.podIndex";
                   use = "existingData.primary when you create the instance";
                 }
                 {
-                  path = [
-                    "replication"
-                    "replica"
-                    "replPasswordSecretKeyRef"
-                  ];
+                  path = "replication.replica.replPasswordSecretKeyRef";
                   use = "deps.systemPasswords";
                 }
                 {
-                  path = [
-                    "replication"
-                    "replica"
-                    "maxLagSeconds"
-                  ];
+                  path = "replication.replica.maxLagSeconds";
                   use = "replication.maxLag";
                 }
                 {
-                  path = [
-                    "replication"
-                    "replica"
-                    "recovery"
-                  ];
+                  path = "replication.replica.recovery";
                   use = "replication.recoverReplicas";
                 }
-                [
-                  "replication"
-                  "replica"
-                  "bootstrapFrom"
-                ]
+                "replication.replica.bootstrapFrom"
                 # Belongs together with log_slave_updates.
-                [
-                  "replication"
-                  "gtidStrictMode"
-                ]
+                "replication.gtidStrictMode"
                 {
-                  path = [
-                    "replication"
-                    "semiSyncAckTimeout"
-                  ];
+                  path = "replication.semiSyncAckTimeout";
                   use = "replication.acknowledgementTimeout";
                 }
                 # The network policy opens the operator's default ports.
-                [
-                  "replication"
-                  "agent"
-                  "port"
-                ]
-                [
-                  "replication"
-                  "agent"
-                  "image"
-                ]
-                [
-                  "replication"
-                  "initContainer"
-                  "image"
-                ]
-                [ "port" ]
-                [
-                  "podMetadata"
-                  "labels"
-                ]
+                "replication.agent.port"
+                "replication.agent.image"
+                "replication.initContainer.image"
+                "port"
+                "podMetadata.labels"
                 {
-                  path = [ "bootstrapFrom" ];
+                  path = "bootstrapFrom";
                   use = "restore";
                 }
                 {
-                  path = [ "pointInTimeRecoveryRef" ];
+                  path = "pointInTimeRecoveryRef";
                   use = "backup.pointInTimeRecovery";
                 }
                 {
-                  path = [ "metrics" ];
+                  path = "metrics";
                   use = "metrics";
                 }
-                [ "galera" ]
-                [ "maxScaleRef" ]
-                [ "multiCluster" ]
-                [ "suspend" ]
-                [ "database" ]
-                [ "username" ]
-                [ "passwordSecretKeyRef" ]
-                [ "passwordHashSecretKeyRef" ]
-                [ "passwordPlugin" ]
+                "galera"
+                "maxScaleRef"
+                "multiCluster"
+                "suspend"
+                "database"
+                "username"
+                "passwordSecretKeyRef"
+                "passwordHashSecretKeyRef"
+                "passwordPlugin"
               ];
             }
             (

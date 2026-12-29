@@ -453,21 +453,12 @@ in
           # Everything here is computed (the storage class from the
           # dep, the dedup flag) or has an option of its own.
           locked = [
-            [ "retentionPeriod" ]
-            [ "replicationFactor" ]
-            [ "clusterVersion" ]
-            [
-              "vmstorage"
-              "storage"
-            ]
-            [
-              "vmstorage"
-              "extraArgs"
-            ]
-            [
-              "vmselect"
-              "extraArgs"
-            ]
+            "retentionPeriod"
+            "replicationFactor"
+            "clusterVersion"
+            "vmstorage.storage"
+            "vmstorage.extraArgs"
+            "vmselect.extraArgs"
           ];
         } baseSpec config.extraSpec;
 

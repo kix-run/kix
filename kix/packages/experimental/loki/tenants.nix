@@ -121,10 +121,7 @@ in
     {
       settings = lib.optionalAttrs (overrides != { }) { runtime_config.file = runtimeFile; };
       locked = lib.optional (overrides != { }) {
-        path = [
-          "runtime_config"
-          "file"
-        ];
+        path = "runtime_config.file";
         use = "tenants.overrides";
       };
       problems =

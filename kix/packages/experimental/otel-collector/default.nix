@@ -352,31 +352,10 @@ in
           inherit scope;
           option = "settings";
           locked = [
-            [
-              "extensions"
-              "health_check"
-              "endpoint"
-            ]
-            [
-              "receivers"
-              "otlp"
-              "protocols"
-              "grpc"
-              "endpoint"
-            ]
-            [
-              "receivers"
-              "otlp"
-              "protocols"
-              "http"
-              "endpoint"
-            ]
-            [
-              "service"
-              "telemetry"
-              "metrics"
-              "readers"
-            ]
+            "extensions.health_check.endpoint"
+            "receivers.otlp.protocols.grpc.endpoint"
+            "receivers.otlp.protocols.http.endpoint"
+            "service.telemetry.metrics.readers"
             [
               "exporters"
               "otlp_grpc/traces"

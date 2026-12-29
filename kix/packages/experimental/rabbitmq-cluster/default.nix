@@ -187,32 +187,18 @@ let
 
   # RabbitmqCluster spec paths the options own.
   locked = [
-    [ "replicas" ]
+    "replicas"
     # The operator takes the StatefulSet's replica count from the override
     # over `replicas`, which the spread and the zone check read.
     {
-      path = [
-        "override"
-        "statefulSet"
-        "spec"
-        "replicas"
-      ];
+      path = "override.statefulSet.spec.replicas";
       use = "replicas";
     }
-    [ "image" ]
-    [ "resources" ]
-    [
-      "persistence"
-      "storage"
-    ]
-    [
-      "persistence"
-      "storageClassName"
-    ]
-    [
-      "rabbitmq"
-      "additionalConfig"
-    ]
+    "image"
+    "resources"
+    "persistence.storage"
+    "persistence.storageClassName"
+    "rabbitmq.additionalConfig"
   ]
   # The pod labels the operator sets and rabbitmq-operator's
   # operandSelectors names (internal/metadata/label.go upstream).

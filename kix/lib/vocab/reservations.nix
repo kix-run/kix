@@ -18,9 +18,9 @@ let
     "id"
   ];
 
-  # Return what is wrong with the attribute set `entry`, an entry that may
+  # Return what is wrong with the attributes of `entry`, an entry that may
   # also set `fields`, as a phrase that follows "it", or null.
-  entryProblem =
+  fieldProblem =
     fields: entry:
     let
       unknown = builtins.attrNames (removeAttrs entry (fields ++ commonFields));
@@ -31,10 +31,20 @@ let
       }"
     else if entry ? reason && entry ? from then
       "sets both `reason` and `from`"
-    else if !(entry ? reason) && !(entry ? from) then
-      "is missing `reason` or `from`"
     else
       null;
+
+  # Return what `fieldProblem` returns for an entry that must say why the
+  # package keeps what it reserves.
+  entryProblem =
+    fields: entry:
+    let
+      problem = fieldProblem fields entry;
+    in
+    if problem == null && !(entry ? reason) && !(entry ? from) then
+      "is missing `reason` or `from`"
+    else
+      problem;
 
   # Return the record that refuses `entry`, an entry `helper` cannot read
   # because of `problem` (from `entryProblem`). `fix` shows the entry forms
@@ -100,6 +110,8 @@ let
 in
 {
   inherit
+    commonFields
+    fieldProblem
     entryProblem
     invalidEntry
     causeOf

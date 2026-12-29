@@ -166,17 +166,11 @@ let
   metricsPort = 9187;
 
   locked = [
-    [ "instances" ]
-    [ "imageName" ]
-    [ "resources" ]
-    [
-      "storage"
-      "size"
-    ]
-    [
-      "storage"
-      "storageClass"
-    ]
+    "instances"
+    "imageName"
+    "resources"
+    "storage.size"
+    "storage.storageClass"
   ];
 
   scheduleFields =
@@ -595,20 +589,11 @@ in
           inherit scope;
           option = "backup.extraSpec";
           locked = [
-            [
-              "configuration"
-              "destinationPath"
-            ]
-            [
-              "configuration"
-              "s3Credentials"
-            ]
-            [ "retentionPolicy" ]
+            "configuration.destinationPath"
+            "configuration.s3Credentials"
+            "retentionPolicy"
           ]
-          ++ lib.optional inClusterStore [
-            "configuration"
-            "endpointURL"
-          ];
+          ++ lib.optional inClusterStore "configuration.endpointURL";
         } objectStoreBase bk.extraSpec;
         objectStoreBase = {
           configuration = {
@@ -787,10 +772,10 @@ in
           inherit scope;
           option = "import.extraSpec";
           locked = [
-            [ "type" ]
-            [ "databases" ]
-            [ "roles" ]
-            [ "source" ]
+            "type"
+            "databases"
+            "roles"
+            "source"
           ];
         } importBase im.extraSpec;
         importBase = {
@@ -946,36 +931,20 @@ in
               inherit scope;
               locked =
                 locked
-                ++ lib.optional backupOn [ "plugins" ]
+                ++ lib.optional backupOn "plugins"
                 ++ lib.optionals (superuser != null) [
-                  [ "enableSuperuserAccess" ]
-                  [ "superuserSecret" ]
+                  "enableSuperuserAccess"
+                  "superuserSecret"
                 ]
                 ++ [
-                  [
-                    "bootstrap"
-                    "initdb"
-                    "import"
-                  ]
+                  "bootstrap.initdb.import"
                 ]
-                ++ lib.optional (importOn || restoreOn) [ "externalClusters" ]
+                ++ lib.optional (importOn || restoreOn) "externalClusters"
                 ++ lib.optionals restoreOn [
-                  [
-                    "bootstrap"
-                    "recovery"
-                    "source"
-                  ]
-                  [
-                    "bootstrap"
-                    "recovery"
-                    "recoveryTarget"
-                    "targetTime"
-                  ]
+                  "bootstrap.recovery.source"
+                  "bootstrap.recovery.recoveryTarget.targetTime"
                 ]
-                ++ lib.optional (config.extensions != [ ]) [
-                  "postgresql"
-                  "extensions"
-                ]
+                ++ lib.optional (config.extensions != [ ]) "postgresql.extensions"
                 ++ identityLocks;
             } baseSpec config.extraSpec
           )

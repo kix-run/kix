@@ -281,6 +281,37 @@ in
       extraArgs = [ "-log.level=debug" ];
     });
 
+  # A null in place of a block that holds no value of the package sets none of
+  # the paths refused inside that block, so it passes.
+  tempo-null-blocks-build =
+    let
+      refused =
+        lib.filterAttrs
+          (
+            _: settings:
+            evalFails (tempoCluster {
+              inherit settings;
+            })
+          )
+          {
+            s3.storage.trace.s3 = null;
+            sse.storage.trace.s3.sse = null;
+            generator.metrics_generator = null;
+            generatorStorage.metrics_generator.storage = null;
+            generatorOverrides.overrides.defaults.metrics_generator = null;
+          };
+    in
+    (
+      refused == { }
+      && evalFails (tempoCluster {
+        settings.storage.trace.s3.secret_key = "x";
+      })
+      && evalFails (tempoCluster {
+        settings.metrics_generator.storage.path = "/tmp";
+      })
+    )
+    || throw "tempo refuses null at ${toString (builtins.attrNames refused)}";
+
   # The rules select on the Service and render only with a prometheus
   # dependency and metrics on. TempoBlocksNearClaimSize needs the local
   # backend and a storage dependency that reports `out.size`, which the

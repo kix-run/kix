@@ -332,39 +332,32 @@ let
     ]
     ++ [
       {
-        path = [ "dataDirHostPath" ];
+        path = "dataDirHostPath";
         use = "dataDirHostPath";
       }
       {
-        path = [ "cephVersion" ];
+        path = "cephVersion";
         use = "release";
       }
       {
-        path = [ "mon" ];
+        path = "mon";
         use = "monitors";
       }
       {
-        path = [ "mgr" ];
+        path = "mgr";
         use = "managers";
       }
       {
-        path = [ "dashboard" ];
+        path = "dashboard";
         use = "dashboard.enabled";
       }
       {
-        path = [
-          "cephConfig"
-          "global"
-          "osd_pool_default_size"
-        ];
+        path = "cephConfig.global.osd_pool_default_size";
         use = "copies";
       }
     ]
     ++ [
-      [
-        "labels"
-        "cmdreporter"
-      ]
+      "labels.cmdreporter"
       # Rook lets `all` win over `cmdreporter`.
       [
         "labels"
@@ -372,11 +365,7 @@ let
         "app.kubernetes.io/component"
       ]
     ]
-    ++ lib.optional (atLeast "node") [
-      "placement"
-      "mgr"
-      "topologySpreadConstraints"
-    ];
+    ++ lib.optional (atLeast "node") "placement.mgr.topologySpreadConstraints";
 in
 {
   meta = {

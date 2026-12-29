@@ -777,62 +777,34 @@ in
               inherit scope;
               option = "settings";
               locked = [
-                [
-                  "net"
-                  "port"
-                ]
+                "net.port"
                 {
-                  path = [
-                    "net"
-                    "tls"
-                    "mode"
-                  ];
+                  path = "net.tls.mode";
                   use = "extraSpec.tls.mode";
                 }
                 # The old name of `net.tls`. mongod does not start with both.
-                [
-                  "net"
-                  "ssl"
-                ]
-                [
-                  "replication"
-                  "replSetName"
-                ]
+                "net.ssl"
+                "replication.replSetName"
+                "net.tls.allowConnectionsWithoutCertificates"
+                "net.tls.certificateKeyFile"
+                "net.tls.CAFile"
+                "net.tls.clusterFile"
+                "net.tls.clusterCAFile"
               ]
-              ++
-                map
-                  (field: [
-                    "net"
-                    "tls"
-                    field
-                  ])
-                  [
-                    "allowConnectionsWithoutCertificates"
-                    "certificateKeyFile"
-                    "CAFile"
-                    "clusterFile"
-                    "clusterCAFile"
-                  ]
-              ++
-                map
-                  (field: [
-                    "security"
-                    field
-                  ])
-                  [
-                    "authorization"
-                    "clusterAuthMode"
-                    "keyFile"
-                    "enableEncryption"
-                    "encryptionKeyFile"
-                    # Other places for the encryption key. With `vault`, the
-                    # operator starts mongod without encryption (containerArgs
-                    # in pkg/psmdb/container.go upstream).
-                    "vault"
-                    "kmip"
-                    # mongod then accepts clients that do not log in.
-                    "transitionToAuth"
-                  ];
+              ++ map (field: "security.${field}") [
+                "authorization"
+                "clusterAuthMode"
+                "keyFile"
+                "enableEncryption"
+                "encryptionKeyFile"
+                # Other places for the encryption key. With `vault`, the
+                # operator starts mongod without encryption (containerArgs
+                # in pkg/psmdb/container.go upstream).
+                "vault"
+                "kmip"
+                # mongod then accepts clients that do not log in.
+                "transitionToAuth"
+              ];
             }
             {
               # The operator starts mongod with a CA file, and mongod then
@@ -847,36 +819,33 @@ in
               inherit scope;
               option = "extraReplset";
               locked = [
-                [ "name" ]
+                "name"
                 {
-                  path = [ "size" ];
+                  path = "size";
                   use = "replicas";
                 }
                 {
-                  path = [ "resources" ];
+                  path = "resources";
                   use = "resources";
                 }
                 {
-                  path = [ "volumeSpec" ];
+                  path = "volumeSpec";
                   use = "storage";
                 }
                 {
-                  path = [ "configuration" ];
+                  path = "configuration";
                   use = "settings";
                 }
                 # The `inMemory` engine keeps no data on the volume.
-                [
-                  "storage"
-                  "engine"
-                ]
-                [ "serviceAccountName" ]
-                [ "expose" ]
+                "storage.engine"
+                "serviceAccountName"
+                "expose"
                 # The operator gives these pods another component label, which
                 # no policy or Service of this package selects
                 # (pkg/naming/labels.go upstream).
-                [ "arbiter" ]
-                [ "nonvoting" ]
-                [ "hidden" ]
+                "arbiter"
+                "nonvoting"
+                "hidden"
               ];
             }
             (
@@ -930,84 +899,54 @@ in
             {
               inherit scope;
               locked = [
-                [ "crVersion" ]
+                "crVersion"
                 {
-                  path = [ "image" ];
+                  path = "image";
                   use = "image";
                 }
-                [ "initImage" ]
+                "initImage"
                 {
-                  path = [ "replsets" ];
+                  path = "replsets";
                   use = "extraReplset";
                 }
                 {
-                  path = [ "backup" ];
+                  path = "backup";
                   use = "backup";
                 }
-                [ "sharding" ]
+                "sharding"
                 # Its pods have a label of their own too, and the operator
                 # writes a login for them into the `systemUsers` Secret.
-                [ "search" ]
+                "search"
                 {
-                  path = [
-                    "secrets"
-                    "users"
-                  ];
+                  path = "secrets.users";
                   use = "deps.systemUsers";
                 }
                 {
-                  path = [
-                    "secrets"
-                    "encryptionKey"
-                  ];
+                  path = "secrets.encryptionKey";
                   use = "deps.encryptionKey";
                 }
                 {
-                  path = [
-                    "secrets"
-                    "keyFile"
-                  ];
+                  path = "secrets.keyFile";
                   use = "deps.memberKey";
                 }
                 # The operator signs nothing for a Secret it did not make, so
                 # `certificateAuthority` would have no effect.
-                [
-                  "secrets"
-                  "ssl"
-                ]
-                [
-                  "secrets"
-                  "sslInternal"
-                ]
-                [
-                  "secrets"
-                  "sslPBM"
-                ]
+                "secrets.ssl"
+                "secrets.sslInternal"
+                "secrets.sslPBM"
                 # Turns TLS off, whatever `tls.mode` says
                 # (pkg/apis/psmdb/v1/psmdb_defaults.go upstream).
-                [ "allowUnsafeConfigurations" ]
-                [
-                  "tls"
-                  "certManagementPolicy"
-                ]
-                [ "clusterServiceDNSSuffix" ]
-                [ "clusterServiceDNSMode" ]
-                [ "unmanaged" ]
-                [ "pause" ]
-                [
-                  "upgradeOptions"
-                  "apply"
-                ]
-                [
-                  "unsafeFlags"
-                  "replsetSize"
-                ]
+                "allowUnsafeConfigurations"
+                "tls.certManagementPolicy"
+                "clusterServiceDNSSuffix"
+                "clusterServiceDNSMode"
+                "unmanaged"
+                "pause"
+                "upgradeOptions.apply"
+                "unsafeFlags.replsetSize"
               ]
               ++ lib.optional (certManager != null) {
-                path = [
-                  "tls"
-                  "issuerConf"
-                ];
+                path = "tls.issuerConf";
                 use = "deps.certManager";
               };
             }

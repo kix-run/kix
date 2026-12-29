@@ -220,120 +220,35 @@ let
 
   # The spec paths the package writes. `extraSpec` may not set them.
   locked = [
-    [
-      "global"
-      "site"
-    ]
-    [
-      "global"
-      "clusterName"
-    ]
-    [
-      "global"
-      "tags"
-    ]
-    [
-      "global"
-      "registry"
-    ]
-    [
-      "global"
-      "credentials"
-    ]
-    [
-      "global"
-      "networkPolicy"
-    ]
-    [
-      "features"
-      "admissionController"
-      "enabled"
-    ]
-    [
-      "features"
-      "apm"
-      "enabled"
-    ]
-    [
-      "features"
-      "apm"
-      "hostPortConfig"
-    ]
-    [
-      "features"
-      "apm"
-      "unixDomainSocketConfig"
-    ]
-    [
-      "features"
-      "dogstatsd"
-      "hostPortConfig"
-    ]
-    [
-      "features"
-      "dogstatsd"
-      "unixDomainSocketConfig"
-    ]
-    [
-      "features"
-      "dogstatsd"
-      "nonLocalTraffic"
-    ]
-    [
-      "features"
-      "logCollection"
-      "enabled"
-    ]
-    [
-      "override"
-      "nodeAgent"
-      "image"
-    ]
-    [
-      "override"
-      "nodeAgent"
-      "tolerations"
-    ]
-    [
-      "override"
-      "nodeAgent"
-      "priorityClassName"
-    ]
-    [
-      "override"
-      "nodeAgent"
-      "hostNetwork"
-    ]
-    [
-      "override"
-      "clusterAgent"
-      "image"
-    ]
-    [
-      "override"
-      "clusterAgent"
-      "replicas"
-    ]
-    [
-      "override"
-      "clusterAgent"
-      "hostNetwork"
-    ]
-    [
-      "global"
-      "clusterAgentToken"
-    ]
-    [
-      "global"
-      "clusterAgentTokenSecret"
-    ]
-    [
-      "override"
-      "nodeAgent"
-      "containers"
-      "agent"
-      "env"
-    ]
+    "global.site"
+    "global.clusterName"
+    "global.tags"
+    "global.registry"
+    "global.credentials"
+    "global.networkPolicy"
+    "features.admissionController.enabled"
+    "features.apm.enabled"
+    "features.apm.hostPortConfig"
+    "features.apm.unixDomainSocketConfig"
+    "features.dogstatsd.hostPortConfig"
+    "features.dogstatsd.unixDomainSocketConfig"
+    "features.dogstatsd.nonLocalTraffic"
+    "features.logCollection.enabled"
+    "override.nodeAgent.image"
+    "override.nodeAgent.tolerations"
+    "override.nodeAgent.priorityClassName"
+    "override.nodeAgent.hostNetwork"
+    "override.clusterAgent.image"
+    "override.clusterAgent.replicas"
+    "override.clusterAgent.hostNetwork"
+    "global.clusterAgentToken"
+    "global.clusterAgentTokenSecret"
+    "override.nodeAgent.containers.agent.env"
+    {
+      path = "global.localService.nameOverride";
+      reason = "out.dogstatsdHost, out.traceUrl, and the network policies of callers use the operator's default Service name.";
+      fix = "Remove global.localService.nameOverride from extraSpec. To change the \"<instance>-agent\" Service name prefix, rename this instance.";
+    }
   ];
 
   # Variables the package sets or the dependencies own, refused in the
@@ -594,21 +509,14 @@ in
           };
         secretChecksums = checksumOf "api-key" ak // checksumOf "cluster-agent-token" token;
 
-        # Refusals `kix.mergeGuarded` cannot word: each says what to do
-        # instead.
+        # Refusals that depend on a value, which `locked` cannot express.
         extra = config.extraSpec;
         envNames = component: map (e: e.name or null) (extra.override.${component}.env or [ ]);
         ownedEnvSet = builtins.filter (n: builtins.elem n ownedEnv) (
           envNames "nodeAgent" ++ envNames "clusterAgent"
         );
         _extraChecks =
-          if extra ? global && extra.global ? localService && extra.global.localService ? nameOverride then
-            scope.fail {
-              option = "extraSpec";
-              message = "extraSpec sets global.localService.nameOverride. out.dogstatsdHost, out.traceUrl, and generated caller network policies all target the operator's default Service \"${name}-agent\".";
-              fix = "Remove global.localService.nameOverride from extraSpec. To change the \"<instance>-agent\" Service name prefix, rename this instance.";
-            }
-          else if (extra.features.clusterChecks.useClusterChecksRunners or false) == true then
+          if (extra.features.clusterChecks.useClusterChecksRunners or false) == true then
             scope.fail {
               option = "extraSpec";
               message = "extraSpec sets features.clusterChecks.useClusterChecksRunners = true. This package creates no network policy for separate cluster check runner pods, which would block them from reaching Datadog or the Cluster Agent when network policies are enabled.";

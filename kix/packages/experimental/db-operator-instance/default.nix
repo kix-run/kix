@@ -259,16 +259,10 @@ in
         inherit scope;
         option = "extraSpec";
         locked = [
-          [ "engine" ]
-          [ "auth" ]
-          [
-            "endpoint"
-            "host"
-          ]
-          [
-            "endpoint"
-            "port"
-          ]
+          "engine"
+          "auth"
+          "endpoint.host"
+          "endpoint.port"
         ];
       } baseSpec config.extraSpec;
 

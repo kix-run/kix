@@ -320,18 +320,12 @@ in
         inherit scope;
         option = "extraSpec";
         locked = [
-          [ "instance" ]
-          [ "secretName" ]
-          [ "existingUser" ]
-          [
-            "credentials"
-            "templates"
-          ]
-          [ "secretsTemplates" ]
-          [
-            "postgres"
-            "extensions"
-          ]
+          "instance"
+          "secretName"
+          "existingUser"
+          "credentials.templates"
+          "secretsTemplates"
+          "postgres.extensions"
         ];
       } baseSpec config.extraSpec;
     in

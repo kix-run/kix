@@ -434,8 +434,8 @@ in
                 inherit scope;
                 option = "service.spec";
                 locked = [
-                  [ "selector" ]
-                  [ "ports" ]
+                  "selector"
+                  "ports"
                 ];
               }
               {

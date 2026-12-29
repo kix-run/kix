@@ -331,36 +331,16 @@ in
               # The replica count is the quorum, the pod template carries
               # the image and the spread, the volume has its option.
               locked = [
-                [
-                  "configuration"
-                  "clusters"
-                ]
-                [
-                  "templates"
-                  "podTemplates"
-                ]
+                "configuration.clusters"
+                "templates.podTemplates"
                 # A pod template named elsewhere, a host template, or a
                 # ClickHouseInstallationTemplate could give the pods a
                 # template without the spread.
-                [
-                  "defaults"
-                  "templates"
-                  "podTemplate"
-                ]
-                [
-                  "defaults"
-                  "templates"
-                  "hostTemplate"
-                ]
-                [
-                  "templates"
-                  "hostTemplates"
-                ]
-                [ "useTemplates" ]
-                [
-                  "templates"
-                  "volumeClaimTemplates"
-                ]
+                "defaults.templates.podTemplate"
+                "defaults.templates.hostTemplate"
+                "templates.hostTemplates"
+                "useTemplates"
+                "templates.volumeClaimTemplates"
                 [
                   "configuration"
                   "settings"

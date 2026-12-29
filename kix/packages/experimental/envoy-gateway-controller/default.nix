@@ -251,41 +251,16 @@ let
   # Paths of the EnvoyGateway configuration that the package writes or that
   # the roles and policies depend on.
   lockedSettings = [
-    [ "gateway" ]
-    [
-      "provider"
-      "type"
-    ]
-    [
-      "provider"
-      "kubernetes"
-      "deploy"
-    ]
-    [
-      "provider"
-      "kubernetes"
-      "watch"
-    ]
-    [
-      "provider"
-      "kubernetes"
-      "shutdownManager"
-    ]
-    [
-      "provider"
-      "kubernetes"
-      "rateLimitDeployment"
-      "container"
-      "image"
-    ]
-    [
-      "provider"
-      "kubernetes"
-      "proxyTopologyInjector"
-    ]
+    "gateway"
+    "provider.type"
+    "provider.kubernetes.deploy"
+    "provider.kubernetes.watch"
+    "provider.kubernetes.shutdownManager"
+    "provider.kubernetes.rateLimitDeployment.container.image"
+    "provider.kubernetes.proxyTopologyInjector"
     # A default EnvoyProxy would sit beside the one each Gateway names;
     # set proxySpec on the envoy-gateway instance instead.
-    [ "envoyProxy" ]
+    "envoyProxy"
   ];
 in
 {

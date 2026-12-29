@@ -367,28 +367,18 @@ in
           };
         };
 
-        lockedPaths = lib.mapAttrsToList (path: reason: {
-          inherit path reason;
-          set = lib.hasAttrByPath (lib.splitString "." path) config.settings;
-        }) lockedSettings;
-        lockedSet = builtins.filter (l: l.set) lockedPaths;
-
         refusals =
-          map (l: "settings sets ${l.path}, which the package owns: ${l.reason}.") lockedSet
-          ++
-            map
-              (
-                o:
-                "settings sets ${o}.enabled, which the package does not support: ${unsupportedOutputs.${o}} Collect the JSON alerts from stdout with the cluster's log pipeline."
+          map
+            (
+              o:
+              "settings sets ${o}.enabled, which the package does not support: ${unsupportedOutputs.${o}} Collect the JSON alerts from stdout with the cluster's log pipeline."
+            )
+            (
+              builtins.filter (o: (config.settings.${o}.enabled or false) == true) (
+                builtins.attrNames unsupportedOutputs
               )
-              (
-                builtins.filter (o: (config.settings.${o}.enabled or false) == true) (
-                  builtins.attrNames unsupportedOutputs
-                )
-              );
+            );
 
-        # A locked path whose ancestor settings replaces is refused by
-        # mergeGuarded.
         falcoConfig =
           if refusals != [ ] then
             scope.fail {
@@ -398,7 +388,10 @@ in
             kix.mergeGuarded {
               inherit scope;
               option = "settings";
-              locked = map (l: lib.splitString "." l.path) lockedPaths;
+              locked = lib.mapAttrsToList (path: reason: {
+                inherit path;
+                reason = "${reason}.";
+              }) lockedSettings;
             } builtinSettings config.settings;
 
         probe =
