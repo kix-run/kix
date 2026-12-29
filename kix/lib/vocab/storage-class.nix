@@ -120,7 +120,7 @@ in
     if chosen != null then
       chosen
     else if storageClasses != null then
-      storageClasses.out.storageClassName
+      storageClasses.out.storageClassName or null
     else
       null;
 

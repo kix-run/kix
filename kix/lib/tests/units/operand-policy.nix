@@ -25,7 +25,8 @@ let
                 };
             };
           };
-          name = "pods";
+          # A name taken from a resource carries that resource's context.
+          name = builtins.appendContext "pods" (builtins.getContext "${./operand-policy.nix}");
           operandOf = null;
           selector.app = "pods";
         }

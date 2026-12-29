@@ -10,6 +10,6 @@
   checksums =
     entries:
     lib.mapAttrs' (key: entry: lib.nameValuePair "checksum/${key}" entry.out.contentHash) (
-      lib.filterAttrs (_: entry: entry != null && entry.out.contentHash or null != null) entries
+      lib.filterAttrs (_: entry: entry != null && entry.out ? contentHash) entries
     );
 }

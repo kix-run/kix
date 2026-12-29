@@ -200,6 +200,7 @@ in
       "fast"
       null
     ]
+    && kixlib.storage.classNameFor null { out = { }; } == null
     || throw "classNameFor: ${builtins.toJSON names}";
 
   # One class and no annotation: consumers get it, and the manifest holds

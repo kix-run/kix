@@ -95,7 +95,9 @@ let
             egressRules = [ ];
           }
         else
-          scope.networkPolicyEnforcer.netpol.translateIntentRules { intents.${name} = allIntents; };
+          scope.networkPolicyEnforcer.netpol.translateIntentRules {
+            intents.${builtins.unsafeDiscardStringContext name} = allIntents;
+          };
       labels.${kixKeys.policyType} = "operator-managed-workload";
       # The name carries no string context. With it the policy would wait
       # for the operand's resource to be ready, and the operand's pods can
