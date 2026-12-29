@@ -207,13 +207,17 @@ let
           netpolOn
           { instances.apps.web.package = scrapedApp; }
         ]
-        ++ lib.optional (defaultRules != null) {
-          namespaces.kube-system = { };
-          instances.monitoring.default-rules = {
-            package = import ../../../packages/experimental/prometheus-default-rules;
-            config = defaultRules;
-          };
-        };
+        ++ lib.optional (defaultRules != null) (
+          { ref, ... }:
+          {
+            namespaces.kube-system = { };
+            instances.monitoring.default-rules = {
+              package = import ../../../packages/experimental/prometheus-default-rules;
+              deps.prometheusOperator = ref.monitoring.vm-operator;
+              config = defaultRules;
+            };
+          }
+        );
       }
     );
   cnps = cluster: ofKind "CiliumNetworkPolicy" (manifests cluster);

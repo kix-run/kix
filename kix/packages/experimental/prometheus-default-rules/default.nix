@@ -9,7 +9,7 @@
 # kube-system gets a headless "bridge" Service there that selects them (or,
 # with `monitors.<component>.endpoints`, lists fixed addresses), because a
 # ServiceMonitor selects Services. The kubelet monitor reads the Service the
-# operator maintains (`prometheus.out.kubeletService`). With the
+# operator maintains (`prometheusOperator.out.kubeletService`). With the
 # VictoriaMetrics operator, VMNodeScrapes read the kubelets instead.
 #
 # The rules name their targets by `job` label, the name of the scraped
@@ -22,9 +22,10 @@
 # `kube-state-metrics` and `node-exporter`.
 #
 # Dependencies:
-#   prometheus (required)          the operator, whose builders make the
-#                                  rules and monitors: prometheus-operator
-#                                  or victoria-metrics-operator.
+#   prometheusOperator (required)  the operator, whose builders make the
+#                                  rules and monitors: prometheus-operator,
+#                                  or victoria-metrics-operator when you name
+#                                  it here.
 #   kubeStateMetrics, nodeExporter, prometheusServer, alertmanager
 #                                  (optional) the scrape targets the rules
 #                                  name.
@@ -432,17 +433,12 @@ in
     // lib.mapAttrs bridgedOptions bridged;
   };
 
-  deps.prometheus.renamedFrom = {
-    name = "prometheusOperator";
-    id = "K3667";
-  };
-
   build = [
     (
       {
         self,
         config,
-        prometheus,
+        prometheusOperator,
         kubeStateMetrics ? null,
         nodeExporter ? null,
         prometheusServer ? null,
@@ -451,10 +447,10 @@ in
         ...
       }:
       let
-        mkRule = prometheus.out.mkPrometheusRule scope;
-        mkMonitor = prometheus.out.mkServiceMonitor scope;
-        isPrometheusOperator = prometheus.out ? kubeletService;
-        isVictoriaMetrics = prometheus.out ? mkVMRule;
+        mkRule = prometheusOperator.out.mkPrometheusRule scope;
+        mkMonitor = prometheusOperator.out.mkServiceMonitor scope;
+        isPrometheusOperator = prometheusOperator.out ? kubeletService;
+        isVictoriaMetrics = prometheusOperator.out ? mkVMRule;
         kubeSystem = scope.forNamespace "kube-system";
 
         # Rule text names Services by plain strings; the values below
@@ -492,7 +488,7 @@ in
                 ''job=\"${jobOf kubeStateMetrics "kube-state-metrics"}\"''
                 ''job=\"${jobOf nodeExporter "node-exporter"}\"''
               ]
-              ++ lib.optional isPrometheusOperator (jobInNamespace prometheus)
+              ++ lib.optional isPrometheusOperator (jobInNamespace prometheusOperator)
               ++ lib.optional promTarget (jobInNamespace prometheusServer)
               ++ lib.optional amTarget (jobInNamespace alertmanager)
             );
@@ -666,7 +662,7 @@ in
         kubeletMonitors =
           if isPrometheusOperator then
             let
-              kubelet = prometheus.out.kubeletService;
+              kubelet = prometheusOperator.out.kubeletService;
               endpointAt =
                 path:
                 endpointFor "kubelet" (
@@ -703,14 +699,14 @@ in
                 };
               };
             }
-          else if prometheus.out ? mkVMNodeScrape then
+          else if prometheusOperator.out ? mkVMNodeScrape then
             # The VictoriaMetrics operator keeps no such Service. A
             # VMNodeScrape reads one path of every node, and gets the labels
             # the rules expect of the Service's targets.
             lib.mapAttrs' (
               path: particular:
               lib.nameValuePair "monitor-kubelet-${path}" (
-                prometheus.out.mkVMNodeScrape scope {
+                prometheusOperator.out.mkVMNodeScrape scope {
                   name = "${name}-kubelet-${path}";
                   spec = renameEndpoint (
                     endpointFor "kubelet" (
@@ -733,9 +729,9 @@ in
           else
             scope.fail {
               option = "monitors.kubelet.enabled";
-              dependency = "prometheus";
-              message = "monitors.kubelet needs the kubelet Service that prometheus-operator keeps, or the VMNodeScrape of victoria-metrics-operator, and deps.prometheus gives neither.";
-              fix = "Set monitors.kubelet.enabled = false when something else scrapes the kubelets, or point deps.prometheus at the operator's own instance.";
+              dependency = "prometheusOperator";
+              message = "monitors.kubelet needs the kubelet Service that prometheus-operator keeps, or the VMNodeScrape of victoria-metrics-operator, and deps.prometheusOperator gives neither.";
+              fix = "Set monitors.kubelet.enabled = false when something else scrapes the kubelets, or point deps.prometheusOperator at the operator's own instance.";
             };
       in
       rules

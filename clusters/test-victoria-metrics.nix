@@ -125,77 +125,81 @@ kix.buildCluster {
   modules = [
     (approvals.cilium { })
     kix.flavors.kind
-    {
-      networkPolicy.enable = true;
+    (
+      { ref, ... }:
+      {
+        networkPolicy.enable = true;
 
-      # kind runs with the default CNI disabled, so the managed cilium
-      # instance fills the cni role.
-      cluster.roles.cni = {
-        binding = "absent";
-        provider = null;
-      };
-      instances.kube-system.cilium.package = packages.experimental.cilium;
+        # kind runs with the default CNI disabled, so the managed cilium
+        # instance fills the cni role.
+        cluster.roles.cni = {
+          binding = "absent";
+          provider = null;
+        };
+        instances.kube-system.cilium.package = packages.experimental.cilium;
 
-      namespaces.monitoring-system = { };
+        namespaces.monitoring-system = { };
 
-      instances.monitoring-system = {
-        vm-operator = {
-          package = packages.victoria-metrics-operator;
-        };
-        vm-cluster = {
-          package = packages.victoria-metrics-cluster;
-          # The rules test expects VMStorageReplicationLost and
-          # VMInsertIncompleteReplication, which render only with more
-          # nodes than copies and more than one copy.
-          config = {
-            replicationFactor = 2;
-            vmstorage.replicaCount = 3;
+        instances.monitoring-system = {
+          vm-operator = {
+            package = packages.victoria-metrics-operator;
           };
-        };
-        vm-agent = {
-          package = packages.victoria-metrics-agent;
-          # The post-deploy probe Job (kix.healthCheck).
-          config.healthCheck.enabled = true;
-        };
-        vm-alert = {
-          package = packages.victoria-metrics-alert;
-          config.healthCheck.enabled = true;
-          # VMAlertmanagerMembersInconsistent renders only with a pair.
-          config.alertmanager.replicaCount = 2;
-        };
-        grafana = {
-          package = packages.grafana;
-          # The auto-wired datasource is VictoriaMetrics, not Prometheus.
-          config.prometheusDatasource.name = "VictoriaMetrics";
-          # The rename path: drop the entry an older Grafana kept under the
-          # default name, which holds the same uid.
-          config.deleteDatasources = [ { name = "Prometheus"; } ];
-        };
-        # Test values only.
-        grafana-admin = {
-          package = packages.secret;
-          aliases = [ "grafanaAdmin" ];
-          config.stringData = {
-            admin-user = "admin";
-            admin-password = "test-only";
+          vm-cluster = {
+            package = packages.victoria-metrics-cluster;
+            # The rules test expects VMStorageReplicationLost and
+            # VMInsertIncompleteReplication, which render only with more
+            # nodes than copies and more than one copy.
+            config = {
+              replicationFactor = 2;
+              vmstorage.replicaCount = 3;
+            };
           };
-        };
-        scrape-consumer = {
-          package = scrapeConsumerPackage;
-        };
-        # The general Kubernetes alerts. kind binds the metrics of these four
-        # components to 127.0.0.1.
-        default-rules = {
-          package = packages.experimental.prometheus-default-rules;
-          config.monitors = {
-            etcd.enabled = false;
-            kubeControllerManager.enabled = false;
-            kubeProxy.enabled = false;
-            kubeScheduler.enabled = false;
+          vm-agent = {
+            package = packages.victoria-metrics-agent;
+            # The post-deploy probe Job (kix.healthCheck).
+            config.healthCheck.enabled = true;
           };
+          vm-alert = {
+            package = packages.victoria-metrics-alert;
+            config.healthCheck.enabled = true;
+            # VMAlertmanagerMembersInconsistent renders only with a pair.
+            config.alertmanager.replicaCount = 2;
+          };
+          grafana = {
+            package = packages.grafana;
+            # The auto-wired datasource is VictoriaMetrics, not Prometheus.
+            config.prometheusDatasource.name = "VictoriaMetrics";
+            # The rename path: drop the entry an older Grafana kept under the
+            # default name, which holds the same uid.
+            config.deleteDatasources = [ { name = "Prometheus"; } ];
+          };
+          # Test values only.
+          grafana-admin = {
+            package = packages.secret;
+            aliases = [ "grafanaAdmin" ];
+            config.stringData = {
+              admin-user = "admin";
+              admin-password = "test-only";
+            };
+          };
+          scrape-consumer = {
+            package = scrapeConsumerPackage;
+          };
+          # The general Kubernetes alerts. kind binds the metrics of these four
+          # components to 127.0.0.1.
+          default-rules = {
+            package = packages.experimental.prometheus-default-rules;
+            deps.prometheusOperator = ref.monitoring-system.vm-operator;
+            config.monitors = {
+              etcd.enabled = false;
+              kubeControllerManager.enabled = false;
+              kubeProxy.enabled = false;
+              kubeScheduler.enabled = false;
+            };
+          };
+          kube-state-metrics.package = packages.kube-state-metrics;
         };
-        kube-state-metrics.package = packages.kube-state-metrics;
-      };
-    }
+      }
+    )
   ];
 }

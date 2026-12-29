@@ -78,6 +78,7 @@ that does not start, a full volume, or a failed Job, add
 ```nix
 default-rules = {
   package = packages.experimental.prometheus-default-rules;
+  deps.prometheusOperator = ref.monitoring-system.vm-operator;
   # Turn off the components whose metrics the agent cannot reach.
   config.monitors = {
     etcd.enabled = false;
