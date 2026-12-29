@@ -233,8 +233,6 @@ in
         inherit name;
         requires = [
           cephCluster
-        ]
-        ++ builtins.filter (r: r != null) [
           self.gatewayIngress
           self.operatorEgress
         ];

@@ -271,7 +271,7 @@ in
         root = {
           resource = self.service;
           # The host agents are part of a ready instance too.
-          requires = builtins.filter (s: s != null) [
+          requires = [
             (self.hostAuthService or null)
             (self.auditService or null)
           ];

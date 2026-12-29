@@ -1136,15 +1136,13 @@ in
           requires = [
             self.mgrPool
           ]
-          ++ builtins.filter (r: r != null) (
-            [
-              self.dashboardService
-              self.internalPolicy
-              self.operatorEgress
-            ]
-            ++ builtins.attrValues self.nodeIngress
-            ++ builtins.attrValues self.apiServerEgress
-          );
+          ++ [
+            self.dashboardService
+            self.internalPolicy
+            self.operatorEgress
+          ]
+          ++ builtins.attrValues self.nodeIngress
+          ++ builtins.attrValues self.apiServerEgress;
           out = {
             clusterID = ns;
             inherit (config) dataDirHostPath;

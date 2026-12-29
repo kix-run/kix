@@ -456,8 +456,6 @@ in
         requires = [
           self.serviceAccount
           self.prometheus
-        ]
-        ++ builtins.filter (p: p != null) [
           self.serverEgress
           self.podDisruptionBudget
         ];

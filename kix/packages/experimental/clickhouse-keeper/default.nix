@@ -411,8 +411,6 @@ in
             resource = self.service;
             requires = [
               self.keeper
-            ]
-            ++ builtins.filter (p: p != null) [
               self.peerEgress
               self.peerIngress
             ];

@@ -141,8 +141,8 @@ root = {
 | `root` field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `resource` | resource | Required | Primary resource of the package. Must also be assigned to a named attribute in `build` (for example, `service = ...; root = self.service;`). |
-| `requires` | list of resources | `[ ]` | Additional resources that must be ready before the package instance is considered ready. |
-| `postHooks` | list of resources | `[ ]` | Post-deployment resources (such as `kix.healthCheck` jobs) that run after `root.resource` and `requires` are ready. |
+| `requires` | list of resources | `[ ]` | Additional resources that must be ready before the package instance is considered ready. An entry can be null, for a part that the package leaves out. Any other value that is not a resource fails the build with `[K1631]`. |
+| `postHooks` | list of resources | `[ ]` | Post-deployment resources (such as `kix.healthCheck` jobs) that run after `root.resource` and `requires` are ready. Takes the same entries as `requires`. |
 | `out` | attrset | `{ }` | Extra fields merged onto `root.resource.out` and promoted to the top level of the dependency object passed to consumers. |
 
 Every resource defined in `build` must be reachable from `root.resource`, `root.requires`, or `root.postHooks` (either because `root` depends on it through `.out` string context or `requires`, or because it depends on a reachable resource such as an RBAC `RoleBinding` referencing a reachable `ServiceAccount`). Resources that are disconnected from `root` emit an orphaned-resource warning during evaluation.

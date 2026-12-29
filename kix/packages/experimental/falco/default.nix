@@ -598,7 +598,7 @@ in
 
         root = {
           resource = self.daemonset;
-          requires = builtins.filter (p: p != null) [
+          requires = [
             self.metricsService
           ];
           out.version = kix.image.version config.image;

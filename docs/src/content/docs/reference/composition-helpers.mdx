@@ -625,7 +625,7 @@ build = { self, scope, kix, ... }: {
   };
   root = {
     resource = self.cluster;
-    requires = builtins.filter (p: p != null) [ self.replicasEgress ];
+    requires = [ self.replicasEgress ];
   };
 };
 ```

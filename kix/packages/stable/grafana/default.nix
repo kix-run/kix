@@ -729,8 +729,6 @@ in
             self.configMap
             self.datasourcesConfigMap
             self.deployment
-          ]
-          ++ builtins.filter (p: p != null) [
             self.scDashboardProvider
           ];
         };

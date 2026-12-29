@@ -775,7 +775,7 @@ in
           # is Ready only once Traefik has programmed it.
           root = {
             resource = self.deployment;
-            requires = builtins.filter (r: r != null) [
+            requires = [
               self.gateway
             ];
             out = kix.contracts.gateway.check scope {

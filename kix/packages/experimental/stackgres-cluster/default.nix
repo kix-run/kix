@@ -662,8 +662,6 @@ in
               self.instanceProfile
               self.postgresConfig
               self.postgresService
-            ]
-            ++ builtins.filter (r: r != null) [
               self.poolingConfig
               self.scripts
               self.operandEgress

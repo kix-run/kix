@@ -709,8 +709,6 @@ in
           requires = [
             self.client
             self.defaultUser
-          ]
-          ++ builtins.filter (r: r != null) [
             self.podDisruptionBudget
             self.operandEgress
             self.operandIngress

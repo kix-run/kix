@@ -755,8 +755,6 @@ in
           resource = self.deployment;
           requires = [
             self.webhookService
-          ]
-          ++ builtins.filter (r: r != null) [
             self.metricsService
           ];
           postHooks = [ self.webhookCheck ];

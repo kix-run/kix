@@ -248,8 +248,6 @@ in
     # monitoring parts keeps them referenced from root.
     requires = [
       self.backupStorageLocation
-    ]
-    ++ builtins.filter (part: part != null) [
       self.dataPathEgress
       self.service
       self.nodeAgentService

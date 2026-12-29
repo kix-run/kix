@@ -400,8 +400,6 @@ in
         resource = self.pooler;
         requires = [
           self.service
-        ]
-        ++ builtins.filter (r: r != null) [
           self.poolerEgress
           self.instanceIngress
         ];

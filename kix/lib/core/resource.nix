@@ -39,10 +39,25 @@ rec {
   orderTarget =
     dep: if builtins.isAttrs dep && (dep._type or "") == "k8s-instance" then dep._deployRoot else dep;
 
-  # Return the resources that the entries of a `requires` or `extraDeps` list
-  # stand for. Kix skips the other entries, such as strings.
+  # Return the resources that the entries of `deps` stand for. `list` names
+  # the list in errors, such as "`requires` of Job 'migrate'". An entry may be
+  # null, for a part that the package leaves out.
   resourcesIn =
-    deps: builtins.filter (dep: builtins.isAttrs dep && dep ? outPath) (map orderTarget deps);
+    { fail, list }:
+    deps:
+    map (
+      dep:
+      if builtins.isAttrs dep && dep ? outPath then
+        dep
+      else
+        fail {
+          id = "K1631";
+          message = "${list} contains a ${
+            if builtins.isAttrs dep then "set that is not a resource" else builtins.typeOf dep
+          }.";
+          fix = "List resources and dependencies, such as `self.deployment`. An entry can also be null.";
+        }
+    ) (builtins.filter (dep: dep != null) (map orderTarget deps));
 
   facts = import ./facts.nix { inherit lib; };
 
@@ -523,21 +538,28 @@ rec {
       ) (builtins.attrNames (builtins.getContext manifestJson));
       implicitEntries = map extractStoreHash implicitCtxPaths;
 
+      listed =
+        argument:
+        resourcesIn {
+          inherit fail;
+          list = "`${argument}` of ${kind} '${name}'";
+        };
+
       # A custom resource's controllers are in `requires` too. Their entries
       # say `controller:` instead of `requires:`, so the deploy can name the
       # controller when the resource's delete does not finish.
       controllerHashes = map extractStoreHash (
-        resourcesIn (if _crd == null then [ ] else _crd.controllers or [ ])
+        listed "controllers" (if _crd == null then [ ] else _crd.controllers or [ ])
       );
       controllerEntries = map (hash: "controller:${hash}") controllerHashes;
-      requiresResources = resourcesIn requires;
+      requiresResources = listed "requires" requires;
       requiresEntries = map (hash: "requires:${hash}") (
         builtins.filter (hash: !(builtins.elem hash controllerHashes)) (
           map extractStoreHash requiresResources
         )
       );
 
-      extraResources = resourcesIn extraDeps;
+      extraResources = listed "extraDeps" extraDeps;
       extraEntries = map (dep: "extra:${extractStoreHash dep}") extraResources;
 
       depEntries = implicitEntries ++ requiresEntries ++ controllerEntries ++ extraEntries;
