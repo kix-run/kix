@@ -95,7 +95,7 @@ rewrites the later ones.
   unchanged. A field it cannot honour means a different alias, not a `null`
   (`discussions/148_clickhouse_packages_plan.md:39`).
 - CRDs: vendor or `mkCRDRef` markers (crd-vendoring skill §1). An operator
-  with admission webhooks lists a webhook-check Job in `crRequires` on every
+  with admission webhooks builds a webhook-check Job with `kix.webhookCheck` and lists it in `crRequires` on every
   `scope.mkCRD` or `scope.mkCRDRef` call for the kinds those webhooks admit (C21). Every CRD declaration
   must set `holdsData` (omitting it fails the build with `[K0951]`): use `true` when deleting a custom
   resource loses data stored nowhere else (such as a database, storage pool, or volume), and `false`
@@ -771,6 +771,7 @@ A change elsewhere in the graph, such as a namespace label, does not run it.
 | `kix.targetDownExpr` for the alert that no target answers | coredns, `CoreDNSDown`; `envoy-gateway/alerts.nix` (`job` labels) |
 | `kix.reconcileErrorsAlert` for an operator | cnpg-operator:936; victoria-metrics-operator:358 (`job` labels) |
 | `kix.healthCheck` with a script file | victoria-metrics-agent:364-381 |
+| `kix.webhookCheck` | the last build entry but one of cnpg-operator |
 | Checksum annotations from `out.contentHash`, `enableServiceLinks = false` | metabase:300-313 |
 | Facade: consumer-namespace Secret, server-namespace Job | clickhouse-database:1-37; stackgres-database |
 | Facade resources in the server's namespace named with the consumer's namespace | clickhouse-database:318 (`serverSideName`) |

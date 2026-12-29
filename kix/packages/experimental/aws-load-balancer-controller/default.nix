@@ -358,12 +358,7 @@ in
       };
     };
 
-    webhookCheck.image = kix.options.image {
-      repository = "registry.k8s.io/kubectl";
-      tag = "v1.37.1";
-      digest = "sha256:b7cab618e281b1ee7484e7b706a96e2135fbb6e072c2a573a7dab4e87d7f2385";
-      description = "Image of the webhook-check Job. Its entrypoint must be kubectl.";
-    };
+    webhookCheck = kix.options.webhookCheck;
 
     metrics = kix.options.monitor;
   };
@@ -580,19 +575,6 @@ in
         # cainjector reads the Certificate named here and writes its CA into
         # every entry's caBundle.
         injectCa."cert-manager.io/inject-ca-from" = "${ns}/${certificateName}";
-
-        # A dry-run create of an IngressClassParams succeeds only when the API
-        # server can call the webhook and trusts its certificate. kubectl
-        # exits non-zero otherwise, and the Job tries again.
-        checkName = "${name}-webhook-check";
-        checkLabels."app.kubernetes.io/name" = checkName;
-        checkFile = "ingressclassparams.json";
-        checkObject = builtins.toJSON {
-          apiVersion = "elbv2.k8s.aws/v1beta1";
-          kind = "IngressClassParams";
-          metadata.generateName = "${checkName}-";
-          spec = { };
-        };
 
         probe = path: {
           httpGet = {
@@ -888,131 +870,6 @@ in
           };
         };
 
-        webhookCheckServiceAccount = scope.mkResource {
-          apiVersion = "v1";
-          kind = "ServiceAccount";
-          name = checkName;
-          labels = checkLabels;
-          extra.automountServiceAccountToken = true;
-        };
-
-        # A dry-run create needs the create verb. The API server stores
-        # nothing.
-        webhookCheckRole = mkClusterRoleSet scope {
-          subjects = [
-            {
-              kind = "ServiceAccount";
-              name = self.webhookCheckServiceAccount.out.name;
-              namespace = ns;
-            }
-          ];
-          labels = checkLabels;
-          roles.${checkName} = scope.rbac.grant [
-            (scope.rbac.allow [
-              "create"
-            ] (scope.rbac.group "elbv2.k8s.aws" [ "ingressclassparams" ]).ingressclassparams)
-          ];
-        };
-
-        webhookCheckManifest = scope.mkResource {
-          apiVersion = "v1";
-          kind = "ConfigMap";
-          name = checkName;
-          labels = checkLabels;
-          data.${checkFile} = checkObject;
-        };
-
-        webhookCheckMount = kix.mount.configMap self.webhookCheckManifest {
-          mountPath = "/check";
-          readOnly = true;
-        };
-
-        webhookCheck =
-          {
-            name = checkName;
-            labels = checkLabels;
-            requires = builtins.attrValues self.webhookCheckRole;
-            spec = {
-              # The kubelet restarts the container with a growing delay (10 s
-              # doubling to 5 min), so eight attempts span about 15 minutes.
-              backoffLimit = 8;
-              template = {
-                metadata = {
-                  labels = checkLabels;
-                  # The Job runs again when the webhook, or what serves it,
-                  # changes.
-                  annotations = {
-                    "checksum/controller" = self.deployment.out.contentHash;
-                    "checksum/webhook-service" = self.webhookService.out.contentHash;
-                    "checksum/mutating-webhook" = self.mutatingWebhook.out.contentHash;
-                    "checksum/validating-webhook" = self.validatingWebhook.out.contentHash;
-                    "checksum/crd" = self.crds.ingressClassParams.out.contentHash;
-                  };
-                };
-                spec = {
-                  restartPolicy = "OnFailure";
-                  serviceAccount = self.webhookCheckServiceAccount;
-                  enableServiceLinks = false;
-                  # The image's default user is root; kubectl needs none.
-                  securityContext = {
-                    runAsNonRoot = true;
-                    runAsUser = uid;
-                    runAsGroup = uid;
-                    seccompProfile.type = "RuntimeDefault";
-                  };
-                  containers = [
-                    {
-                      name = "webhook-check";
-                      image = kix.image.ref config.webhookCheck.image;
-                      args = [
-                        "create"
-                        "--dry-run=server"
-                        "--output=name"
-                        "--filename=/check/${checkFile}"
-                      ];
-                      # kubectl writes its discovery cache under $HOME.
-                      env = [
-                        {
-                          name = "HOME";
-                          value = "/tmp";
-                        }
-                      ];
-                      securityContext = {
-                        allowPrivilegeEscalation = false;
-                        capabilities.drop = [ "ALL" ];
-                        readOnlyRootFilesystem = true;
-                      };
-                      resources = {
-                        requests = {
-                          cpu = "10m";
-                          memory = "32Mi";
-                        };
-                        limits = {
-                          cpu = "200m";
-                          memory = "128Mi";
-                        };
-                      };
-                      volumeMounts = [
-                        {
-                          name = "tmp";
-                          mountPath = "/tmp";
-                        }
-                      ];
-                    }
-                  ];
-                  volumes = [
-                    {
-                      name = "tmp";
-                      emptyDir = { };
-                    }
-                  ];
-                };
-              };
-            };
-          }
-          |> kix.withMounts [ self.webhookCheckMount ]
-          |> scope.mkJob;
-
         ingressClassParams = scope.mkCR self.crds.ingressClassParams {
           inherit (config.ingressClass) name;
           spec = config.ingressClass.params;
@@ -1121,6 +978,25 @@ in
         };
       }
     )
+
+    (kix.webhookCheck {
+      objects =
+        { self, ... }:
+        [
+          {
+            crd = self.crds.ingressClassParams;
+            spec = { };
+          }
+        ];
+      rerunOn =
+        { self, ... }:
+        {
+          controller = self.deployment;
+          webhook-service = self.webhookService;
+          mutating-webhook = self.mutatingWebhook;
+          validating-webhook = self.validatingWebhook;
+        };
+    })
 
     # DI passes a build function only the arguments its formals name, so
     # the wrapper names every argument kix.monitor reads.

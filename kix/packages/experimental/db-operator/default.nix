@@ -321,12 +321,7 @@ in
       };
     };
 
-    webhookCheck.image = kix.options.image {
-      repository = "registry.k8s.io/kubectl";
-      tag = "v1.37.1";
-      digest = "sha256:b7cab618e281b1ee7484e7b706a96e2135fbb6e072c2a573a7dab4e87d7f2385";
-      description = "Container image for the `webhook-check` Job that verifies the admission webhook during deploy. Its entrypoint must be `kubectl`.";
-    };
+    webhookCheck = kix.options.webhookCheck;
   };
 
   build = [
@@ -464,30 +459,6 @@ in
         # cainjector reads the Certificate named here and writes its CA into
         # every entry's caBundle.
         injectCa."cert-manager.io/inject-ca-from" = "${ns}/${certificateName}";
-
-        # The webhook check. A dry-run create of a Database succeeds only
-        # when the API server can call the webhook server and trusts its
-        # certificate. kubectl exits non-zero otherwise, and the Job retries.
-        # The webhooks do not look the DbInstance up, so the one named here
-        # need not exist.
-        checkName = "${name}-webhook-check";
-        checkLabels."app.kubernetes.io/name" = checkName;
-        checkFile = "database.json";
-        checkDatabase = builtins.toJSON {
-          apiVersion = "${group}/v1beta1";
-          kind = "Database";
-          # A fixed name fails the dry-run when a Database of that name
-          # exists.
-          metadata = {
-            generateName = "${checkName}-";
-            namespace = ns;
-          };
-          spec = {
-            secretName = checkName;
-            instance = checkName;
-            deletionProtected = true;
-          };
-        };
 
         config' = lib.recursiveUpdate {
           databaseAwareness = true;
@@ -780,134 +751,6 @@ in
           };
         };
 
-        webhookCheckServiceAccount = scope.mkResource {
-          apiVersion = "v1";
-          kind = "ServiceAccount";
-          name = checkName;
-          labels = checkLabels;
-          extra.automountServiceAccountToken = true;
-        };
-
-        # A dry-run create needs the create verb; the API server persists
-        # nothing.
-        webhookCheckRole = scope.rbac.mkRoleSet scope {
-          subjects = [
-            {
-              kind = "ServiceAccount";
-              name = self.webhookCheckServiceAccount.out.name;
-              namespace = ns;
-            }
-          ];
-          labels = checkLabels;
-          roles.${checkName} = scope.rbac.grant [
-            (scope.rbac.allow [ "create" ] (scope.rbac.group group [ "databases" ]).databases)
-          ];
-        };
-
-        webhookCheckManifest = scope.mkResource {
-          apiVersion = "v1";
-          kind = "ConfigMap";
-          name = checkName;
-          labels = checkLabels;
-          data.${checkFile} = checkDatabase;
-        };
-
-        webhookCheckMount = kix.mount.configMap self.webhookCheckManifest {
-          mountPath = "/check";
-          readOnly = true;
-        };
-
-        webhookCheck =
-          {
-            name = checkName;
-            labels = checkLabels;
-            # The checksum annotations put the content of the webhook
-            # configurations and of what serves them into the Job's own
-            # content, so the check runs again when any of them changes.
-            requires = builtins.attrValues self.webhookCheckRole;
-            spec = {
-              # The kubelet restarts the container with a growing delay (10 s
-              # doubling to 5 min), so eight attempts span about 15 minutes.
-              backoffLimit = 8;
-              template = {
-                metadata = {
-                  labels = checkLabels;
-                  annotations = {
-                    "checksum/webhook" = self.webhookDeployment.out.contentHash;
-                    "checksum/webhook-service" = self.webhookService.out.contentHash;
-                    "checksum/mutating-webhook" = self.mutatingWebhook.out.contentHash;
-                    "checksum/validating-webhook" = self.validatingWebhook.out.contentHash;
-                    "checksum/crd" = self.crds.databases.out.contentHash;
-                  };
-                };
-                spec = {
-                  restartPolicy = "OnFailure";
-                  serviceAccount = self.webhookCheckServiceAccount;
-                  enableServiceLinks = false;
-                  # The image's default user is root; kubectl needs none.
-                  securityContext = {
-                    runAsNonRoot = true;
-                    runAsUser = 65532;
-                    runAsGroup = 65532;
-                    seccompProfile.type = "RuntimeDefault";
-                  };
-                  containers = [
-                    (
-                      {
-                        name = "webhook-check";
-                        image = kix.image.ref config.webhookCheck.image;
-                        args = [
-                          "create"
-                          "--dry-run=server"
-                          "--output=name"
-                          "--filename=/check/${checkFile}"
-                        ];
-                        # kubectl writes its discovery cache under $HOME.
-                        env = [
-                          {
-                            name = "HOME";
-                            value = "/tmp";
-                          }
-                        ];
-                        securityContext = containerSecurityContext;
-                        # A ResourceQuota on requests or limits refuses a pod
-                        # that does not set them, and every custom resource
-                        # of the package's kinds waits on this Job.
-                        resources = {
-                          requests = {
-                            cpu = "10m";
-                            memory = "32Mi";
-                          };
-                          limits = {
-                            cpu = "200m";
-                            memory = "128Mi";
-                          };
-                        };
-                        volumeMounts = [
-                          {
-                            name = "tmp";
-                            mountPath = "/tmp";
-                          }
-                        ];
-                      }
-                      // lib.optionalAttrs (config.webhookCheck.image.pullPolicy != null) {
-                        imagePullPolicy = config.webhookCheck.image.pullPolicy;
-                      }
-                    )
-                  ];
-                  volumes = [
-                    {
-                      name = "tmp";
-                      emptyDir = { };
-                    }
-                  ];
-                };
-              };
-            };
-          }
-          |> kix.withMounts [ self.webhookCheckMount ]
-          |> scope.mkJob;
-
         root = {
           resource = self.deployment;
           requires = [
@@ -930,6 +773,31 @@ in
         };
       }
     )
+
+    # The webhooks do not look the DbInstance up, so the one named here need
+    # not exist.
+    (kix.webhookCheck {
+      objects =
+        { self, ... }:
+        [
+          {
+            crd = self.crds.databases;
+            spec = {
+              secretName = "${name}-webhook-check";
+              instance = "${name}-webhook-check";
+              deletionProtected = true;
+            };
+          }
+        ];
+      rerunOn =
+        { self, ... }:
+        {
+          webhook = self.webhookDeployment;
+          webhook-service = self.webhookService;
+          mutating-webhook = self.mutatingWebhook;
+          validating-webhook = self.validatingWebhook;
+        };
+    })
 
     # DI passes a build function only the arguments its formals name, so
     # the wrapper names every argument kix.monitor reads.

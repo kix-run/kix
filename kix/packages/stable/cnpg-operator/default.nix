@@ -276,12 +276,7 @@ in
       };
     };
 
-    webhookCheck.image = kix.options.image {
-      repository = "registry.k8s.io/kubectl";
-      tag = "v1.37.1";
-      digest = "sha256:b7cab618e281b1ee7484e7b706a96e2135fbb6e072c2a573a7dab4e87d7f2385";
-      description = "Image of the webhook-check Job. Its entrypoint must be kubectl.";
-    };
+    webhookCheck = kix.options.webhookCheck;
 
     metrics = kix.options.monitor;
 
@@ -349,10 +344,7 @@ in
         );
 
         inherit (scope.rbac)
-          allow
-          grant
           mkClusterRoleSet
-          mkRoleSet
           ;
 
         subjects = [
@@ -394,27 +386,6 @@ in
             ];
             sideEffects = "None";
           };
-
-        # The webhook check. With both configurations in place from the start,
-        # a dry-run create of a Cluster succeeds only when the API server can
-        # call both Cluster webhooks and trusts the operator's certificate.
-        # kubectl exits non-zero otherwise, and the Job retries.
-        checkName = "${name}-webhook-check";
-        checkLabels."app.kubernetes.io/name" = checkName;
-        checkFile = "cluster.json";
-        checkCluster = builtins.toJSON {
-          apiVersion = "${group}/v1";
-          kind = "Cluster";
-          # A fixed name fails the dry-run when a Cluster of that name exists.
-          metadata = {
-            generateName = "${checkName}-";
-            namespace = ns;
-          };
-          spec = {
-            instances = 1;
-            storage.size = "1Gi";
-          };
-        };
 
         # Every custom resource of a gated kind waits for the webhook check.
         checked = [ self.webhookCheck ];
@@ -757,139 +728,6 @@ in
           };
         };
 
-        webhookCheckServiceAccount = scope.mkResource {
-          apiVersion = "v1";
-          kind = "ServiceAccount";
-          name = checkName;
-          labels = checkLabels;
-          extra.automountServiceAccountToken = true;
-        };
-
-        # A dry-run create needs the create verb; the API server persists
-        # nothing.
-        webhookCheckRole = mkRoleSet scope {
-          subjects = [
-            {
-              kind = "ServiceAccount";
-              name = self.webhookCheckServiceAccount.out.name;
-              namespace = ns;
-            }
-          ];
-          labels = checkLabels;
-          roles.${checkName} = grant [
-            (allow [ "create" ] (scope.rbac.group group [ "clusters" ]).clusters)
-          ];
-        };
-
-        webhookCheckManifest = scope.mkResource {
-          apiVersion = "v1";
-          kind = "ConfigMap";
-          name = checkName;
-          labels = checkLabels;
-          data.${checkFile} = checkCluster;
-        };
-
-        webhookCheckMount = kix.mount.configMap self.webhookCheckManifest {
-          mountPath = "/check";
-          readOnly = true;
-        };
-
-        webhookCheck =
-          {
-            name = checkName;
-            labels = checkLabels;
-            # A Job's pod template is immutable, so the deploy replaces the
-            # Job when its own content changes. The checksum annotations below
-            # put the content of the webhook and of what serves it into that
-            # content, so the check runs again when any of them changes.
-            requires = builtins.attrValues self.webhookCheckRole;
-            spec = {
-              # The kubelet restarts the container with a growing delay (10 s
-              # doubling to 5 min), so eight attempts span about 15 minutes.
-              backoffLimit = 8;
-              template = {
-                metadata = {
-                  labels = checkLabels;
-                  annotations = {
-                    "checksum/operator" = self.operatorDeployment.out.contentHash;
-                    "checksum/webhook-service" = self.webhookService.out.contentHash;
-                    "checksum/mutating-webhook" = self.mutatingWebhook.out.contentHash;
-                    "checksum/validating-webhook" = self.validatingWebhook.out.contentHash;
-                    "checksum/crd" = self.crds.clusters.out.contentHash;
-                  };
-                };
-                spec = {
-                  restartPolicy = "OnFailure";
-                  serviceAccount = self.webhookCheckServiceAccount;
-                  enableServiceLinks = false;
-                  # The image's default user is root; kubectl needs none.
-                  securityContext = {
-                    runAsNonRoot = true;
-                    runAsUser = 65532;
-                    runAsGroup = 65532;
-                    seccompProfile.type = "RuntimeDefault";
-                  };
-                  containers = [
-                    (
-                      {
-                        name = "webhook-check";
-                        image = kix.image.ref config.webhookCheck.image;
-                        args = [
-                          "create"
-                          "--dry-run=server"
-                          "--output=name"
-                          "--filename=/check/${checkFile}"
-                        ];
-                        # kubectl writes its discovery cache under $HOME.
-                        env = [
-                          {
-                            name = "HOME";
-                            value = "/tmp";
-                          }
-                        ];
-                        securityContext = {
-                          allowPrivilegeEscalation = false;
-                          capabilities.drop = [ "ALL" ];
-                          readOnlyRootFilesystem = true;
-                        };
-                        # A ResourceQuota on requests or limits refuses a pod
-                        # that does not set them, and every CloudNativePG
-                        # custom resource waits on this Job.
-                        resources = {
-                          requests = {
-                            cpu = "10m";
-                            memory = "32Mi";
-                          };
-                          limits = {
-                            cpu = "200m";
-                            memory = "128Mi";
-                          };
-                        };
-                        volumeMounts = [
-                          {
-                            name = "tmp";
-                            mountPath = "/tmp";
-                          }
-                        ];
-                      }
-                      // lib.optionalAttrs (config.webhookCheck.image.pullPolicy != null) {
-                        imagePullPolicy = config.webhookCheck.image.pullPolicy;
-                      }
-                    )
-                  ];
-                  volumes = [
-                    {
-                      name = "tmp";
-                      emptyDir = { };
-                    }
-                  ];
-                };
-              };
-            };
-          }
-          |> kix.withMounts [ self.webhookCheckMount ]
-          |> scope.mkJob;
-
         root = {
           resource = self.operatorDeployment;
           requires = [
@@ -916,6 +754,30 @@ in
         };
       }
     )
+
+    # With both webhook configurations in place from the start, a dry run
+    # needs the operator to serve and its certificate to be trusted.
+    (kix.webhookCheck {
+      objects =
+        { self, ... }:
+        [
+          {
+            crd = self.crds.clusters;
+            spec = {
+              instances = 1;
+              storage.size = "1Gi";
+            };
+          }
+        ];
+      rerunOn =
+        { self, ... }:
+        {
+          operator = self.operatorDeployment;
+          webhook-service = self.webhookService;
+          mutating-webhook = self.mutatingWebhook;
+          validating-webhook = self.validatingWebhook;
+        };
+    })
 
     # DI passes a build function only the arguments its formals name, so
     # the wrapper names every argument kix.monitor reads.

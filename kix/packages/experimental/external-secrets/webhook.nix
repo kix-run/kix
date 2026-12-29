@@ -21,7 +21,6 @@ let
     certDir
     certControllerLeaseName
     webhookConfigNames
-    labelsFor
     webhookLabels
     certControllerLabels
     podSecurityContext
@@ -29,7 +28,6 @@ let
     subjectsFor
     serviceAccount
     metricsServiceFor
-    crdOf
     ;
 
   hasMetrics = config.metrics.enabled && prometheus != null;
@@ -45,7 +43,6 @@ let
     mkClusterRoleSet
     mkRoleSet
     ;
-  es = group "external-secrets.io" [ ];
   admission = group "admissionregistration.k8s.io" [ "validatingwebhookconfigurations" ];
   apiext = group "apiextensions.k8s.io" [ "customresourcedefinitions" ];
   discovery = group "discovery.k8s.io" [ "endpointslices" ];
@@ -140,54 +137,6 @@ let
         failurePolicy = "Fail";
       }) entries;
     };
-
-  # The check: a server-side dry-run create of an ExternalSecret and of
-  # a SecretStore, one per webhook configuration, since the
-  # cert-controller injects the CA into each separately. With
-  # failurePolicy Fail the API server admits each only after calling
-  # the webhook and trusting its certificate, which also needs the CA
-  # in that configuration. Until then kubectl fails and the Job
-  # restarts the container.
-  checkName = "${name}-webhook-check";
-  checkLabels = labelsFor "webhook-check";
-  # A fixed name would fail with AlreadyExists when an object of that
-  # name exists.
-  checkMetadata = {
-    generateName = "${checkName}-";
-    namespace = ns;
-  };
-  checkManifests = {
-    "externalsecret.json" = builtins.toJSON {
-      apiVersion = "external-secrets.io/v1";
-      kind = "ExternalSecret";
-      metadata = checkMetadata;
-      spec = {
-        secretStoreRef = {
-          name = checkName;
-          kind = "SecretStore";
-        };
-        data = [
-          {
-            secretKey = "check";
-            remoteRef.key = "check";
-          }
-        ];
-      };
-    };
-    # The fake provider needs no credentials; its webhook validation
-    # requires a non-empty key and value in each entry.
-    "secretstore.json" = builtins.toJSON {
-      apiVersion = "external-secrets.io/v1";
-      kind = "SecretStore";
-      metadata = checkMetadata;
-      spec.provider.fake.data = [
-        {
-          key = "check";
-          value = "check";
-        }
-      ];
-    };
-  };
 in
 {
   webhookServiceAccount = serviceAccount "${name}-webhook";
@@ -410,131 +359,4 @@ in
   certControllerMetricsService =
     metricsServiceFor hasMetrics self.certControllerDeployment
       certControllerLabels;
-
-  webhookCheckServiceAccount = scope.mkResource {
-    apiVersion = "v1";
-    kind = "ServiceAccount";
-    name = checkName;
-    labels = checkLabels;
-    extra.automountServiceAccountToken = true;
-  };
-
-  # A dry-run create needs the create verb; the API server persists
-  # nothing.
-  webhookCheckRbac = mkRoleSet scope {
-    subjects = subjectsFor self.webhookCheckServiceAccount;
-    labels = checkLabels;
-    roles.${checkName} = grant [
-      (
-        map es [
-          "externalsecrets"
-          "secretstores"
-        ]
-        |> allow [ "create" ]
-      )
-    ];
-  };
-
-  webhookCheckManifest = scope.mkResource {
-    apiVersion = "v1";
-    kind = "ConfigMap";
-    name = checkName;
-    labels = checkLabels;
-    data = checkManifests;
-  };
-
-  webhookCheck =
-    kix.withMounts
-      [
-        (kix.mount.configMap self.webhookCheckManifest {
-          name = "manifest";
-          mountPath = "/check";
-          readOnly = true;
-        })
-        (kix.mount.emptyDir {
-          name = "tmp";
-          mountPath = "/tmp";
-        })
-      ]
-      {
-        name = checkName;
-        labels = checkLabels;
-        # A Job's pod template is immutable, so the deploy replaces the Job
-        # when its own content changes. The checksum annotations below put
-        # the content of the webhook and of what serves it into that content,
-        # so the check runs again when any of them changes.
-        spec = {
-          # The container restarts with the kubelet's back-off (10 s,
-          # doubling, capped at 300 s), so six restarts wait about ten
-          # minutes for the cert-controller to inject the CA.
-          backoffLimit = 6;
-          template = {
-            metadata = {
-              labels = checkLabels;
-              annotations = {
-                "checksum/webhook-deployment" = self.webhookDeployment.out.contentHash;
-                "checksum/webhook-service" = self.webhookService.out.contentHash;
-                "checksum/cert-controller" = self.certControllerDeployment.out.contentHash;
-                "checksum/secretstore-webhook" = self.secretStoreWebhook.out.contentHash;
-                "checksum/externalsecret-webhook" = self.externalSecretWebhook.out.contentHash;
-                "checksum/externalsecret-crd" = (crdOf self "ExternalSecret").out.contentHash;
-                "checksum/secretstore-crd" = (crdOf self "SecretStore").out.contentHash;
-              };
-            };
-            spec = {
-              restartPolicy = "OnFailure";
-              serviceAccount = self.webhookCheckServiceAccount;
-              enableServiceLinks = false;
-              # The kubectl image declares user 0.
-              securityContext = {
-                runAsNonRoot = true;
-                runAsUser = 65532;
-                runAsGroup = 65532;
-                seccompProfile.type = "RuntimeDefault";
-              };
-              containers = [
-                (
-                  {
-                    name = "webhook-check";
-                    image = kix.image.ref config.webhookCheck.image;
-                    args = [
-                      "create"
-                      "--dry-run=server"
-                    ]
-                    ++ map (f: "--filename=/check/${f}") (builtins.attrNames checkManifests)
-                    ++ [
-                      "--output=name"
-                    ];
-                    # kubectl writes its discovery cache under $HOME.
-                    env = [
-                      {
-                        name = "HOME";
-                        value = "/tmp";
-                      }
-                    ];
-                    securityContext = containerSecurityContext;
-                    # A ResourceQuota on requests or limits refuses a
-                    # pod that does not set them, and every custom
-                    # resource built from `out` waits on this Job.
-                    resources = {
-                      requests = {
-                        cpu = "10m";
-                        memory = "32Mi";
-                      };
-                      limits = {
-                        cpu = "200m";
-                        memory = "128Mi";
-                      };
-                    };
-                  }
-                  // lib.optionalAttrs (config.webhookCheck.image.pullPolicy != null) {
-                    imagePullPolicy = config.webhookCheck.image.pullPolicy;
-                  }
-                )
-              ];
-            };
-          };
-        };
-      }
-    |> scope.mkJob;
 }

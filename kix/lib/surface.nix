@@ -86,6 +86,7 @@ let
     tolerations = packages;
     types = packages;
     usage = packages;
+    webhookCheck = packages;
     withMounts = packages;
     withMountsOn = packages;
 
