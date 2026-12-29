@@ -104,12 +104,13 @@ hex_bytes() {
   printf "$octal"
 }
 
-# Fetch a path below the release source into a file. Over https, curl
-# refuses to follow a redirect to plain http.
+# Fetch a path below the release source into a file. curl asks up to three more
+# times after a 5xx answer. Over https, it refuses to follow a redirect to
+# plain http.
 fetch() {
   case $source in
-    https://*) curl --proto '=https' --tlsv1.2 -fsSL "$source$1" -o "$2" ;;
-    *) curl -fsSL "$source$1" -o "$2" ;;
+    https://*) curl --proto '=https' --tlsv1.2 --retry 3 -fsSL "$source$1" -o "$2" ;;
+    *) curl --retry 3 -fsSL "$source$1" -o "$2" ;;
   esac || fail "could not download $source$1"
 }
 
