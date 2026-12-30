@@ -8,6 +8,9 @@
     "nodes": [
       {
         "role": "control-plane"
+      },
+      {
+        "role": "worker"
       }
     ]
   },
