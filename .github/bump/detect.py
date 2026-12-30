@@ -10,7 +10,9 @@ Usage: detect.py <packages.json> [--dispatch N]
 target of a bump is the newest release whose images the registry has
 (`readiness.py`), so a release that is tagged before its images are
 published waits, and an older release that is published is taken
-meanwhile. The script writes a summary in Markdown to stdout. With
+meanwhile. A release also waits until it is WAIT days old, so that upstream
+can withdraw or repair it first, unless its notes name a security fix. The
+script writes a summary in Markdown to stdout. With
 `--dispatch N` it starts the bump workflow for at most N packages.
 
 It skips a target that the bump workflow already handled: an issue or pull
@@ -61,6 +63,9 @@ FAILED = {"failure", "timed_out", "startup_failure"}
 # How often an update to one version may fail. bump-agent.yml counts the tries
 # and starts the next one itself. The number is in its `retry` job too.
 TRIES = 3
+# How old a release must be, unless its notes name a security fix.
+WAIT = datetime.timedelta(days=3)
+SECURITY = re.compile(r"\bCVE-\d{4}-\d+|\bGHSA-|\bsecurity\b|\bvulnerabilit", re.I)
 # The title that bump-agent.yml gives a run.
 TITLE = re.compile(r"^Bump (\S+) to (\S+)(?: \(try (\d)\))?$")
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
@@ -124,8 +129,8 @@ def step(pinned, target):
     return "minor" if b[1:2] != a[1:2] else "patch"
 
 
-def release_tags(repo):
-    """Return the tags of a GitHub project's releases, or None when it has none."""
+def releases_of(repo):
+    """Return a GitHub project's releases by tag, or None when it has none."""
     m = re.match(r"^https://github\.com/([^/]+)/([^/]+?)(?:\.git)?$", repo)
     if not m:
         return None
@@ -134,7 +139,9 @@ def release_tags(repo):
     releases = list(pages(f"repos/{m[1]}/{m[2]}/releases", limit=6, size=50))
     if not releases:
         return None
-    return [r["tag_name"] for r in releases if not r["draft"] and not r["prerelease"]]
+    return {
+        r["tag_name"]: r for r in releases if not r["draft"] and not r["prerelease"]
+    }
 
 
 def git_tags(repo):
@@ -146,6 +153,43 @@ def git_tags(repo):
         check=True,
     ).stdout
     return [line.split("refs/tags/", 1)[1] for line in out.splitlines()]
+
+
+def tag_day(repo, tag):
+    """Return the day on which a git tag was made, or its commit when it has no date."""
+    ref = f"refs/tags/{tag}"
+    with tempfile.TemporaryDirectory() as d:
+
+        def git(*args):
+            return subprocess.run(
+                ["git", "-C", d, *args],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=True,
+            ).stdout.strip()
+
+        git("init", "--quiet", "--bare")
+        git("fetch", "--quiet", "--depth=1", "--filter=tree:0", repo, f"{ref}:{ref}")
+        made = git("for-each-ref", "--format=%(creatordate:iso-strict)", ref)
+    return datetime.datetime.fromisoformat(made).astimezone(datetime.UTC).date()
+
+
+def too_new(tag, release, repo, today, tag_day=tag_day):
+    """Say until when a release must wait because it is new, or return None.
+
+    `release` is GitHub's entry for it, or None when upstream only has git
+    tags. A tag has no notes, so nothing can shorten its wait.
+    """
+    if release is None:
+        day = tag_day(repo, tag)
+    elif SECURITY.search(release.get("body") or ""):
+        return None
+    else:
+        day = datetime.datetime.fromisoformat(release["published_at"]).date()
+    if today >= day + WAIT:
+        return None
+    return f"it came out on {day}, so it waits until {day + WAIT}"
 
 
 def matching(tags, entry, pinned):
@@ -172,16 +216,19 @@ def matching(tags, entry, pinned):
 
 
 def candidates(entry, pinned):
-    """Return upstream's releases as (version, tag), newest first, and where they came from."""
+    """Return upstream's releases as (version, tag), newest first, and GitHub's entries.
+
+    The entries are None when the releases are git tags.
+    """
     pattern = re.compile(entry.get("tags", DEFAULT_TAGS))
-    tags = release_tags(entry["repo"])
+    tags = releases = releases_of(entry["repo"])
     source = "releases"
     if not tags or not any(pattern.match(t) for t in tags):
-        tags, source = git_tags(entry["repo"]), "tags"
+        tags, releases, source = git_tags(entry["repo"]), None, "tags"
     found = matching(tags, entry, pinned)
     if not found:
         raise RuntimeError(f"no {source} matched {pattern.pattern}")
-    return found, source
+    return found, releases
 
 
 def in_reach(newer, pinned, through):
@@ -223,12 +270,19 @@ def release_images(wanted):
     return json.loads(out)
 
 
-def pick(newer, images, look=readiness.problem, need=readiness.needed):
+def pick(
+    newer,
+    images,
+    look=readiness.problem,
+    need=readiness.needed,
+    wait=lambda tag: None,
+):
     """Return the newest version of `newer` that is ready, and why each newer one is not.
 
     `images` maps a version to the images of that release, each with the
     `ref` to ask for and the reference it `replaces`. A release with no such
-    image cannot be checked here, so it counts as ready. Raises
+    image cannot be checked here, so it counts as ready. `wait` says why a
+    release must wait although its images are there, or returns None. Raises
     readiness.CouldNotCheck when a registry did not answer, because an older
     release must not be taken while nothing is known about a newer one.
     """
@@ -243,6 +297,7 @@ def pick(newer, images, look=readiness.problem, need=readiness.needed):
             if found:
                 why = f"`{image['ref']}`: {found}"
                 break
+        why = why or wait(tag)
         if why is None:
             return (version, tag), not_ready
         not_ready.append((version, why))
@@ -445,20 +500,22 @@ def main():
         name, entry = item
         try:
             pinned = pinned_version(name, entry, versions)
-            found, source = candidates(entry, pinned)
+            found, releases = candidates(entry, pinned)
             newer = [(v, t) for v, t in found if key(v) > key(pinned)]
             return {
                 "name": name,
                 "entry": entry,
                 "pinned": pinned,
                 "newer": in_reach(newer, pinned, entry.get("through")),
-                "source": source,
+                "releases": releases,
             }
         except Exception as e:  # noqa: BLE001 - one broken source must not stop the rest
             return {"name": name, "entry": entry, "error": str(e)[:300]}
 
     with ThreadPoolExecutor(12) as pool:
         results = list(pool.map(check, sources.items()))
+
+    today = datetime.datetime.now(datetime.UTC).date()
 
     def choose(r):
         packages = r["entry"]["packages"] + r["entry"].get("also", [])
@@ -476,8 +533,15 @@ def main():
             for v, _ in r["newer"]
         }
         r["checked"] = any(by_version.values())
+
+        def wait(tag):
+            release = r["releases"] and r["releases"][tag]
+            return too_new(tag, release, r["entry"]["repo"], today)
+
         try:
-            r["found"], r["not_ready"] = pick(r["newer"], by_version)
+            r["found"], r["not_ready"] = pick(r["newer"], by_version, wait=wait)
+        except subprocess.SubprocessError as e:
+            r["error"] = f"the date of a tag could not be read: {str(e)[:300]}"
         except readiness.CouldNotCheck as e:
             r["error"] = f"a registry did not answer: {str(e)[:300]}"
 
@@ -485,7 +549,6 @@ def main():
         list(pool.map(choose, [r for r in results if r.get("newer")]))
 
     targets, open_dirs, closed, runs = handled()
-    today = datetime.datetime.now(datetime.UTC).date()
     behind, waiting, errors, not_ready, unchecked = [], [], [], [], []
     for r in results:
         if "error" in r:
@@ -551,7 +614,7 @@ def main():
         for r in behind:
             mark = "started" if r["name"] in started else "not started"
             out.append(
-                f"| {r['name']} | {r['pinned']} | {r['target']} (`{r['tag']}`) | {r['step']} | {r['source']} | {mark} |"
+                f"| {r['name']} | {r['pinned']} | {r['target']} (`{r['tag']}`) | {r['step']} | {'tags' if r['releases'] is None else 'releases'} | {mark} |"
             )
     else:
         out.append("No package has a bump to start, apart from those listed below.")
@@ -566,7 +629,8 @@ def main():
         out += [
             "Each of these is newer than the target above, or than the pinned "
             "version when the package has no target. A bump starts once the "
-            "registry has every image of the release.",
+            "registry has every image of the release, and the release is "
+            f"{WAIT.days} days old or names a security fix.",
             "",
         ]
         out += [f"- {r['name']} {version}: {why}." for r, version, why in not_ready]
