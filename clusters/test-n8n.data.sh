@@ -27,7 +27,7 @@ const [action, label] = process.argv.slice(2);
 const base = 'http://127.0.0.1:5678';
 // Test values only; they protect nothing.
 const owner = { email: 'owner@example.com', password: 'Upgrade-test-1' };
-const id = `upgrade-${label}`;
+const name = `upgrade-${label}`;
 const secret = `header-value-${label}`;
 const code =
   `return [{ json: { label: '${label}', echo: $input.first().json.body.text, sum: [1, 2, 3].reduce((a, b) => a + b) } }];`;
@@ -42,9 +42,7 @@ async function call(method, path, body) {
   const set = res.headers.getSetCookie().find((c) => c.startsWith('n8n-auth='));
   if (set) cookie = set.split(';')[0];
   const text = await res.text();
-  if (!res.ok) {
-    throw Object.assign(new Error(`${method} ${path}: ${res.status} ${text.slice(0, 500)}`), { status: res.status });
-  }
+  if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${text.slice(0, 500)}`);
   return JSON.parse(text).data;
 }
 
@@ -54,7 +52,7 @@ function check(ok, what) {
 }
 
 const hook = (value, text) =>
-  fetch(`${base}/webhook/${id}`, {
+  fetch(`${base}/webhook/${name}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-upgrade': value },
     body: JSON.stringify({ text }),
@@ -71,38 +69,39 @@ async function runWorkflow(text) {
 
 const login = () => call('POST', '/rest/login', { emailOrLdapLoginId: owner.email, password: owner.password });
 
+async function findWorkflow() {
+  const filter = encodeURIComponent(JSON.stringify({ name }));
+  const found = await call('GET', `/rest/workflows?filter=${filter}`);
+  return found.find((w) => w.name === name);
+}
+
 async function write() {
   const { data } = await (await fetch(`${base}/rest/settings`)).json();
   if (data.userManagement.showSetupOnFirstLoad) {
     await call('POST', '/rest/owner/setup', { ...owner, firstName: 'Upgrade', lastName: 'Test' });
   }
   await login();
-  const stored = await call('GET', `/rest/workflows/${id}`).catch((e) => {
-    if (e.status === 404) return null;
-    throw e;
-  });
-  if (!stored) {
+  if (!(await findWorkflow())) {
     const credential = await call('POST', '/rest/credentials', {
-      name: id,
+      name,
       type: 'httpHeaderAuth',
       data: { name: 'x-upgrade', value: secret },
     });
     const workflow = await call('POST', '/rest/workflows', {
-      id,
-      name: id,
+      name,
       nodes: [
         {
-          id: `${id}-hook`,
+          id: `${name}-hook`,
           name: 'Webhook',
           type: 'n8n-nodes-base.webhook',
           typeVersion: 2,
           position: [0, 0],
-          webhookId: id,
-          parameters: { httpMethod: 'POST', path: id, authentication: 'headerAuth', responseMode: 'lastNode' },
-          credentials: { httpHeaderAuth: { id: credential.id, name: id } },
+          webhookId: name,
+          parameters: { httpMethod: 'POST', path: name, authentication: 'headerAuth', responseMode: 'lastNode' },
+          credentials: { httpHeaderAuth: { id: credential.id, name } },
         },
         {
-          id: `${id}-code`,
+          id: `${name}-code`,
           name: 'Code',
           type: 'n8n-nodes-base.code',
           typeVersion: 2,
@@ -113,7 +112,13 @@ async function write() {
       connections: { Webhook: { main: [[{ node: 'Code', type: 'main', index: 0 }]] } },
       settings: { saveDataSuccessExecution: 'all' },
     });
-    await call('POST', `/rest/workflows/${id}/activate`, { versionId: workflow.versionId });
+    await call('POST', `/rest/workflows/${workflow.id}/activate`, { versionId: workflow.versionId });
+    // n8n registers the webhook after it has answered the publish request.
+    // A wrong header gets 404 before that and 403 after it, and runs nothing.
+    const end = Date.now() + 30000;
+    while ((await hook('wrong', 'x')).status === 404 && Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 500));
+    }
   }
   await runWorkflow(`written-${label}`);
 }
@@ -121,9 +126,11 @@ async function write() {
 async function read() {
   const user = await login();
   check(user.email === owner.email, 'the owner can log in');
-  const workflow = await call('GET', `/rest/workflows/${id}`);
+  const found = await findWorkflow();
+  check(found, 'the workflow exists');
+  const workflow = await call('GET', `/rest/workflows/${found.id}`);
   check(workflow.nodes.find((n) => n.name === 'Code')?.parameters.jsCode === code, 'the workflow is unchanged');
-  const filter = encodeURIComponent(JSON.stringify({ workflowId: id }));
+  const filter = encodeURIComponent(JSON.stringify({ workflowId: found.id }));
   const list = await call('GET', `/rest/executions?limit=100&filter=${filter}`);
   const first = list.results.reduce((a, b) => (Number(a.id) < Number(b.id) ? a : b));
   const run = await call('GET', `/rest/executions/${first.id}`);
