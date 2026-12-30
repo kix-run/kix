@@ -197,10 +197,25 @@
 # NetworkPolicy or a CiliumNetworkPolicy for the pods when the instance
 # needs them.
 #
+# Memory limits: a Valkey in a container reports the RAM of its node, so
+# BetterDB's fork memory check, whose events need a license, compares against
+# that, and the dashboard advises setting a limit. Set
+# `env.DB_MEMORY_LIMIT_BYTES` to the Valkey container's memory limit in bytes;
+# with Sentinel it covers every data node too. For a connection added in the
+# UI, set the limit under Manage connections. The upstream chart lets BetterDB
+# list pods to find the limits itself. This package gives the pod no Kubernetes
+# API access, because the pod can serve a public UI, so that lookup is off.
+#
 # Upgrades: BetterDB migrates its PostgreSQL schema when it starts. On
 # kind, 0.60.0 started on the database 0.59.0 left and kept its users, and a
 # plain deploy of 0.59.0 then went back to it the same way; 0.62.0 started
-# on the database 0.60.0 left and kept its users.
+# on the database 0.60.0 left and kept its users. 0.63.0 adds two empty
+# columns (webhooks.routing_key and connections.memory_limit_bytes). On kind,
+# it started on the database 0.62.0 left, 0.62.0 then started on it again,
+# and each kept the connections and webhooks the other had saved. 0.62.0 does
+# not know the PagerDuty, Microsoft Teams, and Google Chat formats and sends
+# such a webhook in the generic format, so disable those webhooks before
+# going back.
 #
 # `out`: the Service's `name`, `fqdn`, and `port` (3001), and `version`, the
 # BetterDB version `image.tag` names.
@@ -226,7 +241,7 @@
 }:
 
 let
-  release = "0.62.0";
+  release = "0.63.0";
   name = scope.instanceName;
 
   httpPort = 3001;
@@ -302,7 +317,7 @@ in
     image = kix.options.image {
       repository = "docker.io/betterdb/monitor";
       tag = "${release}-no-ai";
-      digest = "sha256:98dd6b16387b4a572d9615c96c50c8ac94bf4ead18ff667a343ef9057852cc01";
+      digest = "sha256:6756296318e0fb703f39d6e76d247f59d99142e23ee9f27cd5549e2a86673c29";
       description = "The BetterDB Monitor image. The `-no-ai` variant has no AI assistant and no local model.";
     };
     # The upstream chart's defaults (charts/betterdb-monitor/values.yaml).
@@ -640,7 +655,8 @@ in
                   # BetterDB reads DB_*, PORT, and many other short names; a
                   # Service named `db` would inject DB_PORT.
                   enableServiceLinks = false;
-                  # Kubernetes default: BetterDB documents no shutdown drain.
+                  # Kubernetes default. BetterDB waits up to 8 seconds for a
+                  # running action when it stops (docs/actions.md upstream).
                   terminationGracePeriodSeconds = 30;
                   # The image's `betterdb` user (Dockerfile upstream).
                   securityContext = {

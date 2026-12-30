@@ -16,7 +16,8 @@
 # the `memoryStorage` warning. A plain-text bootstrapAdmin creates its owner
 # on every start, which lets it take the route on
 # betterdb-sentinel.localtest.me. BetterDB connects to the Sentinel port
-# there and registers the primary and both replicas.
+# there and registers the primary and both replicas, and takes the Valkey's
+# memory limit from DB_MEMORY_LIMIT_BYTES.
 #
 # Build:   kix build betterdb
 # Kind:    scripts/kind-for-test.sh betterdb
@@ -130,6 +131,8 @@ kix.buildCluster {
             package = packages.experimental.betterdb;
             config = {
               storageType = "memory";
+              # The Valkey container's default memory limit, 512Mi.
+              env.DB_MEMORY_LIMIT_BYTES = "536870912";
               ingress.host = "betterdb-sentinel.localtest.me";
             };
             deps.prometheus = operator;

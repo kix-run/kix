@@ -151,6 +151,9 @@
 # n8n 3.7.6 adds no migrations. Our test went back by deploying the previous
 # package. First revoke the OAuth clients in Settings > Instance-level MCP, or
 # 3.7.4 accepts the refresh tokens again that they exchanged on 3.7.6.
+#
+# n8n 3.7.7 adds no migrations to 3.7.6. In our test, 3.7.6 started again on the
+# database that 3.7.7 had used, and ran a workflow that 3.7.7 had saved.
 
 {
   scope,
@@ -160,7 +163,7 @@
 }:
 
 let
-  release = "3.7.6";
+  release = "3.7.7";
 
   name = scope.instanceName;
 
@@ -278,7 +281,7 @@ in
     image = kix.options.image {
       repository = "docker.io/n8nio/n8n";
       tag = release;
-      digest = "sha256:159f0a34add1ebc16dfc788997f2c2d7efafc505527ce735564245520df7d7b4";
+      digest = "sha256:c4fbd417238ab9a44c29ef191a1ff09334db120ab5c3315db6983f274a6427c9";
       description = "The n8n image, for the main instance, the workers, and the init container that writes the task-runner token.";
     };
 
@@ -335,7 +338,7 @@ in
       image = kix.options.image {
         repository = "docker.io/n8nio/runners";
         tag = release;
-        digest = "sha256:1f05131bfb134baeb44e393528e178e5d3e85457fa1b47312c089198035f0c44";
+        digest = "sha256:ed06083936e777846b429940f9a4d4dbec0d403acac89f8089795c671f882848";
         tagText = "config.image.tag";
         description = "The task-runner sidecar image. Its version must match the n8n image's, so its tag follows `image.tag`.";
       };

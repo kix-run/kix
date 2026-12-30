@@ -1,0 +1,5 @@
++++
+kind = "changed"
+packages = ["experimental/betterdb"]
++++
+`betterdb` runs BetterDB Monitor 0.63.0 instead of 0.62.0. Webhooks can open and resolve PagerDuty incidents and post to Microsoft Teams and Google Chat, and BetterDB retries a webhook that gets a `429` response. The dashboard can now advise you to set a memory limit, because a Valkey in a container reports the memory of its node. Set `env.DB_MEMORY_LIMIT_BYTES` to the memory limit of the Valkey container in bytes, such as `"536870912"` for 512Mi. For a connection you added in the UI, set the limit under Manage connections. BetterDB can also find these limits through the Kubernetes API, but this package gives it no access to that API. With a license, key analytics on a cluster connection now scans every primary, and `env.KEY_ANALYTICS_WHOLE_CLUSTER = "false"` keeps the scan on one node. If you go back to 0.62.0, disable PagerDuty, Microsoft Teams, and Google Chat webhooks first, because 0.62.0 sends them in its generic format. The first deploy after the upgrade stops the BetterDB pod before it starts the new one, so the UI is unavailable until the new pod is ready.
