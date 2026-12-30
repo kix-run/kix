@@ -660,27 +660,6 @@ in
     )
     || throw "oidc client helper: ${builtins.toJSON named.endpoints.failed}";
 
-  # helpers.client refuses the `options` argument with the change record
-  # id and says what to delete. The same call without it is the control.
-  oidc-client-helper-refuses-options =
-    let
-      refused = clientOf {
-        oidc = null;
-        options = { };
-      };
-    in
-    (
-      refused.failed.id == "K6136"
-      &&
-        refused.failed.message
-        == "`kix.contracts.oidc.helpers.client` no longer takes `options`, but this call passes it."
-      &&
-        refused.failed.fix
-        == "Remove the `options` argument, such as `options = config.oidc;`, from this `kix.contracts.oidc.helpers.client` call."
-      && clientOf { oidc = null; } == null
-    )
-    || throw "oidc client options: ${builtins.toJSON refused}";
-
   # The removed oidc.enabled and oidc.realm are unknown options, with or
   # without a client. Grafana without them is the control.
   oidc-removed-options-unknown =

@@ -80,8 +80,7 @@ in
     fails merged.experimental.a || throw "levels: experimental.a evaluated";
 
   # The experimental spelling of a graduated entry fails with the id of its
-  # change record, and the experimental spelling of `kix.contracts.s3Bucket`
-  # names K7486.
+  # change record, when `graduatedErrors` names one.
   levels-graduated-name-prints-its-id =
     let
       caught = import ../caught.nix { inherit lib; };

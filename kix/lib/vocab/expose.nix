@@ -652,10 +652,6 @@ rec {
       # policies, and the derived host `<name>.<cluster.domain>` follow the
       # route's name.
       route ? null,
-      # Removed arguments. Passing either fails the build with the id of
-      # the change record that removed them.
-      partName ? null,
-      exposurePart ? null,
       defaultAnnotations ? { },
       port ? null,
       # Per-rule HTTPRoute timeouts in Gateway mode. Ignored in Ingress mode.
@@ -672,7 +668,7 @@ rec {
       # When false, require an explicit `host` in the route's option set
       # instead of falling back to `<name>.<cluster.domain>`.
       deriveHost ? true,
-    }@exposeArgs:
+    }:
     {
       self,
       config,
@@ -685,11 +681,6 @@ rec {
       ...
     }:
     let
-      removedArgs = builtins.filter (a: exposeArgs ? ${a}) [
-        "partName"
-        "exposurePart"
-      ];
-
       validRoute =
         route == null || (builtins.isString route && builtins.match "[a-z][a-z0-9]*" route != null);
 
@@ -1456,58 +1447,8 @@ rec {
 
       resourceFor = way: if way == "gateway" then httpRouteResource else ingressResource;
     in
-    # Refuse an invalid route id first, so the K4565 fix never names a part
-    # built from it.
     if !validRoute then
       routeRefusal
-    else if removedArgs != [ ] then
-      let
-        argList = sep: lib.concatMapStringsSep sep (a: "`${a}`") removedArgs;
-        shown =
-          a: if builtins.isString exposeArgs.${a} then "`${a} = \"${exposeArgs.${a}}\"`" else "`${a}`";
-        # List the part references the reader must rename, for example
-        # "`self.web` to `self.route`". An argument the call did not pass
-        # had its old default name, which also changes on a named route. A
-        # name that already equals the new one needs no rename.
-        changeRefs =
-          sep: newRoute: newExposure:
-          let
-            renames =
-              lib.concatMap
-                (
-                  a:
-                  let
-                    old = exposeArgs.${a} or (if a == "partName" then "route" else "exposure");
-                    new = if a == "partName" then newRoute else newExposure;
-                  in
-                  lib.optional (
-                    builtins.isString old && old != new
-                  ) "`self.${lib.strings.escapeNixIdentifier old}` to `self.${new}`"
-                )
-                [
-                  "partName"
-                  "exposurePart"
-                ];
-          in
-          lib.optionalString (renames != [ ]) "${sep}change ${lib.concatStringsSep " and " renames}";
-      in
-      scope.fail {
-        id = "K4565";
-        message = "kix.expose no longer takes ${argList " or "}, but this call passes ${
-          lib.concatMapStringsSep " and " shown removedArgs
-        }.";
-        fix =
-          if route != null then
-            "Remove ${argList " and "} from this call${changeRefs " and " "${route}Route" "${route}Exposure"}."
-          else
-            "If this is the package's first or only `kix.expose` call, remove ${argList " and "}${
-              changeRefs " and " "route" "exposure"
-            }. If it is a second `kix.expose` call, replace ${argList " and "} with a route id such as `route = \"admin\";`${
-              changeRefs ", " "adminRoute" "adminExposure"
-            }${
-              if changeRefs "" "adminRoute" "adminExposure" == "" then " and" else ", and"
-            } add `options.admin.ingress = kix.options.ingress;` to the package.";
-      }
     else if missingSettings then
       scope.fail {
         message = "kix.expose: route \"${route}\" reads its settings from `${optionPath}`, but the package does not declare `options.${optionPath}`.";
