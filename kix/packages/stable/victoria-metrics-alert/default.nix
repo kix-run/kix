@@ -22,6 +22,21 @@
 # the store through remoteRead after a restart. To go back, deploy the
 # previous Kix release. The operator then restarts vmalert with the older
 # image. The Alertmanager image does not follow the VictoriaMetrics release.
+# Alertmanager keeps its silences and its notification log in
+# `alertmanager.storage`, or only in the memory of the pair. The operator
+# restarts the replicas one after the other, and replicas of v0.33.1 and
+# v0.35.1 share both. In the test on kind, a webhook receiver got each alert
+# once while the pair went from v0.33.1 to v0.35.1 and back, and v0.33.1 kept
+# a silence made on v0.35.1, with and without `alertmanager.storage`.
+#
+# Alertmanager's flags go in `alertmanager.extraSpec.extraArgs`. The operator
+# sets `--enable-feature=utf8-strict-mode`, and an `enable-feature` there
+# replaces it, so write `"utf8-strict-mode,<feature>"`.
+#
+# Limits: the operator v0.76.0 cannot name the event recorder's outputs, and
+# Alertmanager v0.35.0 and later do not start without the names. It also
+# refuses settings that Alertmanager v0.34.2 does not know. The event recorder
+# needs `alertmanager.image.tag = "v0.33.1"`.
 #
 # Dependencies:
 #   vmOperator (required)   VMAlert/VMAlertmanager CRDs + builders
