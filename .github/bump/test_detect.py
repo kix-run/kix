@@ -8,7 +8,9 @@ import datetime
 import http.client
 import io
 import json
+import os
 import subprocess
+import tempfile
 import unittest
 import urllib.error
 from unittest import mock
@@ -266,6 +268,66 @@ class PickTest(unittest.TestCase):
         images = {v: [image(f"app:v{v}")] for v, _ in newer}
         with self.assertRaises(readiness.CouldNotCheck):
             self.pick(newer, images, {"app:v1.9.0"}, broken={"app:v2.0.0"})
+
+    def test_a_release_that_must_wait_gives_way_to_an_older_one(self):
+        newer = [("1.2.5", "v1.2.5"), ("1.2.4", "v1.2.4")]
+        images = {v: [image(f"app:{v}")] for v, _ in newer}
+        found, not_ready = detect.pick(
+            newer,
+            images,
+            look=lambda ref, _: None,
+            need=lambda _: {"linux/amd64"},
+            wait=lambda tag: "it is new" if tag == "v1.2.5" else None,
+        )
+        self.assertEqual(found, ("1.2.4", "v1.2.4"))
+        self.assertEqual(not_ready, [("1.2.5", "it is new")])
+
+
+class TooNewTest(unittest.TestCase):
+    def why(self, body, day, today):
+        release = {"published_at": f"{day}T23:10:00Z", "body": body}
+        today = datetime.date.fromisoformat(today)
+        return detect.too_new("v1", release, "repo", today)
+
+    def test_a_release_waits_three_days(self):
+        self.assertEqual(
+            self.why("Bug fixes", "2026-12-29", "2026-12-31"),
+            "it came out on 2026-12-29, so it waits until 2027-01-01",
+        )
+        self.assertIsNone(self.why("Bug fixes", "2026-12-29", "2027-01-01"))
+        self.assertIsNotNone(self.why(None, "2026-12-29", "2026-12-30"))
+
+    def test_a_security_fix_does_not_wait(self):
+        for body in (
+            "Fixes CVE-2026-1234",
+            "See GHSA-aaaa-bbbb-cccc",
+            "### Security\n- a fix",
+            "Closes a vulnerability",
+        ):
+            self.assertIsNone(self.why(body, "2026-12-29", "2026-12-29"), body)
+        self.assertIsNotNone(
+            self.why("Set securityContext", "2026-12-29", "2026-12-29")
+        )
+
+    def test_a_tag_without_a_release_uses_the_day_of_the_tag(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = {
+                "GIT_AUTHOR_DATE": "2026-12-01T00:00:00Z",
+                "GIT_COMMITTER_DATE": "2026-12-28T23:30:00-05:00",
+                "GIT_CONFIG_GLOBAL": "/dev/null",
+                "PATH": os.environ["PATH"],
+            }
+            who = ["-c", "user.name=a", "-c", "user.email=a@example.com"]
+            for args in (
+                ["init", "--quiet"],
+                [*who, "commit", "--quiet", "--allow-empty", "-m", "one"],
+                [*who, "tag", "-a", "v1", "-m", "v1"],
+            ):
+                subprocess.run(["git", "-C", d, *args], check=True, env=env)
+            url = f"file://{d}"
+            self.assertEqual(detect.tag_day(url, "v1"), datetime.date(2026, 12, 29))
+            why = detect.too_new("v1", None, url, datetime.date(2026, 12, 30))
+            self.assertIn("2027-01-01", why)
 
 
 class OnePerFolderTest(unittest.TestCase):
