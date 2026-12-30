@@ -132,7 +132,7 @@ in
       secrets = lib.mkOption {
         type = lib.types.bool;
         default = false;
-        description = "Also load dashboards and datasources from labelled Secrets. Grants Grafana cluster-wide Secret read access; enable only when a datasource definition cannot read its credential from Grafana's environment.";
+        description = "Also load dashboards and datasources from labelled Secrets. Grants Grafana cluster-wide Secret read access; enable only when a datasource definition cannot read its credential from Grafana's environment, or when the address in a `*.url` key contains a login. Such an address belongs in a Secret, because more people can usually read ConfigMaps.";
       };
     };
     dashboards = sidecarOptions "dashboards" "grafana_dashboard" "ALL";
