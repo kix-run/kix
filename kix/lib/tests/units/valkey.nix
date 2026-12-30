@@ -228,6 +228,7 @@ in
       && says "sentinel.primarySettings.monitor cannot be set here" got.monitor
       && says "sentinel.primarySettings.rename-command cannot be set here" got.primaryRename
       && says "sentinel.primarySettings.client-reconfig-script cannot be set here" got.primaryScript
+      && (builtins.head got.primaryScript).id == "K0481"
       && got.ordinary == [ ]
     )
     || throw "valkey refusals: ${builtins.toJSON got}";

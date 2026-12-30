@@ -62,11 +62,14 @@ in
       in
       if reserved ? ${lower} then
         [
-          {
-            inherit option;
-            message = "${option}.${key} cannot be set here because ${reserved.${lower}}.";
-            fix = "Remove `${key}` from `${option}`.";
-          }
+          (
+            {
+              inherit option;
+              message = "${option}.${key} cannot be set here because ${reserved.${lower}}.";
+              fix = "Remove `${key}` from `${option}`.";
+            }
+            // lib.optionalAttrs (lower == "client-reconfig-script") { id = "K0481"; }
+          )
         ]
       else if builtins.match "[a-z0-9-]+" lower == null then
         [

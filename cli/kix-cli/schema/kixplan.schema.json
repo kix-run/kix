@@ -816,7 +816,7 @@
       "type": "object"
     },
     "FieldChange": {
-      "description": "One field change, old to new. A secret value reads\n[`super::SECRET_NOT_SHOWN`], or [`super::SECRET_CHANGED_NOT_SHOWN`] on the\nnew side when the old side differs. An object, or a list added or\nremoved whole, over [`super::MAX_SHOWN_VALUE_BYTES`] is listed as one\nchange per member that differs, so the path of a change can be below the path the diff found.\nA value still over the limit reads `\"(N bytes, not shown)\"`, with its\nhash in `old_sha256` or `new_sha256`.\nAn object whose old content Kix did not record has one change, at `$`,\nwhose old side reads [`super::OLD_NOT_RECORDED`].",
+      "description": "One field change, old to new. A secret value reads\n[`super::SECRET_NOT_SHOWN`], or [`super::SECRET_CHANGED_NOT_SHOWN`] on the\nnew side when the old side differs. An object, or a list added or\nremoved whole, over [`super::MAX_SHOWN_VALUE_BYTES`] is listed as one\nchange per member that differs, so the path of a change can be below the path the diff found.\nA value still over the limit reads `\"(N bytes, not shown)\"`, with its\nhash in `old_sha256` or `new_sha256`.\nA live value that no build sets reads\n[`crate::cluster::owned_view::LIVE_VALUE_NOT_SHOWN`], or\n[`crate::cluster::owned_view::LIVE_VALUE_CHANGED_NOT_SHOWN`] on the new side\nwhen the old side differs.\nAn object whose old content Kix did not record has one change, at `$`,\nwhose old side reads [`super::OLD_NOT_RECORDED`].",
       "properties": {
         "change": {
           "$ref": "#/$defs/ChangeKind"
