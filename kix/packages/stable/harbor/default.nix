@@ -828,8 +828,8 @@ in
 
     htpasswd.image = kix.options.image {
       repository = "docker.io/library/httpd";
-      tag = "2.4.68-alpine";
-      digest = "sha256:4e585da9d0125dec36d4500a9f5c5df7b2c0a01f67cb47865a91a4b05bdbec1b";
+      tag = "2.4.72-alpine";
+      digest = "sha256:5f1037c652aeef1cba075073b478cccb3427c3926acf939f838f3eba33425b34";
       description = "Image of the registry's init container, which writes the htpasswd line for registryPassword with the image's `htpasswd`.";
     };
   };

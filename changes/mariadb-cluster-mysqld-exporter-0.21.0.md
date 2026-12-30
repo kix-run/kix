@@ -1,0 +1,5 @@
++++
+kind = "changed"
+packages = ["experimental/mariadb-cluster"]
++++
+`mariadb-cluster` now runs mysqld-exporter v0.21.0 (was v0.19.0) for its metrics. The names and labels of the metrics stay the same, but these metrics now have a type where v0.19.0 gave none. Counters: `mysql_global_status_queries`, `mysql_global_status_questions`, `mysql_global_status_slow_queries`, `mysql_global_status_table_open_cache_hits`, and `mysql_global_status_table_open_cache_misses`. Gauges: `mysql_global_status_slave_running`, `mysql_global_status_threads_connected`, `mysql_global_status_threads_running`, `mysql_global_status_uptime`, `mysql_global_status_wsrep_cluster_status`, `mysql_slave_status_seconds_behind_master`, `mysql_slave_status_slave_io_running`, and `mysql_slave_status_slave_sql_running`. Prometheus queries on them give the same results. A tool that reads the types, such as the OpenTelemetry Collector, now receives the counters as sums, so check what it does with them. The exporter now opens up to two connections to a server for each scrape instead of one, so its database user may open six connections at once (was three).

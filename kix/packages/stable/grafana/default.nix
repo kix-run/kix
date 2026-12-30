@@ -413,6 +413,9 @@ in
               REQ_URL = "http://localhost:${toString httpPort}${reloadPath}";
               REQ_USERNAME = adminUser;
               REQ_PASSWORD = adminPassword;
+              # The login is for Grafana. A download server that needs one gets it in
+              # the address of the `*.url` key.
+              URL_USE_REQ_BASIC_AUTH = "false";
               RESOURCE = sidecarResource;
               HEALTH_PORT = toString healthPort;
             };

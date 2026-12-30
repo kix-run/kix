@@ -106,12 +106,12 @@ in
   sidecar = {
     image = kix.options.image {
       repository = "quay.io/kiwigrid/k8s-sidecar";
-      tag = "2.14.3";
-      digest = "sha256:52d311dcedd587421a236c4d6c621f05614c40a51386e955e0699dca97ec0880";
+      tag = "2.19.0";
+      digest = "sha256:5d45a588f541d2bd6c1009c790f3e8c26d50c50a97c34ac4aac22cb66cce8d73";
       description = "Image for the k8s-sidecar containers that load dashboards and datasources from labelled ConfigMaps and Secrets.";
     };
-    # k8s-sidecar 2.14.3 holds about 80 MiB once synced and peaks near
-    # 106 MiB during the initial sync, so a 100Mi limit OOM-kills it.
+    # k8s-sidecar 2.19.0 holds about 80 MiB once synced and peaks near
+    # 105 MiB during the initial sync, so a 100Mi limit OOM-kills it.
     resources = kix.options.resources {
       requests = {
         cpu = "50m";
