@@ -1,13 +1,15 @@
 # Tests for kix/packages/experimental/otel-collector: the pipelines each dependency and
 # toggle adds, the refusal of a configuration without a pipeline, events in
 # daemonset mode, the events receiver's objects, the locked settings paths,
-# the refused Kubernetes components, and owned flags, the OTLP addresses in
-# `out`, the daemonset Service, replicas under events, and the metrics
-# toggle. The collector runs
-# in namespace `otel` with an OTLP endpoint stub answering `otlp`.
+# the refused Kubernetes components, and owned flags, the Kubernetes names and
+# the pods they read, the logs and metrics pipelines, the OTLP addresses in
+# `out`, the daemonset Service, replicas under events, the metrics toggle,
+# and the priority class. The collector runs in namespace `otel` with an
+# OTLP endpoint stub answering `otlp`.
 
 {
   lib,
+  eval,
   mkCluster,
   manifests,
   ofKind,
@@ -83,6 +85,25 @@ let
 
   events.config.events.enabled = true;
 
+  # A collector that sends its logs to a Loki that publishes `out`.
+  withLoki =
+    out: settings:
+    mkCluster [
+      (
+        { ref, ... }:
+        {
+          instances.otel = {
+            loki.package = eval.mkImport { inherit out; };
+            collector = {
+              package = otelPackage;
+              config = { inherit settings; };
+              deps.otlpLogs = ref.otel.loki;
+            };
+          };
+        }
+      )
+    ];
+
   configOf =
     cluster:
     builtins.fromJSON
@@ -107,7 +128,15 @@ let
           kix = { };
           availability = "none";
         }).assertions
-          { inherit config; }
+          {
+            config = {
+              kubernetesAttributes = {
+                enabled = false;
+                ownNamespaceOnly = false;
+              };
+            }
+            // config;
+          }
       )
     );
 in
@@ -264,6 +293,8 @@ in
         clusterWith {
           traces = false;
           config = events.config // {
+            kubernetesAttributes.enabled = true;
+            prometheusExporter.enabled = true;
             inherit settings;
           };
         };
@@ -274,6 +305,7 @@ in
         { service.telemetry.metrics.readers = [ ]; }
         { exporters."otlp_grpc/traces".endpoint = "elsewhere:4317"; }
         { exporters."file/events".path = "/tmp/events"; }
+        { exporters.prometheus.endpoint = "0.0.0.0:1"; }
         { exporters = null; }
       ];
       merged = configOf (withSettings {
@@ -296,6 +328,80 @@ in
       })
     )
     || throw "otel-collector settings accepted locked paths: ${builtins.toJSON accepted}";
+
+  # The pods get the class of deps.priorityClass.
+  otel-collector-priority-class =
+    let
+      classOf =
+        mode:
+        let
+          cluster = mkCluster [
+            (
+              { ref, ... }:
+              {
+                instances.otel = {
+                  backend.package = tracesPackage false;
+                  collector = {
+                    package = otelPackage;
+                    config = { inherit mode; };
+                    deps.priorityClass = ref.otel.telemetry-first;
+                  };
+                  telemetry-first = {
+                    package = import ../../../packages/stable/priority-class;
+                    config.value = 1000;
+                  };
+                };
+              }
+            )
+          ];
+          kind = if mode == "daemonset" then "DaemonSet" else "Deployment";
+        in
+        (byName "collector" (ofKind kind (manifests cluster))).spec.template.spec.priorityClassName;
+    in
+    classOf "deployment" == "telemetry-first" && classOf "daemonset" == "telemetry-first";
+
+  # The package locks the paths of an optional part only while that part is
+  # on, so an instance may bring its own exporters and narrow the pods.
+  otel-collector-locks-follow-the-options =
+    let
+      withSettings =
+        config: settings:
+        evalFails (clusterWith {
+          traces = false;
+          config = config // {
+            inherit settings;
+          };
+        });
+      exporter.exporters.prometheus.endpoint = "0.0.0.0:9090";
+      names.kubernetesAttributes.enabled = true;
+      ownNamespace.kubernetesAttributes = {
+        enabled = true;
+        ownNamespaceOnly = true;
+      };
+      agent = names // {
+        mode = "daemonset";
+      };
+      namespace.processors.k8s_attributes.filter.namespace = "apps";
+      node.processors.k8s_attributes.filter.node_from_env_var = "MY_NODE";
+      logs.exporters."otlp_http/logs".logs_endpoint = "http://elsewhere:3100/otlp/v1/logs";
+    in
+    withSettings { prometheusExporter.enabled = true; } exporter
+    && !(withSettings { } exporter)
+    && withSettings ownNamespace namespace
+    && !(withSettings names namespace)
+    && withSettings agent node
+    && !(withSettings names node)
+    && evalFails (withLoki { serviceUrl = "http://loki.logs.svc:3100"; } logs)
+    && !(withSettings { } logs)
+    && !(evalFails (clusterWith {
+      config.settings = {
+        exporters."otlp_grpc/traces".endpoint = "backend:4317";
+        service.pipelines.traces = {
+          receivers = [ "otlp" ];
+          exporters = [ "otlp_grpc/traces" ];
+        };
+      };
+    }));
 
   # settings may replace the events receiver's objects to narrow the watch,
   # as long as every entry is core/v1 events; any other resource, group, or
@@ -333,6 +439,10 @@ in
         traces = false;
         config.settings.receivers."k8s_objects/pods".objects = [ { name = "events"; } ];
       })
+      && evalFails (clusterWith {
+        traces = false;
+        config.settings.receivers.k8sobjects.objects = [ { name = "events"; } ];
+      })
     )
     || throw "otel-collector events objects: ${builtins.toJSON (configOf (withObjects narrowed)).receivers}";
 
@@ -348,11 +458,15 @@ in
           config = { inherit settings; };
         };
       accepted = builtins.filter (s: !(evalFails (withSettings s))) [
+        { processors.k8s_attributes = { }; }
+        { processors."k8s_attributes/pods" = { }; }
         { processors.k8sattributes = { }; }
         { processors."k8sattributes/pods" = { }; }
         { receivers.k8s_cluster = { }; }
         { receivers.k8s_events = { }; }
+        { receivers.kubelet_stats = { }; }
         { receivers.kubeletstats = { }; }
+        { receivers.kubelet_stats.auth_type = "serviceAccount"; }
       ];
       overlaid = mkCluster [
         {
@@ -385,8 +499,234 @@ in
         };
       })
       && !(evalFails overlaid)
+      # These two never use the ServiceAccount.
+      && !(evalFails (withSettings {
+        processors.k8s_attributes.passthrough = true;
+        receivers.kubelet_stats.auth_type = "none";
+      }))
+      && !(evalFails (withSettings {
+        processors.k8s_attributes.auth_type = "kubeConfig";
+        receivers.kubelet_stats = {
+          cert_file = "/certs/tls.crt";
+          key_file = "/certs/tls.key";
+        };
+      }))
     )
     || throw "otel-collector k8s components accepted: ${builtins.toJSON accepted}";
+
+  # kubernetesAttributes puts the processor before batch in every pipeline
+  # that receives OTLP, mounts the token, and grants read access to pods and
+  # nothing else.
+  otel-collector-kubernetes-names =
+    let
+      c = clusterWith {
+        traces = false;
+        config = events.config // {
+          kubernetesAttributes.enabled = true;
+          prometheusExporter.enabled = true;
+        };
+      };
+      plain = clusterWith {
+        traces = false;
+        config.kubernetesAttributes.enabled = true;
+      };
+      cfg = configOf c;
+      named = [
+        "memory_limiter"
+        "k8s_attributes"
+        "batch"
+      ];
+    in
+    (
+      cfg.service.pipelines.traces.processors == named
+      && cfg.service.pipelines.metrics.processors == named
+      && cfg.service.pipelines."logs/events".processors == [ "memory_limiter" ]
+      && cfg.processors.k8s_attributes.wait_for_metadata
+      && builtins.elem "k8s.pod.ip" cfg.processors.k8s_attributes.extract.metadata
+      && !(cfg.processors.k8s_attributes ? pod_association)
+      && cfg.processors.k8s_attributes.filter == { }
+      &&
+        (byName "otel.collector" (ofKind "ClusterRole" (manifests plain))).rules == [
+          {
+            apiGroups = [ "" ];
+            resources = [ "pods" ];
+            verbs = [
+              "get"
+              "list"
+              "watch"
+            ];
+          }
+        ]
+      &&
+        lib.concatMap (r: r.resources) (byName "otel.collector" (ofKind "ClusterRole" (manifests c))).rules
+        == [
+          "events"
+          "pods"
+        ]
+      && !((workloadOf "Deployment" plain).spec.template.spec ? automountServiceAccountToken)
+    )
+    || throw "otel-collector kubernetes names: ${builtins.toJSON cfg}";
+
+  # ownNamespaceOnly grants a Role in the instance's namespace and no
+  # ClusterRole, and an agent watches the pods of its own node.
+  otel-collector-kubernetes-names-narrowed =
+    let
+      c = clusterWith {
+        traces = false;
+        config = {
+          mode = "daemonset";
+          kubernetesAttributes = {
+            enabled = true;
+            ownNamespaceOnly = true;
+          };
+        };
+      };
+      role = byName "collector-pods" (ofKind "Role" (manifests c));
+      env = (builtins.head (workloadOf "DaemonSet" c).spec.template.spec.containers).env;
+    in
+    (
+      role.metadata.namespace == "otel"
+      && map (r: r.resources) role.rules == [ [ "pods" ] ]
+      && byName "otel.collector" (ofKind "ClusterRole" (manifests c)) == null
+      &&
+        (configOf c).processors.k8s_attributes.filter == {
+          namespace = "otel";
+          node_from_env_var = "K8S_NODE_NAME";
+        }
+      &&
+        env == [
+          {
+            name = "K8S_NODE_NAME";
+            valueFrom.fieldRef.fieldPath = "spec.nodeName";
+          }
+        ]
+      # Without enabled the option would do nothing.
+      && evalFails (clusterWith {
+        traces = false;
+        config.kubernetesAttributes.ownNamespaceOnly = true;
+      })
+    )
+    || throw "otel-collector own namespace: ${builtins.toJSON (configOf c).processors}";
+
+  # Settings may extract what a pod says about itself. What needs another
+  # resource, or the kubelet, is refused under either name of the processor.
+  # With ownNamespaceOnly a second processor must keep to that namespace.
+  otel-collector-kubernetes-names-beyond-pods-refused =
+    let
+      withProcessor =
+        ownNamespaceOnly: key: processor:
+        evalFails (clusterWith {
+          traces = false;
+          config = {
+            kubernetesAttributes = {
+              enabled = true;
+              inherit ownNamespaceOnly;
+            };
+            settings.processors.${key} = processor;
+          };
+        });
+      labels = from: [
+        (
+          {
+            tag_name = "team";
+            key = "team";
+          }
+          // from
+        )
+      ];
+      beyond =
+        map (uid: { extract.metadata = [ uid ]; }) [
+          "k8s.cluster.uid"
+          "k8s.cronjob.uid"
+          "k8s.deployment.uid"
+          "k8s.node.uid"
+        ]
+        ++ [
+          { extract.labels = labels { from = "namespace"; }; }
+          { extract.annotations = labels { from = "deployment"; }; }
+          { kubelet.enabled = true; }
+        ];
+      within = {
+        extract.labels = labels { };
+        extract.annotations = labels { from = "pod"; };
+      };
+    in
+    builtins.all
+      (key: builtins.all (withProcessor false key) beyond && !(withProcessor false key within))
+      [
+        "k8s_attributes"
+        "k8sattributes"
+        "k8s_attributes/more"
+      ]
+    && !(withProcessor true "k8s_attributes" within)
+    && withProcessor true "k8s_attributes/more" within
+    && !(withProcessor true "k8s_attributes/more" (within // { filter.namespace = "otel"; }));
+
+  # deps.otlpLogs sends logs to Loki's OTLP endpoint. A Loki that requires a
+  # tenant needs the header.
+  otel-collector-logs =
+    let
+      url = "http://loki.logs.svc:3100";
+      cfg = configOf (withLoki { serviceUrl = url; } { });
+      tenants = {
+        serviceUrl = url;
+        tenants.enabled = true;
+      };
+    in
+    (
+      cfg.exporters."otlp_http/logs".logs_endpoint == "${url}/otlp/v1/logs"
+      && cfg.service.pipelines.logs.receivers == [ "otlp" ]
+      && cfg.service.pipelines.logs.exporters == [ "otlp_http/logs" ]
+      &&
+        (configOf (
+          withLoki {
+            serviceUrl = "http://read.logs.svc";
+            pushUrl = "${url}/";
+          } { }
+        )).exporters."otlp_http/logs".logs_endpoint == "${url}/otlp/v1/logs"
+      && evalFails (withLoki tenants { })
+      && !(evalFails (withLoki tenants { exporters."otlp_http/logs".headers.x-scope-orgid = "team-a"; }))
+      && !(evalFails (
+        withLoki tenants {
+          exporters."otlp_http/logs".headers = [
+            {
+              name = "X-Scope-OrgID";
+              value = "team-a";
+            }
+          ];
+        }
+      ))
+    )
+    || throw "otel-collector logs: ${builtins.toJSON cfg}";
+
+  # prometheusExporter serves the metrics on a Service port the
+  # ServiceMonitor scrapes, with one pod in deployment mode at any
+  # availability level.
+  otel-collector-prometheus-exporter =
+    let
+      c = clusterWith {
+        prometheus = true;
+        availability = "node";
+        config.prometheusExporter.enabled = true;
+      };
+      cfg = configOf c;
+      monitor = builtins.head (ofKind "ServiceMonitor" (manifests c));
+    in
+    (
+      cfg.exporters.prometheus == {
+        endpoint = "0.0.0.0:8889";
+        resource_constant_labels.included = [ "*" ];
+      }
+      && cfg.service.pipelines.metrics.exporters == [ "prometheus" ]
+      && (workloadOf "Deployment" c).spec.replicas == 1
+      && builtins.elem "prometheus" (servicePortsOf c)
+      &&
+        map (e: e.port) monitor.spec.endpoints == [
+          "metrics"
+          "prometheus"
+        ]
+    )
+    || throw "otel-collector prometheus exporter: ${builtins.toJSON monitor}";
 
   # --config and --set are refused; other flags follow --config.
   otel-collector-owned-args-refused =

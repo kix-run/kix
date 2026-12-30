@@ -10,14 +10,17 @@
 #     and `batch`;
 #   - the `health_check` extension on 13133, which the probes read;
 #   - the collector's own metrics on 8888, while `metrics.enabled` is true;
-#   - one pipeline per dependency and toggle below.
+#   - one pipeline per dependency and toggle below;
+#   - the names of the sending pod on everything it receives, with
+#     `kubernetesAttributes.enabled`.
 # Evaluation fails when the merged configuration has no pipeline, because
 # the collector refuses to start without one.
 #
 # Modes (`mode`):
 #   deployment   a gateway. Replicas follow the cluster's availability level
 #                (one at `none`, two above),
-#                except with `events.enabled`, below.
+#                except with `events.enabled` or
+#                `prometheusExporter.enabled`, below.
 #   daemonset    an agent on every Linux node, tolerating every NoSchedule
 #                taint. The Service sets `internalTrafficPolicy: Local`, so a
 #                pod's telemetry goes to the agent on its own node, and a
@@ -35,8 +38,53 @@
 #                           Neither this package nor tempo answers `otlp` by
 #                           default, so left unwired the dependency stays
 #                           unbound and no traces pipeline is added.
-#   prometheus (optional)   a ServiceMonitor on the metrics port and the
+#   otlpLogs (optional)     a Loki (`kix.contracts.loki`). Adds the
+#                           `otlp_http/logs` exporter, which sends to
+#                           Loki's own OTLP endpoint, and a `logs` pipeline
+#                           from the `otlp` receiver. Wire it with
+#                           `deps.otlpLogs = ref.<ns>.<instance>`: its name is
+#                           not the contract's alias, so a Loki in the
+#                           cluster does not bind it by itself. A Loki that
+#                           requires a tenant needs
+#                           `settings.exporters."otlp_http/logs".headers."X-Scope-OrgID"`.
+#   priorityClass (optional)
+#                           a priority-class instance; the pods run at its
+#                           priority, and the workload is ordered after it.
+#                           Wire it with
+#                           `deps.priorityClass = ref.<ns>.<instance>`.
+#   prometheus (optional)   a ServiceMonitor on the metrics ports and the
 #                           alert below.
+#
+# Kubernetes names (`kubernetesAttributes.enabled`): the `k8s_attributes`
+# processor finds the pod that sent the data and adds the pod's address and
+# the names of its namespace, pod, Deployment, StatefulSet, DaemonSet, and
+# node. It looks for the pod by the resource attribute `k8s.pod.ip` first,
+# and by the address of the connection last. An agent adds `k8s.pod.ip`, so a
+# gateway behind it still finds the sending pod. An agent without
+# `kubernetesAttributes` adds nothing, and the gateway then takes the agent
+# for the sender. A pod on the host network has its node's address, so it
+# gets `k8s.pod.ip` and no names.
+#   - Permissions: get, list, and watch on pods, and nothing else. The
+#     processor reads the Deployment's name out of the ReplicaSet's.
+#   - In `daemonset` mode each agent watches the pods of its own node.
+#   - Each pipeline keeps its own list of the pods in memory.
+#   - A pipeline in `settings` adds the names when its `processors` lists
+#     `k8s_attributes`, before `batch`.
+#   - The collector receives nothing until it has read the pods, so the first
+#     data after a restart has the names too. While the API server does not
+#     answer, a starting collector stays unready and its liveness probe
+#     restarts it. To start without the names instead, set
+#     `settings.processors.k8s_attributes.wait_for_metadata = false`.
+#
+# Metrics for Prometheus (`prometheusExporter.enabled`): a `metrics` pipeline
+# from the `otlp` receiver to the `prometheus` exporter, which serves the
+# received metrics on 8889 for a scrape, as the Service port `prometheus`.
+# Every resource attribute becomes a label. Set
+# `kubernetesAttributes.enabled` too, or two pods that send the same metric
+# with the same attributes overwrite each other's value. In `deployment` mode
+# this runs one pod. The exporter shows a series for 5 minutes after its last
+# update, so with two pods, a sender that reconnects to the other pod would
+# count twice for that time.
 #
 # Kubernetes events (`events.enabled`): a `k8s_objects` receiver watches
 # core/v1 Events in every namespace, and a `logs/events` pipeline writes each
@@ -78,16 +126,16 @@
 # instance's `partsOverlays`.
 #
 # Limits: the receivers serve plaintext; TLS on them needs a certificate
-# mounted through `partsOverlays` and `settings`. Metrics and logs from the
-# `otlp` receiver have no exporter dependency yet, so pipelines for them go
-# in `settings`, and under default deny their egress needs a policy of the
-# instance's own. The package renders no RBAC for the components that read
-# pods, nodes, or the kubelet (`k8sattributes`, `k8s_cluster`, `k8s_events`,
-# `kubeletstats`), and mounts a ServiceAccount token only with
-# `events.enabled`, so `settings` refuses them. Running one takes a
-# `partsOverlays` entry that replaces the `configMap` part (the refusal lives
-# in it) and the `workload` (to mount the token), and adds a ClusterRole and
-# binding.
+# mounted through `partsOverlays` and `settings`. A pipeline that pushes
+# metrics goes in `settings`, and under default deny its egress needs a
+# policy of the instance's own. The package renders no RBAC for the
+# components that read more of the cluster (`k8s_cluster`, `k8s_events`,
+# `kubelet_stats`), and mounts a ServiceAccount token only with
+# `events.enabled` or `kubernetesAttributes.enabled`, so `settings` refuses
+# them. A `kubelet_stats` with a certificate or login of its own is allowed.
+# Running one of the others takes a `partsOverlays` entry that replaces the
+# `configMap` part (the refusal lives in it) and the `workload` (to mount the
+# token), and adds a ClusterRole and binding.
 #
 # Upgrades: the collector keeps no data. It reads its configuration at
 # startup, and the events receiver starts watching from the current
@@ -119,6 +167,7 @@ let
   httpPort = 4318;
   healthPort = 13133;
   metricsPort = 8888;
+  exportedPort = 8889;
 
   configDir = "/etc/otelcol-contrib";
   configFile = "config.yaml";
@@ -131,6 +180,7 @@ in
   };
 
   deps.otlp.contract = kix.contracts.experimental.otlpEndpoint;
+  deps.otlpLogs.contract = kix.contracts.loki;
 
   options = {
     image = kix.options.image {
@@ -152,6 +202,25 @@ in
       type = lib.types.bool;
       default = false;
       description = "Watch Kubernetes Events in every namespace and write each one to the collector's stdout as OTLP JSON, for a pod log shipper to collect. Needs `mode = \"deployment\"`, and runs the Deployment at one replica.";
+    };
+
+    kubernetesAttributes = {
+      enabled = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Add the names of the sending pod, its namespace, its Deployment, StatefulSet, or DaemonSet, and its node to the traces, metrics, and logs in the package's pipelines. Grants the collector read access to pods in every namespace.";
+      };
+      ownNamespaceOnly = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "With `enabled`, add names only for pods in the collector's own namespace, and grant read access to pods in that namespace only.";
+      };
+    };
+
+    prometheusExporter.enabled = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Serve the metrics the collector receives on port 8889 for Prometheus to scrape, with every resource attribute as a label. A `prometheus` dependency scrapes the port while `metrics.enabled` is true. In `deployment` mode this runs the Deployment at one replica.";
     };
 
     # The upstream chart sets no default. The memory limit is what
@@ -199,12 +268,21 @@ in
         `receivers.otlp.protocols.{grpc,http}.endpoint` (the Service),
         `service.telemetry.metrics.readers` (the metrics port),
         `exporters."otlp_grpc/traces".endpoint` (from `deps.otlp`),
-        and `exporters."file/events".path`. Setting a locked path fails
-        evaluation. A `k8s_objects` receiver needs `events.enabled`, and
-        each entry of its `objects` must watch core `events` (the RBAC
-        grants nothing else). `k8sattributes`, `k8s_cluster`, `k8s_events`,
-        and `kubeletstats` are refused: the package renders no RBAC for
-        them. `health_check` is always in `service.extensions`.
+        `exporters."otlp_http/logs".logs_endpoint` (from `deps.otlpLogs`),
+        `exporters.prometheus.endpoint` (the Service),
+        `processors.k8s_attributes.filter.namespace` (from
+        `kubernetesAttributes.ownNamespaceOnly`),
+        `processors.k8s_attributes.filter.node_from_env_var` (in `daemonset`
+        mode), and `exporters."file/events".path`. The package locks a path
+        only while it sets it. Setting a locked path fails evaluation.
+        A `k8s_objects` receiver needs `events.enabled`, and each entry of
+        its `objects` must watch core `events` (the RBAC grants nothing
+        else). A `k8s_attributes` processor that signs in as the
+        ServiceAccount needs `kubernetesAttributes.enabled`, and may extract
+        only what the pods themselves say. `k8s_cluster`, `k8s_events`, and a
+        `kubelet_stats` without a certificate or login of its own are refused:
+        the package renders no RBAC for them. `health_check` is always in
+        `service.extensions`.
       '';
     };
 
@@ -218,6 +296,10 @@ in
         assertion = !(config.events.enabled && config.mode == "daemonset");
         message = "events.enabled needs mode = \"deployment\": every agent of a DaemonSet would watch the same Events and write each one once per node. Run events on a separate deployment-mode instance.";
       }
+      {
+        assertion = config.kubernetesAttributes.enabled || !config.kubernetesAttributes.ownNamespaceOnly;
+        message = "kubernetesAttributes.ownNamespaceOnly = true has no effect while kubernetesAttributes.enabled is false. Set kubernetesAttributes.enabled = true, or remove ownNamespaceOnly.";
+      }
     ];
 
   build = [
@@ -228,12 +310,17 @@ in
         scope,
         kix,
         otlp ? null,
+        otlpLogs ? null,
+        priorityClass ? null,
         prometheus ? null,
         ...
       }:
       let
         daemonset = config.mode == "daemonset";
         events = config.events.enabled;
+        names = config.kubernetesAttributes.enabled;
+        ownNamespaceOnly = config.kubernetesAttributes.ownNamespaceOnly;
+        exported = config.prometheusExporter.enabled;
         # Only `metrics.enabled` changes the pod template; a prometheus
         # dependency adds the Service port and the ServiceMonitor.
         metricsOn = config.metrics.enabled;
@@ -244,10 +331,21 @@ in
         # URL's scheme.
         tracesTls = (otlp.out.tls or null) == true || lib.hasPrefix "https://" tracesUrl;
 
-        # A Deployment watching Events runs one pod, so each event is written
-        # once; the ceiling below keeps the lib's spread and budgets at that.
-        replicas =
+        # Loki takes OTLP logs under its base URL.
+        logsUrl = "${lib.removeSuffix "/" (otlpLogs.out.pushUrl or otlpLogs.out.serviceUrl)}/otlp/v1/logs";
+
+        # Why a Deployment runs one pod, or null when it may run more. The
+        # ceiling below keeps the lib's spread and budgets at one.
+        onePodReason =
           if events then
+            "With `events.enabled = true`, every collector pod watches the same Kubernetes Events and would emit duplicates. Set `events.enabled = false` (or move `events.enabled = true` to a separate `otel-collector` instance) to run multiple gateway replicas."
+          else if exported then
+            "With `prometheusExporter.enabled = true`, a sender that reconnects to another collector pod would be counted twice until its old series expire. Set `prometheusExporter.enabled = false` (or move the metrics to a separate `otel-collector` instance) to run multiple gateway replicas."
+          else
+            null;
+
+        replicas =
+          if onePodReason != null then
             1
           else
             kix.availability.pick availability {
@@ -288,6 +386,25 @@ in
               spike_limit_percentage = 25;
             };
             batch = { };
+          }
+          // lib.optionalAttrs names {
+            k8s_attributes = {
+              # Without this the first data after a start has no names.
+              wait_for_metadata = true;
+              filter =
+                lib.optionalAttrs ownNamespaceOnly { namespace = scope.namespaceName; }
+                // lib.optionalAttrs daemonset { node_from_env_var = "K8S_NODE_NAME"; };
+              extract.metadata = [
+                "k8s.pod.ip"
+                "k8s.namespace.name"
+                "k8s.pod.name"
+                "k8s.pod.uid"
+                "k8s.deployment.name"
+                "k8s.statefulset.name"
+                "k8s.daemonset.name"
+                "k8s.node.name"
+              ];
+            };
           };
 
           exporters =
@@ -297,6 +414,15 @@ in
               "otlp_grpc/traces" = {
                 endpoint = tracesUrl;
                 tls.insecure = !tracesTls;
+              };
+            }
+            // lib.optionalAttrs (otlpLogs != null) {
+              "otlp_http/logs".logs_endpoint = logsUrl;
+            }
+            // lib.optionalAttrs exported {
+              prometheus = {
+                endpoint = "0.0.0.0:${toString exportedPort}";
+                resource_constant_labels.included = [ "*" ];
               };
             }
             // lib.optionalAttrs events {
@@ -327,16 +453,16 @@ in
               else
                 { level = "none"; };
             pipelines =
-              lib.optionalAttrs (otlp != null) {
-                traces = {
+              let
+                fromOtlp = exporter: {
                   receivers = [ "otlp" ];
-                  processors = [
-                    "memory_limiter"
-                    "batch"
-                  ];
-                  exporters = [ "otlp_grpc/traces" ];
+                  processors = [ "memory_limiter" ] ++ lib.optional names "k8s_attributes" ++ [ "batch" ];
+                  exporters = [ exporter ];
                 };
-              }
+              in
+              lib.optionalAttrs (otlp != null) { traces = fromOtlp "otlp_grpc/traces"; }
+              // lib.optionalAttrs (otlpLogs != null) { logs = fromOtlp "otlp_http/logs"; }
+              // lib.optionalAttrs exported { metrics = fromOtlp "prometheus"; }
               // lib.optionalAttrs events {
                 # No batch processor, so each line holds one event.
                 "logs/events" = {
@@ -356,57 +482,120 @@ in
             "receivers.otlp.protocols.grpc.endpoint"
             "receivers.otlp.protocols.http.endpoint"
             "service.telemetry.metrics.readers"
-            [
-              "exporters"
-              "otlp_grpc/traces"
-              "endpoint"
-            ]
-            [
-              "exporters"
-              "file/events"
-              "path"
-            ]
+          ]
+          ++ lib.optional (otlp != null) [
+            "exporters"
+            "otlp_grpc/traces"
+            "endpoint"
+          ]
+          ++ lib.optional events [
+            "exporters"
+            "file/events"
+            "path"
+          ]
+          ++ lib.optional (names && ownNamespaceOnly) "processors.k8s_attributes.filter.namespace"
+          ++ lib.optional (names && daemonset) "processors.k8s_attributes.filter.node_from_env_var"
+          ++ lib.optional exported "exporters.prometheus.endpoint"
+          ++ lib.optional (otlpLogs != null) [
+            "exporters"
+            "otlp_http/logs"
+            "logs_endpoint"
           ];
         } builtinSettings config.settings;
 
-        # A component's type is its key up to the first `/`.
+        # A component's type is its key up to the first `/`. The collector
+        # also accepts a component under its older type names.
         ofType =
-          type: section:
+          types: section:
           let
             components = merged.${section} or { };
           in
           if builtins.isAttrs components then
-            builtins.filter (key: key == type || lib.hasPrefix "${type}/" key) (builtins.attrNames components)
+            builtins.filter (key: builtins.elem (builtins.head (lib.splitString "/" key)) types) (
+              builtins.attrNames components
+            )
           else
             [ ];
 
-        # Components that read pods, nodes, or the kubelet. The package
-        # renders no RBAC for them and mounts a token only for events.
+        # Receivers that read the cluster, or the kubelet as the collector's
+        # ServiceAccount. The package renders no RBAC for them.
+        # `kubelet_stats` signs in with a certificate unless told otherwise.
+        kubeletAsAccount =
+          key:
+          let
+            receiver = merged.receivers.${key};
+            auth = receiver.auth_type or "tls";
+          in
+          auth == "serviceAccount" || (auth == "tls" && !(receiver ? cert_file));
         unsupported =
-          builtins.concatMap ({ section, type }: map (key: "${section}.${key}") (ofType type section))
-            [
-              {
-                section = "processors";
-                type = "k8sattributes";
-              }
-              {
-                section = "receivers";
-                type = "k8s_cluster";
-              }
-              {
-                section = "receivers";
-                type = "k8s_events";
-              }
-              {
-                section = "receivers";
-                type = "kubeletstats";
-              }
-            ];
+          ofType [ "k8s_cluster" "k8s_events" ] "receivers"
+          ++ builtins.filter kubeletAsAccount (ofType [ "kubelet_stats" "kubeletstats" ] "receivers");
+
+        # With `passthrough` the processor does not ask the API server, and
+        # any other `auth_type` brings a login of its own.
+        attributesProcessors = builtins.filter (
+          key:
+          let
+            processor = merged.processors.${key};
+          in
+          !(processor.passthrough or false) && (processor.auth_type or "serviceAccount") == "serviceAccount"
+        ) (ofType [ "k8s_attributes" "k8sattributes" ] "processors");
+
+        # The settings that make a processor read more than the pods the
+        # package lets it read.
+        beyondPods =
+          key:
+          let
+            processor = merged.processors.${key};
+            extract = processor.extract or { };
+            fromOthers =
+              field:
+              map (e: "extract.${field} from ${e.from}") (
+                builtins.filter (
+                  e:
+                  !(builtins.elem (e.from or "pod") [
+                    ""
+                    "pod"
+                  ])
+                ) (extract.${field} or [ ])
+              );
+          in
+          map (m: "extract.metadata ${m}") (
+            lib.intersectLists [
+              "k8s.cluster.uid"
+              "k8s.cronjob.uid"
+              "k8s.deployment.uid"
+              "k8s.node.uid"
+            ] (extract.metadata or [ ])
+          )
+          ++ fromOthers "labels"
+          ++ fromOthers "annotations"
+          ++ lib.optional (processor.kubelet.enabled or false) "kubelet.enabled";
+        tooWide = builtins.filter (key: beyondPods key != [ ]) attributesProcessors;
+        otherNamespaces = builtins.filter (
+          key: ownNamespaceOnly && (merged.processors.${key}.filter.namespace or null) != scope.namespaceName
+        ) attributesProcessors;
+
+        # The collector takes `headers` as a map or as a list of name and value.
+        logHeaders =
+          let
+            headers = merged.exporters."otlp_http/logs".headers or { };
+          in
+          if builtins.isList headers then headers else lib.mapAttrsToList lib.nameValuePair headers;
+        tenantMissing =
+          otlpLogs != null
+          && kix.contracts.loki.helpers.tenantsEnabled otlpLogs == true
+          && !(builtins.any (
+            header: lib.toLower (header.name or "") == "x-scope-orgid" && (header.value or "") != ""
+          ) logHeaders);
 
         # The ClusterRole grants core/v1 events only, so every object a
         # k8s_objects receiver lists must be that resource.
         watchesEvents = o: builtins.isAttrs o && (o.name or null) == "events" && (o.group or "") == "";
-        objectsReceivers = ofType "k8s_objects" "receivers";
+        objectsReceivers = ofType [
+          "k8s_objects"
+          "k8sobjects"
+        ] "receivers";
         badObjects = builtins.filter (
           key:
           let
@@ -417,7 +606,17 @@ in
 
         refusals =
           lib.optional (unsupported != [ ])
-            "settings sets ${lib.concatStringsSep ", " unsupported}, which needs a ServiceAccount token and RBAC this package does not render. Remove it, or replace the configMap and workload parts and add a ClusterRole through partsOverlays."
+            "settings sets receivers.${lib.concatStringsSep ", receivers." unsupported}, which needs a ServiceAccount token and RBAC this package does not render. Remove it, or replace the configMap and workload parts and add a ClusterRole through partsOverlays."
+          ++
+            lib.optional (attributesProcessors != [ ] && !names)
+              "settings sets processors.${builtins.head attributesProcessors}, but kubernetesAttributes.enabled is false, so the collector may not read pods. Set kubernetesAttributes.enabled = true."
+          ++
+            lib.optional (names && tooWide != [ ])
+              "settings.processors.${builtins.head tooWide} sets ${lib.concatStringsSep ", " (beyondPods (builtins.head tooWide))}, which reads more than pods, and the collector may read only pods. Remove that setting."
+          ++
+            lib.optional (names && otherNamespaces != [ ])
+              "settings.processors.\"${builtins.head otherNamespaces}\" would read the pods of every namespace, and with kubernetesAttributes.ownNamespaceOnly the collector may read only those of its own. Set settings.processors.\"${builtins.head otherNamespaces}\".filter.namespace = \"${scope.namespaceName}\"."
+          ++ lib.optional tenantMissing "deps.otlpLogs requires a tenant ID on every log push (out.tenants.enabled = true). Set settings.exporters.\"otlp_http/logs\".headers.\"X-Scope-OrgID\" to a Loki tenant ID."
           ++
             lib.optional (objectsReceivers != [ ] && !events)
               "settings sets receivers.${builtins.head objectsReceivers}, which needs events.enabled = true (the ServiceAccount token and the events RBAC)."
@@ -432,6 +631,7 @@ in
             collectorConfig
           else
             scope.fail {
+              id = "K6080";
               message = "${lib.concatStringsSep " " refusals}";
             };
 
@@ -501,13 +701,23 @@ in
                   }
                 ];
               } config.extraArgs;
-              env = kix.mkEnvVars (kix.mergeEnv { inherit scope; } config.env);
+              env = kix.mkEnvVars (
+                kix.mergeEnv {
+                  inherit scope;
+                  owned = lib.optional (names && daemonset) {
+                    vars.K8S_NODE_NAME.valueFrom.fieldRef.fieldPath = "spec.nodeName";
+                    from = "kubernetesAttributes.enabled";
+                    fix = "Remove it from env: the agent reads the pods of the node this variable names.";
+                  };
+                } config.env
+              );
               ports = [
                 (kix.port "otlp-grpc" grpcPort)
                 (kix.port "otlp-http" httpPort)
                 (kix.port "health" healthPort)
               ]
-              ++ lib.optional metricsOn (kix.port "metrics" metricsPort);
+              ++ lib.optional metricsOn (kix.port "metrics" metricsPort)
+              ++ lib.optional exported (kix.port "prometheus" exportedPort);
               livenessProbe = probe;
               readinessProbe = probe;
               resources = config.resources;
@@ -519,8 +729,11 @@ in
             }
           ];
         }
-        // lib.optionalAttrs (!events) {
-          # Only the events receiver calls the API server.
+        // lib.optionalAttrs (priorityClass != null) {
+          priorityClassName = priorityClass.out.name;
+        }
+        // lib.optionalAttrs (!events && !names) {
+          # Nothing else calls the API server.
           automountServiceAccountToken = false;
         }
         // lib.optionalAttrs daemonset {
@@ -551,6 +764,7 @@ in
           grant
           watch
           mkClusterRoleSet
+          mkRoleSet
           ;
       in
       if !builtins.isAttrs pipelines then
@@ -594,10 +808,10 @@ in
                   w:
                   scope.mkDeployment (
                     w
-                    // lib.optionalAttrs events {
+                    // lib.optionalAttrs (onePodReason != null) {
                       availability = {
                         max = "none";
-                        reason = "With `events.enabled = true`, every collector pod watches the same Kubernetes Events and would emit duplicates. Set `events.enabled = false` (or move `events.enabled = true` to a separate `otel-collector` instance) to run multiple gateway replicas.";
+                        reason = onePodReason;
                       };
                     }
                   )
@@ -626,6 +840,11 @@ in
                   name = "metrics";
                   port = metricsPort;
                   targetPort = "metrics";
+                }
+                ++ lib.optional exported {
+                  name = "prometheus";
+                  port = exportedPort;
+                  targetPort = "prometheus";
                 };
               }
               // lib.optionalAttrs daemonset { spec.internalTrafficPolicy = "Local"; }
@@ -657,30 +876,51 @@ in
         }
         # The role name joins the namespace and the instance with a dot,
         # which neither contains, so two instances never share it.
-        // lib.optionalAttrs events (
+        // lib.optionalAttrs (events || (names && !ownNamespaceOnly)) (
           mkClusterRoleSet scope {
             subjects = [ self.serviceAccount ];
             labels = scope.selectorLabels;
-            roles.${"${scope.namespaceName}.${name}"} = grant [ (core.events |> watch) ];
+            roles.${"${scope.namespaceName}.${name}"} = grant (
+              lib.optional events (core.events |> watch)
+              ++ lib.optional (names && !ownNamespaceOnly) (core.pods |> watch)
+            );
+          }
+        )
+        // lib.optionalAttrs (names && ownNamespaceOnly) (
+          mkRoleSet scope {
+            subjects = [ self.serviceAccount ];
+            labels = scope.selectorLabels;
+            roles."${name}-pods" = grant [ (core.pods |> watch) ];
           }
         )
     )
 
-    (kix.monitor {
-      service = "service";
-      alerts =
-        let
-          scoped = ''namespace="${scope.namespaceName}", service="${name}"'';
-        in
-        {
-          OtelCollectorDown = {
-            expr = kix.targetDownExpr { selector = scoped; };
-            "for" = "10m";
-            severity = "critical";
-            summary = "An OpenTelemetry Collector is down.";
-            description = "Prometheus has scraped no collector of {{ $labels.namespace }}/{{ $labels.service }} for 10 minutes; telemetry sent to it is lost. Check the instance's pods.";
+    (
+      {
+        self,
+        config,
+        scope,
+        lib,
+        prometheus ? null,
+        ...
+      }@args:
+      kix.monitor {
+        service = "service";
+        extraEndpoints = lib.optional config.prometheusExporter.enabled { port = "prometheus"; };
+        alerts =
+          let
+            scoped = ''namespace="${scope.namespaceName}", service="${name}"'';
+          in
+          {
+            OtelCollectorDown = {
+              expr = kix.targetDownExpr { selector = scoped; };
+              "for" = "10m";
+              severity = "critical";
+              summary = "An OpenTelemetry Collector is down.";
+              description = "Prometheus has scraped no collector of {{ $labels.namespace }}/{{ $labels.service }} for 10 minutes; telemetry sent to it is lost. Check the instance's pods.";
+            };
           };
-        };
-    })
+      } args
+    )
   ];
 }
