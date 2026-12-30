@@ -105,6 +105,11 @@
 # datasources sidecar is disabled, the datasources ConfigMap is mounted
 # directly.
 #
+# Deleting a labelled ConfigMap removes its dashboards from Grafana, but not
+# its datasources. To remove a datasource too, name it with its `orgId` under
+# `deleteDatasources` in another datasource file. `prune: true` in the deleted
+# file does not remove it.
+#
 # Note on `/metrics`: Grafana serves `/metrics` on its HTTP port without
 # authentication, so setting `ingress.host` exposes `/metrics` publicly. Set
 # `settings.metrics.enabled = false` and `metrics.enabled = false` to disable
