@@ -168,7 +168,7 @@ in
     alertmanager = {
       image = kix.options.image {
         repository = "quay.io/prometheus/alertmanager";
-        tag = "v0.33.1";
+        tag = "v0.35.1";
         pullPolicy = null;
         description = "Alertmanager container image for the VMAlertmanager CR. It cannot take a digest: the operator reads the tag as a semantic version to choose feature flags.";
       };
