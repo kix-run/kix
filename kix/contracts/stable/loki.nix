@@ -3,7 +3,8 @@
 # `loki-microservices` packages provide it, and a `kix.mkImport` can stand
 # in for a Loki that Kix does not run.
 # Consumers take it as their `loki` dependency: `loki-logs` pushes to it,
-# and `grafana` reads it as a data source.
+# and `grafana` reads it as a data source. `otel-collector` takes it as
+# `otlpLogs` and pushes OTLP to it.
 #
 # Provider packages call `check`, which requires every field. Consumers
 # validate their dependency with `deps.<name>.contract`, which requires only

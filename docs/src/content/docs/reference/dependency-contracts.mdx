@@ -36,7 +36,7 @@ Every contract in `kix.contracts.*` defines the default dependency alias, the re
 | [`kix.contracts.gateway`](#gateway-api-kixcontractsgateway) | `"gateway"` | `envoy-gateway`, `traefik`, `kix.mkImport` | `kix.expose` |
 | [`kix.contracts.experimental.otlpEndpoint`](#opentelemetry-kixcontractsexperimentalotlpendpoint) | `"otlp"` | `tempo`, `otel-collector`, `kix.mkImport` | `otel-collector` |
 | [`kix.contracts.experimental.clickhouse`](#clickhouse-kixcontractsexperimentalclickhouse) | `"clickhouse"` | `clickhouse`, `clickhouse-cluster` | `clickhouse-database` |
-| [`kix.contracts.loki`](#loki-kixcontractsloki) | `"loki"` | `loki`, `loki-microservices`, `kix.mkImport` | `grafana`, `loki-logs` |
+| [`kix.contracts.loki`](#loki-kixcontractsloki) | `"loki"` | `loki`, `loki-microservices`, `kix.mkImport` | `grafana`, `loki-logs`, `otel-collector` |
 | [`kix.contracts.s3Bucket`](#s3-bucket-kixcontractss3bucket) | `"s3Bucket"` | `garage-bucket`, `ceph-object-bucket`, `kix.mkImport` | `glitchtip`, `harbor`, `loki`, `loki-microservices`, `mariadb-cluster`, `rocketchat` |
 | [`kix.contracts.experimental.mongodbDatabase`](#mongodb-database-kixcontractsexperimentalmongodbdatabase) | `"mongodbDatabase"` | `percona-mongodb-database`, `kix.mkImport` | `rocketchat` |
 | [`kix.contracts.experimental.mysqlDatabase`](#mariadb-or-mysql-database-kixcontractsexperimentalmysqldatabase) | `"mysqlDatabase"` | `mariadb-database`, `kix.mkImport` | none yet |
@@ -191,7 +191,7 @@ Until the pods restart with the new image, PostgreSQL does not have the new upda
 
 ## Loki (`kix.contracts.loki`)
 
-`kix.contracts.loki` (`kix/contracts/stable/loki.nix`) defines the contract for servers exposing the Loki HTTP API. The experimental `loki` and `loki-microservices` packages provide it in-cluster, and `kix.mkImport` can declare an external Loki server. Consumers (`grafana` and `loki-logs`) request it as their `loki` dependency.
+`kix.contracts.loki` (`kix/contracts/stable/loki.nix`) defines the contract for servers exposing the Loki HTTP API. The experimental `loki` and `loki-microservices` packages provide it in-cluster, and `kix.mkImport` can declare an external Loki server. `grafana` and `loki-logs` request it as their `loki` dependency, and `otel-collector` as its `otlpLogs` dependency.
 
 ### `loki` fields
 
@@ -202,7 +202,7 @@ Until the pods restart with the new image, PostgreSQL does not have the new upda
 | `version` | No (required on provider `check`) | `str` or `null` | Running Loki version string, or `null` when the image tag does not include a version. |
 | `tenants` | No (required on provider `check`) | `{ enabled = bool; multiTenantQueries ? bool; }` | Multi-tenancy settings. When `enabled` (`auth_enabled` in Loki) is `true`, Loki rejects requests without an `X-Scope-OrgID` header. Optional `multiTenantQueries` (`querier.multi_tenant_queries_enabled` in Loki) indicates whether Loki accepts queries across multiple tenants (`X-Scope-OrgID: a\|b`). |
 
-A `kix.mkImport` only needs to set `serviceUrl`. When `tenants` is omitted, consumers do not know whether the server requires a tenant header: `loki-logs` sends `sinks.loki.tenant_id` only if configured, and `grafana` sends `lokiDatasource.tenants` only if non-empty. When `tenants.enabled` is `true`, `loki-logs` requires `sinks.loki.tenant_id` on every enabled agent, and `grafana` requires `lokiDatasource.tenants` (refusing multiple tenants if `tenants.multiTenantQueries` is `false`). When `tenants.enabled` is `false`, `grafana` rejects `lokiDatasource.tenants`. Because `X-Scope-OrgID` only identifies a tenant and does not authenticate requests, network policies remain the access control.
+A `kix.mkImport` only needs to set `serviceUrl`. When `tenants` is omitted, consumers do not know whether the server requires a tenant header: `loki-logs` sends `sinks.loki.tenant_id` only if configured, and `grafana` sends `lokiDatasource.tenants` only if non-empty. When `tenants.enabled` is `true`, `loki-logs` requires `sinks.loki.tenant_id` on every enabled agent, `otel-collector` requires the header in `settings.exporters."otlp_http/logs".headers`, and `grafana` requires `lokiDatasource.tenants` (refusing multiple tenants if `tenants.multiTenantQueries` is `false`). When `tenants.enabled` is `false`, `grafana` rejects `lokiDatasource.tenants`. Because `X-Scope-OrgID` only identifies a tenant and does not authenticate requests, network policies remain the access control.
 
 ### `loki` helper functions
 
