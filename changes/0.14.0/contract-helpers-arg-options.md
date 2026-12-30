@@ -4,6 +4,7 @@ packages = ["grafana", "harbor", "experimental/immich"]
 library = ["kix.contracts.oidc"]
 id = "K6136"
 remove-in = "0.16"
+removed = true
 +++
 `kix.contracts.oidc.helpers.client` no longer takes `options`, and a call that passes it fails with `[K6136]`. Remove the `options` argument, usually `options = config.oidc;`, from the call in your packages.
 

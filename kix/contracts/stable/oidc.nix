@@ -72,15 +72,12 @@ let
           scope ? null,
           oidc,
           arg ? "oidc",
-          options ? null,
         }:
         let
           scopeFail = failOf "contracts.oidc.helpers.client" scope;
         in
         builtins.seq scopeFail (
-          if options != null then
-            removedOptionsArgError scopeFail
-          else if oidc == null then
+          if oidc == null then
             null
           else
             let
@@ -149,14 +146,5 @@ let
         };
       };
   };
-
-  # Refuse the `options` argument, which the helper no longer reads.
-  removedOptionsArgError =
-    scopeFail:
-    scopeFail {
-      id = "K6136";
-      message = "`kix.contracts.oidc.helpers.client` no longer takes `options`, but this call passes it.";
-      fix = "Remove the `options` argument, such as `options = config.oidc;`, from this `kix.contracts.oidc.helpers.client` call.";
-    };
 in
 contract

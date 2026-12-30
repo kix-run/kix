@@ -48,7 +48,4 @@ levels.merge {
   noun = "contract";
   stable = load "stable";
   experimental = load "experimental";
-  graduatedErrors.s3Bucket = {
-    id = "K7486";
-  };
 }
