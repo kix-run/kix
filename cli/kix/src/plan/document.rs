@@ -633,6 +633,10 @@ pub struct ModifiedResource {
 /// change per member that differs, so the path of a change can be below the path the diff found.
 /// A value still over the limit reads `"(N bytes, not shown)"`, with its
 /// hash in `old_sha256` or `new_sha256`.
+/// A live value that no build sets reads
+/// [`crate::cluster::owned_view::LIVE_VALUE_NOT_SHOWN`], or
+/// [`crate::cluster::owned_view::LIVE_VALUE_CHANGED_NOT_SHOWN`] on the new side
+/// when the old side differs.
 /// An object whose old content Kix did not record has one change, at `$`,
 /// whose old side reads [`super::OLD_NOT_RECORDED`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

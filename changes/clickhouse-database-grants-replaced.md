@@ -1,6 +1,5 @@
 +++
-kind = "changed"
+kind = "silent"
 packages = ["experimental/clickhouse-database"]
 +++
-
-A privilege taken out of `privileges` or `grants` of `clickhouse-database` is now taken from the user at the next deploy. Before, the user kept it. The user also loses privileges that were granted by hand, so put those you need into `grants`. Roles stay. Two instances that name the same user on one server now fail the build, because each would replace the other's privileges.
+Before you upgrade, put every privilege that you granted by hand to a user of `clickhouse-database` into `grants`. The first deploy takes away all privileges that neither `privileges` nor `grants` names. Roles stay. From then on, a privilege that you take out of `privileges` or `grants` is taken from the user at the next deploy. Before, the user kept it.
