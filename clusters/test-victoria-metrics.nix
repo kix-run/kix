@@ -23,6 +23,11 @@
 #    scrape object it selects, the operator's own VMServiceScrapes included.
 # 7. prometheus-default-rules works with this operator: it reads the kubelets
 #    through VMNodeScrapes, and the policies let vmagent reach them.
+# 8. The Alertmanager pair keeps its silences and its notification log on
+#    claims, and sends every alert to the web server `alert-receiver`, which
+#    prints one line for each alert it gets. Two rules named UpgradeTest differ
+#    only in severity, so they must arrive as two groups.
+#    test-victoria-metrics.data.sh checks this across an upgrade.
 #
 # Build:  kix build victoria-metrics
 # Kind:   scripts/kind-for-test.sh victoria-metrics
@@ -101,7 +106,21 @@ let
                   "for" = "5m";
                   labels.severity = "warning";
                 }
-              ];
+              ]
+              ++
+                map
+                  (severity: {
+                    alert = "UpgradeTest";
+                    expr = "vector(1)";
+                    labels = {
+                      inherit severity;
+                      namespace = "upgrade-test";
+                    };
+                  })
+                  [
+                    "warning"
+                    "critical"
+                  ];
             }
           ];
         };
@@ -119,6 +138,118 @@ let
         };
       };
   };
+
+  # Alertmanager's receiver. It prints a line of JSON for each alert it gets.
+  receiverPackage = {
+    meta.version = "0.0.0";
+    build =
+      {
+        self,
+        scope,
+        kix,
+        ...
+      }:
+      let
+        name = scope.instanceName;
+        image = (builtins.fromJSON (builtins.readFile ../kix/lib/vocab/images/pins.json)).python;
+      in
+      {
+        script = scope.mkResource {
+          apiVersion = "v1";
+          kind = "ConfigMap";
+          inherit name;
+          data."receiver.py" = ''
+            import http.server
+            import json
+
+
+            class Receiver(http.server.BaseHTTPRequestHandler):
+                def do_POST(self):
+                    body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                    for alert in body["alerts"]:
+                        line = {
+                            "from": self.client_address[0],
+                            "group": body["groupLabels"],
+                            "status": alert["status"],
+                            "labels": alert["labels"],
+                        }
+                        print(json.dumps(line, sort_keys=True), flush=True)
+                    self.send_response(200)
+                    self.end_headers()
+
+                def log_message(self, *args):
+                    pass
+
+
+            http.server.ThreadingHTTPServer(("", 8080), Receiver).serve_forever()
+          '';
+        };
+        deployment =
+          {
+            inherit name;
+            spec = {
+              replicas = 1;
+              selector.matchLabels = scope.selectorLabels;
+              template.spec = {
+                automountServiceAccountToken = false;
+                securityContext = {
+                  runAsNonRoot = true;
+                  runAsUser = 1001;
+                  seccompProfile.type = "RuntimeDefault";
+                };
+                containers = [
+                  {
+                    inherit name;
+                    image = "${image.repository}:${image.tag}@${image.digest}";
+                    command = [
+                      "python"
+                      "/app/receiver.py"
+                    ];
+                    ports = [ (kix.port "http" 8080) ];
+                    resources = {
+                      requests = {
+                        cpu = "10m";
+                        memory = "32Mi";
+                      };
+                      limits.memory = "64Mi";
+                    };
+                    securityContext = {
+                      allowPrivilegeEscalation = false;
+                      readOnlyRootFilesystem = true;
+                      capabilities.drop = [ "ALL" ];
+                    };
+                    readinessProbe.tcpSocket.port = "http";
+                  }
+                ];
+              };
+            };
+          }
+          |> kix.withMounts [
+            (kix.mount.configMap self.script {
+              name = "script";
+              mountPath = "/app";
+            })
+          ]
+          |> scope.mkDeployment;
+        service =
+          self.deployment
+          |> kix.service.fromWorkload {
+            inherit name;
+            ports = [
+              {
+                name = "http";
+                port = 8080;
+                targetPort = "http";
+              }
+            ];
+          }
+          |> scope.mkResource;
+        root = {
+          resource = self.service;
+          requires = [ self.deployment ];
+        };
+      };
+  };
 in
 kix.buildCluster {
   name = "test-victoria-metrics";
@@ -128,7 +259,33 @@ kix.buildCluster {
     (
       { ref, ... }:
       {
-        networkPolicy.enable = true;
+        networkPolicy = {
+          enable = true;
+          # The receiver is inside the cluster, and the package opens only
+          # addresses outside it.
+          platformIntents = {
+            alertmanager-to-receiver = {
+              namespace = "monitoring-system";
+              podSelector."app.kubernetes.io/name" = "vmalertmanager";
+              egress = [
+                {
+                  to = "pods";
+                  ports = [
+                    {
+                      port = 8080;
+                      protocol = "TCP";
+                    }
+                  ];
+                }
+              ];
+            };
+            receiver-callers = {
+              namespace = "monitoring-system";
+              podSelector."app.kubernetes.io/instance" = "alert-receiver";
+              ingress = [ { from = "all-pods"; } ];
+            };
+          };
+        };
 
         # kind runs with the default CNI disabled, so the managed cilium
         # instance fills the cni role.
@@ -163,8 +320,39 @@ kix.buildCluster {
             package = packages.victoria-metrics-alert;
             config.healthCheck.enabled = true;
             # VMAlertmanagerMembersInconsistent renders only with a pair.
-            config.alertmanager.replicaCount = 2;
+            config.alertmanager = {
+              replicaCount = 2;
+              storage = {
+                accessModes = [ "ReadWriteOnce" ];
+                resources.requests.storage = "1Gi";
+              };
+              settings = {
+                route = {
+                  receiver = "test-receiver";
+                  group_by = [
+                    "namespace"
+                    "alertname"
+                    "severity"
+                  ];
+                  group_wait = "5s";
+                  group_interval = "10s";
+                  repeat_interval = "12h";
+                };
+                receivers = [
+                  {
+                    name = "test-receiver";
+                    webhook_configs = [
+                      { url = "http://alert-receiver.monitoring-system.svc:8080/"; }
+                    ];
+                  }
+                ];
+              };
+              # The operator sets utf8-strict-mode itself, and a value here
+              # replaces its value.
+              extraSpec.extraArgs.enable-feature = "utf8-strict-mode,receiver-name-in-metrics";
+            };
           };
+          alert-receiver.package = receiverPackage;
           grafana = {
             package = packages.grafana;
             # The auto-wired datasource is VictoriaMetrics, not Prometheus.
