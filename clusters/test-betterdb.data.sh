@@ -21,6 +21,7 @@ case "${1:-} ${2:+label}" in
 esac
 
 kubectl -n betterdb exec -i deployment/betterdb -c betterdb -- node - "$1" "$2" <<'JS'
+const { randomBytes } = require('crypto');
 const { readFileSync } = require('fs');
 const { createRequire } = require('module');
 const { Client } = createRequire('/app/apps/api/package.json')('pg');
@@ -29,18 +30,28 @@ const env = process.env;
 const api = `http://127.0.0.1:${env.PORT}/api`;
 const name = `upgrade-${label}`;
 const secret = `secret-of-${label}`;
-let cookie = '';
+const cookies = new Map();
+// BetterDB limits sign-ins by the address the ingress controller forwards, and
+// the test runs this script several times in a row. Each run is a new visitor.
+const visitor = `10.${[...randomBytes(3)].join('.')}`;
 
 async function call(method, path, body) {
   const response = await fetch(api + path, {
     method,
-    headers: { 'content-type': 'application/json', origin: env.AUTH_PUBLIC_URL, cookie },
+    headers: {
+      'content-type': 'application/json',
+      origin: env.AUTH_PUBLIC_URL,
+      'x-forwarded-for': visitor,
+      cookie: [...cookies].map((each) => each.join('=')).join('; '),
+    },
     body: body && JSON.stringify(body),
   });
   const text = await response.text();
   if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${text}`);
-  const cookies = response.headers.getSetCookie();
-  if (cookies.length > 0) cookie = cookies.map((each) => each.split(';')[0]).join('; ');
+  for (const each of response.headers.getSetCookie()) {
+    const [, key, value] = /^([^=]+)=([^;]*)/.exec(each);
+    cookies.set(key, value);
+  }
   return JSON.parse(text);
 }
 
