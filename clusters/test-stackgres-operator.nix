@@ -1,9 +1,12 @@
-# clusters/test-stackgres-operator.nix: the StackGres operator with one
-# PostgreSQL cluster, under Cilium default-deny.
+# clusters/test-stackgres-operator.nix: the StackGres operator with two
+# PostgreSQL clusters, under Cilium default-deny.
 #
-# `data/pg` is a one-instance stackgres-cluster, the operator's dependent
-# here. A version bump of the operator is tested by writing rows into it on
-# the old operator and reading them back on the new one.
+# `data/pg` has one instance, an extension that StackGres downloads, its own
+# `postgresql.conf` settings, and a PgBouncer pool. `data/pg14` has a primary
+# and a replica on PostgreSQL 14, a major whose `public` schema lets every
+# role create objects. A version bump of the operator is tested by
+# writing rows into both on the old operator and reading them back on the new
+# one (clusters/test-stackgres-operator.data.sh).
 #
 # Build:  kix build stackgres-operator
 # Kind:   scripts/kind-for-test.sh stackgres-operator
@@ -34,7 +37,24 @@ kix.buildCluster {
 
       instances.data.pg = {
         package = packages.experimental.stackgres-cluster;
-        config.instances = 1;
+        config = {
+          instances = 1;
+          instanceProfile.memory = "1Gi";
+          extensions = [ { name = "vector"; } ];
+          postgresqlConf = {
+            max_connections = "120";
+            work_mem = "7MB";
+          };
+          pooling.pgBouncer."pgbouncer.ini".pgbouncer.pool_mode = "transaction";
+        };
+      };
+      instances.data.pg14 = {
+        package = packages.experimental.stackgres-cluster;
+        config = {
+          instances = 2;
+          postgres.version = "14";
+          instanceProfile.memory = "1Gi";
+        };
       };
     }
   ];
