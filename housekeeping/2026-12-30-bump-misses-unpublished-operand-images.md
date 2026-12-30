@@ -1,0 +1,3 @@
+# 2026-12-30 · `.github/bump/`, `kix/packages/experimental/stackgres-operator` · The bump workflow does not check that the images an operator picks from its own table are published.
+
+StackGres 1.19.9 was chosen as the target because `quay.io/stackgres/operator:1.19.9` exists. Its `versions-1.19.properties` also names `quay.io/ongres/kubectl` images `v1.33.13-build-6.61`, `v1.36.8-build-6.61`, and `v1.38.0-build-6.61`, and quay.io has none of the three. The operator runs those images in its backup Jobs on Kubernetes 1.32 and later. Only `v1.38.0-build-6.61` is named by an image option of the package, so `check-bump` would find that one and miss the other two. `release.nix` already lists `12.22` by hand in `unpublished`, for the same kind of gap.
