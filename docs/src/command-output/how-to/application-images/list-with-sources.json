@@ -9,9 +9,9 @@
   "commands": [
     {
       "command": "kix list images how-to-application --sources",
-      "stdout": "docker.io/curlimages/curl:8.14.1@sha256:9a1ed35addb45476afa911696297f8e115993df459278ed036182dd2cd22b67b\n  Job how-to-app/production-health (container: probe)\ndocker.io/library/nginx:1.27-alpine\n  Deployment how-to-app/preview (container: nginx)\n  Deployment how-to-app/production (container: nginx)\n",
+      "stdout": "docker.io/curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c\n  Job how-to-app/production-health (container: probe)\ndocker.io/library/nginx:1.27-alpine\n  Deployment how-to-app/preview (container: nginx)\n  Deployment how-to-app/production (container: nginx)\n",
       "stderr": "",
-      "stdoutDrift": "Deployment how-to-app/preview (container: nginx)\nDeployment how-to-app/production (container: nginx)\nJob how-to-app/production-health (container: probe)\ndocker.io/curlimages/curl:8.14.1@sha256:9a1ed35addb45476afa911696297f8e115993df459278ed036182dd2cd22b67b\ndocker.io/library/nginx:1.27-alpine\n",
+      "stdoutDrift": "Deployment how-to-app/preview (container: nginx)\nDeployment how-to-app/production (container: nginx)\nJob how-to-app/production-health (container: probe)\ndocker.io/curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c\ndocker.io/library/nginx:1.27-alpine\n",
       "stderrDrift": "",
       "exitCode": 0
     }
