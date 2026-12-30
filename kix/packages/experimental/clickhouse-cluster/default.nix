@@ -42,10 +42,10 @@
 # `[K3398]` until you pass `--accept-migrations`. Going back to 26.3
 # can need a manual step for clickhouse-keeper (see its header). Keep
 # clickhouse-keeper on the same LTS line as the servers. Before you go back
-# from 26.8.78.4 to an older 26.8 version, drop on every replica each
-# database with the engine `Backup` that was created or restored on
-# 26.8.78.4, because the older server does not start while one exists. On
-# amd64 nodes, 26.6 and later need a CPU with AVX2.
+# to 26.8.72.6 or older, drop on every replica each database with the
+# engine `Backup` that was created or restored on a newer version, because
+# the older server does not start while one exists. On amd64 nodes, 26.6
+# and later need a CPU with AVX2.
 #
 # After a lost volume, or to go back to a backup of the volumes:
 #
@@ -117,7 +117,7 @@
 }:
 let
   # ClickHouse versions have four parts, and the image tag is the version.
-  release = "26.8.78.4";
+  release = "26.8.81.5";
 
   name = scope.instanceName;
   passwordKey = "password";
@@ -167,7 +167,7 @@ in
     image = kix.options.image {
       repository = "docker.io/clickhouse/clickhouse-server";
       tag = release;
-      digest = "sha256:4abf69786999f661e72d661aef0b4366d8b5c6742dd192f2a7db9e287507483e";
+      digest = "sha256:f6b654700833ac285f2848c311efc1af3c093fa3914a44b906c55932211804ba";
     };
 
     clusterName = lib.mkOption {

@@ -951,8 +951,8 @@ in
       got = {
         keeper = dataVersionsOf (
           manifests (replicated {
-            keeperConfig.image.tag = "26.8.78.4";
-            clusterConfig.image.tag = "26.8.78.4";
+            keeperConfig.image.tag = "26.8.81.5";
+            clusterConfig.image.tag = "26.8.81.5";
           })
         );
         bare = dataVersionsOf (
