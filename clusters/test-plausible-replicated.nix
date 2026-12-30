@@ -4,9 +4,9 @@
 #
 # Plausible migrates on the first replica that answers, and its
 # `replicate` init container then makes its tables replicated and creates
-# them on the other replica. To check, send pageviews and count the rows of
-# plausible_events.events_v2 on each replica. All passwords are test values
-# only.
+# them on the other replica. test-plausible-replicated.data.sh sends pageviews
+# and counts them on each replica and in Plausible's own statistics. All
+# passwords are test values only.
 #
 # Build:   kix build plausible-replicated
 # Kind:    scripts/kind-for-test.sh plausible-replicated
