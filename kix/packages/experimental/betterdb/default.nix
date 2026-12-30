@@ -198,8 +198,8 @@
 # needs them.
 #
 # Memory limits: a Valkey in a container reports the RAM of its node, so
-# BetterDB's fork memory check, part of licensed anomaly detection, compares
-# against that, and the dashboard advises setting a limit. Set
+# BetterDB's fork memory check, whose events need a license, compares against
+# that, and the dashboard advises setting a limit. Set
 # `env.DB_MEMORY_LIMIT_BYTES` to the Valkey container's memory limit in bytes;
 # with Sentinel it covers every data node too. For a connection added in the
 # UI, set the limit under Manage connections. The upstream chart lets BetterDB
