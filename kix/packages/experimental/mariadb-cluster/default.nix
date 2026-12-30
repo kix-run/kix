@@ -1380,9 +1380,9 @@ in
                 name = exporterUser;
                 host = "%";
                 passwordSecretKeyRef = passwordRef "metrics-password";
-                # The exporter opens one connection to a server for each
-                # scrape.
-                maxUserConnections = 3;
+                # The exporter opens up to two connections to a server for each
+                # scrape, so this allows three scrapes at once.
+                maxUserConnections = 6;
               };
             }
           else

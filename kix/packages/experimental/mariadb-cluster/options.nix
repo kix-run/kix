@@ -244,8 +244,8 @@ in
   metrics = kix.options.monitor // {
     image = kix.options.image {
       repository = "docker.io/prom/mysqld-exporter";
-      tag = "v0.19.0";
-      digest = "sha256:eacb4b18e2ec1e0abdf2d64851b68526c964f6d9cb3e9458fb5d5f5062ea94c1";
+      tag = "v0.21.0";
+      digest = "sha256:afad0c59a154fea24ca5ea0e6f95f2b0b168601b111266963dc8a347715b5318";
       description = "Image of the metrics exporter.";
     };
     resources = kix.options.resources {
