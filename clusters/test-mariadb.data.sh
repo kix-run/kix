@@ -26,8 +26,9 @@ case "${1:-} ${2:+label}" in
     for cluster in mariadb mariadb-ha; do
       primary=$(kubectl -n data get mariadb "$cluster" -o jsonpath='{.status.currentPrimary}')
       sql "$primary" "CREATE DATABASE IF NOT EXISTS upgrade;
-        CREATE TABLE IF NOT EXISTS upgrade.rows_written (label varchar(32), n int, PRIMARY KEY (label, n));
-        INSERT IGNORE INTO upgrade.rows_written SELECT '$2', seq FROM seq_1_to_$count;"
+        USE upgrade;
+        CREATE TABLE IF NOT EXISTS rows_written (label varchar(32), n int, PRIMARY KEY (label, n));
+        INSERT IGNORE INTO rows_written SELECT '$2', seq FROM seq_1_to_$count;"
     done
     ;;
   "read label")
