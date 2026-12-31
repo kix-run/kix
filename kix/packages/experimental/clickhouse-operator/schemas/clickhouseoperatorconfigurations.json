@@ -6,7 +6,7 @@
    "helm.sh/resource-policy": "keep"
   },
   "labels": {
-   "clickhouse.altinity.com/chop": "0.28.1"
+   "clickhouse.altinity.com/chop": "0.28.2"
   },
   "name": "clickhouseoperatorconfigurations.clickhouse.altinity.com"
  },

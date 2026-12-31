@@ -20,7 +20,7 @@
 # controllers elect a leader with.
 #
 # `access` is what the upstream ClusterRole grants on the kind itself. The
-# operator never creates its own custom resources, and it only reads the two
+# operator never creates or deletes its own custom resources, and it only reads the two
 # kinds that configure it. `finalizers` and `status` grants are the same for
 # every kind and live in operator.nix.
 #
@@ -34,7 +34,6 @@ let
     "watch"
     "patch"
     "update"
-    "delete"
   ];
   readOnly = [
     "get"

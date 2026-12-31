@@ -63,12 +63,21 @@
 #   out.version
 #       The operator version `image.tag` names.
 #
-# Upgrades: 0.28.1 takes over the installations 0.28.0 created. The
-# ClickHouse and Keeper pods keep running, except in an installation that
-# sets `hotReload` on a user's password: its ClickHouse pods get one rolling
-# restart, because they mount a new ConfigMap. To go back to 0.28.0, deploy
-# the older package. The 0.28.0 operator then reconciles the installations
-# again, and the pods of a `hotReload` installation restart once more.
+# Upgrades: 0.28.2 takes over the installations 0.28.1 created, and the
+# ClickHouse and Keeper pods keep running. A ClickHouseInstallationTemplate
+# now applies only in its own namespace, unless it is in the operator's. An
+# installation that names a template of any other namespace is not
+# reconciled, and its status is Aborted with the reason
+# TemplateNamespaceNotAllowed. An `auto` template of another namespace stops
+# applying, which can restart pods. If that template alone gave an
+# installation its data volume, the operator also deletes the
+# PersistentVolumeClaim, unless its reclaim policy is Retain. Copy such a
+# template to the installation's namespace before the upgrade. To go back to
+# 0.28.1, deploy the older package. This does not restore a deleted claim.
+#
+# An upgrade from 0.28.0 also crosses 0.28.1, which restarts the ClickHouse
+# pods of an installation that sets `hotReload` on a user's password once,
+# because they mount a new ConfigMap.
 #
 # An upgrade from 0.27.4 or older also crosses 0.28.0, which changes which
 # value wins when an installation, its templates, and the operator's
@@ -104,7 +113,7 @@ let
   # The operator and its metrics exporter are released in lockstep under
   # one version. Both declared tags come from this binding, so the exporter
   # keeps its default digest until the instance moves `image.tag`.
-  release = "0.28.1";
+  release = "0.28.2";
   credentialKeys = [
     "username"
     "password"
@@ -147,7 +156,7 @@ in
     image = kix.options.image {
       repository = "docker.io/altinity/clickhouse-operator";
       tag = release;
-      digest = "sha256:58f86eda6cd2a86291a3d479246061e4b30e992b0048cdb5b2394b79ad16d2a1";
+      digest = "sha256:15e8e6a74d60dea065dc533811c789f411f86c79ae17e1e9e0e3e0493c3fa139";
     };
 
     # Second container of the operator pod. It serves the ClickHouse metrics
@@ -158,7 +167,7 @@ in
       repository = "docker.io/altinity/metrics-exporter";
       tag = release;
       tagText = "config.image.tag";
-      digest = "sha256:127393278c141a2d241189c66cb054df43c3b52734b4529278bf85756cf2fca5";
+      digest = "sha256:d48dfe201f0fda8da7cad1c77cdd1747e4c2919c292320058d3df8b689c529c1";
     };
 
     operatorConfig = lib.mkOption {
