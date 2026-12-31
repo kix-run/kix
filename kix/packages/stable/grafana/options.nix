@@ -152,7 +152,7 @@ in
     image = kix.options.image {
       repository = "docker.io/library/busybox";
       tag = "1.38.0";
-      digest = "sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e";
+      digest = "sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5";
       description = "Image of the init-chown-data container.";
     };
   };
