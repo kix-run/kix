@@ -119,7 +119,9 @@ class CheckTest(unittest.TestCase):
         rebuilt.manifests.cache_clear()
         rebuilt.contents.cache_clear()
         self.check(image(["1"]), image(["2"]))
-        self.assertEqual(len(self.registry.reads), 6)
+        self.assertEqual(
+            len(self.registry.reads), 4, "two indexes, and one platform of each"
+        )
 
     def test_a_build_waits_as_long_as_a_release(self):
         two_days = DAY - datetime.timedelta(days=2)
@@ -145,7 +147,8 @@ class PushedTest(unittest.TestCase):
             return answer
 
         with mock.patch.object(rebuilt, "get", get):
-            return rebuilt.pushed(repository, "1.0", "2026-05-13T00:00:00Z"), asked
+            day = rebuilt.pushed(repository, "1.0", lambda: "2026-05-13T00:00:00Z")
+            return day, asked
 
     def test_the_registry_says_since_when(self):
         day, asked = self.day(
