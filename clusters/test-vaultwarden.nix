@@ -32,6 +32,15 @@ kix.buildCluster {
           provider = null;
         };
         networkPolicy.enable = true;
+        scorecard.exceptions = [
+          {
+            rule = "security.nonRoot";
+            instance = "vault/vaultwarden";
+            container = "init-chown-data";
+            accept = true;
+            reason = "This test runs the container that hands the data volume to the program's user.";
+          }
+        ];
 
         instances = {
           kube-system.cilium = {
@@ -52,6 +61,9 @@ kix.buildCluster {
               config = {
                 domain = "http://vault.localtest.me";
                 env.SIGNUPS_ALLOWED = "true";
+                # Off by default. On, so that an upgrade test also covers its
+                # image.
+                initChownData = true;
               };
             };
             vaultwarden-data = {

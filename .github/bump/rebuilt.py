@@ -108,7 +108,8 @@ def pushed(repository, tag, created):
 
     The registry's own date is better than the one in the image, which the
     publisher writes and which can be a fixed day long ago. A registry that
-    does not say it without a login leaves only `created`, the image's date.
+    does not say it without a login leaves only the image's own date, which
+    `created` returns.
     """
     host, _, path = repository.partition("/")
     try:
@@ -121,7 +122,7 @@ def pushed(repository, tag, created):
             start = get(url)["tags"][0]["start_ts"]
             when = datetime.datetime.fromtimestamp(start, datetime.UTC)
         else:
-            when = datetime.datetime.fromisoformat(created)
+            when = datetime.datetime.fromisoformat(created())
     except (OSError, ValueError, LookupError, TypeError) as e:
         raise readiness.CouldNotCheck(
             f"no date for `{repository}:{tag}`: {str(e)[:200]}"
@@ -147,13 +148,16 @@ def check(repository, tag, old, wait, today):
     need = {readiness.ALWAYS} | (set(readiness.PLATFORMS) & set(before))
     if lacking := sorted(need - set(after)):
         return None, f"the new build has no {' or '.join(lacking)} image"
-    moved = [p for p in need if before.get(p) != after[p]]
-    found = [
-        (before.get(p) and contents(before[p])[0], contents(after[p])) for p in moved
-    ]
-    if all(was == now for was, (now, _) in found):
+    # `any` stops at the first platform that differs, which saves reads.
+    if not any(
+        p not in before or contents(before[p])[0] != contents(after[p])[0]
+        for p in sorted(need)
+        if before.get(p) != after[p]
+    ):
         return None, None
-    day = pushed(repository, tag, max(built or "" for _, (_, built) in found))
+    day = pushed(
+        repository, tag, lambda: max(contents(after[p])[1] or "" for p in need)
+    )
     if today < day + wait:
         return None, f"the build came out on {day}, so it waits until {day + wait}"
     return new, None

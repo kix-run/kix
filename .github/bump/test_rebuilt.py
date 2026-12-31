@@ -119,7 +119,9 @@ class CheckTest(unittest.TestCase):
         rebuilt.manifests.cache_clear()
         rebuilt.contents.cache_clear()
         self.check(image(["1"]), image(["2"]))
-        self.assertEqual(len(self.registry.reads), 6)
+        self.assertEqual(
+            len(self.registry.reads), 4, "two indexes, and one platform of each"
+        )
 
     def test_a_build_waits_as_long_as_a_release(self):
         two_days = DAY - datetime.timedelta(days=2)
@@ -145,7 +147,8 @@ class PushedTest(unittest.TestCase):
             return answer
 
         with mock.patch.object(rebuilt, "get", get):
-            return rebuilt.pushed(repository, "1.0", "2026-05-13T00:00:00Z"), asked
+            day = rebuilt.pushed(repository, "1.0", lambda: "2026-05-13T00:00:00Z")
+            return day, asked
 
     def test_the_registry_says_since_when(self):
         day, asked = self.day(
@@ -267,7 +270,10 @@ class TestsTest(unittest.TestCase):
         step = test.split(f"- name: {detect.UNTESTED_STEP}\n")[1].split("\n      - ")[0]
         self.assertIn('rebuilt.py tests "${users[@]}"', step)
         self.assertNotIn("continue-on-error", text)
-        self.assertNotIn("if:", publish)
+        # A condition without a status function also needs `test` to succeed.
+        self.assertEqual(
+            re.findall(r"if: (.*)", publish), ["github.ref == 'refs/heads/main'"]
+        )
         self.assertRegex(publish, r"^    needs: test\n")
 
     def test_another_package_needs_a_cluster_that_deploys_it(self):

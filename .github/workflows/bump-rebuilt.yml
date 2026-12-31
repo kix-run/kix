@@ -118,10 +118,33 @@ jobs:
             echo "::group::$cluster"
             nix shell --inputs-from . nixpkgs#kind nixpkgs#kubectl nixpkgs#kubernetes-helm nixpkgs#crane -c \
               python3 scripts/upgrade-package.py test "$cluster" "$GITHUB_SHA" \
-              --name "$cluster" --out "$RUNNER_TEMP/tests/$cluster"
+              --name "$cluster" --out "$RUNNER_TEMP/tests/$cluster" \
+              --kubeconfig "$RUNNER_TEMP/kubeconfig"
             echo "::endgroup::"
             nix shell --inputs-from . nixpkgs#kind -c kind delete cluster --name "$cluster"
           done
+
+      # The log of a deploy names the object that did not become ready, and the
+      # reason is in the cluster. No agent looks there, so keep what it says.
+      # These are test clusters, and the step reads no Secret.
+      - name: Describe the cluster of a failed test
+        if: ${{ failure() && steps.clusters.outcome == 'success' }}
+        env:
+          KUBECONFIG: ${{ runner.temp }}/kubeconfig
+        run: |
+          kubectl() { nix run --inputs-from . nixpkgs#kubectl -- "$@"; }
+          {
+            kubectl get pods -A -o wide
+            kubectl describe nodes | grep -A 9 '^Allocated resources'
+            kubectl get events -A --field-selector type!=Normal --sort-by .lastTimestamp
+            kubectl get pods -A -o json | jq -r '.items[]
+              | select(.status.phase != "Succeeded")
+              | select([.status.containerStatuses[]?.ready] | all | not)
+              | "\(.metadata.namespace) \(.metadata.name)"' | while read -r ns pod; do
+              echo "=== $ns/$pod"
+              kubectl -n "$ns" logs "$pod" --all-containers --prefix --tail 40 </dev/null || true
+            done
+          } 2>&1 | tee "$RUNNER_TEMP/tests/cluster.txt"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.clusters.outcome == 'success' }}
@@ -130,10 +153,13 @@ jobs:
           path: |
             ${{ runner.temp }}/tests/*/*.log
             ${{ runner.temp }}/tests/*/result.json
+            ${{ runner.temp }}/tests/cluster.txt
           retention-days: 14
 
   publish:
     needs: test
+    # A run started on another branch only tests.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
