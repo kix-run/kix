@@ -270,7 +270,10 @@ class TestsTest(unittest.TestCase):
         step = test.split(f"- name: {detect.UNTESTED_STEP}\n")[1].split("\n      - ")[0]
         self.assertIn('rebuilt.py tests "${users[@]}"', step)
         self.assertNotIn("continue-on-error", text)
-        self.assertNotIn("if:", publish)
+        # A condition without a status function also needs `test` to succeed.
+        self.assertEqual(
+            re.findall(r"if: (.*)", publish), ["github.ref == 'refs/heads/main'"]
+        )
         self.assertRegex(publish, r"^    needs: test\n")
 
     def test_another_package_needs_a_cluster_that_deploys_it(self):
