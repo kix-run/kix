@@ -16,6 +16,11 @@
 let
   throws = v: !(builtins.tryEval (builtins.deepSeq v v)).success;
 
+  instancePinsLib = import ../../eval/instance-pins.nix {
+    inherit lib;
+    packageDefaultPriority = null;
+  };
+
   digestA = "sha256:" + lib.concatStrings (lib.replicate 64 "a");
   digestB = "sha256:" + lib.concatStrings (lib.replicate 64 "b");
 
@@ -190,7 +195,7 @@ in
   lib-instance-pins-unknown-version-refused =
     throws
       (kixlib.pins {
-        version = 3;
+        version = 4;
         images = { };
       }).keys
     &&
@@ -230,6 +235,32 @@ in
     && throws (instancesOf {
       "app/web" = { };
     });
+
+  # `holdBack` needs version 3, an instance pin, and a reason.
+  lib-instance-pins-hold-back-shape =
+    let
+      pin = {
+        repository = "r";
+        tag = "1";
+      };
+      held = reason: pin // { holdBack = reason; };
+      read =
+        version: images: image:
+        let
+          pins = kixlib.pins {
+            inherit version images;
+            instances."app/web" = { inherit image; };
+          };
+        in
+        builtins.deepSeq [
+          pins.all
+          pins.instances
+        ] true;
+    in
+    read 3 { } (held "See PLAT-412.")
+    && throws (read 2 { } (held "See PLAT-412."))
+    && throws (read 3 { } (held " "))
+    && throws (read 3 { web = held "See PLAT-412."; } pin);
 
   # An instance pin sets the option with no code reading it, nested option
   # paths included, and the package's default applies where nothing is
@@ -502,6 +533,102 @@ in
     (throws cluster.activationIndex && (sourceOf cluster "web" "image").origin == "pin")
     || throw "a refused cluster lists no image sources";
 
+  # A pin older than the instance's version without it needs a reason. One
+  # reason holds the whole instance, and a pin that is the same, newer, or
+  # not comparable needs none.
+  lib-instance-pins-older-pin-needs-a-reason =
+    let
+      pin = repository: tag: { inherit repository tag; };
+      builds =
+        instances:
+        !(throws
+          (build
+            (kixlib.pins {
+              version = 3;
+              inherit instances;
+            })
+            {
+              app.rel.package = releasePackage;
+              app.web.package = webPackage;
+            }
+          ).activationIndex
+        );
+      older = pin "reg.example/controller" "0.9";
+      olderWebhook = pin "reg.example/webhook" "0.9";
+      reason.holdBack = "1.0 breaks our dashboards.";
+    in
+    assert !(builds { "app/rel".image = older; });
+    assert builds { "app/rel".image = older // reason; };
+    assert builds {
+      "app/rel" = {
+        image = older // reason;
+        "webhook.image" = olderWebhook;
+      };
+    };
+    # The reason of one instance does not hold another.
+    assert
+      !(builds {
+        "app/rel".image = older // reason;
+        "app/web".image = pin "reg.example/web" "0.9";
+      });
+    assert builds { "app/web".image = pin "reg.example/web" "1.0"; };
+    assert builds { "app/web".image = pin "reg.example/web" "1.1"; };
+    assert builds { "app/web".image = pin "reg.example/web" "main"; };
+    assert builds { "app/web".image = pin "mirror.example/web" "0.9"; };
+    true;
+
+  # The error names the file and gives both commands, and reports every pin
+  # that needs one.
+  lib-instance-pins-older-pin-error-text =
+    let
+      found = instancePinsLib.unexplainedOlderPins {
+        pins.instances = {
+          "app/rel".image = { };
+          "app/web"."sidecar.image" = { };
+        };
+        images = [
+          {
+            origin = "pin";
+            pin = {
+              map = "instances";
+              key = "app/rel";
+            };
+            option = "image";
+            file = "pins.json";
+            tag = "0.9";
+            default.tag = "1.0";
+            comparedToDefault = "older";
+          }
+          {
+            origin = "pin";
+            pin = {
+              map = "instances";
+              key = "app/web";
+            };
+            option = "sidecar.image";
+            file = "clusters/prod/pins.json";
+            tag = "1.9";
+            default.tag = "2.0";
+            comparedToDefault = "older";
+          }
+        ];
+      };
+      got = map (a: { inherit (a) instance message fix; }) found;
+      want = [
+        {
+          instance = "app/rel";
+          message = "pins.json holds `image` at 0.9 and gives no reason. Without its pins, this instance would use the newer 1.0.";
+          fix = "To use 1.0, run `kix pin rm app/rel`. To stay on 0.9, run `kix pin set app/rel --hold-back \"<reason>\"`.";
+        }
+        {
+          instance = "app/web";
+          message = "clusters/prod/pins.json holds `sidecar.image` at 1.9 and gives no reason. Without its pins, this instance would use the newer 2.0.";
+          fix = "To use 2.0, run `kix pin rm app/web --option sidecar.image --pins-file clusters/prod/pins.json`. To stay on 1.9, run `kix pin set app/web --option sidecar.image --pins-file clusters/prod/pins.json --hold-back \"<reason>\"`.";
+        }
+      ];
+    in
+    got == want || throw "the older-pin error reads ${builtins.toJSON got}";
+
   # A value read with `pins.get` in a cluster that does not pass its pin
   # file to buildCluster is `code`, and its place is never Kix's own reader.
   lib-instance-pins-get-without-pins-names-no-kix-file =
@@ -605,13 +732,14 @@ in
   );
 
   # A `lib.mkDefault` in the cluster's code is below the pin, so the pin
-  # wins and evaluation does not fail.
+  # wins and evaluation does not fail. The pin is the newer of the two here,
+  # since an older one needs a reason.
   lib-instance-pins-win-over-mkdefault-in-code =
     let
       web = imagesOf (build pinsFile {
         app.web = {
           package = webPackage;
-          config.image.tag = lib.mkDefault "9.9";
+          config.image.tag = lib.mkDefault "0.9";
         };
       }) "web";
     in

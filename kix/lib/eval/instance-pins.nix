@@ -131,11 +131,13 @@ in
   inherit relativeFile pathInFlake imageOptionPaths;
 
   # Build the module that applies an instance's `{ file, options }` pin entries.
+  # `holdBack` is about the instance's version, so the image option has no
+  # field for it.
   module = instancePins: {
     _file = instancePins.file;
     config = lib.foldl' lib.recursiveUpdate { } (
       lib.mapAttrsToList (
-        option: pin: lib.setAttrByPath (lib.splitString "." option) pin
+        option: pin: lib.setAttrByPath (lib.splitString "." option) (removeAttrs pin [ "holdBack" ])
       ) instancePins.options
     );
   };
@@ -212,6 +214,43 @@ in
       ) null pinned;
     in
     builtins.seq declared alone;
+
+  # Return a failed assertion for each image in `images` that an instance pin
+  # keeps on an older version than the instance has without the pin, unless a
+  # pin of that instance gives the reason in `holdBack`. The images of one
+  # instance usually belong to one release, so one reason is enough for all
+  # of them. `images` are the records `imageSources` returns, and `pins` is
+  # the cluster's pin file, or null.
+  unexplainedOlderPins =
+    { pins, images }:
+    let
+      isUnexplained =
+        image:
+        image.origin == "pin"
+        && image.pin.map == "instances"
+        && image.comparedToDefault == "older"
+        && !(builtins.any (pin: pin ? holdBack) (builtins.attrValues pins.instances.${image.pin.key}));
+      assertionFor =
+        image:
+        let
+          key = image.pin.key + lib.optionalString (image.option != "image") " --option ${image.option}";
+          pinsFile = lib.optionalString (image.file != "pins.json") " --pins-file ${image.file}";
+        in
+        {
+          assertion = false;
+          id = "K9604";
+          instance = image.pin.key;
+          message = "${
+            if image.file == null then "The cluster's pins hold" else "${image.file} holds"
+          } `${image.option}` at ${image.tag} and gives no reason. Without its pins, this instance would use the newer ${image.default.tag}.";
+          fix =
+            if image.file == null then
+              "To use ${image.default.tag}, remove the pin. To stay on ${image.tag}, set `holdBack` on the pin to the reason."
+            else
+              "To use ${image.default.tag}, run `kix pin rm ${key}${pinsFile}`. To stay on ${image.tag}, run `kix pin set ${key}${pinsFile} --hold-back \"<reason>\"`.";
+        };
+    in
+    if pins == null then [ ] else map assertionFor (builtins.filter isUnexplained images);
 
   # Return one provenance record per evaluable image option of an instance for
   # `kix-image-sources.json`, classifying `origin` as `package_default`, `pin`,

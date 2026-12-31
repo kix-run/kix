@@ -1230,6 +1230,10 @@ in
           ++ quotaAssertions
           ++ scorecardSettingAssertions
           ++ raisedWarningAssertions
+          ++ instancePinsLib.unexplainedOlderPins {
+            inherit pins;
+            inherit (imageSources) images;
+          }
           ++ holdsDataAssertions
           ++ availabilityAssertions
           ++ crossResourceAssertions
