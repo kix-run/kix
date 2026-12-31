@@ -22,7 +22,7 @@
   image = kix.options.image {
     repository = "ghcr.io/cloudnative-pg/postgresql";
     tag = "18.7-standard-trixie";
-    digest = "sha256:37fdeea29a4d3ed14570f719488ba55bd21e8975eaea864be5ce74d25a9a13de";
+    digest = "sha256:2c01920338218c98ca3187ab7a7af35e2398dce8cfda934c37defffbb602843c";
     description = "PostgreSQL operand image (`spec.imageName`). The tag must start with the PostgreSQL version. The `standard` images include contrib extensions, `pgvector`, `pgaudit`, and `pg_failover_slots`.";
   };
 
