@@ -25,6 +25,7 @@ mod halt;
 mod out;
 mod phases;
 mod pin;
+mod pins;
 mod plan;
 mod preview;
 mod relocate;
@@ -198,6 +199,7 @@ fn upgrade_input(
         from: route.from.clone(),
         pinned: chosen.pinned.unwrap_or_else(|| route.from.clone()),
         state: None,
+        pin_files_before: Vec::new(),
         verbose,
         report,
     };

@@ -236,7 +236,8 @@ security, or upgrade notes, `--dry-run` prints
    input's URL yourself and run the command again. If Nix cannot lock the new
    tag, or the project evaluates with a mismatched Kix library version, Kix
    restores `flake.nix` and `flake.lock`, prints the error, and exits `1` or
-   `3`.
+   `3`. Before the build, Kix [settles the image pins](#image-pins) of those
+   clusters.
 3. When a cluster does not build with the target, takes one minor release at
    a time: the newest patch of each minor after the project's, ending with
    the target. A project on a prerelease, such as `0.9.0-rc.1`, takes the
@@ -345,6 +346,61 @@ Next: commit this 0.11.2 step and deploy every cluster with `kix deploy <cluster
 
 [`kix deploy`](/docs/reference/cli/deploy/#required-stops) refuses a
 cluster that would skip the release.
+
+## Image pins
+
+An [instance pin](/docs/reference/cli/pin/) can give an app a newer version
+than the package has. When the new version of Kix has caught up, the pin would
+only hold the app back, so `kix upgrade` removes it from the pin file. Commit
+the pin file together with `flake.nix` and `flake.lock`.
+
+```text
+Removed pins from pins.json, because Kix 0.18.0 has caught up with them:
+  monitoring/grafana image: 13.1.3 -> 13.2.0
+    Its note was: Needed for the new alert rules.
+```
+
+Kix compares each pin with the image the instance would use without its pins,
+on the version the upgrade starts from and on the new one:
+
+- **Kix has caught up:** a pin of the instance was newer before, and every pin
+  of the instance is now the same or older. Kix removes them. With `holdBack`,
+  it leaves them and prints the reason.
+- **Kix has not caught up:** a pin of the instance is still newer, or Kix cannot
+  compare it. The pins of one instance go together, because an image without a
+  pin can follow the tag of another image of the instance. Kix leaves all of
+  them, and names the pin that the others wait for.
+- **A pin is older and gives no reason:** none of the instance's pins was newer
+  before, or another one still is. The upgrade stops before the build.
+- **Another cluster uses the pin file:** a cluster on another input may still
+  need the pin, so Kix leaves it and names the cluster. When the pin is older,
+  the upgrade stops before the build.
+
+It prints nothing about an instance whose pins were the same version all along.
+
+More about pins:
+
+- **Pins in the `images` map stay**, because code reads them by name.
+- When a cluster does not build with the target and Kix goes one minor release
+  at a time, it first puts the removed pins back, and compares them again at
+  each release.
+- `--dry-run` does not run the new version, so it says nothing about pins.
+- Kix 0.16 and older cannot compare pins. An upgrade from one of them removes
+  no pin, and stops for every older pin without a reason.
+
+When a pin is older and gives no reason, the upgrade stops before the build
+and exits `3`, with the project on the new version:
+
+```text
+Upgrade stopped at Kix 0.18.0, before the build: 1 pin holds an app back and gives no reason.
+
+  pins.json, used by prod:
+    monitoring/grafana image: 13.1.3 (13.2.0 without pins)
+      To use 13.2.0:      kix pin rm monitoring/grafana
+      To stay on 13.1.3:  kix pin set monitoring/grafana --hold-back "<reason>"
+
+Next: decide for each pin, then run `kix upgrade` again.
+```
 
 ## Move a cluster between inputs
 
@@ -468,7 +524,8 @@ without `-o`. The JSON Schema is `cli/kix-cli/schema/upgrade.schema.json`.
       "packages": ["experimental/example"],
       "body": "`example` keeps its data in a new volume."
     }
-  ]
+  ],
+  "pins": []
 }
 ```
 
@@ -482,13 +539,14 @@ without `-o`. The JSON Schema is `cli/kix-cli/schema/upgrade.schema.json`.
 | `reached` | The newest version after `from` that every cluster built with, or `null`. It is older than `target` when the upgrade stopped on the way. |
 | `failed` | `{ version, clusters }`: the version that did not build, and `{ cluster, error, log }` for each cluster that failed with it. `cluster` is `(cluster list)` when Kix could not list the clusters with that version. `log` is a file on the machine that ran the upgrade. Set for `build_failed`. |
 | `notes` | The [release notes](#release-notes) that apply, oldest release first. `kind` is `error`, `silent`, `note`, `security`, `added`, `changed`, or `fixed`. `touches_data` is `true` for a change to stored data. Once every cluster built, notes about packages that no cluster installs are left out, unless the builds do not say which packages they install. |
+| `pins` | The [image pins](#image-pins) that Kix has caught up with, and those the run stopped for. `result` is `removed`, `held` (the instance has `holdBack`), `waiting` (Kix has not caught up with `other_pins` of the instance), `shared` (a cluster in `other_clusters` may use the same pin file), or `needs_reason`. `pin` is the pin as it was in the file, and `without_pins` is the image the instance uses without its pins. |
 
 | `result` | Meaning | Exit status |
 | --- | --- | --- |
 | `upgraded` | Every cluster built, and there is nothing to review. | `0` |
 | `needs_review` | Every cluster built. Review what changed before you deploy. | `3` |
 | `required_stop` | The project is on `reached`. Deploy every cluster with it, then run the upgrade again to continue to `target`. | `3` |
-| `edit_needed` | The upgrade waits for an edit in a project file that Kix could not make. `message` names the edit. Make it, then run the upgrade again. | `3` |
+| `edit_needed` | The upgrade waits for an edit in a project file that Kix could not make, or for a decision on an [image pin](#image-pins). `message` names the edit. Make it, then run the upgrade again. | `3` |
 | `build_failed` | A cluster did not build. | `1` |
 | `error` | The upgrade did not start or could not go on. | `1` |
 | `not_compared` | Kix moved the pin or the cluster and had no builds to compare. | `0` |
@@ -530,7 +588,7 @@ Programs that read the file must skip fields they do not know.
 
 - `0` when the upgraded clusters build cleanly on the target version with no manifest changes or items requiring review, and on `--dry-run` or `--acknowledge`.
 - `1` when the release index or release notes cannot be fetched or verified, a version cannot be installed, the input or cluster cannot be upgraded, or a cluster fails to build on its current version or a target version.
-- `3` when the upgrade needs your attention: either the run paused for a manual edit to `flake.nix` or `kix.toml`, or the upgraded clusters built on the target version with items to review before deploying (manifest changes, sensitive resource changes, behavior or data migrations, or a required intermediate deploy).
+- `3` when the upgrade needs your attention: either the run paused for a manual edit to `flake.nix` or `kix.toml` or for a decision on an image pin, or the upgraded clusters built on the target version with items to review before deploying (manifest changes, sensitive resource changes, behavior or data migrations, or a required intermediate deploy).
 
 :::tip[Use it in a task]
 See [Upgrade a project to a new version of Kix](/docs/how-to/start-and-inspect/upgrade-a-project-to-a-new-kix/)

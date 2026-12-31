@@ -133,6 +133,11 @@ summary for each cluster, then commit the changed files with
 `kix-upgrade.json`. When no object changed and nothing needs a review, the
 run ends with `Upgraded to Kix 0.12.1. Ready to deploy.`
 
+If the project has a pin file, the upgrade also removes
+[image pins that Kix has caught up with](/docs/reference/cli/upgrade/#image-pins),
+so commit the pin file too. To keep such a pin, give the reason before you
+upgrade, with `kix pin set <namespace>/<instance> --hold-back "<reason>"`.
+
 ## Fix a build that fails
 
 When a cluster does not build with the new version, `kix upgrade` moves one
@@ -149,6 +154,14 @@ Next: fix the error above, then run `kix upgrade` to continue to 0.12.1.
 
 Make the edit the release note describes, then run `kix upgrade` again. It
 tries that release again and continues to the newest one.
+
+## Decide on a pin that holds an app back
+
+When a pin is older than the version the app would use without it, and it
+gives no reason, `kix upgrade` stops before the build with
+`Upgrade stopped at Kix 0.18.0, before the build`. It lists each such pin with
+two commands. Run `kix pin rm` to use the newer version, or `kix pin set` with
+`--hold-back` to stay and write down why. Then run `kix upgrade` again.
 
 ## Review what needs a person
 

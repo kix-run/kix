@@ -55,6 +55,8 @@ pub(super) struct Run<'r> {
     pub(super) pinned: Version,
     /// What `kix-upgrade.json` holds, once the steps begin.
     pub(super) state: Option<UpgradeState>,
+    /// The text of each pin file the last step removed a pin from.
+    pub(super) pin_files_before: Vec<(PathBuf, String)>,
     pub(super) verbose: bool,
     pub(super) report: &'r mut UpgradeReport,
 }
@@ -116,7 +118,7 @@ impl Run<'_> {
 
     /// Save the state as `status`, print `message`, remove what this run
     /// installed, and return the halt that exits with `code`.
-    fn stop(&mut self, status: Status, message: &str, code: Exit) -> Halt {
+    pub(super) fn stop(&mut self, status: Status, message: &str, code: Exit) -> Halt {
         self.state_mut().status = status;
         self.report.finished(status);
         self.report.message = Some(message.to_string());
@@ -260,6 +262,7 @@ impl Run<'_> {
             Subject::Cluster { cluster, to, .. } => self.move_step(&cluster, &to, version)?,
         };
         self.pinned = version.clone();
+        self.settle_pins(&kix, version)?;
         let out_dir = self.work.join(version.release());
         let built = self.build_all(&kix, version, &out_dir);
         if !built.clusters.is_empty() {
@@ -295,6 +298,7 @@ impl Run<'_> {
             Ok(()) => Ok(Ok(goal.clone())),
             Err(failures) if single => Ok(Err((goal.clone(), failures))),
             Err(_) => {
+                self.put_pins_back()?;
                 let plan: Vec<String> = steps.iter().map(Version::release).collect();
                 tell!(
                     "Stepping one minor release at a time ({}):",
