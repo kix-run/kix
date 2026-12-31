@@ -1,0 +1,3 @@
+# 2026-12-31 · `clusters/test-cnpg.nix` · The first deploy sometimes stops at `pg-imported`, which copies its database from `pg`.
+
+One run on a GitHub runner gave up after 180 seconds without progress on `Cluster/pg-imported` ("Cluster Is Not Ready"). The next run there finished the same import in under 30 seconds, and so did a run on another machine. All three deployed the same version. The failed run kept no pod logs, so the cause is not known. `bump-rebuilt.yml` now keeps the state of the cluster when a test fails: look for `cluster.txt` in the artifact `upgrade-tests` of the next failure. One thing to check there is whether the import signed in to `pg` while its network policy or its certificate was not in place yet.
