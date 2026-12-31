@@ -282,7 +282,7 @@ in
     image = kix.options.image {
       repository = "quay.io/keycloak/keycloak";
       tag = release;
-      digest = "sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17";
+      digest = "sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165";
     };
     # Upstream's sizing guide starts at 1250 MB of memory per pod. The JVM
     # takes 70% of the memory limit as heap (JAVA_OPTS_KC_HEAP in kc.sh).
