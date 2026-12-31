@@ -117,7 +117,7 @@ in
     image = kix.options.image {
       repository = "docker.io/valkey/valkey";
       tag = release;
-      digest = "sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91";
+      digest = "sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d";
       description = "Image of valkey-server and the Sentinel sidecar.";
     };
 
