@@ -6,7 +6,9 @@ Run from the repository root:
 
 import datetime
 import os
+import re
 import unittest
+from pathlib import Path
 from unittest import mock
 
 os.environ.setdefault("GH_TOKEN", "unused")
@@ -81,6 +83,47 @@ def run(title, conclusion, **more):
         "created_at": ago(hours=1).isoformat(),
         "html_url": "https://example.test/1",
     } | more
+
+
+def number(value):
+    """Return `value` as GitHub reads it to compare values of two types."""
+    return 0 if value in (None, "") else float(value)
+
+
+def expression(text, inputs):
+    """Return what GitHub makes of `text`, for the operators that a title needs."""
+    if " || " in text:
+        left, right = text.split(" || ", 1)
+        return expression(left, inputs) or expression(right, inputs)
+    if " && " in text:
+        left, right = text.rsplit(" && ", 1)
+        return expression(left, inputs) and expression(right, inputs)
+    if " == " in text:
+        left, right = (expression(t, inputs) for t in text.split(" == "))
+        if type(left) is type(right):
+            return left == right
+        return number(left) == number(right)
+    if text.startswith("inputs."):
+        return inputs.get(text.removeprefix("inputs."))
+    return re.fullmatch(r"'([^']*)'", text)[1]
+
+
+class TitleTest(unittest.TestCase):
+    def title(self, **inputs):
+        workflow = Path(__file__).parents[1] / "workflows/bump-detect.yml"
+        line = re.search(r"^run-name: (.*)$", workflow.read_text(), re.M)[1]
+        return re.sub(
+            r"\$\{\{ (.*?) \}\}", lambda m: expression(m[1], inputs) or "", line
+        )
+
+    def test_a_missing_input_equals_zero_on_github(self):
+        self.assertTrue(expression("inputs.limit == '0'", {}))
+        self.assertFalse(expression("inputs.limit == '0'", {"limit": "20"}))
+
+    def test_only_a_run_that_starts_nothing_is_left_out(self):
+        self.assertEqual(self.title(limit="0"), chain.LIST_ONLY)
+        self.assertEqual(self.title(limit="20"), "Bump detect")
+        self.assertEqual(self.title(), "Bump detect", "the daily run has no inputs")
 
 
 class ProblemsTest(unittest.TestCase):
