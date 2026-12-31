@@ -197,16 +197,28 @@ impl CommandContext {
         &mut self,
         name: &str,
     ) -> miette::Result<kix::eval::ClusterOutput> {
+        let output = self.or_suggest_cluster(name, |e, name| e.eval_cluster(name))?;
+        crate::output::library_warnings(&output.warnings);
+        Ok(output)
+    }
+
+    /// Run `evaluate` for the cluster `name` behind a spinner, or return an
+    /// error listing available clusters when `name` is not found.
+    fn or_suggest_cluster<T>(
+        &mut self,
+        name: &str,
+        evaluate: impl FnOnce(
+            &mut kix::eval::KixEvaluator,
+            &str,
+        ) -> Result<T, kix::eval::error::KixEvalError>,
+    ) -> miette::Result<T> {
         let spinner = crate::output::spinner(format!("Evaluating cluster '{name}'..."));
-        let evaluated = self.evaluator()?.eval_cluster(name);
+        let evaluated = evaluate(self.evaluator()?, name);
         if let Some(sp) = &spinner {
             sp.finish_and_clear();
         }
         match evaluated {
-            Ok(o) => {
-                crate::output::library_warnings(&o.warnings);
-                Ok(o)
-            }
+            Ok(value) => Ok(value),
             Err(kix::eval::error::KixEvalError::ClusterNotFound { name }) => {
                 Err(miette::miette!("{}", self.cluster_not_found(name)))
             }

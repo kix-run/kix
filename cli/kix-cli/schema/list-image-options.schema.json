@@ -1,0 +1,203 @@
+{
+  "$defs": {
+    "Comparison": {
+      "description": "How one version compares with another.",
+      "enum": [
+        "older",
+        "same",
+        "newer"
+      ],
+      "type": "string"
+    },
+    "ImageReference": {
+      "description": "An image, as an image option names it.",
+      "properties": {
+        "digest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository",
+        "tag",
+        "digest"
+      ],
+      "type": "object"
+    },
+    "ImageSource": {
+      "description": "One image option of an instance.",
+      "properties": {
+        "comparedToDefault": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Comparison"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the version in `tag` compares with the one in the default's tag.\nNull when Kix cannot compare them, such as for another repository or\na tag that names no version."
+        },
+        "default": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ImageReference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The image the option has without the instance's pins, or the\npackage's default for a value that code sets. Null when there is\nnone."
+        },
+        "dependency": {
+          "description": "The instance that injected the value, as `<namespace>/<instance>`,\nwhen `origin` is `injected`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "digest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "description": "The file that sets the value, relative to the flake, when Kix knows\nit.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "instance": {
+          "type": "string"
+        },
+        "line": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "option": {
+          "description": "The option's path in the instance's config, such as `sidecar.image`.",
+          "type": "string"
+        },
+        "origin": {
+          "description": "What set the value: `pin`, `package_default`, `injected`,\n`nix_built`, or `code`.",
+          "type": "string"
+        },
+        "pin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PinEntry"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The entry of the pin file, when `origin` is `pin`."
+        },
+        "repository": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "namespace",
+        "instance",
+        "option",
+        "repository",
+        "tag",
+        "digest",
+        "origin",
+        "pin",
+        "dependency",
+        "file",
+        "line",
+        "default",
+        "comparedToDefault"
+      ],
+      "type": "object"
+    },
+    "ImageSources": {
+      "description": "The image options of one cluster.",
+      "properties": {
+        "cluster": {
+          "description": "The name of the cluster.",
+          "type": "string"
+        },
+        "images": {
+          "description": "Every image option of every active instance.",
+          "items": {
+            "$ref": "#/$defs/ImageSource"
+          },
+          "type": "array"
+        },
+        "pinsFile": {
+          "description": "The cluster's pin file, relative to the flake, or null when it has\nnone or `pinsFileUnknown` says why Kix cannot name it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pinsFileUnknown": {
+          "description": "Why Kix cannot name the cluster's pin file: `flake_unknown` or\n`outside_flake`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "The version of this document.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "cluster",
+        "pinsFile",
+        "pinsFileUnknown",
+        "images"
+      ],
+      "type": "object"
+    },
+    "PinEntry": {
+      "description": "An entry of a pin file.",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "map": {
+          "description": "The map that holds the entry: `images` or `instances`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "map",
+        "key"
+      ],
+      "type": "object"
+    }
+  },
+  "$ref": "#/$defs/ImageSources",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The image options of a cluster, in the form of `kix-image-sources.json`.",
+  "title": "ImageOptionsResponse"
+}

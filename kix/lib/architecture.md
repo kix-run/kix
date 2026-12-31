@@ -383,7 +383,7 @@ together.
 | `pod-security.nix`, `approvals.nix` | Pod Security levels and the controls an instance's approvals cover. |
 | `quota.nix` | The least use of a namespace's quotas. |
 | `options.nix`, `package-options.nix` | The package option contract. |
-| `instance-pins.nix` | Applying `kix.pins` per instance. |
+| `instance-pins.nix` | Applying `kix.pins` per instance, and listing what sets each image option (`imageSources`). A pinned instance's options are evaluated a second time without its pins, to give the `default` of each. |
 | `consumers.nix` | Platform and consumer clusters. |
 | `namespace.nix`, `view.nix`, `helpers.nix` | Namespace objects, instance views, and shared helpers. |
 

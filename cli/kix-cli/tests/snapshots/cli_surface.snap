@@ -150,6 +150,15 @@ kix list images --no-color
 kix list images --flake <value>
 kix list images --no-cache
 kix list images --override-input <value>
+kix list image-options
+kix list image-options <cluster> required
+kix list image-options --output -o <value> [text|json|yaml]
+kix list image-options --verbose -v
+kix list image-options --quiet -q
+kix list image-options --no-color
+kix list image-options --flake <value>
+kix list image-options --no-cache
+kix list image-options --override-input <value>
 kix graph
 kix graph <cluster> required
 kix graph --bundle <value>

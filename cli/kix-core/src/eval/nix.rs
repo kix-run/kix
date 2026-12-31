@@ -308,9 +308,6 @@ const MAX_EVALUATIONS: usize = 200;
 /// nothing is built. [`crate::build_source::Build::of_flake`] then loads and
 /// stamps the graph.
 ///
-/// When evaluation stops at a Helm chart that is not in Kix's local store yet,
-/// Kix fetches or renders it ([`super::helm`]) and evaluates again.
-///
 /// `status_fn` is called with progress lines from Nix as they arrive,
 /// allowing the caller to update a spinner or progress bar.
 pub fn eval_activation_index(
@@ -319,6 +316,27 @@ pub fn eval_activation_index(
     input_overrides: &[(String, String)],
     status_fn: &dyn Fn(&str),
 ) -> Result<PathBuf, KixEvalError> {
+    let index: String = eval_cluster_field(
+        flake_path,
+        cluster_name,
+        "activationIndex",
+        input_overrides,
+        status_fn,
+    )?;
+    index_path(cluster_name, &index)
+}
+
+/// Evaluate `field` of the cluster `cluster_name`.
+///
+/// When evaluation stops at a Helm chart that is not in Kix's local store yet,
+/// Kix fetches or renders it ([`super::helm`]) and evaluates again.
+pub(crate) fn eval_cluster_field<T: serde::de::DeserializeOwned>(
+    flake_path: &Path,
+    cluster_name: &str,
+    field: &str,
+    input_overrides: &[(String, String)],
+    status_fn: &dyn Fn(&str),
+) -> Result<T, KixEvalError> {
     if !is_valid_cluster_name(cluster_name) {
         return Err(KixEvalError::not_found(cluster_name));
     }
@@ -329,13 +347,14 @@ pub fn eval_activation_index(
     // `--raw` prints a string, so the function returns its answer as JSON.
     let apply = format!(
         "outputs: builtins.toJSON (({}) outputs)",
-        outputs_fn(&cluster_field(cluster_name, "activationIndex"))
+        outputs_fn(&cluster_field(cluster_name, field))
     );
 
     tracing::info!(
         cluster = cluster_name,
+        field,
         flake_path = %flake_path.display(),
-        "evaluating cluster activation"
+        "evaluating cluster"
     );
 
     status_fn(&format!("Evaluating cluster '{cluster_name}'..."));
@@ -347,15 +366,13 @@ pub fn eval_activation_index(
         &library,
         status_fn,
     )?;
-    let index = parse_answer::<String>(answer.as_bytes()).map_err(|e| KixEvalError::Internal {
-        summary: "could not read the cluster's build output",
-        library: false,
-        detail: e,
-    })?;
-    match index {
-        Ok(index) => index_path(cluster_name, &index),
-        Err(missing) => Err(missing.into_cluster_error(cluster_name, "activationIndex")),
-    }
+    parse_answer::<T>(answer.as_bytes())
+        .map_err(|e| KixEvalError::Internal {
+            summary: "could not read the cluster's build output",
+            library: false,
+            detail: e,
+        })?
+        .map_err(|missing| missing.into_cluster_error(cluster_name, field))
 }
 
 /// Run `nix eval --raw <args>` in `flake_path` and return what it prints.

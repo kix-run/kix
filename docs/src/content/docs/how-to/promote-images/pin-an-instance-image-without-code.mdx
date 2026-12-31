@@ -79,10 +79,14 @@ its name and the deploy is a no-op.
 
 ## Check where each image comes from
 
-`kix-image-sources.json`, beside the Activation in the build result, lists each
-image option with its value, the package's default, and its origin: `pin`,
-`package_default`, `code`, `injected`, or `nix_built`. After the move, the
-instance's `image` reports `"origin": "pin"`.
+List each image option with what sets it and the image it would have without
+the pin:
+
+<Command commands={["kix list image-options homelab"]} cwd="kix-project/" />
+
+After the move, the instance's `image` shows `pin` and the pin file. With
+`-o json`, the command prints the same document that every build writes as
+[`kix-image-sources.json`](/docs/reference/composition-helpers/#image-provenance-kix-image-sourcesjson).
 
 :::note[Reference]
 See [`pin`](/docs/reference/cli/pin/) and

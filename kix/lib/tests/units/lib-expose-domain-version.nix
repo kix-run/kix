@@ -1462,6 +1462,44 @@ in
     )
     || throw "version ordering";
 
+  # Image tags compare only when they differ in nothing but the version they
+  # name.
+  lib-expose-domain-version-image-tags =
+    let
+      older = -1;
+      same = 0;
+      newer = 1;
+      case = a: b: want: { inherit a b want; };
+      cases = [
+        (case "v2.16.0" "v2.16.0" same)
+        (case "2.4.68-alpine" "2.4.71-alpine" older)
+        (case "2.4.71-alpine" "2.4.68-alpine" newer)
+        (case "1.9.0" "1.10.0" older)
+        (case "1.27-alpine" "1.28-alpine" older)
+        (case "2.0.0-rc1" "2.0.0" older)
+        (case "2.0.0" "2.0.0-rc1" newer)
+        (case "2.0.0" "2.1.0-rc.1" older)
+        (case "2026.10.1" "2026.11.0" older)
+        (case "20261001" "20261101" older)
+        (case "1.2.3-debian-12-r5" "1.2.4-debian-12-r5" older)
+        # Another variant, or the same version written another way.
+        (case "2.4.68-alpine" "2.4.71" null)
+        (case "8.2.1-alpine3.22" "8.2.2-alpine3.23" null)
+        (case "1.2.3-r3" "1.2.4-r0" null)
+        (case "v1.2.3" "1.2.3" null)
+        # A tag that moves.
+        (case "1.27" "1.27.3" null)
+        (case "latest" "latest" null)
+        (case "main" "1.2.3" null)
+        # No version Kix can order.
+        (case "sha-cb95318" "1.0.0" null)
+        (case "2026-10-01" "2026-11-01" null)
+        (case "RELEASE.2026-10-15T17-29-55Z" "RELEASE.2026-11-15T17-29-55Z" null)
+      ];
+      wrong = builtins.filter (c: versions.compareTags c.a c.b != c.want) cases;
+    in
+    wrong == [ ] || throw "image tags compared wrong: ${builtins.toJSON wrong}";
+
   # Constraints compare at their own precision; a less precise version is
   # unknown (null).
   lib-expose-domain-version-precision =

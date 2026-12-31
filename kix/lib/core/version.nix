@@ -214,6 +214,23 @@ let
   # Compare two version strings and return -1, 0, or 1.
   compare = a: b: compareParsed (parse a) (parse b);
 
+  # Compare the versions that two image tags name, and return -1, 0, or 1.
+  # Return null when the tags cannot be compared: one names no version, they
+  # name different variants of the image or write the version differently, or
+  # one gives fewer numbers than the other, as a tag that moves does (`1.27`
+  # beside `1.27.3`).
+  compareTags =
+    a: b:
+    let
+      va = ofTag a;
+      vb = ofTag b;
+      numbers = v: builtins.length (parse v).core;
+    in
+    if va == null || vb == null || retag a vb != b || numbers va != numbers vb then
+      null
+    else
+      compare va vb;
+
   # Compare `v` against `constraint` at the constraint's precision, returning
   # null when `v` is less precise than `constraint` and matches its prefix.
   compareAtPrecision =
@@ -267,6 +284,7 @@ in
     bare
     minorOf
     compare
+    compareTags
     atLeast
     atMost
     ;

@@ -86,6 +86,10 @@ fn the_command_output_schemas_match_their_types() {
         "list-images.schema.json",
         output::<list::images::ImagesResponse>(),
     );
+    check(
+        "list-image-options.schema.json",
+        output::<list::image_options::ImageOptionsResponse>(),
+    );
     check("pin-set.schema.json", output::<pin::PinSetResponse>());
     check("pin-rm.schema.json", output::<pin::PinRmResponse>());
     check("pin-check.schema.json", output::<pin::PinCheckResponse>());

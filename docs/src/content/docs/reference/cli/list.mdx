@@ -1,13 +1,13 @@
 ---
 title: "`list`"
-description: "List the clusters and packages a flake defines, and the resources and container images a cluster renders."
+description: "List the clusters and packages a flake defines, the resources and container images a cluster renders, and what sets each image."
 ---
 
 import Command from '/src/components/Command.astro';
 
 `kix list` reads the flake and prints what it defines: its clusters, its
-packages, or the resources and container images one cluster renders. It does
-not contact a cluster. Use it to find the names other commands accept, to
+packages, the resources and container images one cluster renders, or what sets
+each image. It does not contact a cluster. Use it to find the names other commands accept, to
 confirm what a cluster contains before reading the full manifests with
 [`kix build`](/docs/reference/cli/build/), and to collect the images an
 environment without registry access needs.
@@ -25,6 +25,8 @@ kix list resources <CLUSTER> [-o text|json|yaml]
                    [--flake <FLAKE>] [--no-cache]
 kix list images <CLUSTER> [--sources] [-o text|json|yaml]
                 [--flake <FLAKE>] [--no-cache]
+kix list image-options <CLUSTER> [-o text|json|yaml]
+                       [--flake <FLAKE>] [--no-cache]
 ```
 
 | Argument or flag | Default | Meaning |
@@ -143,6 +145,29 @@ JSON and YAML output is an array of `{ image, sources }`, whatever
 `--sources` says. Each entry in `sources` has `kind`, `namespace`, `name`, and
 `container`. Cluster-scoped sources have the namespace `_cluster`.
 
+## `list image-options`
+
+Lists the image options of every active instance, such as `image` or
+`sidecar.image`, with what sets each one. Use it to see which images a pin file
+sets, and how those versions compare with the package's own.
+
+The command reads the instances' options and does not build the cluster, so it
+also works when a check fails and `kix build` stops. Images that a package does
+not expose as an option are only in `kix list images`.
+
+Text output is a table:
+
+| Column | Meaning |
+| --- | --- |
+| `INSTANCE` | The instance, as `<namespace>/<instance>`. |
+| `OPTION` | The option's path in the instance's config. |
+| `IMAGE` | The image's repository and tag. |
+| `SET BY` | What sets the value: `package`, `pin`, `code`, `injected` (by a consumer's `deps`), or `Nix build`. The file and line follow when Kix knows them. |
+| `DEFAULT` | The image the option has without the instance's pins, or the package's default for a value that code sets. `(newer)` or `(older)` says how its version compares with the one in use. `-` means the default is in use, or there is none. |
+
+JSON and YAML output has the form of
+[`kix-image-sources.json`](/docs/reference/composition-helpers/#image-provenance-kix-image-sourcesjson).
+
 ## Examples
 
 <Command commands={[
@@ -151,6 +176,7 @@ JSON and YAML output is an array of `{ image, sources }`, whatever
   "kix list resources demo -o json",
   "kix list images demo --sources",
   "kix list images demo | xargs -n1 docker pull",
+  "kix list image-options demo",
   "kix --flake ../infra list clusters -o json",
 ]} />
 
