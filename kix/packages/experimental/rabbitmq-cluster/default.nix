@@ -375,7 +375,7 @@ in
     image = kix.options.image {
       repository = "docker.io/library/rabbitmq";
       tag = "${release}-management";
-      digest = "sha256:55a4d0c7057da93a9888eaba861745a673c863b6fd161e2bb01f0de4802c1df5";
+      digest = "sha256:bd8ae0ca680050c08d3497cbb1a95b486257d3c1266baf0f67cbbf42c3742f14";
       description = "RabbitMQ image (`spec.image`). The operator enables the management, Prometheus, and Kubernetes peer discovery plugins, which the official image ships.";
     };
 
