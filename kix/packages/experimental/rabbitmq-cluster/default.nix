@@ -62,8 +62,9 @@
 # derived spread is the only placement rule.
 #
 # Network policy: with an enforcer, the package opens the pods' DNS,
-# Erlang distribution (TCP 25672) and epmd (TCP 4369) between the
-# cluster's own pods, and the operator's calls to the management API (TCP
+# Erlang distribution (TCP 25672), epmd (TCP 4369), and the ports of the
+# command-line tools (TCP 35672 to 35682) between the cluster's own pods,
+# and the operator's calls to the management API (TCP
 # 15672). An image tag below 4.1, or one that names no version, also gets
 # API server egress for the Kubernetes peer discovery backend; from 4.1 the
 # operator grants the pods no peer-discovery Role
@@ -184,6 +185,13 @@ let
   prometheusPort = 15692;
   epmdPort = 4369;
   distributionPort = 25672;
+  # `rabbitmqctl` listens on one of these ports while it runs, and the other
+  # nodes of the cluster send their part of the answer to it.
+  # https://www.rabbitmq.com/docs/networking#ports
+  cliPorts = {
+    port = 35672;
+    endPort = 35682;
+  };
 
   # RabbitmqCluster spec paths the options own.
   locked = [
@@ -571,9 +579,10 @@ in
           inherit port;
           protocol = "TCP";
         };
-        peerPorts = map tcp [
-          epmdPort
-          distributionPort
+        peerPorts = [
+          (tcp epmdPort)
+          (tcp distributionPort)
+          (cliPorts // { protocol = "TCP"; })
         ];
         operatorPorts = [ (tcp managementPort) ];
         operatorNamespace = (scope.forService rabbitmqOperator).namespaceName;
