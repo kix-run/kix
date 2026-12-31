@@ -532,6 +532,19 @@ in
 
       configsOf = lib.mapAttrs (_: lib.mapAttrs (_: e: e.config));
 
+      # Return the arguments of `evaluateInstanceModules` for one instance,
+      # without its instance pins. `evaluations` holds every instance's own
+      # evaluation, for the config that other instances inject.
+      instanceModuleArgs = evaluations: nsName: instName: {
+        inherit (phase1Instances.${nsName}.${instName}) packageOptions packageConfig;
+        packageConfigFile = "package config of ${nsName}/${instName}";
+        namespaceName = nsName;
+        instanceName = instName;
+        instCfg = mergedInstances.${nsName}.${instName};
+        clusterConfig = cfg;
+        configInjections = resolveInjectionsAgainst (configsOf evaluations) nsName instName;
+      };
+
       # Evaluate every instance's config once, in a config-only fixpoint, so
       # that consumer-to-dependency config injections do not depend on full
       # instance views. The instance reads its config from here, and
@@ -541,23 +554,19 @@ in
         lib.mapAttrs (
           nsName: nsInsts:
           lib.mapAttrs (
-            instName: instCfg:
+            instName: _:
             if isImportAt nsName instName then
               {
                 config = { };
                 options = { };
               }
             else
-              evaluateInstanceModules {
-                inherit (phase1Instances.${nsName}.${instName}) packageOptions packageConfig;
-                packageConfigFile = "package config of ${nsName}/${instName}";
-                namespaceName = nsName;
-                instanceName = instName;
-                inherit instCfg;
-                clusterConfig = cfg;
-                configInjections = resolveInjectionsAgainst (configsOf selfEval) nsName instName;
-                instancePins = instancePinsOf nsName instName;
-              }
+              evaluateInstanceModules (
+                instanceModuleArgs selfEval nsName instName
+                // {
+                  instancePins = instancePinsOf nsName instName;
+                }
+              )
           ) nsInsts
         ) mergedInstances
       );
@@ -826,6 +835,9 @@ in
       # Keep this metadata outside the Activation resource so moving an image
       # value between Nix code and a pin file does not change the Activation
       # hash.
+      #
+      # This reads the instances' evaluated options and nothing they render, so
+      # it is also available for a cluster that a check refuses.
       imageSources =
         let
           pinsFile = if pins == null then null else instancePinsLib.pathInFlake self pins.file;
@@ -844,24 +856,33 @@ in
               "flake_unknown"
             else
               "outside_flake";
-          images = builtins.concatMap (
-            inst:
-            let
-              nsName = inst._meta.namespaceName;
-              instName = inst._meta.instanceName;
-            in
-            if isImportAt nsName instName then
-              [ ]
-            else
-              instancePinsLib.imageSources {
-                namespaceName = nsName;
-                instanceName = instName;
-                evaluation = instanceEvaluations.${nsName}.${instName};
-                packageConfigFile = "package config of ${nsName}/${instName}";
-                instancePins = instancePinsOf nsName instName;
-                inherit pins self;
-              }
-          ) allInstancesList;
+          images = lib.concatLists (
+            lib.concatLists (
+              lib.mapAttrsToList (
+                nsName:
+                lib.mapAttrsToList (
+                  instName: _:
+                  let
+                    instancePins = instancePinsOf nsName instName;
+                  in
+                  lib.optionals (!(isImportAt nsName instName)) (
+                    instancePinsLib.imageSources {
+                      namespaceName = nsName;
+                      instanceName = instName;
+                      evaluation = instanceEvaluations.${nsName}.${instName};
+                      packageConfigFile = "package config of ${nsName}/${instName}";
+                      withoutPins =
+                        if instancePins == null then
+                          null
+                        else
+                          evaluateInstanceModules (instanceModuleArgs instanceEvaluations nsName instName);
+                      inherit instancePins pins self;
+                    }
+                  )
+                )
+              ) (onlyActive mergedInstances)
+            )
+          );
         };
 
       scorecardReport =
@@ -1279,9 +1300,12 @@ in
         (hooks.runChecks clusterHookChecks)
         clusterDiagnostics.assertionCheck
       ];
+      checked = hooks.runChecks checks;
 
     in
-    builtins.seq (hooks.runChecks checks) {
+    # `imageSources` stays readable when a check fails, so that `kix upgrade`
+    # and tools that update images can read it before the project builds.
+    lib.mapAttrs (_: builtins.seq checked) {
       _type = "k8s-cluster-v2";
       inherit name;
 
@@ -1298,7 +1322,6 @@ in
         packageIndexContent
         info
         extraImages
-        imageSources
         ;
 
       interfaces = if platformSide == null then { } else platformSide.interfaces;
@@ -1319,5 +1342,8 @@ in
       inherit scorecardReport;
 
       rawManifests = rawManifestList;
+    }
+    // {
+      inherit imageSources;
     };
 }

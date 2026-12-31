@@ -2,6 +2,8 @@
 //! - `list_clusters`, `list_packages`, and `list_cluster_packages` run
 //!   `nix eval --json` against the flake's `kixClusters` (`kixClustersNix`
 //!   under the `nix` builder) and `kixPackages` attributes.
+//! - `list_image_options` evaluates the cluster's `imageSources`, rendering
+//!   the Helm charts it needs.
 //! - `eval_cluster` runs `nix eval` of the cluster's `activationIndex` and
 //!   extracts manifests through `StoreGraph`.
 //!
@@ -14,6 +16,7 @@ use std::collections::BTreeMap;
 
 use super::error::KixEvalError;
 use super::evaluator::{Builder, ClusterOutput, ClusterPackageInfo, PackageInfo};
+use super::image_sources::ImageSources;
 use super::nix;
 
 /// The builder that runs `nix` on this machine. The Nix runner decides which
@@ -156,22 +159,13 @@ impl Builder for LocalBuilder {
         flake_path: &Path,
         cluster_name: &str,
     ) -> Result<ClusterPackageInfo, KixEvalError> {
-        if !nix::is_valid_cluster_name(cluster_name) {
-            return Err(KixEvalError::not_found(cluster_name));
-        }
-
-        tracing::debug!(
-            cluster = cluster_name,
-            "listing cluster packages via nix eval"
-        );
-
-        let info: ClusterPackageInfo = nix::read_outputs(
-            ".",
-            Some(flake_path),
+        let info: ClusterPackageInfo = nix::eval_cluster_field(
+            flake_path,
+            cluster_name,
+            "info",
             &self.input_overrides,
-            &nix::cluster_field(cluster_name, "info"),
-        )?
-        .map_err(|missing| missing.into_cluster_error(cluster_name, "info"))?;
+            &|_| {},
+        )?;
 
         tracing::debug!(
             cluster = cluster_name,
@@ -180,6 +174,20 @@ impl Builder for LocalBuilder {
             "cluster packages found"
         );
         Ok(info)
+    }
+
+    fn list_image_options(
+        &mut self,
+        flake_path: &Path,
+        cluster_name: &str,
+    ) -> Result<ImageSources, KixEvalError> {
+        nix::eval_cluster_field(
+            flake_path,
+            cluster_name,
+            "imageSources",
+            &self.input_overrides,
+            &|_| {},
+        )
     }
 }
 

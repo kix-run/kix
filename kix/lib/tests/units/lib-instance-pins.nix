@@ -367,14 +367,19 @@ in
             pinned.default == {
               repository = "reg.example/web";
               tag = "1.0";
-            };
+              digest = digestA;
+            }
+          && pinned.comparedToDefault == "newer";
         nested = (s "web" "sidecar.image").origin == "pin";
         packageDefault =
           (s "plain" "image").origin == "package_default"
           && (s "plain" "image").file == null
           && (s "plain" "sidecar.image").origin == "package_default";
         packageMkDefault =
-          (s "mkdefault" "image").origin == "package_default" && (s "mkdefault" "image").tag == "1.5";
+          (s "mkdefault" "image").origin == "package_default"
+          && (s "mkdefault" "image").tag == "1.5"
+          && (s "mkdefault" "image").default.tag == "1.5"
+          && (s "mkdefault" "image").comparedToDefault == "same";
         code =
           coded.origin == "code"
           && coded.file == "kix/lib/tests/units/lib-instance-pins.nix"
@@ -408,6 +413,94 @@ in
     || throw "image sources wrong: ${builtins.toJSON (lib.filterAttrs (_: ok: !ok) checks)} ${
       builtins.toJSON (map (x: removeAttrs x [ "default" ]) (sourcesOf cluster))
     }";
+
+  # The `default` of a pinned option is the image the instance would run
+  # without its pins: a follower image follows the unpinned main image, and a
+  # `lib.mkDefault` in the package or the cluster's code counts.
+  lib-instance-pins-default-is-the-image-without-the-pins =
+    let
+      pin = repository: tag: {
+        inherit repository tag;
+        digest = digestB;
+      };
+      cluster =
+        build
+          (kixlib.pins {
+            version = 2;
+            instances = {
+              "app/rel" = {
+                image = pin "reg.example/controller" "0.9";
+                "webhook.image" = pin "reg.example/webhook" "0.9";
+              };
+              "app/packaged".image = pin "reg.example/web" "1.5";
+              "app/coded".image = pin "reg.example/web" "1.5";
+              "app/mirrored".image = pin "mirror.example/web" "1.0";
+            };
+          })
+          {
+            app.rel.package = releasePackage;
+            app.packaged.package = webPackageWithDefault;
+            app.coded = {
+              package = webPackage;
+              config.image.tag = lib.mkDefault "1.7";
+            };
+            app.mirrored.package = webPackage;
+          };
+      s = sourceOf cluster;
+      got =
+        map
+          (x: {
+            inherit (x) default comparedToDefault;
+          })
+          [
+            (s "rel" "image")
+            (s "rel" "webhook.image")
+            (s "packaged" "image")
+            (s "coded" "image")
+            (s "mirrored" "image")
+          ];
+      reference = repository: tag: digest: { inherit repository tag digest; };
+      want = [
+        {
+          default = reference "reg.example/controller" "1.0" digestA;
+          comparedToDefault = "older";
+        }
+        {
+          default = reference "reg.example/webhook" "1.0" digestB;
+          comparedToDefault = "older";
+        }
+        {
+          default = reference "reg.example/web" "1.5" null;
+          comparedToDefault = "same";
+        }
+        {
+          default = reference "reg.example/web" "1.7" null;
+          comparedToDefault = "older";
+        }
+        {
+          default = reference "reg.example/web" "1.0" digestA;
+          comparedToDefault = null;
+        }
+      ];
+    in
+    got == want || throw "images without the pins: ${builtins.toJSON got}";
+
+  # The image sources of a cluster that a check refuses can still be read.
+  # Here the pin file names an instance the cluster does not have.
+  lib-instance-pins-sources-of-a-refused-cluster =
+    let
+      pin = {
+        repository = "reg.example/web";
+        tag = "1.1";
+      };
+      cluster = build (kixlib.pins {
+        version = 2;
+        instances."app/web".image = pin;
+        instances."app/gone".image = pin;
+      }) { app.web.package = webPackage; };
+    in
+    (throws cluster.activationIndex && (sourceOf cluster "web" "image").origin == "pin")
+    || throw "a refused cluster lists no image sources";
 
   # A value read with `pins.get` in a cluster that does not pass its pin
   # file to buildCluster is `code`, and its place is never Kix's own reader.

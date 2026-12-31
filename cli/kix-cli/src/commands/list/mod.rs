@@ -1,7 +1,8 @@
 //! `kix list`: the clusters and packages a project defines, and the
-//! resources ([`resources`]) and container images ([`images`]) of one
-//! cluster.
+//! resources ([`resources`]), container images ([`images`]), and image
+//! options ([`image_options`]) of one cluster.
 
+pub mod image_options;
 pub mod images;
 pub mod resources;
 
@@ -175,6 +176,7 @@ pub fn run(args: &ListArgs, ctx: &mut CommandContext) -> Result<()> {
         ListCommand::Packages(pkg_args) => run_packages(pkg_args.cluster.as_deref(), ctx),
         ListCommand::Resources(args) => resources::run(args, ctx),
         ListCommand::Images(args) => images::run(args, ctx),
+        ListCommand::ImageOptions(args) => image_options::run(args, ctx),
     }
 }
 

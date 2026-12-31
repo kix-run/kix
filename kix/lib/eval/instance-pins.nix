@@ -11,6 +11,7 @@
 let
   inherit (import ../core/error.nix { inherit lib; }) fail;
   inherit (import ./helpers.nix { inherit lib; }) instKey;
+  versions = import ../core/version.nix { inherit lib; };
   # Strip `/nix/store/<hash>-source/` from store paths for error messages.
   relativeFile =
     file:
@@ -114,6 +115,16 @@ let
       ) opts
     );
 
+  # Return the fields of an image value that name what runs.
+  referenceOf = value: {
+    inherit (value) repository tag;
+    digest = value.digest or null;
+  };
+
+  # Drop the string context of an image reference. A Nix-built reference
+  # carries its build there, which `builtins.toFile` refuses.
+  plain = lib.mapAttrs (_: v: if v == null then null else builtins.unsafeDiscardStringContext v);
+
   showPaths = paths: lib.concatMapStringsSep ", " (lib.concatStringsSep ".") paths;
 in
 {
@@ -206,6 +217,11 @@ in
   # `kix-image-sources.json`, classifying `origin` as `package_default`, `pin`,
   # `injected`, `nix_built`, or `code`. Skip options whose values fail to
   # evaluate so normal cluster evaluation reports the error at the use site.
+  #
+  # `withoutPins` is the instance's evaluation without its instance pins, or
+  # null when it has none. A pinned option's `default` comes from there, since
+  # a `lib.mkDefault` in code or the package's own config can set it to
+  # something other than the declared default.
   imageSources =
     {
       self,
@@ -214,6 +230,7 @@ in
       evaluation,
       packageConfigFile,
       instancePins ? null,
+      withoutPins ? null,
       pins ? null,
     }:
     builtins.concatMap (
@@ -221,11 +238,7 @@ in
       let
         opt = lib.getAttrFromPath path evaluation.options;
         value = lib.getAttrFromPath path evaluation.config;
-        final = {
-          repository = value.repository;
-          tag = value.tag;
-          digest = value.digest;
-        };
+        final = referenceOf value;
         evaluates = (builtins.tryEval (builtins.deepSeq final true)).success;
         option = lib.concatStringsSep "." path;
         defs = opt.definitionsWithLocations;
@@ -315,22 +328,33 @@ in
             // place;
 
         default =
-          if opt ? default && opt.default ? repository && opt.default ? tag then
-            { inherit (opt.default) repository tag; }
+          if fromPin then
+            let
+              unpinned = referenceOf (lib.getAttrFromPath path withoutPins.config);
+            in
+            if (builtins.tryEval (builtins.deepSeq unpinned true)).success then unpinned else null
+          else if fromPackage then
+            final
+          else if opt ? default && opt.default ? repository && opt.default ? tag then
+            referenceOf opt.default
           else
             null;
+        comparison =
+          if default == null || default.repository != final.repository then
+            null
+          else
+            versions.compareTags final.tag default.tag;
       in
       lib.optional evaluates (
         {
           namespace = namespaceName;
           instance = instanceName;
-          inherit option default;
-          # A Nix-built reference carries its build in its string context,
-          # which `builtins.toFile` refuses.
-          repository = builtins.unsafeDiscardStringContext final.repository;
-          tag = builtins.unsafeDiscardStringContext final.tag;
-          digest = if final.digest == null then null else builtins.unsafeDiscardStringContext final.digest;
+          inherit option;
+          default = if default == null then null else plain default;
+          comparedToDefault =
+            if comparison == null then null else builtins.elemAt [ "older" "same" "newer" ] (comparison + 1);
         }
+        // plain final
         // origin
       )
     ) (imageOptionPaths [ ] evaluation.options);

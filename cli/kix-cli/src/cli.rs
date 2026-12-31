@@ -388,6 +388,7 @@ impl Command {
                 ListCommand::Packages(p) => p.cluster.as_deref(),
                 ListCommand::Resources(r) => Some(&r.cluster),
                 ListCommand::Images(i) => Some(&i.cluster),
+                ListCommand::ImageOptions(i) => Some(&i.cluster),
                 ListCommand::Clusters => None,
             },
             Command::Compliance(a) => match &a.command {

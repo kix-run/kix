@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use super::cache::FileCache;
 use super::error::KixEvalError;
+use super::image_sources::ImageSources;
 
 /// Output from evaluating a cluster.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -149,6 +150,14 @@ pub trait Builder: Send {
         flake_path: &Path,
         cluster_name: &str,
     ) -> Result<ClusterPackageInfo, KixEvalError>;
+
+    /// List the image options of a cluster's instances, without building
+    /// the cluster. A cluster that a check refuses still lists them.
+    fn list_image_options(
+        &mut self,
+        flake_path: &Path,
+        cluster_name: &str,
+    ) -> Result<ImageSources, KixEvalError>;
 }
 
 /// Evaluator wrapping a [`Builder`].
@@ -279,6 +288,13 @@ impl KixEvaluator {
     ) -> Result<ClusterPackageInfo, KixEvalError> {
         self.cached(&format!("__cluster_packages_{cluster_name}"), |b, flake| {
             b.list_cluster_packages(flake, cluster_name)
+        })
+    }
+
+    /// List the image options of a cluster's instances.
+    pub fn list_image_options(&mut self, cluster_name: &str) -> Result<ImageSources, KixEvalError> {
+        self.cached(&format!("__image_options_{cluster_name}"), |b, flake| {
+            b.list_image_options(flake, cluster_name)
         })
     }
 }

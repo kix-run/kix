@@ -26,6 +26,7 @@ pub(crate) mod evaluator;
 pub mod fixtures;
 pub mod helm;
 pub mod helm_yaml;
+pub mod image_sources;
 pub mod library_error;
 pub mod library_record;
 pub mod manifest_json;

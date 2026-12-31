@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use super::error::KixEvalError;
 use super::evaluator::{Builder, ClusterOutput, ClusterPackageInfo, PackageInfo};
+use super::image_sources::ImageSources;
 
 /// Mock builder that returns pre-configured cluster data.
 pub(crate) struct MockBuilder {
@@ -103,6 +104,25 @@ impl Builder for MockBuilder {
         Ok(ClusterPackageInfo {
             instances: std::collections::BTreeMap::new(),
             available_packages: std::collections::BTreeMap::new(),
+        })
+    }
+
+    fn list_image_options(
+        &mut self,
+        _flake_path: &Path,
+        cluster_name: &str,
+    ) -> Result<ImageSources, KixEvalError> {
+        if !self.clusters.contains_key(cluster_name) {
+            return Err(KixEvalError::ClusterNotFound {
+                name: cluster_name.to_string(),
+            });
+        }
+        Ok(ImageSources {
+            version: 1,
+            cluster: cluster_name.to_string(),
+            pins_file: None,
+            pins_file_unknown: None,
+            images: Vec::new(),
         })
     }
 }

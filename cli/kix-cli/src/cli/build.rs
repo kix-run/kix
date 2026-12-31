@@ -92,6 +92,12 @@ pub struct ListImagesArgs {
 }
 
 #[derive(clap::Args)]
+pub struct ListImageOptionsArgs {
+    /// Cluster name
+    pub cluster: String,
+}
+
+#[derive(clap::Args)]
 pub struct ExportArgs {
     /// Cluster name
     pub cluster: String,
@@ -130,6 +136,9 @@ pub enum ListCommand {
 
     /// List all container images in a cluster's build (for airgap preloading)
     Images(ListImagesArgs),
+
+    /// List each instance's image options, what sets them, and their defaults
+    ImageOptions(ListImageOptionsArgs),
 }
 
 #[derive(clap::Args)]

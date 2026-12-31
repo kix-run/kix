@@ -904,12 +904,14 @@ assertions =
 
 ### Image provenance (`kix-image-sources.json`)
 
-Every built cluster output includes `kix-image-sources.json`, which maps each container image string in the cluster to its `origin`:
+Every built cluster output includes `kix-image-sources.json`, which lists each image option of the cluster's instances. [`kix list image-options <cluster> -o json`](/docs/reference/cli/list/#list-image-options) prints the same document, also for a cluster that does not build. `origin` says what sets the value:
 - `"pin"`: Supplied by the cluster pin file's `instances."<namespace>/<instance>"` map or via `kix.pins`.
 - `"package_default"`: Declared in `kix.options.image` default values inside the package.
 - `"injected"`: Injected into the instance's configuration by a consumer dependency (`deps.<arg>.config`).
 - `"nix_built"`: Carries Nix derivation string context on `repository`, `tag`, or `digest`.
 - `"code"`: Set in cluster or instance configuration (`instances.<namespace>.<name>.config`) or inline in Nix expressions without a pin or derivation context.
+
+`default` is the image the option has without the instance's pins, with its `repository`, `tag`, and `digest`. For a value that code sets, it is the package's default. `comparedToDefault` says how the version in `tag` compares with the default's: `"older"`, `"same"`, or `"newer"`. It is `null` when Kix cannot compare the two, which needs the same repository and two tags that differ only in the version they name. `1.27` and `1.27.3`, `2.4.68-alpine` and `2.4.71`, and `main` and `1.2.3` are not compared.
 
 ---
 
