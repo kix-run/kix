@@ -8,7 +8,7 @@
 # configuration tree under /etc/clickhouse-operator, so both get the same
 # mounts.
 #
-# RBAC is transcribed from the upstream ClusterRole (chart 0.28.1,
+# RBAC is transcribed from the upstream ClusterRole (chart 0.28.2,
 # templates/generated/ClusterRole-clickhouse-operator-kube-system.yaml), with
 # the custom resource rules derived from kinds.nix. The backup rules and the
 # Lease Role are left out with the backup kinds (see kinds.nix). It is cluster-wide: the
@@ -343,19 +343,15 @@ let
             "get"
             "update"
             "patch"
-            "create"
-            "delete"
           ]
         )
       ]
     ) (import ./kinds.nix).crdDefs
   );
 
-  manage = allow [
+  stamp = allow [
     "get"
-    "patch"
     "update"
-    "delete"
   ];
 
   operatorClusterRoles = mkClusterRoleSet scope {
@@ -395,16 +391,10 @@ let
         # ReplicaSet above it, and this Deployment. Upstream names the
         # Deployment and leaves the ReplicaSet open, since its name is not
         # known ahead of time.
-        (apps.replicasets |> manage)
-        (apps.deployments |> restrictTo [ name ] |> manage)
+        (apps.replicasets |> stamp)
+        (apps.deployments |> restrictTo [ name ] |> stamp)
 
-        (
-          apiext.customresourcedefinitions
-          |> allow [
-            "get"
-            "list"
-          ]
-        )
+        (apiext.customresourcedefinitions |> allow [ "get" ])
       ]
     );
   };
