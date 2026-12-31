@@ -1,6 +1,7 @@
 name: Bump detect
-# bump-chain.yml leaves out a run that only lists the packages.
-run-name: Bump detect${{ inputs.limit == '0' && ' (list only)' || '' }}
+# bump-chain.yml leaves out a run that only lists the packages. A scheduled run
+# has no inputs, and GitHub counts a missing value as equal to '0'.
+run-name: Bump detect${{ inputs.limit && inputs.limit == '0' && ' (list only)' || '' }}
 
 # Once a day, compare each package's pinned version with upstream's
 # releases, and start the bump workflow for the packages that are behind.
