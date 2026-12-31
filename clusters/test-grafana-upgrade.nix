@@ -50,6 +50,18 @@ kix.buildCluster {
         grafana.persistence.size = "1Gi";
       };
 
+      scorecard.exceptions = [
+        {
+          rule = "security.nonRoot";
+          instance = "monitoring-system/grafana";
+          container = "init-chown-data";
+          accept = true;
+          reason = "This test runs the container that hands the data volume to the program's user.";
+        }
+      ];
+      # Off by default. On, so that an upgrade test also covers its image.
+      instances.monitoring-system.grafana.config.initChownData.enabled = true;
+
       # Test values only.
       instances.monitoring-system.grafana-admin = {
         package = packages.secret;
