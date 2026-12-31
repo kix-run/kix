@@ -3,6 +3,7 @@
 # scripts/upgrade-package.py.
 #
 # usage: clusters/test-betterdb.data.sh write|read <label>
+# covers: experimental.betterdb experimental.stackgres-cluster experimental.stackgres-database
 #
 # Both sign in to the BetterDB that stores its data in PostgreSQL, as the owner
 # from its bootstrapAdmin secret. `write` adds a connection to the Valkey with

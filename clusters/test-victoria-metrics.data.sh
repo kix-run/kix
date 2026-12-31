@@ -3,6 +3,7 @@
 # scripts/upgrade-package.py.
 #
 # usage: clusters/test-victoria-metrics.data.sh write|read <label>
+# covers: stable.victoria-metrics-alert
 #
 # The data is what the Alertmanager pair keeps: silences, and the record of
 # the notifications it sent. `write` creates a silence for the label and sends

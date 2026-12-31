@@ -15,6 +15,7 @@ on:
       - Bump detect
       - Bump agent
       - Bump batch
+      - Bump rebuilt
       - Bump weekly
       - Bundle checks
       - Change kind

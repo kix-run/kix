@@ -149,6 +149,13 @@ class ProblemsTest(unittest.TestCase):
         )
         self.assertIn("refused", line)
 
+    def test_a_build_without_a_test_is_listed_while_it_is_due(self):
+        runs = [run("Bump stable.app to build-0123456789ab", "failure")]
+        [line] = self.found(agents=runs, reason="untested")
+        self.assertIn("no test in the repository", line)
+        later = NOON + datetime.timedelta(minutes=1)
+        self.assertEqual(self.found(agents=runs, reason="untested", detected=later), [])
+
     def test_a_version_an_agent_decided_against_is_listed(self):
         [line] = self.found(
             agents=[run("Bump n8n to 3.7.6", "failure")], reason="stays"

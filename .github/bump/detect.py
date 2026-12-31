@@ -26,6 +26,12 @@ Two entries can cover the same package folder, such as the release lines of
 Ceph. Their bumps would change the same files, so the script starts one of
 them, and the next run starts another once that bump is merged or closed.
 
+Upstream can also build an image again under the tag that a package pins
+(`rebuilt.py`). The script then starts `bump-rebuilt.yml` for the package,
+which tests the new build without an agent. An update to a new version comes
+first: while one is due or running for the same package folder, the new build
+waits.
+
 `--pinned` prints the version the named entry pins and does nothing else.
 
 It needs GITHUB_TOKEN and GITHUB_REPOSITORY, and git, nix, and crane on PATH.
@@ -47,14 +53,18 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import readiness
+import rebuilt
 
 DEFAULT_TAGS = r"^v?(\d+(?:\.\d+)+)$"
 BOT = "kix-run-bump[bot]"
 WORKFLOW = "bump-agent.yml"
+REBUILT = "bump-rebuilt.yml"
 # The step of WORKFLOW that fails when the Claude API refused to serve the run.
 REFUSED_STEP = "Stop because the Claude API refused the run"
 # The step that fails when an agent decided against the version.
 STAYS_STEP = "Keep the current version"
+# The step of REBUILT that fails when no test can judge the new build.
+UNTESTED_STEP = "Find the tests of the package"
 RUNNING = {"queued", "in_progress", "waiting", "pending", "requested"}
 # GitHub can lose a run: it stays "queued" without a job, and can be neither
 # cancelled nor deleted. No bump runs this long.
@@ -66,7 +76,7 @@ TRIES = 3
 # How old a release must be, unless its notes name a security fix.
 WAIT = datetime.timedelta(days=3)
 SECURITY = re.compile(r"\bCVE-\d{4}-\d+|\bGHSA-|\bsecurity\b|\bvulnerabilit", re.I)
-# The title that bump-agent.yml gives a run.
+# The title that bump-agent.yml and bump-rebuilt.yml give a run.
 TITLE = re.compile(r"^Bump (\S+) to (\S+)(?: \(try (\d)\))?$")
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 REPO = os.environ.get("GITHUB_REPOSITORY")
@@ -359,10 +369,11 @@ def handled():
         ):
             open_dirs.update(m[1].split())
     runs = {}
-    for run in pages(f"repos/{REPO}/actions/workflows/{WORKFLOW}/runs", limit=3):
-        if m := TITLE.match(run.get("display_title") or ""):
-            entry = (state(run), run["id"], int(m[3] or 1))
-            runs.setdefault((m[1], m[2]), []).append(entry)
+    for workflow in (WORKFLOW, REBUILT):
+        for run in pages(f"repos/{REPO}/actions/workflows/{workflow}/runs", limit=3):
+            if m := TITLE.match(run.get("display_title") or ""):
+                entry = (state(run), run["id"], int(m[3] or 1))
+                runs.setdefault((m[1], m[2]), []).append(entry)
     return targets, open_dirs, closed, runs
 
 
@@ -385,7 +396,7 @@ def not_yet(entry, merged, today):
 
 
 def reason(run_id):
-    """Return "refused", "stays", or None for any other reason a run failed."""
+    """Return "refused", "untested", "stays", or None when a run failed otherwise."""
     failed = {
         step["name"]
         for job in pages(f"repos/{REPO}/actions/runs/{run_id}/jobs")
@@ -394,6 +405,8 @@ def reason(run_id):
     }
     if REFUSED_STEP in failed:
         return "refused"
+    if UNTESTED_STEP in failed:
+        return "untested"
     return "stays" if STAYS_STEP in failed else None
 
 
@@ -410,7 +423,8 @@ def next_try(runs, reason=reason):
         return 1, None
     run_id, number = failed
     why = reason(run_id)
-    if why == "refused":
+    # Neither says anything about the update. A test can be added any day.
+    if why in ("refused", "untested"):
         return number, None
     if why == "stays":
         return None, "an agent decided against this version"
@@ -428,12 +442,22 @@ def folders(entry):
 
 
 def running_folders(sources, runs):
-    """Return a map from each folder that a running bump may change to its name."""
+    """Return a map from each folder that a running bump may change to its name.
+
+    A run of REBUILT carries the name of a package, such as `stable.valkey`.
+    No entry in `sources` has a dot in its name.
+    """
     return {
         d: name
         for (name, _), states in runs.items()
-        if name in sources and any(state in RUNNING for state, _, _ in states)
-        for d in folders(sources[name])
+        if any(state in RUNNING for state, _, _ in states)
+        for d in (
+            folders(sources[name])
+            if name in sources
+            else [rebuilt.folder(name)]
+            if "." in name
+            else []
+        )
     }
 
 
@@ -473,6 +497,37 @@ def one_per_folder(behind, busy):
             busy.update(dict.fromkeys(r["dirs"], r["name"]))
             free.append(r)
     return free, held
+
+
+def new_builds(found, targets, open_dirs, runs, busy):
+    """Split the packages with rebuilt images into those to start and the others.
+
+    `busy` maps a folder to the update that is due or running for it, which
+    comes first.
+    """
+    start, wait = [], []
+    for r in found:
+        folder = r["dirs"][0]
+        if (r["name"], r["target"]) in targets:
+            why = "a pull request from the bump app names this build"
+        elif folder in open_dirs:
+            why = "an open issue or pull request from the bump app covers this package"
+        elif folder in busy:
+            why = f"the bump of {busy[folder]} changes the same package folder"
+        else:
+            r["try"], why = next_try(runs.get((r["name"], r["target"]), []))
+        if why:
+            wait.append(r | {"why": why})
+        else:
+            start.append(r)
+    return start, wait
+
+
+def dispatch_run(workflow, inputs):
+    api(
+        f"repos/{REPO}/actions/workflows/{workflow}/dispatches",
+        {"ref": "main", "inputs": inputs},
+    )
 
 
 def main():
@@ -587,20 +642,34 @@ def main():
     waiting += held
     started = []
     for r in behind[:dispatch]:
-        api(
-            f"repos/{REPO}/actions/workflows/{WORKFLOW}/dispatches",
+        dispatch_run(
+            WORKFLOW,
             {
-                "ref": "main",
-                "inputs": {
-                    "package": r["name"],
-                    "dirs": " ".join(r["dirs"]),
-                    "pinned": r["pinned"],
-                    "target": r["target"],
-                    "tag": r["tag"],
-                    "git": r["entry"]["repo"],
-                    "newer": " ".join(v for v, _ in r["not_ready"]),
-                    "try": str(r["try"]),
-                },
+                "package": r["name"],
+                "dirs": " ".join(r["dirs"]),
+                "pinned": r["pinned"],
+                "target": r["target"],
+                "tag": r["tag"],
+                "git": r["entry"]["repo"],
+                "newer": " ".join(v for v, _ in r["not_ready"]),
+                "try": str(r["try"]),
+            },
+        )
+        started.append(r["name"])
+
+    found, rebuilt_waiting, rebuilt_errors = rebuilt.find(WAIT, today)
+    busy = running_folders(sources, runs)
+    busy |= {d: r["name"] for r in behind + held for d in r["dirs"]}
+    builds, held_builds = new_builds(found, targets, open_dirs, runs, busy)
+    for r in builds[: max(0, dispatch - len(started))]:
+        dispatch_run(
+            REBUILT,
+            {
+                "package": r["name"],
+                "target": r["target"],
+                "images": json.dumps(r["images"]),
+                "users": " ".join(r["users"]),
+                "try": str(r["try"]),
             },
         )
         started.append(r["name"])
@@ -640,9 +709,22 @@ def main():
             f"- {r['name']} {r['pinned']} to {r['target']}: {r['why']}."
             for r in waiting
         ]
-    if errors:
+    if builds or held_builds or rebuilt_waiting:
+        out += ["", "### New builds of the images that packages pin", ""]
+        out += [
+            "The tag is the same, and the image behind it has other contents.",
+            "",
+        ]
+        for r in builds:
+            names = ", ".join(f"`{i['repository']}:{i['tag']}`" for i in r["images"])
+            mark = "started" if r["name"] in started else "not started"
+            out.append(f"- {r['name']} to {r['target']}, {names}: {mark}.")
+        out += [f"- {r['name']} to {r['target']}: {r['why']}." for r in held_builds]
+        out += [f"- {name}: {why}." for name, why in rebuilt_waiting]
+    if errors or rebuilt_errors:
         out += ["", "### Could not check", ""]
         out += [f"- {r['name']}: {r['error']}" for r in errors]
+        out += [f"- {name}: {error}" for name, error in rebuilt_errors]
     if unlisted:
         out += ["", "### Not in sources.toml", ""]
         out.append(
@@ -651,7 +733,7 @@ def main():
         out.append("")
         out += [f"- {p}" for p in unlisted]
     print("\n".join(out))
-    return 1 if errors or unlisted else 0
+    return 1 if errors or rebuilt_errors or unlisted else 0
 
 
 if __name__ == "__main__":

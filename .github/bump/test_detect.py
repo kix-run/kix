@@ -440,7 +440,7 @@ class OnePerFolderTest(unittest.TestCase):
             item("closed", "2", "2026-12-28T11:57:03Z"),
             item("closed", "1", "2026-12-20T11:57:03Z"),
         ]
-        with mock.patch.object(detect, "pages", side_effect=[items, []]):
+        with mock.patch.object(detect, "pages", side_effect=[items, [], []]):
             _, _, closed, _ = detect.handled()
         self.assertEqual(
             closed,

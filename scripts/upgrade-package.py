@@ -30,6 +30,9 @@ The data comes from `clusters/test-<cluster>.data.sh`, when that file exists.
                     same label must succeed too.
     read <label>    exit with 0 only when all data with the label is intact.
 
+Its header names the packages whose data it reads back, in a line such as
+`# covers: stable.valkey`. `.github/bump/rebuilt.py` reads that line.
+
     upgrade-package.py risk <old version> <new version> <package folder>...
                        [--base <commit>]
 
