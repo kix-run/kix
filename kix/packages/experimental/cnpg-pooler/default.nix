@@ -180,7 +180,7 @@ in
     image = kix.options.image {
       repository = "ghcr.io/cloudnative-pg/pgbouncer";
       tag = release;
-      digest = "sha256:8f0205cc5aa3d5ee98a28183f41459a4d47cf83c7fa1a9b93ee19734d5c3e18d";
+      digest = "sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a027443c345d7b28";
       description = "PgBouncer image. CloudNativePG 1.30.2 and 1.31.0 default to 1.26.1 (DefaultPgbouncerImage in pkg/versions/versions.go upstream), so this pins a newer release.";
     };
 
