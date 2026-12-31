@@ -899,7 +899,7 @@ assertions =
 | `(kix.pins source).ref` | `key -> string` | Equivalent to `kix.image.ref ((kix.pins source).get key)`. |
 | `(kix.pins source).keys` | list of strings | Attribute names of all top-level image pins. |
 | `(kix.pins source).all` | attrset | Full validated attribute set of top-level image pins. |
-| `(kix.pins source).instances` | attrset | Validated per-instance option pins from a `version = 2` pin file, keyed `"<namespace>/<instance>" = { <optionPath> = pin; }`. |
+| `(kix.pins source).instances` | attrset | Validated per-instance option pins from a pin file with `version = 2` or `3`, keyed `"<namespace>/<instance>" = { <optionPath> = pin; }`. |
 | `(kix.pins source).file` | string or `null` | Store path string when `source` is a file path, or `null` when `source` is an attribute set. |
 
 ### Image provenance (`kix-image-sources.json`)

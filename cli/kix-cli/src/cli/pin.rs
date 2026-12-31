@@ -72,6 +72,12 @@ pub struct PinSetArgs {
     #[arg(long)]
     pub note: Option<String>,
 
+    /// Why the instance stays on an older version than its package has. Kix
+    /// builds an instance with an older pin only when the pin gives a reason.
+    /// Preserved when the pin moves. Pass `""` to clear it.
+    #[arg(long, value_name = "REASON")]
+    pub hold_back: Option<String>,
+
     /// Create the pin file if missing, or add a new named pin (not required
     /// for `<namespace>/<instance>` pins)
     #[arg(long)]

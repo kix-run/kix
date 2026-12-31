@@ -5,7 +5,7 @@
 #   .ref <key>   render `kix.image.ref (get key)`
 #   .keys        list all named image pin keys
 #   .all         validate and return all named image pins
-#   .instances   validate and return per-instance option pins (version 2)
+#   .instances   validate and return per-instance option pins (version 2 or 3)
 #   .file        path to the pin file as a string, or null for an attrset
 #
 # `images` holds pins that a cluster reads by name with `get`. `instances`
@@ -36,10 +36,12 @@ let
     else
       "the pins attrset";
 
-  # Version 1 supports `images` only. Version 2 adds `instances`.
+  # Version 1 supports `images` only. Version 2 adds `instances`, and version
+  # 3 adds `holdBack` on an instance pin.
   SCHEMA_VERSIONS = [
     1
     2
+    3
   ];
 
   # Accept either the versioned pin envelope or a bare attrset of image pins.
@@ -49,7 +51,7 @@ let
   checkedEnvelope =
     if !(builtins.elem version SCHEMA_VERSIONS) then
       fail {
-        message = "kix.pins: ${where} declares version ${builtins.toString version}, and Kix reads versions 1 and 2.";
+        message = "kix.pins: ${where} declares version ${builtins.toString version}, and Kix reads versions 1 to 3.";
         fix = "Upgrade Kix, or check the file.";
       }
     else if version == 1 && parsed ? instances then
@@ -57,8 +59,22 @@ let
         message = "kix.pins: ${where} has instance pins (`instances`) but declares version 1.";
         fix = "Declare version 2 in a file with instance pins.";
       }
+    else if version < 3 && holdsBack (parsed.instances or { }) then
+      fail {
+        message = "kix.pins: ${where} has a pin with `holdBack` but declares version ${toString version}.";
+        fix = "Declare version 3 in a file with `holdBack`.";
+      }
     else
       parsed;
+
+  # Return true when an instance pin has `holdBack`.
+  holdsBack =
+    instances:
+    builtins.any (
+      byOption:
+      builtins.isAttrs byOption
+      && builtins.any (pin: builtins.isAttrs pin && pin ? holdBack) (builtins.attrValues byOption)
+    ) (builtins.attrValues instances);
 
   envelopeFields = [
     "version"
@@ -102,6 +118,7 @@ let
     "promotedBy"
     "resolvedAt"
     "note"
+    "holdBack"
   ];
 
   # Validate a single pin entry. `label` names the entry in error messages and
@@ -156,7 +173,15 @@ let
       # the package's default digest when their tags happen to match.
       pin // { inherit digest; };
 
-  checkShape = key: checkShapeAs "pin '${key}'" key;
+  checkShape =
+    key: pin:
+    if builtins.isAttrs pin && pin ? holdBack then
+      fail {
+        message = "kix.pins: pin '${key}' in ${where} sets `holdBack`, which only an instance pin takes.";
+        fix = "Use `note` instead.";
+      }
+    else
+      checkShapeAs "pin '${key}'" key pin;
 
   get =
     key:
@@ -181,6 +206,11 @@ let
         option: pin:
         if builtins.match "[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)*" option == null then
           fail "kix.pins: instance pin '${instance}' in ${where} names option '${option}', which is not an option path such as `image` or `server.image`."
+        else if pin ? holdBack && lib.trim (toString pin.holdBack) == "" then
+          fail {
+            message = "kix.pins: instance pin '${instance}' option '${option}' in ${where} has an empty `holdBack`.";
+            fix = "Write the reason, or remove the field.";
+          }
         else
           checkShapeAs "instance pin '${instance}' option '${option}'" (
             instance + lib.optionalString (option != "image") " --option ${option}"

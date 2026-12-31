@@ -244,6 +244,77 @@ fn moving_a_pin_drops_its_note() {
     assert_eq!(note(&file), "Watch memory after this one.");
 }
 
+/// `--hold-back` and `--note` by themselves change only the text. No registry
+/// answers for this repository, so a request to one would fail the test.
+#[test]
+fn hold_back_is_set_and_cleared_without_a_registry() {
+    let (_dir, file) = pins_file();
+    let set = |args: &[&str]| {
+        kix()
+            .args(["pin", "set", "monitoring/grafana"])
+            .args(args)
+            .arg("--pins-file")
+            .arg(&file)
+            .assert()
+            .success()
+    };
+    let pin = |file: &PathBuf| read(file)["instances"]["monitoring/grafana"]["image"].clone();
+    let (a, b) = (digest('a'), digest('b'));
+    let repository = "registry.invalid/grafana";
+    set(&[
+        "--init",
+        "--repository",
+        repository,
+        "--tag",
+        "13.1.3",
+        "--digest",
+        &a,
+        "--promoted-by",
+        "ci",
+    ]);
+    let before = pin(&file);
+    assert_eq!(read(&file)["version"], 2);
+
+    set(&["--hold-back", "13.2 breaks our dashboards."]).stdout(predicate::str::contains(
+        "held back: 13.2 breaks our dashboards.",
+    ));
+    assert_eq!(read(&file)["version"], 3);
+    let held = pin(&file);
+    assert_eq!(held["holdBack"], "13.2 breaks our dashboards.");
+    for field in ["tag", "digest", "promotedBy", "resolvedAt"] {
+        assert_eq!(held[field], before[field], "{field}");
+    }
+
+    // The reason belongs to the instance, so it stays when the pin moves.
+    set(&["--tag", "13.1.4", "--digest", &b]).stdout(predicate::str::contains(
+        "held back: 13.2 breaks our dashboards.",
+    ));
+    assert_eq!(pin(&file)["holdBack"], "13.2 breaks our dashboards.");
+
+    set(&["--note", "See PLAT-412."]);
+    assert_eq!(pin(&file)["note"], "See PLAT-412.");
+    assert_eq!(pin(&file)["tag"], "13.1.4");
+
+    set(&["--hold-back", ""]);
+    assert!(pin(&file)["holdBack"].is_null());
+    assert_eq!(read(&file)["version"], 2);
+}
+
+#[test]
+fn hold_back_is_refused_for_a_pin_name() {
+    let (_dir, file) = pins_file();
+    kix()
+        .args(["pin", "set", "web", "--init", "--repository", "r/web"])
+        .args(["--tag", "1", "--digest", &digest('a')])
+        .args(["--hold-back", "See PLAT-412."])
+        .arg("--pins-file")
+        .arg(&file)
+        .assert()
+        .failure()
+        .stderr(stderr_has(&["--hold-back applies to an instance", "'web'"]));
+    assert!(!file.exists());
+}
+
 #[test]
 fn rm_removes_package_and_instance_pins_and_reverts_version_to_1() {
     let (_dir, file) = pins_file();

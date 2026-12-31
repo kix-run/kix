@@ -144,7 +144,7 @@ rec {
             note = lib.mkOption {
               type = lib.types.nullOr lib.types.str;
               default = null;
-              description = "Whatever a person wanted to say about this pin. Kix never reads it and a promotion never discards it. Declared here for the same reason as the three fields above: a pin carries its own record-keeping, and the option accepts the whole pin rather than a subset of it.";
+              description = "A note for people who read the pin file. Kix never reads it. Null when there is none.";
             };
           };
         }

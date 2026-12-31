@@ -45,9 +45,10 @@
 //! path is relative to the instance's config, so `image` is
 //! `instances.monitoring.grafana.config.image`.
 //!
-//! Version 1 has `images` only, and version 2 adds `instances`. A file with
-//! no instance pins is written as version 1, so a Kix that reads only
-//! version 1 can still read it.
+//! Version 1 has `images` only, version 2 adds `instances`, and version 3
+//! adds `holdBack` on an instance pin. Kix writes the lowest version that
+//! holds the file's pins, so an older Kix can still read a file that does not
+//! use the newer fields.
 //!
 //! The tag names a stream and does not move per build: `main`, not
 //! `sha-5d5dda2`. The digest is the part that changes, which is what makes
@@ -57,6 +58,11 @@
 //! no comments, and a field survives a rewrite where a comment would not.
 //! The file keeps it as written; `kix pin set` drops it when it moves the
 //! entry to another image, since the note described the old one.
+//!
+//! `holdBack` is the reason an instance stays on an older version than its
+//! package has. The library refuses to build an instance whose pin is older
+//! than the package's version and gives no reason. The reason applies to the
+//! instance rather than to one image, so it stays when the pin moves.
 //!
 //! Writing produces the canonical form above, which is why `kix pin set`
 //! refuses to overwrite a file that does not declare `managedBy`.
@@ -80,6 +86,9 @@ const VERSION_IMAGES: u32 = 1;
 
 /// The schema version of a file with `instances`.
 const VERSION_INSTANCES: u32 = 2;
+
+/// The schema version of a file with `holdBack` on an instance pin.
+const VERSION_HOLD_BACK: u32 = 3;
 
 /// The option an instance pin sets when none is named.
 pub const DEFAULT_OPTION: &str = "image";
@@ -124,6 +133,10 @@ pub struct Pin {
     /// image.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Why the instance stays on an older version than its package has. Only
+    /// an instance pin takes it, and it stays when the pin moves.
+    #[serde(rename = "holdBack", default, skip_serializing_if = "Option::is_none")]
+    pub hold_back: Option<String>,
 }
 
 impl Pin {
@@ -366,6 +379,8 @@ impl PinFile {
         let envelope = Envelope {
             version: if self.instances.is_empty() {
                 VERSION_IMAGES
+            } else if holds_back(&self.instances) {
+                VERSION_HOLD_BACK
             } else {
                 VERSION_INSTANCES
             },
@@ -433,10 +448,10 @@ fn parse_file(text: &str) -> Result<PinFile, String> {
         // Kix report a version mismatch rather than an unknown-field error.
         let version = obj.get("version").and_then(serde_json::Value::as_u64);
         match version {
-            Some(1) | Some(2) => {}
+            Some(1..=3) => {}
             Some(v) => {
                 return Err(format!(
-                    "It declares version {v}, and Kix {} reads versions {VERSION_IMAGES} and {VERSION_INSTANCES}. Upgrade Kix, or check the file.",
+                    "It declares version {v}, and Kix {} reads versions {VERSION_IMAGES} to {VERSION_HOLD_BACK}. Upgrade Kix, or check the file.",
                     crate::version::running().release()
                 ));
             }
@@ -451,6 +466,12 @@ fn parse_file(text: &str) -> Result<PinFile, String> {
         }
         check_pins(&envelope.images)?;
         check_instances(&envelope.instances)?;
+        if envelope.version < VERSION_HOLD_BACK && holds_back(&envelope.instances) {
+            return Err(format!(
+                "It has a pin with `holdBack` but declares version {}. A file with `holdBack` declares version {VERSION_HOLD_BACK}.",
+                envelope.version
+            ));
+        }
         return Ok(PinFile {
             managed: envelope.managed_by == MANAGED_BY,
             pins: envelope.images,
@@ -488,8 +509,21 @@ pub(crate) fn parse_pins(value: &serde_json::Value) -> Result<BTreeMap<String, P
 fn check_pins(pins: &BTreeMap<String, Pin>) -> Result<(), String> {
     for (key, pin) in pins {
         check_pin(&format!("Pin '{key}'"), pin)?;
+        if pin.hold_back.is_some() {
+            return Err(format!(
+                "Pin '{key}' sets `holdBack`, which only an instance pin takes. Use `note` instead."
+            ));
+        }
     }
     Ok(())
+}
+
+/// Return true when an instance pin has `holdBack`.
+fn holds_back(instances: &BTreeMap<String, BTreeMap<String, Pin>>) -> bool {
+    instances
+        .values()
+        .flat_map(BTreeMap::values)
+        .any(|pin| pin.hold_back.is_some())
 }
 
 fn check_instances(instances: &BTreeMap<String, BTreeMap<String, Pin>>) -> Result<(), String> {
@@ -503,6 +537,15 @@ fn check_instances(instances: &BTreeMap<String, BTreeMap<String, Pin>>) -> Resul
         for (option, pin) in options {
             check_option_path(instance, option)?;
             check_pin(&format!("Instance pin '{instance}' option '{option}'"), pin)?;
+            if pin
+                .hold_back
+                .as_deref()
+                .is_some_and(|r| r.trim().is_empty())
+            {
+                return Err(format!(
+                    "Instance pin '{instance}' option '{option}' has an empty `holdBack`. Write the reason, or remove the field."
+                ));
+            }
         }
     }
     Ok(())
@@ -655,6 +698,7 @@ mod tests {
             promoted_by: None,
             resolved_at: None,
             note: None,
+            hold_back: None,
         }
     }
 
@@ -691,7 +735,8 @@ mod tests {
                 source_rev: Some("deadbeef".into()),
                 promoted_by: Some("ci:deploy#7".into()),
                 resolved_at: Some("2026-09-09T00:00:00Z".into()),
-                note: Some("held back on purpose".into()),
+                note: Some("See PLAT-412.".into()),
+                hold_back: None,
             },
         );
         let dir = tempfile::tempdir().unwrap();
@@ -749,10 +794,10 @@ mod tests {
     #[test]
     fn a_newer_schema_version_is_refused_rather_than_misread() {
         let msg = parse_file(
-            r#"{"version":3,"managedBy":"kix pin","images":{"web":{"repository":"r/w","tag":"main"}}}"#,
+            r#"{"version":4,"managedBy":"kix pin","images":{"web":{"repository":"r/w","tag":"main"}}}"#,
         )
         .unwrap_err();
-        assert!(msg.contains("version 3"), "{msg}");
+        assert!(msg.contains("version 4"), "{msg}");
     }
 
     #[test]
@@ -835,6 +880,46 @@ mod tests {
             "an instance with no pins is removed"
         );
         assert!(f.render().contains("\"version\": 1"));
+    }
+
+    /// Only a file that uses `holdBack` declares version 3, so an older Kix
+    /// reads every other file.
+    #[test]
+    fn hold_back_makes_the_file_version_3() {
+        let mut f = PinFile::empty(Path::new("pins.json"));
+        let key = PinKey::parse("monitoring/grafana", None).unwrap();
+        let held = Pin {
+            hold_back: Some("13.2 breaks our dashboards.".into()),
+            ..pin("r/g", "1")
+        };
+        f.insert(key.clone(), held);
+        let text = f.render();
+        assert!(text.contains("\"version\": 3"), "{text}");
+        assert_eq!(parse_file(&text).unwrap().instances, f.instances);
+
+        f.insert(key, pin("r/g", "1"));
+        assert!(f.render().contains("\"version\": 2"));
+    }
+
+    #[test]
+    fn hold_back_is_refused_where_it_does_not_apply() {
+        let file = |version: u32, images: &str, instance: &str| {
+            format!(
+                r#"{{"version":{version},"managedBy":"kix pin",
+                    "images":{{"web":{{"repository":"r/w","tag":"1"{images}}}}},
+                    "instances":{{"ns/app":{{"image":{{"repository":"r/a","tag":"1"{instance}}}}}}}}}"#
+            )
+        };
+        let reason = r#","holdBack":"See PLAT-412.""#;
+        assert!(parse_file(&file(3, "", reason)).is_ok());
+        for (text, needle) in [
+            (file(2, "", reason), "declares version 3"),
+            (file(3, reason, ""), "only an instance pin takes"),
+            (file(3, "", r#","holdBack":" ""#), "empty `holdBack`"),
+        ] {
+            let msg = parse_file(&text).unwrap_err();
+            assert!(msg.contains(needle), "{needle}: {msg}");
+        }
     }
 
     #[test]

@@ -355,6 +355,7 @@ kix pin set --no-resolve
 kix pin set --source-rev <value>
 kix pin set --promoted-by <value>
 kix pin set --note <value>
+kix pin set --hold-back <value>
 kix pin set --init
 kix pin set --force
 kix pin set --pins-file <value>

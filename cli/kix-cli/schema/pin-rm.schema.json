@@ -11,6 +11,13 @@
             "null"
           ]
         },
+        "holdBack": {
+          "description": "Why the instance stays on an older version than its package has. Only\nan instance pin takes it, and it stays when the pin moves.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "note": {
           "description": "Human note about this entry. Kix preserves it across digest updates,\nand `kix pin set` drops it when switching the entry to a different\nimage.",
           "type": [

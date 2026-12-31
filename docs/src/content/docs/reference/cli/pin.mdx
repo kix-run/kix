@@ -41,8 +41,8 @@ the file itself, it prints which one it used.
 ```text
 kix pin set <KEY> [--option <PATH>] [--tag <TAG>] [--repository <REPO>]
             [--digest <DIGEST> | --no-resolve] [--source-rev <REV>]
-            [--promoted-by <WHO>] [--note <TEXT>] [--init] [--force]
-            [--pins-file <PATH>]
+            [--promoted-by <WHO>] [--note <TEXT>] [--hold-back <REASON>]
+            [--init] [--force] [--pins-file <PATH>]
 ```
 
 | Argument or flag | Meaning |
@@ -56,6 +56,7 @@ kix pin set <KEY> [--option <PATH>] [--tag <TAG>] [--repository <REPO>]
 | `--source-rev <REV>` | Source revision the image was built from. `kix pin check --source-rev` compares against it. Kept from the existing pin when omitted. |
 | `--promoted-by <WHO>` | Who promoted it. Defaults to the CI run (`ci:<workflow>#<run>` on GitHub Actions, or the job URL on GitLab, Jenkins, and Buildkite), otherwise `user@host`. |
 | `--note <TEXT>` | A note for readers of the file. Kix never reads it. Re-pinning the same image keeps an existing note, while promoting to a different image drops the old note unless `--note` supplies a new one. `--note ""` clears it. |
+| `--hold-back <REASON>` | For an instance pin, why the instance stays on an older version than its package has. A build [stops with an error](#hold-an-instance-back) for an older pin without a reason. The reason stays when the pin moves. `--hold-back ""` clears it. |
 | `--init` | Create the pin file, or add a pin name that is not in it yet. Without it, an unknown pin name or a missing file is an error. A new instance pin needs no `--init`, because evaluation refuses a pin for an instance the cluster does not have. A new file is created next to the flake. |
 | `--force` | Rewrite a pin file that `kix pin` did not write, discarding its comments and layout. |
 | `--pins-file <PATH>` | Pin file to use. See [Finding the pin file](#finding-the-pin-file). |
@@ -66,6 +67,26 @@ unchanged, the file is not rewritten, so re-promoting the same image produces
 no commit. Registry credentials come from `KIX_REGISTRY_USERNAME` and
 `KIX_REGISTRY_PASSWORD`, then the Docker credential helpers and `auths` in the
 Docker config; anonymous access is tried when none apply.
+
+With only `--note` or `--hold-back` on an existing pin, Kix changes that text
+and leaves the rest of the pin as it is, without contacting the registry.
+
+### Hold an instance back
+
+A pin stays in the file when Kix brings a newer version of the package. The
+pin then holds the instance back, and Kix refuses to build the cluster until
+you decide:
+
+- To use the package's version, remove the pin with `kix pin rm <KEY>`.
+- To stay on the older version, give the reason with
+  `kix pin set <KEY> --hold-back "<REASON>"`.
+
+One reason holds every image of the instance. Kix compares the pin with the
+image the instance would have without its pins. It compares two versions only
+when the repository is the same and the tags differ only in the version, so a
+pin to another registry or to a tag such as `main` needs no reason.
+[`kix list image-options`](/docs/reference/cli/list/#list-image-options) shows
+both versions.
 
 ## `kix pin check`
 
@@ -110,7 +131,8 @@ Each pin gets one verdict:
 `kix pin set` refuses to write a file Kix would refuse to read, such as a
 repository or tag outside the OCI reference grammar. It writes keys in sorted order, so a diff shows only what moved. A
 file with no instance pins is written as version 1 and without `instances`,
-which a Kix that reads only version 1 still reads. Each pin has the fields
+which a Kix that reads only version 1 still reads. A file with `holdBack` on a
+pin is written as version 3, which Kix 0.16 and earlier refuse to read. Each pin has the fields
 listed under [`kix.pins`](/docs/reference/composition-helpers/#image-and-pin-helpers).
 
 ## `kix pin list`
@@ -120,7 +142,7 @@ kix pin list [--pins-file <PATH>]
 ```
 
 Prints each pin's reference, digest, source revision, who promoted it and
-when, and its note.
+when, the reason it is held back, and its note.
 
 ## Output
 

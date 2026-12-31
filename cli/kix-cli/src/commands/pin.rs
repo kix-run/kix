@@ -81,10 +81,73 @@ fn set(args: &PinSetArgs, ctx: &CommandContext) -> Result<()> {
         ));
     }
 
+    if args.hold_back.is_some() && matches!(key, PinKey::Image(_)) {
+        return Err(miette!(
+            "--hold-back applies to an instance, and '{}' is a pin name. Name the instance as <namespace>/<instance>.",
+            args.key
+        ));
+    }
+
+    let (pin, dropped_note) = match &existing {
+        Some(existing) if only_texts(args) => {
+            let mut pin = existing.clone();
+            set_text(&mut pin.note, args.note.as_deref());
+            set_text(&mut pin.hold_back, args.hold_back.as_deref());
+            (pin, None)
+        }
+        _ => promote(args, ctx, &key, existing.as_ref(), pins_file)?,
+    };
+
+    let changed = existing.as_ref() != Some(&pin);
+    if changed {
+        file.insert(key.clone(), pin.clone());
+        file.write(args.force).into_diagnostic()?;
+    }
+
+    output::result(&PinSetResponse {
+        pins_file: pins_file.display().to_string(),
+        key: args.key.clone(),
+        option: option_of(&key).map(str::to_string),
+        pin,
+        changed,
+        dropped_note,
+        previous: existing,
+        shown_key: key.to_string(),
+    })
+}
+
+/// Return true when `args` changes only the texts of a pin. The image then
+/// stays as it is, so Kix does not ask the registry or record a promotion.
+fn only_texts(args: &PinSetArgs) -> bool {
+    (args.note.is_some() || args.hold_back.is_some())
+        && args.tag.is_none()
+        && args.repository.is_none()
+        && args.digest.is_none()
+        && !args.no_resolve
+        && args.source_rev.is_none()
+        && args.promoted_by.is_none()
+}
+
+/// Set `field` to the text a flag gave, or clear it for an empty text.
+fn set_text(field: &mut Option<String>, given: Option<&str>) {
+    if let Some(text) = given {
+        *field = Some(text.trim().to_string()).filter(|t| !t.is_empty());
+    }
+}
+
+/// Return the pin that `args` asks for, with its tag resolved to a digest,
+/// and the note Kix dropped because it described the old image.
+fn promote(
+    args: &PinSetArgs,
+    ctx: &CommandContext,
+    key: &PinKey,
+    existing: Option<&Pin>,
+    pins_file: &std::path::Path,
+) -> Result<(Pin, Option<String>)> {
     let repository = args
         .repository
         .clone()
-        .or_else(|| existing.as_ref().map(|p| p.repository.clone()))
+        .or_else(|| existing.map(|p| p.repository.clone()))
         .ok_or_else(|| {
             miette!(
                 "a new pin needs a repository: kix pin set {} --repository <registry/repository> --tag <tag> --pins-file {}{}",
@@ -97,7 +160,7 @@ fn set(args: &PinSetArgs, ctx: &CommandContext) -> Result<()> {
     let tag = args
         .tag
         .clone()
-        .or_else(|| existing.as_ref().map(|p| p.tag.clone()))
+        .or_else(|| existing.map(|p| p.tag.clone()))
         .ok_or_else(|| miette!("a new pin needs a tag: pass --tag <tag>"))?;
 
     let reference = Reference::from_parts(&repository, &tag).into_diagnostic()?;
@@ -128,13 +191,13 @@ fn set(args: &PinSetArgs, ctx: &CommandContext) -> Result<()> {
     let source_rev = args
         .source_rev
         .clone()
-        .or_else(|| existing.as_ref().and_then(|p| p.source_rev.clone()));
+        .or_else(|| existing.and_then(|p| p.source_rev.clone()));
 
     // Skip updating `promotedBy` and `resolvedAt` when the image reference and
     // source revision are unchanged, so re-running a CI promotion job on an
     // unchanged image does not dirty the working tree.
     let changed = moved(
-        existing.as_ref(),
+        existing,
         &repository,
         &tag,
         digest.as_deref(),
@@ -143,45 +206,29 @@ fn set(args: &PinSetArgs, ctx: &CommandContext) -> Result<()> {
 
     // Notes describe a specific pinned image. Drop an existing note when the
     // image changes unless `--note` supplies a new one; `--note ""` clears it.
-    let kept_note = existing.as_ref().and_then(|p| p.note.clone());
+    let kept_note = existing.and_then(|p| p.note.clone());
     let dropped_note = kept_note.clone().filter(|_| changed && args.note.is_none());
-    let note = match &args.note {
-        Some(n) if n.is_empty() => None,
-        Some(n) => Some(n.clone()),
-        None if changed => None,
-        None => kept_note.clone(),
-    };
+    let mut note = kept_note.filter(|_| !changed);
+    set_text(&mut note, args.note.as_deref());
 
-    let pin = if changed || note != kept_note {
-        Pin {
-            repository,
-            tag,
-            digest,
-            source_rev,
-            promoted_by: Some(args.promoted_by.clone().unwrap_or_else(default_promoted_by)),
-            resolved_at: Some(now_rfc3339()),
-            note,
-        }
-    } else {
-        existing.clone().expect("unchanged implies an existing pin")
-    };
+    let mut hold_back = existing.and_then(|p| p.hold_back.clone());
+    set_text(&mut hold_back, args.hold_back.as_deref());
 
-    let changed = changed || existing.as_ref() != Some(&pin);
-    if changed {
-        file.insert(key.clone(), pin.clone());
-        file.write(args.force).into_diagnostic()?;
+    let mut pin = Pin {
+        repository,
+        tag,
+        digest,
+        source_rev,
+        promoted_by: existing.and_then(|p| p.promoted_by.clone()),
+        resolved_at: existing.and_then(|p| p.resolved_at.clone()),
+        note,
+        hold_back,
+    };
+    if existing != Some(&pin) {
+        pin.promoted_by = Some(args.promoted_by.clone().unwrap_or_else(default_promoted_by));
+        pin.resolved_at = Some(now_rfc3339());
     }
-
-    output::result(&PinSetResponse {
-        pins_file: pins_file.display().to_string(),
-        key: args.key.clone(),
-        option: option_of(&key).map(str::to_string),
-        pin,
-        changed,
-        dropped_note,
-        previous: existing,
-        shown_key: key.to_string(),
-    })
+    Ok((pin, dropped_note))
 }
 
 /// What `kix pin set` wrote.
@@ -233,6 +280,9 @@ impl CommandResponse for PinSetResponse {
             && let Some(prev_digest) = &prev.digest
         {
             let _ = writeln!(out, "  was {prev_digest}");
+        }
+        if let Some(reason) = &self.pin.hold_back {
+            let _ = writeln!(out, "  held back: {reason}");
         }
         if let Some(dropped) = &self.dropped_note {
             let _ = writeln!(
@@ -657,6 +707,9 @@ impl CommandResponse for PinListResponse {
                     output::dim(&format!("promoted by {by}, {when}"))
                 );
             }
+            if let Some(reason) = &pin.hold_back {
+                let _ = writeln!(out, "  held back: {reason}");
+            }
             if let Some(note) = &pin.note {
                 let _ = writeln!(out, "  {note}");
             }
@@ -784,6 +837,7 @@ mod tests {
             promoted_by: Some("someone".into()),
             resolved_at: Some("2026-01-01T00:00:00Z".into()),
             note: None,
+            hold_back: None,
         }
     }
 

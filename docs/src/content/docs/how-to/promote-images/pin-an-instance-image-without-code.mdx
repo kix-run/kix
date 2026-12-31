@@ -65,6 +65,27 @@ pins for you should do the same.
 A file with instance pins declares `"version": 2`. A Kix that reads only
 version 1 refuses it with an error asking you to upgrade Kix.
 
+## Stay on an older version
+
+When a new version of Kix brings a newer version of the package, the pin holds
+the instance back, and the build stops with an error. To move to the package's
+version, remove the pin:
+
+<Command commands={["kix pin rm monitoring/grafana"]} cwd="kix-project/" />
+
+To stay on the pinned version, write down why:
+
+<Command
+  commands={[
+    'kix pin set monitoring/grafana --hold-back "13.2 breaks our dashboards."',
+  ]}
+  cwd="kix-project/"
+/>
+
+The reason is stored in the pin as `holdBack` and holds every image of the
+instance. It stays when you move the pin, until you clear it with
+`--hold-back ""`. A file with `holdBack` declares `"version": 3`.
+
 ## Remove the value from code
 
 A pin and a value in the cluster's code for the same option is an evaluation
