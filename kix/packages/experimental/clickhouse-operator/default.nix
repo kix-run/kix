@@ -69,8 +69,11 @@
 # installation that names a template of any other namespace is not
 # reconciled, and its status is Aborted with the reason
 # TemplateNamespaceNotAllowed. An `auto` template of another namespace stops
-# applying, which can restart pods. To go back to 0.28.1, deploy the older
-# package.
+# applying, which can restart pods. If that template alone gave an
+# installation its data volume, the operator also deletes the
+# PersistentVolumeClaim, unless its reclaim policy is Retain. Copy such a
+# template to the installation's namespace before the upgrade. To go back to
+# 0.28.1, deploy the older package. This does not restore a deleted claim.
 #
 # An upgrade from 0.28.0 also crosses 0.28.1, which restarts the ClickHouse
 # pods of an installation that sets `hotReload` on a user's password once,
