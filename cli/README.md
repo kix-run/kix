@@ -728,6 +728,12 @@ alone and changes no decision.
   where a stopped run goes on), and `stopped_at` (a failed step;
   `stopped_lines`), all in `phases.rs`, and `finish` (compare, notes,
   review list; `finished_status` decides the final status) in `finish.rs`.
+  `pins.rs` handles instance pins. `baseline` saves how they compare with
+  their packages (`before-pins.json`, from `kix list image-options`), and
+  `Run::step` calls `settle_pins` before it builds: it removes the pins of an
+  instance when one of them was ahead before and none is now, and stops with
+  exit 3 for an older pin without `holdBack`. A failed jump puts the pin files
+  back before the smaller steps.
   `subprocess.rs` runs the other Kix (`run_kix`, `clusters`,
   `new_command_line`), and `acknowledge.rs` holds `--acknowledge`,
   `check_deploy`, and `Unacknowledged`. The builds live under

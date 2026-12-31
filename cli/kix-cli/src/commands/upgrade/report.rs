@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use serde::Serialize;
 
 use super::halt::{Flow, Halt};
+use super::pins::PinReport;
 use super::plan::{self, Applying};
 use super::route::Route;
 use super::run::Failures;
@@ -39,7 +40,8 @@ pub enum UpgradeResult {
     /// The project is pinned to that version, except when it did not build
     /// with `from` either: then no file changed.
     BuildFailed,
-    /// The upgrade waits for an edit in the project that Kix could not make.
+    /// The upgrade waits for an edit in the project that Kix could not make,
+    /// or for a decision on an image pin.
     /// `message` says which.
     EditNeeded,
     /// Kix changed the project and had no builds to compare, such as for a
@@ -132,6 +134,9 @@ pub struct UpgradeReport {
     /// are left out, unless the builds do not say which packages they
     /// install.
     pub notes: Vec<Note>,
+    /// The instance pins this run removed, left for a reason, or stopped
+    /// for. Empty when there are none.
+    pub pins: Vec<PinReport>,
 }
 
 impl UpgradeReport {
@@ -148,6 +153,7 @@ impl UpgradeReport {
             reached: None,
             failed: None,
             notes: Vec::new(),
+            pins: Vec::new(),
         }
     }
 

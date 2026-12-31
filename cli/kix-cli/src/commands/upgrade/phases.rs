@@ -87,6 +87,7 @@ impl Run<'_> {
             )));
         }
         let built = self.build_all(&from_kix, from, &before);
+        self.save_pins(&from_kix, &names);
         self.report.clusters = Some(names);
         let failed: Vec<String> = built.failures.iter().map(|f| f.cluster.clone()).collect();
         tell!(

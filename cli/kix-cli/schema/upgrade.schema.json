@@ -45,6 +45,29 @@
       ],
       "type": "object"
     },
+    "ImageReference": {
+      "description": "An image, as an image option names it.",
+      "properties": {
+        "digest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository",
+        "tag",
+        "digest"
+      ],
+      "type": "object"
+    },
     "Note": {
       "description": "A release note of the upgrade.",
       "properties": {
@@ -86,6 +109,158 @@
       ],
       "type": "object"
     },
+    "Pin": {
+      "additionalProperties": false,
+      "description": "One image reference resolved at promotion time.\n\nUses `deny_unknown_fields` because the Nix reader rejects unknown fields.\nAccepting an unknown field here and dropping it on the next write would\nsilently delete user data.",
+      "properties": {
+        "digest": {
+          "description": "Manifest digest that `tag` resolved to, or `None` when the pin has not\nbeen resolved against a registry.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "holdBack": {
+          "description": "Why the instance stays on an older version than its package has. Only\nan instance pin takes it, and it stays when the pin moves.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "description": "Human note about this entry. Kix preserves it across digest updates,\nand `kix pin set` drops it when switching the entry to a different\nimage.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "promotedBy": {
+          "description": "Identity of the actor or CI job that promoted this pin.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository": {
+          "description": "Repository including the registry host.",
+          "type": "string"
+        },
+        "resolvedAt": {
+          "description": "RFC 3339 timestamp when the digest was resolved.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sourceRev": {
+          "description": "Source revision this image was built from, or `None` for upstream\nimages.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tag": {
+          "description": "Tag requested before digest resolution, naming a release stream rather\nthan a specific build.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository",
+        "tag"
+      ],
+      "type": "object"
+    },
+    "PinReport": {
+      "description": "A pin that Kix has caught up with, or that the upgrade stopped for.",
+      "properties": {
+        "clusters": {
+          "description": "The clusters of the upgrade that use the pin.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "file": {
+          "description": "The pin file, relative to the project.",
+          "type": "string"
+        },
+        "instance": {
+          "description": "The instance, as `<namespace>/<instance>`.",
+          "type": "string"
+        },
+        "option": {
+          "description": "The image option the pin sets.",
+          "type": "string"
+        },
+        "other_clusters": {
+          "description": "The clusters outside the upgrade that use the pin file or may use it.\nEmpty unless `result` is `shared`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "other_pins": {
+          "description": "The options of the instance's pins that Kix has not caught up with.\nEmpty unless `result` is `waiting`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "pin": {
+          "$ref": "#/$defs/Pin",
+          "description": "The pin as it was in the file."
+        },
+        "result": {
+          "$ref": "#/$defs/PinResult"
+        },
+        "without_pins": {
+          "$ref": "#/$defs/ImageReference",
+          "description": "The image the instance uses without its pins."
+        }
+      },
+      "required": [
+        "clusters",
+        "file",
+        "instance",
+        "option",
+        "pin",
+        "without_pins",
+        "result",
+        "other_pins",
+        "other_clusters"
+      ],
+      "type": "object"
+    },
+    "PinResult": {
+      "description": "What the upgrade did with a pin.",
+      "oneOf": [
+        {
+          "const": "removed",
+          "description": "Kix has caught up with the pin, and removed it from the file.",
+          "type": "string"
+        },
+        {
+          "const": "held",
+          "description": "Kix has caught up with the pin, and left it because a pin of the\ninstance gives a reason in `holdBack`.",
+          "type": "string"
+        },
+        {
+          "const": "waiting",
+          "description": "Kix has caught up with the pin, and left it because it has not caught\nup with `other_pins`. The pins of one instance go together.",
+          "type": "string"
+        },
+        {
+          "const": "shared",
+          "description": "Kix has caught up with the pin, and left it because `other_clusters`,\nwhich the upgrade does not move, use the pin file or may use it. When\nthe pin is older than `without_pins`, the upgrade stopped before the\nbuild.",
+          "type": "string"
+        },
+        {
+          "const": "needs_reason",
+          "description": "The pin is older than the image the instance would use without its\npins, and gives no reason. The upgrade stopped before the build.",
+          "type": "string"
+        }
+      ]
+    },
     "UpgradeResult": {
       "description": "How an upgrade ended.",
       "oneOf": [
@@ -111,7 +286,7 @@
         },
         {
           "const": "edit_needed",
-          "description": "The upgrade waits for an edit in the project that Kix could not make.\n`message` says which.",
+          "description": "The upgrade waits for an edit in the project that Kix could not make,\nor for a decision on an image pin.\n`message` says which.",
           "type": "string"
         },
         {
@@ -196,6 +371,13 @@
       },
       "type": "array"
     },
+    "pins": {
+      "description": "The instance pins this run removed, left for a reason, or stopped\nfor. Empty when there are none.",
+      "items": {
+        "$ref": "#/$defs/PinReport"
+      },
+      "type": "array"
+    },
     "reached": {
       "description": "The newest version after `from` that every cluster built with. `null`\nwhen there is none.",
       "type": [
@@ -227,7 +409,8 @@
     "from",
     "target",
     "reached",
-    "notes"
+    "notes",
+    "pins"
   ],
   "title": "UpgradeReport",
   "type": "object"

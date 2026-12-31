@@ -3,7 +3,9 @@
 //! project's clusters from `fake/clusters.json`, and exports a cluster by
 //! copying `fake/out-<version>/<cluster>` (or `fake/out`). A file
 //! `fake/fail-<version>` makes that version's builds fail, and
-//! `fake/fail-<version>-<cluster>` makes one cluster's build fail. The project's
+//! `fake/fail-<version>-<cluster>` makes one cluster's build fail. It lists a
+//! cluster's image options from `fake/options-<version>-<cluster>.json`, and
+//! fails like an older Kix without that file. The project's
 //! Kix library is a local Git repository with a tag for each version, so
 //! the tests need no network. They need a Kix runtime (`KIX_RUNTIME_DIR` in
 //! the development shell), since Kix pins the library with Nix.
@@ -32,7 +34,12 @@ f="$flake/fake"
 echo "$V $*" >> "$f/calls.log"
 case "$1" in
   list)
-    cat "$f/clusters.json" ;;
+    if [ "$2" = image-options ]; then
+      [ -e "$f/options-$V-$3.json" ] || exit 2
+      cat "$f/options-$V-$3.json"
+    else
+      cat "$f/clusters.json"
+    fi ;;
   export)
     c="$2"; out="$4"
     if [ -e "$f/fail-$V" ] || [ -e "$f/fail-$V-$c" ]; then
@@ -2160,4 +2167,473 @@ fn a_name_that_is_no_input_and_no_cluster_is_refused() {
         out.contains("`north` is neither an input nor a cluster in kix.toml [versions] (inputs: `kix`, `kix-stable`)"),
         "{out}"
     );
+}
+
+/// How a pin compares with the image the instance uses without its pins.
+type Stands = (
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+);
+
+/// Let Kix `version` list the pinned images of `cluster`: for each, the
+/// instance, the option, the tag without the pins, and how the pin compares
+/// with it. The pins come from `pins.json`.
+fn stands(s: &Setup, version: &str, cluster: &str, images: &[Stands]) {
+    let file: serde_json::Value = serde_json::from_str(&s.read("pins.json")).unwrap();
+    let images: Vec<serde_json::Value> = images
+        .iter()
+        .map(|(instance, option, unpinned, compared)| {
+            let (namespace, name) = instance.split_once('/').unwrap();
+            let pin = &file["instances"][instance][option];
+            serde_json::json!({
+                "namespace": namespace, "instance": name, "option": option,
+                "repository": pin["repository"], "tag": pin["tag"], "digest": null,
+                "origin": "pin", "pin": {"map": "instances", "key": instance},
+                "dependency": null, "file": "pins.json", "line": null,
+                "default": {
+                    "repository": pin["repository"], "tag": unpinned, "digest": null,
+                },
+                "comparedToDefault": compared,
+            })
+        })
+        .collect();
+    let doc = serde_json::json!({
+        "version": 1, "cluster": cluster, "pinsFile": "pins.json",
+        "pinsFileUnknown": null, "images": images,
+    });
+    s.write(
+        &format!("fake/options-{version}-{cluster}.json"),
+        &doc.to_string(),
+    );
+}
+
+/// Write `pins.json` with a pin for each `(instance, option, tag, extra)`,
+/// where `extra` holds more fields of the pin.
+fn pins(s: &Setup, pins: &[(&str, &str, &str, serde_json::Value)]) {
+    let mut instances = serde_json::json!({});
+    for (instance, option, tag, extra) in pins {
+        let mut pin = serde_json::json!({"repository": "reg.example/app", "tag": tag});
+        pin.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        instances[instance][option] = pin;
+    }
+    let doc = serde_json::json!({
+        "version": 3, "managedBy": "kix pin", "images": {}, "instances": instances,
+    });
+    s.write("pins.json", &doc.to_string());
+}
+
+/// Return the pins `pins.json` holds, as `<instance> <option>`.
+fn pins_left(s: &Setup) -> Vec<String> {
+    let file: serde_json::Value = serde_json::from_str(&s.read("pins.json")).unwrap();
+    file["instances"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .flat_map(|(instance, options)| {
+            options
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(move |option| format!("{instance} {option}"))
+        })
+        .collect()
+}
+
+const NEWER: Option<&str> = Some("newer");
+const SAME: Option<&str> = Some("same");
+const OLDER: Option<&str> = Some("older");
+
+/// Every way a pin can stand before and after an upgrade, except the ones
+/// that stop it. `west` has no pins.
+#[test]
+fn an_upgrade_removes_the_pins_kix_has_caught_up_with() {
+    let s = Setup::new();
+    s.releases(vec![]);
+    let none = || serde_json::json!({});
+    pins(
+        &s,
+        &[
+            (
+                "a/older",
+                "image",
+                "2.0.1",
+                serde_json::json!({"note": "For the CVE fix."}),
+            ),
+            ("a/same", "image", "2.0.1", none()),
+            (
+                "a/held",
+                "image",
+                "2.0.1",
+                serde_json::json!({"holdBack": "2.1 is slow."}),
+            ),
+            ("a/ahead", "image", "2.0.1", none()),
+            ("a/always-same", "image", "2.0.1", none()),
+            ("a/moving", "image", "main", none()),
+            // Both images of `both` caught up. One of `half` did not.
+            ("a/both", "image", "2.0.1", none()),
+            ("a/both", "sidecar.image", "1.1.1", none()),
+            ("a/half", "image", "2.0.1", none()),
+            ("a/half", "sidecar.image", "1.1.1", none()),
+        ],
+    );
+    let list = |version, rows: [(&'static str, Option<&'static str>); 10]| {
+        let names = [
+            ("a/older", "image"),
+            ("a/same", "image"),
+            ("a/held", "image"),
+            ("a/ahead", "image"),
+            ("a/always-same", "image"),
+            ("a/moving", "image"),
+            ("a/both", "image"),
+            ("a/both", "sidecar.image"),
+            ("a/half", "image"),
+            ("a/half", "sidecar.image"),
+        ];
+        let images: Vec<Stands> = names
+            .iter()
+            .zip(rows)
+            .map(|((instance, option), (unpinned, compared))| {
+                (*instance, *option, unpinned, compared)
+            })
+            .collect();
+        stands(&s, version, "east", &images);
+        stands(&s, version, "west", &[]);
+    };
+    list(
+        "9.1.0",
+        [
+            ("2.0.0", NEWER),
+            ("2.0.0", NEWER),
+            ("2.0.0", NEWER),
+            ("2.0.0", NEWER),
+            ("2.0.1", SAME),
+            ("2.0.0", None),
+            ("2.0.0", NEWER),
+            ("1.1.0", NEWER),
+            ("2.0.0", NEWER),
+            ("1.1.0", NEWER),
+        ],
+    );
+    list(
+        "9.3.0",
+        [
+            ("2.1.0", OLDER),
+            ("2.0.1", SAME),
+            ("2.1.0", OLDER),
+            ("2.0.0", NEWER),
+            ("2.0.1", SAME),
+            ("2.1.0", None),
+            ("2.1.0", OLDER),
+            ("1.1.1", SAME),
+            ("2.0.1", SAME),
+            ("1.1.0", NEWER),
+        ],
+    );
+    let (code, report, out) = s.report(&[]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        pins_left(&s),
+        [
+            "a/ahead image",
+            "a/always-same image",
+            "a/half image",
+            "a/half sidecar.image",
+            "a/held image",
+            "a/moving image",
+        ]
+    );
+    assert!(
+        out.contains(
+            "Removed pins from pins.json, because Kix 9.3.0 has caught up with them:
+  a/both image: 2.0.1 -> 2.1.0
+  a/both sidecar.image: 1.1.1 (the same version)
+  a/older image: 2.0.1 -> 2.1.0
+    Its note was: For the CVE fix.
+  a/same image: 2.0.1 (the same version)
+Left pins in pins.json, although Kix 9.3.0 has caught up with them:
+  a/half image: 2.0.1 (the same version)
+    Kix has not caught up with sidecar.image of this instance, and removes its pins together.
+  a/held image: 2.0.1 (2.1.0 without pins)
+    Reason: 2.1 is slow.
+"
+        ),
+        "{out}"
+    );
+    let reported: Vec<(&str, &str)> = report["pins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["instance"].as_str().unwrap(),
+                p["result"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        reported,
+        [
+            ("a/both", "removed"),
+            ("a/both", "removed"),
+            ("a/half", "waiting"),
+            ("a/held", "held"),
+            ("a/older", "removed"),
+            ("a/same", "removed"),
+        ]
+    );
+    assert_eq!(report["pins"][4]["pin"]["note"], "For the CVE fix.");
+    assert_eq!(report["pins"][4]["without_pins"]["tag"], "2.1.0");
+    assert_eq!(report["pins"][4]["clusters"], serde_json::json!(["east"]));
+}
+
+/// Kix 9.1.0 cannot list image options here, like a Kix from before the
+/// command. The upgrade then removes nothing, and names every pin that needs
+/// a decision before it builds anything. It takes no smaller steps.
+#[test]
+fn an_older_pin_without_a_reason_stops_before_the_build_and_resumes() {
+    let s = Setup::new();
+    s.releases(vec![]);
+    let none = || serde_json::json!({});
+    pins(
+        &s,
+        &[
+            ("a/one", "image", "2.0.1", none()),
+            ("a/two", "sidecar.image", "1.1", none()),
+            ("a/same", "image", "2.1.0", none()),
+        ],
+    );
+    let list = |cluster: &str| {
+        stands(
+            &s,
+            "9.3.0",
+            cluster,
+            &[
+                ("a/one", "image", "2.1.0", OLDER),
+                ("a/two", "sidecar.image", "1.2", OLDER),
+                ("a/same", "image", "2.1.0", SAME),
+            ],
+        );
+    };
+    list("east");
+    let before = s.read("pins.json");
+    let (code, report, out) = s.report(&[]);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.ends_with(
+            "Upgrade stopped at Kix 9.3.0, before the build: 2 pins hold an app back and give no reason.
+
+  pins.json, used by east:
+    a/one image: 2.0.1 (2.1.0 without pins)
+      To use 2.1.0:      kix pin rm a/one
+      To stay on 2.0.1:  kix pin set a/one --hold-back \"<reason>\"
+    a/two sidecar.image: 1.1 (1.2 without pins)
+      To use 1.2:      kix pin rm a/two --option sidecar.image
+      To stay on 1.1:  kix pin set a/two --option sidecar.image --hold-back \"<reason>\"
+
+Next: decide for each pin, then run `kix upgrade` again.
+"
+        ),
+        "{out}"
+    );
+    assert_eq!(report["result"], "edit_needed", "{report}");
+    assert_eq!(report["pins"].as_array().unwrap().len(), 2, "{report}");
+    assert_eq!(report["pins"][0]["result"], "needs_reason");
+    assert_eq!(s.pinned(), "9.3.0");
+    assert_eq!(s.read("pins.json"), before);
+    let calls = s.calls();
+    assert!(!calls.contains("9.3.0 export"), "{calls}");
+    assert!(!calls.contains("9.2.1"), "{calls}");
+
+    // One pin removed, and a reason for the other.
+    let held = serde_json::json!({"holdBack": "2.1 is slow."});
+    pins(
+        &s,
+        &[
+            ("a/one", "image", "2.0.1", held),
+            ("a/same", "image", "2.1.0", none()),
+        ],
+    );
+    let (code, report, out) = s.report(&[]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(report["pins"], serde_json::json!([]), "{report}");
+    assert_eq!(pins_left(&s), ["a/one image", "a/same image"]);
+    assert!(!out.contains("pins.json"), "{out}");
+}
+
+/// The pin is newer than the package of 9.2.1 and older than the one of
+/// 9.3.0, so it must be back in the file when the upgrade stops at 9.2.1.
+#[test]
+fn a_failed_jump_puts_the_removed_pins_back() {
+    let s = Setup::new();
+    s.releases(vec![]);
+    pins(&s, &[("a/one", "image", "2.0.1", serde_json::json!({}))]);
+    for (version, unpinned, compared) in [
+        ("9.1.0", "2.0.0", NEWER),
+        ("9.2.1", "2.0.0", NEWER),
+        ("9.3.0", "2.1.0", OLDER),
+    ] {
+        stands(
+            &s,
+            version,
+            "east",
+            &[("a/one", "image", unpinned, compared)],
+        );
+    }
+    s.write("fake/fail-9.2.1", "");
+    s.write("fake/fail-9.3.0", "");
+    let before = s.read("pins.json");
+    let (code, report, out) = s.report(&[]);
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(s.pinned(), "9.2.1");
+    assert_eq!(s.read("pins.json"), before);
+    assert_eq!(report["pins"], serde_json::json!([]), "{report}");
+    assert!(
+        out.contains("Put the removed pins back in pins.json.\nStepping one minor release"),
+        "{out}"
+    );
+
+    // The next run steps on to 9.3.0, and removes the pin there. The pin
+    // stays removed when that build fails.
+    std::fs::remove_file(s.project.join("fake/fail-9.2.1")).unwrap();
+    let (code, report, out) = s.report(&[]);
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(s.pinned(), "9.3.0");
+    assert!(pins_left(&s).is_empty(), "{}", s.read("pins.json"));
+    assert_eq!(report["pins"][0]["result"], "removed", "{report}");
+}
+
+/// A pin stays while one of the clusters that share the file still needs it.
+#[test]
+fn a_pin_another_cluster_of_the_upgrade_needs_stays() {
+    let s = Setup::new();
+    s.releases(vec![]);
+    pins(&s, &[("a/one", "image", "2.0.1", serde_json::json!({}))]);
+    for (cluster, unpinned, compared) in [("east", "2.0.1", SAME), ("west", "2.0.0", NEWER)] {
+        stands(&s, "9.1.0", cluster, &[("a/one", "image", "2.0.0", NEWER)]);
+        stands(
+            &s,
+            "9.3.0",
+            cluster,
+            &[("a/one", "image", unpinned, compared)],
+        );
+    }
+    let (code, report, out) = s.report(&[]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(pins_left(&s), ["a/one image"]);
+    assert_eq!(report["pins"], serde_json::json!([]), "{report}");
+}
+
+/// `west` is on another input, which this upgrade does not move. The pin
+/// stays when `west` uses the file, or when its Kix cannot say.
+#[test]
+fn a_pin_a_cluster_outside_the_upgrade_may_need_stays() {
+    let s = Setup::new();
+    s.releases(vec![]);
+    two_versions(&s);
+    let restore = ["flake.nix", "flake.lock"].map(|f| (f, s.read(f)));
+    let start = |after: &'static str, compared| {
+        for (file, text) in &restore {
+            s.write(file, text);
+        }
+        let _ = std::fs::remove_file(s.project.join("kix-upgrade.json"));
+        pins(&s, &[("a/one", "image", "2.0.1", serde_json::json!({}))]);
+        stands(&s, "9.1.0", "east", &[("a/one", "image", "2.0.0", NEWER)]);
+        stands(&s, "9.3.0", "east", &[("a/one", "image", after, compared)]);
+    };
+    let west = s.project.join("fake/options-9.1.0-west.json");
+
+    // The Kix of `west` has no list of image options.
+    start("2.1.0", OLDER);
+    let (code, report, out) = s.report(&[]);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains(
+            "    a/one image: 2.0.1 (2.1.0 without pins)
+      This upgrade does not move west, which may use the same pin file.
+      If it does, copy pins.json to a new file and pass that file to east as `pins`.
+      If it does not, run: kix pin rm a/one
+"
+        ),
+        "{out}"
+    );
+    assert_eq!(report["pins"][0]["result"], "shared", "{report}");
+    assert_eq!(
+        report["pins"][0]["other_clusters"],
+        serde_json::json!(["west"])
+    );
+    assert_eq!(pins_left(&s), ["a/one image"]);
+
+    // `west` uses the file, and the pin does not hold `east` back.
+    start("2.0.1", SAME);
+    stands(&s, "9.1.0", "west", &[("a/one", "image", "2.0.0", NEWER)]);
+    let (code, report, out) = s.report(&[]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(pins_left(&s), ["a/one image"]);
+    assert_eq!(report["pins"][0]["result"], "shared", "{report}");
+    assert!(
+        out.contains(
+            "  a/one image: 2.0.1 (the same version)
+    This upgrade does not move west, which may use the same pin file.
+"
+        ),
+        "{out}"
+    );
+
+    // `west` has a pin file of its own.
+    start("2.1.0", OLDER);
+    let text = std::fs::read_to_string(&west).unwrap();
+    std::fs::write(&west, text.replace("pins.json", "west.json")).unwrap();
+    let (code, _, out) = s.report(&[]);
+    assert_eq!(code, 0, "{out}");
+    assert!(pins_left(&s).is_empty(), "{out}");
+}
+
+/// The pins of an instance go together over two upgrades: the first catches
+/// up with one of them, and the second with the other. The first pin was not
+/// ahead any more when the second upgrade started.
+#[test]
+fn the_pins_of_an_instance_go_when_kix_has_caught_up_with_the_last_one() {
+    let s = Setup::new();
+    s.releases(vec![]);
+    let none = || serde_json::json!({});
+    pins(
+        &s,
+        &[
+            ("a/two", "image", "2.0.1", none()),
+            ("a/two", "sidecar.image", "1.1.1", none()),
+        ],
+    );
+    for (version, image, sidecar) in [
+        ("9.1.0", ("2.0.0", NEWER), ("1.1.0", NEWER)),
+        ("9.2.1", ("2.0.1", SAME), ("1.1.0", NEWER)),
+        ("9.3.0", ("2.0.1", SAME), ("1.1.1", SAME)),
+    ] {
+        stands(
+            &s,
+            version,
+            "east",
+            &[
+                ("a/two", "image", image.0, image.1),
+                ("a/two", "sidecar.image", sidecar.0, sidecar.1),
+            ],
+        );
+    }
+    let (code, report, out) = s.report(&["--to", "9.2.1"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(pins_left(&s), ["a/two image", "a/two sidecar.image"]);
+    assert_eq!(report["pins"].as_array().unwrap().len(), 1, "{report}");
+    assert_eq!(report["pins"][0]["option"], "image");
+    assert_eq!(
+        report["pins"][0]["other_pins"],
+        serde_json::json!(["sidecar.image"])
+    );
+
+    let (code, report, out) = s.report(&[]);
+    assert_eq!(code, 0, "{out}");
+    assert!(pins_left(&s).is_empty(), "{out}");
+    assert_eq!(report["pins"].as_array().unwrap().len(), 2, "{report}");
 }

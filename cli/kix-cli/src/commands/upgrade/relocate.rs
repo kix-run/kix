@@ -139,6 +139,7 @@ pub(super) fn relocate(
         from: from_version.clone(),
         pinned: if from == to { to_version } else { from_version },
         state: None,
+        pin_files_before: Vec::new(),
         verbose,
         subject,
         report,
