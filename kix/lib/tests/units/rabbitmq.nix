@@ -577,7 +577,11 @@ in
         modules = [ cilium ];
       });
       policy = name: (byName name (ofKind "CiliumNetworkPolicy" all)).spec;
-      portsOf = rule: map (p: p.port) (builtins.head rule.toPorts).ports;
+      portsOf =
+        rule:
+        map (
+          p: p.port + (if p ? endPort then "-${toString p.endPort}" else "")
+        ) (builtins.head rule.toPorts).ports;
       egress = (policy "rabbitmq-operand-egress").egress;
       ingress = (policy "rabbitmq-operand-ingress").ingress;
       operatorEgress = policy "messaging-rabbitmq-operator-egress";
@@ -608,6 +612,7 @@ in
           portsOf r == [
             "4369"
             "25672"
+            "35672-35682"
           ]
       ) egress
       &&
@@ -615,6 +620,7 @@ in
           [
             "4369"
             "25672"
+            "35672-35682"
           ]
           [ "15672" ]
         ]
