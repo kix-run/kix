@@ -3,6 +3,7 @@
 # scripts/upgrade-package.py.
 #
 # usage: clusters/test-grafana-upgrade.data.sh write|read <label>
+# covers: stable.grafana
 #
 # `write` creates a folder through Grafana's API, which is stored in its
 # database, and a ConfigMap with a dashboard and one with a data source, which

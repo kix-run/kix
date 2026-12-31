@@ -5,8 +5,11 @@ Usage: chain.py [--dry-run]
 
 The updates of one day go through a chain of workflows:
 
-    bump-detect.yml  finds new upstream releases and starts an agent for each
+    bump-detect.yml  finds new upstream releases and new builds of pinned images, and
+                     starts a run for each
     bump-agent.yml   makes one update and opens a pull request
+    bump-rebuilt.yml moves one package to new builds of the images it pins,
+                     and opens a pull request
     bump-batch.yml   builds the pull requests that are ready into one
     bump-merge.yml   merges it once its checks pass
     nightly.yml      publishes main
@@ -137,6 +140,15 @@ def problems(s, detects, agents, nightlies, weekly=(), reason=detect.reason):
                 f"{name}, because the Claude API refused to serve the agent. "
                 f"[The run]({run['html_url']}) has the API's message. The next daily "
                 "check starts this update again."
+            )
+        elif why == "untested":
+            # Each daily check starts such a run again while the build is due.
+            if s.detected and when(run["created_at"]) < s.detected:
+                continue
+            out.append(
+                f"{name}, because no test in the repository can say whether the new "
+                f"build works. [The run]({run['html_url']}) names what is missing. The "
+                "next daily check tries again."
             )
         elif why == "stays":
             out.append(
@@ -316,7 +328,9 @@ def read():
     if detects:
         s.detected = when(detects[0]["created_at"])
         s.detecting = detect.state(detects[0]) in detect.RUNNING
-    agents = runs("bump-agent.yml")
+    # The names of the two never clash (`detect.running_folders`).
+    agents = runs(detect.WORKFLOW) + runs(detect.REBUILT)
+    agents.sort(key=lambda r: r["id"], reverse=True)
     s.agents = sum(detect.state(r) in detect.RUNNING for r in agents)
     batches = runs("bump-batch.yml")
     s.batching = any(detect.state(r) in detect.RUNNING for r in batches)

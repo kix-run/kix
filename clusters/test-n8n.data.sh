@@ -3,6 +3,7 @@
 # scripts/upgrade-package.py.
 #
 # usage: clusters/test-n8n.data.sh write|read <label>
+# covers: experimental.n8n
 #
 # `write` creates the owner account, a header credential, and a published
 # workflow that carry the label, and runs the workflow once. The workflow is a

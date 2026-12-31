@@ -1,0 +1,186 @@
+name: Bump rebuilt
+# bump-detect.yml reads the package and the build from the run name.
+run-name: Bump ${{ inputs.package }} to ${{ inputs.target }}${{ inputs.try != '1' && format(' (try {0})', inputs.try) || '' }}
+
+# Move one package to new builds of the images it pins, and open a pull request
+# when the package's upgrade test passes. Upstream built them again under the
+# same tag, so there is no new version and nothing to read about it.
+# `.github/bump/rebuilt.py` says which builds count.
+#
+# No agent takes part. Only the digests change and a change record is added, so
+# the test decides. A package that stores data needs one that reads the data
+# back. Without it the run fails, and bump-chain.yml lists it. The pull request
+# has the same marks as one from bump-agent.yml, so bump-chain.yml merges it with
+# the day's other updates.
+#
+#   test     puts the new digests in and runs the upgrade test on kind. It runs
+#            the new images, so it holds no secret.
+#   publish  holds the GitHub App key. It takes nothing from the test but its
+#            success: it makes the change again from the inputs, and opens the
+#            pull request.
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: The package, as `stable.<name>` or `experimental.<name>`
+        required: true
+      target:
+        description: A name for the new builds, such as build-0123456789ab
+        required: true
+      images:
+        description: The images as a JSON list of {repository, tag, old, new}
+        required: true
+      users:
+        description: The packages that use one of these images, separated by spaces
+        required: true
+      try:
+        description: The number of this try
+        required: false
+        default: '1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bump-rebuilt-${{ inputs.package }}
+  cancel-in-progress: false
+
+env:
+  PACKAGE: ${{ inputs.package }}
+  TARGET: ${{ inputs.target }}
+  IMAGES: ${{ inputs.images }}
+  USERS: ${{ inputs.users }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      clusters: ${{ steps.clusters.outputs.clusters }}
+    env:
+      NIX_CONFIG: |
+        extra-experimental-features = nix-command flakes pipe-operators
+        accept-flake-config = true
+    steps:
+      - name: Check the inputs
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          name='(stable|experimental)\.[a-z0-9-]+'
+          [[ "$PACKAGE" =~ ^$name$ ]] || fail "'$PACKAGE' is not a package"
+          [[ "$TARGET" =~ ^build-[0-9a-f]{12}$ ]] || fail "'$TARGET' is not a build"
+          [[ "$USERS" =~ ^$name(\ $name)*$ ]] || fail "'$USERS' is not a list of packages"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # detect.py knows this step by its name.
+      - name: Find the tests of the package
+        id: tests
+        run: |
+          read -ra users <<<"$USERS"
+          tests=$(python3 .github/bump/rebuilt.py tests "${users[@]}")
+          echo "$tests"
+          echo "tests=$tests" >> "$GITHUB_OUTPUT"
+
+      # No Nix cache: this job runs new images, and a cache it saved would be
+      # restored by other workflows.
+      - uses: ./.github/actions/setup-nix
+
+      - name: Put the new digests in
+        run: |
+          git config user.name "kix-bump"
+          git config user.email "kix-bump@users.noreply.github.com"
+          python3 .github/bump/rebuilt.py apply "$PACKAGE" "$IMAGES"
+          git add -A
+          git commit -q -m "Update $PACKAGE to $TARGET"
+          git show --format=%s
+
+      - name: Choose the clusters that deploy the new builds
+        id: clusters
+        env:
+          TESTS: ${{ steps.tests.outputs.tests }}
+        run: |
+          clusters=$(python3 .github/bump/rebuilt.py clusters "$IMAGES" "$TESTS")
+          echo "$clusters"
+          echo "clusters=$clusters" >> "$GITHUB_OUTPUT"
+
+      # The test deploys the old build, the new one, the old one, and the new
+      # one again. It needs no more than kind, kubectl, and Helm.
+      - name: Run the upgrade tests on kind
+        env:
+          CLUSTERS: ${{ steps.clusters.outputs.clusters }}
+        run: |
+          for cluster in $CLUSTERS; do
+            echo "::group::$cluster"
+            nix shell --inputs-from . nixpkgs#kind nixpkgs#kubectl nixpkgs#kubernetes-helm nixpkgs#crane -c \
+              python3 scripts/upgrade-package.py test "$cluster" "$GITHUB_SHA" \
+              --name "$cluster" --out "$RUNNER_TEMP/tests/$cluster"
+            echo "::endgroup::"
+            nix shell --inputs-from . nixpkgs#kind -c kind delete cluster --name "$cluster"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.clusters.outcome == 'success' }}
+        with:
+          name: upgrade-tests
+          path: |
+            ${{ runner.temp }}/tests/*/*.log
+            ${{ runner.temp }}/tests/*/result.json
+          retention-days: 14
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Get a token for the bump app
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.BUMP_APP_ID }}
+          private-key: ${{ secrets.BUMP_APP_PRIVATE_KEY }}
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Open the pull request
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          CLUSTERS: ${{ needs.test.outputs.clusters }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [[ "$CLUSTERS" =~ ^[a-z0-9-]+(\ [a-z0-9-]+)*$ ]] || { echo "::error::no clusters"; exit 1; }
+          dir="kix/packages/${PACKAGE/.//}"
+          branch="bump/$PACKAGE-$TARGET"
+          git config user.name "kix-bump"
+          git config user.email "kix-bump@users.noreply.github.com"
+          git switch -c "$branch"
+          python3 .github/bump/rebuilt.py apply "$PACKAGE" "$IMAGES"
+          git add -A
+          git commit -q -m "Update $PACKAGE to $TARGET"
+          .github/bump/check-paths.sh "$GITHUB_SHA" "$dir"
+          {
+            # batch.py and bump-detect.yml read these lines.
+            echo "<!-- bump-dirs: $dir -->"
+            echo "<!-- bump-target: $PACKAGE $TARGET -->"
+            echo "<!-- bump-tree: $(git rev-parse 'HEAD^{tree}') -->"
+            echo "Upstream built these images of \`$PACKAGE\` again under the same tag. This pull request moves the package to the new builds. The versions stay."
+            echo
+            echo "| Image | Old build | New build |"
+            echo "|---|---|---|"
+            jq -r '.[] | "| `\(.repository):\(.tag)` | `\(.old)` | `\(.new)` |"' <<<"$IMAGES"
+            echo
+            echo "[A workflow run]($RUN_URL) deployed the old build, the new one, the old one, and the new one again on kind, and each deploy of the new build passed. The test clusters: $CLUSTERS. A package that stores data was tested with data written before the update. No agent took part, and nobody read what changed in the images, because a new build has no release notes."
+            echo
+            echo "It merges by itself in the next combined pull request, once its checks pass. To hold it back, add the label \`bump:hold\`."
+          } > "$RUNNER_TEMP/body.md"
+          python3 .github/bump/push-signed.py "$GITHUB_REPOSITORY" "$branch" "$GITHUB_SHA"
+          gh pr create --base main --head "$branch" \
+            --title "Update $PACKAGE to $TARGET" --body-file "$RUNNER_TEMP/body.md"

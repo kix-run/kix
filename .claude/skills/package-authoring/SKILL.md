@@ -1106,6 +1106,12 @@ ordinary kind cluster when it can run on one.
   comment citing upstream's rule. If upstream releases almost every day, set
   `every-days = 7` with a comment giving the reason.
   If the package's test cannot run in full on kind, say why in `kind-limit`.
+- Upstream can also build an image again under the tag a package pins. The
+  same daily check finds such a build (`.github/bump/rebuilt.py`), and
+  `.github/workflows/bump-rebuilt.yml` moves the digest once the package's
+  upgrade test passes. No agent reads that update. A package that stores data
+  gets it only when a data script reads its data back (see "The upgrade
+  deploy").
 - Read the notes of every release between the pinned version and the
   target. Release notes omit what a package depends on. Also compare
   upstream's own deployment files between the two versions (manifests, Helm
@@ -1162,7 +1168,9 @@ ordinary kind cluster when it can run on one.
 - List every image the package renders, including images an operator is
   told to deploy, and decide for each whether it moves.
 - Pin the multi-arch index digest of each new tag. Check your lookup first:
-  it must return the digest the package already pins for the old tag.
+  it must return the digest the package already pins for the old tag. When
+  it does not, upstream may have built the old tag again. Then
+  `crane manifest <repository>@<pinned digest>` still shows the pinned image.
 - Re-vendor CRDs and roles with `scripts/vendor-crds.py` (crd-vendoring
   skill).
 - Re-check every `accept` entry in the package (`grep -rn -A4 'accept' <pkg>`)
@@ -1213,7 +1221,9 @@ Use the package's test cluster (file list, item 3). When the update needs the
 whole test, run `scripts/upgrade-package.py test <key> <old commit>`. It does
 steps 1 to 3, and goes back to the old version and forward again. It writes
 and reads data with `clusters/test-<key>.data.sh`. When a package stores
-something and has no such file, write one with its next upgrade. Pass the
+something and has no such file, write one with its next upgrade. Name each
+package whose data the file reads back in a line of its header, such as
+`# covers: stable.valkey`. Pass the
 `result.json` it writes to `check-bump.sh` as the fourth argument. Steps 4 to 6
 stay with you. For another update, use the kind deploy in "Handover", step 3,
 with these additions.

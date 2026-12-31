@@ -3,6 +3,7 @@
 # scripts/upgrade-package.py.
 #
 # usage: clusters/test-plausible-replicated.data.sh write|read <label>
+# covers: experimental.clickhouse-database experimental.cnpg-database experimental.plausible
 #
 # `write` adds a public site named after the label to Plausible's database and
 # sends Plausible 200 pageviews, 10 from each of 20 visitors.

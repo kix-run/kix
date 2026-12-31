@@ -3,6 +3,7 @@
 # scripts/upgrade-package.py.
 #
 # usage: clusters/test-valkey.data.sh write|read <label>
+# covers: stable.valkey
 #
 # `write` stores 1000 keys that carry the label in `standalone` and in the
 # primary of `sentinel`. `read` counts them in `standalone` and in each pod of

@@ -3,6 +3,7 @@
 # scripts/upgrade-package.py.
 #
 # usage: clusters/test-keycloak.data.sh write|read <label>
+# covers: experimental.keycloak experimental.stackgres-cluster experimental.stackgres-database
 #
 # `write` creates a realm that carries the label, with one user and one client,
 # and records a checksum of the realm's active keys in the realm.

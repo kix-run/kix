@@ -3,6 +3,7 @@
 # scripts/upgrade-package.py.
 #
 # usage: clusters/test-mariadb.data.sh write|read <label>
+# covers: experimental.mariadb-cluster
 #
 # `write` stores 1000 rows that carry the label in the database `upgrade` of
 # `mariadb` and of `mariadb-ha`, through each primary. `read` waits until the

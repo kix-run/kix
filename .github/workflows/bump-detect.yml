@@ -12,6 +12,9 @@ run-name: Bump detect${{ inputs.limit && inputs.limit == '0' && ' (list only)' |
 # lists every package that is behind, each release that is waiting on an
 # image, and the packages it could not check.
 #
+# It also looks for images that upstream built again under the tag a package
+# pins, and starts bump-rebuilt.yml for those (`.github/bump/rebuilt.py`).
+#
 # GitHub starts the scheduled run late, often by hours, and that is fine. When
 # the day's nightly went out before it, bump-chain.yml still ends in a nightly
 # of its own with the updates in it.

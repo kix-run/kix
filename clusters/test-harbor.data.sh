@@ -4,6 +4,7 @@
 # machine, because clients follow the address Harbor gives them.
 #
 # usage: clusters/test-harbor.data.sh write|read <label>
+# covers: stable.harbor
 #
 # `write` pushes an image of random data to library/upgrade:<label> through the
 # Ingress. `read` pulls it, checks each layer against its digest, and pushes

@@ -3,6 +3,7 @@
 # scripts/upgrade-package.py.
 #
 # usage: clusters/test-cnpg.data.sh write|read <label>
+# covers: stable.cnpg-cluster
 #
 # `write` stores 1000 rows that carry the label in the `app` database of `pg`
 # and of `pg-replicated`, through each primary. `read` waits until the

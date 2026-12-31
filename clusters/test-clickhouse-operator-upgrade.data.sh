@@ -3,6 +3,7 @@
 # scripts/upgrade-package.py.
 #
 # usage: clusters/test-clickhouse-operator-upgrade.data.sh write|read <label>
+# covers: experimental.clickhouse experimental.clickhouse-cluster experimental.clickhouse-keeper experimental.clickhouse-operator
 #
 # `write` stores 1000 rows that carry the label in the replicated table
 # events.events, through the first replica. On that replica and on the
