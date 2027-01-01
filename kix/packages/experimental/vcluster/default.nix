@@ -17,6 +17,9 @@
 #   storageClasses (optional)  storageClassName of the control plane's
 #                              volumes when `storage.storageClassName` is
 #                              unset; absent means the cluster default
+#   encryptionKey (optional)   encrypts the Secrets in the store, and decrypts
+#   decryptionKey (optional)   only decrypts, while a key changes
+#                              Both hold the key `key`: see Encryption
 #
 # Minimal instance (one virtual cluster per environment on a shared host,
 # evaluated in clusters/test-vcluster.nix):
@@ -74,6 +77,64 @@
 # the store it started on in the annotation `vcluster.loft.sh/store` on
 # the config Secret and refuses that move (pkg/setup/config/config.go
 # upstream).
+#
+# Encryption. Without `encryptionKey`, the virtual cluster's Secrets are in
+# its store as plain text. With it, the virtual cluster's API server encrypts
+# them before it writes them:
+#
+#   instances.vc-env-a.env-a.deps.encryptionKey = ref.vc-env-a.store-key;
+#   instances.vc-env-a.store-key = {
+#     package = packages.secret;
+#     config.source = ./secrets/store-key.sops.yaml;  # openssl rand -base64 32
+#     config.keys = [ "key" ];
+#   };
+#
+# What it protects: the store's volumes, and copies of them, such as
+# snapshots and backups. Whoever has only those cannot read the Secrets.
+#
+# What it does not protect:
+#   - From administrators of the host cluster, and everyone who may read
+#     Secrets in the instance's namespace there. The key is a Secret in it,
+#     and vCluster copies each Secret that a pod uses into it. Those copies
+#     are in the host's own store: encrypt that one too.
+#   - From administrators of the virtual cluster, who read Secrets through
+#     its API server.
+#   - Objects of other kinds, such as ConfigMaps.
+#   - What was written before. The store's files can still hold the old plain
+#     text after all Secrets are written again, and earlier backups keep it.
+#     Give a new virtual cluster its key from the first start. On an existing
+#     one, change a Secret's value if that matters.
+#
+# Keep a copy of the key outside both clusters. Without it, no Secret in the
+# store or in a backup of it can be read again. If the Secret with the key is
+# missing, the control plane does not start; it never starts unencrypted.
+#
+# On a virtual cluster that exists, each of these is one deploy. Wait until
+# it is complete. With three replicas they restart one at a time, so each
+# must be able to read a key before the first one writes with it.
+#
+#   To start: 1. `decryptionKey` = the key. 2. `encryptionKey` = the key,
+#     and no `decryptionKey`. 3. Write all Secrets again.
+#   To change the key: 1. `decryptionKey` = the new key. 2. Swap the two.
+#     3. Write all Secrets again. 4. Remove `decryptionKey`.
+#   To stop: 1. `decryptionKey` = the key, and no `encryptionKey`. 2. Write
+#     all Secrets again. 3. Remove `decryptionKey`.
+#
+# One replica needs no step 1 to start, and may swap the keys at once. To
+# write all Secrets again, with the kubeconfig of the virtual cluster:
+#
+#   kubectl get secrets --all-namespaces -o json | kubectl replace -f -
+#
+# Repeat it if it reports a conflict: something else changed that Secret
+# meanwhile. A Secret that was not written again keeps its old form.
+#
+# A store restored from a backup needs the key it was written with. With
+# another key, or none, the API server starts and never becomes ready. Its
+# log, and its answer for a Secret, say `no matching key was found` or
+# `identity transformer tried to read encrypted data`. Nothing is lost: give
+# it the right key with the next deploy. Objects that it wrote meanwhile are
+# encrypted with the other key, so keep that one as `decryptionKey` until all
+# Secrets are written again.
 #
 # An etcd member that loses its claim cannot rejoin: it starts empty with
 # `--initial-cluster-state=new`, as every member does in the chart.
@@ -894,10 +955,30 @@ in
         config,
         clusterConfig,
         storageClasses ? null,
+        encryptionKey ? null,
+        decryptionKey ? null,
         ...
       }:
       let
         ha = config.store == "etcd";
+
+        # The keys for the Secrets in the store, as the folders they are
+        # mounted in, and the order in which the API server tries them.
+        encryptionKeys = lib.mapAttrs (arg: dep: {
+          secret = kix.contracts.secret.helpers.use {
+            inherit scope arg dep;
+            keys = [ "key" ];
+          };
+          dir = "/encryption-keys/${arg}";
+        }) (lib.filterAttrs (_: dep: dep != null) { inherit encryptionKey decryptionKey; });
+        encrypted = encryptionKeys != { };
+        encryptionFile = "/encryption/config.json";
+        encryptionProviders =
+          lib.optional (encryptionKey != null) encryptionKeys.encryptionKey.dir
+          ++ lib.optional (encryptionKey == null) "identity"
+          ++ lib.optional (decryptionKey != null) encryptionKeys.decryptionKey.dir
+          ++ lib.optional (encryptionKey != null) "identity";
+        encryptionFlag = "--encryption-provider-config";
 
         storageClassName = kix.storage.classNameFor config.storage.storageClassName storageClasses;
 
@@ -953,7 +1034,9 @@ in
               inherit (config.kubernetesImage) tag;
             };
             distro.k8s.apiServer.extraArgs =
-              lib.optional ha "--etcd-servers=${etcdServers}" ++ config.apiServer.extraArgs;
+              lib.optional ha "--etcd-servers=${etcdServers}"
+              ++ lib.optional encrypted "${encryptionFlag}=${encryptionFile}"
+              ++ config.apiServer.extraArgs;
           }
           // lib.optionalAttrs ha {
             backingStore.etcd.deploy = {
@@ -997,6 +1080,19 @@ in
             message = "`store = \"etcd\"` deploys three etcd members and three control-plane replicas, which requires availability `\"pod\"`, `\"node\"`, or `\"zone\"`, while this instance has availability `\"none\"`.";
             fix = "Set `availability = \"pod\";` (or `\"node\"` or `\"zone\"`) on this instance. For a new single-replica virtual cluster, set `config.store = \"sqlite\";` instead (do not switch an existing `etcd` virtual cluster to `sqlite`, because vCluster does not migrate data between stores).";
           };
+
+        # The API server takes the last of two equal flags, which would leave
+        # the Secrets unencrypted without a word. It reads `_` in a flag's name
+        # as `-`.
+        flagName = arg: builtins.replaceStrings [ "_" ] [ "-" ] (builtins.head (lib.splitString "=" arg));
+        encryptionProblems =
+          lib.optional
+            (encrypted && builtins.any (arg: flagName arg == encryptionFlag) config.apiServer.extraArgs)
+            {
+              option = "apiServer.extraArgs";
+              message = "`apiServer.extraArgs` sets `${encryptionFlag}`, which this instance sets from `deps.encryptionKey` and `deps.decryptionKey`.";
+              fix = "Remove `${encryptionFlag}` from `apiServer.extraArgs`, or remove both dependencies.";
+            };
 
         rules = rbacRules {
           cfg = merged;
@@ -1084,7 +1180,27 @@ in
                   };
                   securityContext = containerSecurity;
                 }
-              ];
+              ]
+              ++ lib.optional encrypted {
+                name = "encryption";
+                image = kix.image.ref config.image;
+                imagePullPolicy = config.image.pullPolicy;
+                command = [
+                  "/bin/sh"
+                  "-c"
+                  (builtins.readFile ./encryption.sh)
+                  "encryption.sh"
+                ];
+                args = [ encryptionFile ] ++ encryptionProviders;
+                resources = {
+                  requests = {
+                    cpu = "10m";
+                    memory = "16Mi";
+                  };
+                  limits.memory = "64Mi";
+                };
+                securityContext = containerSecurity;
+              };
               containers = [
                 {
                   name = "syncer";
@@ -1149,6 +1265,36 @@ in
                 mountPath = "/binaries";
               })
             ];
+        encryptionMounts = kix.withMountsOn "encryption" (
+          lib.mapAttrsToList (
+            arg: key:
+            kix.mount.secret key.secret {
+              name = lib.toLower arg;
+              mountPath = key.dir;
+              items = [
+                {
+                  key = "key";
+                  path = "key";
+                }
+              ];
+              readOnly = true;
+            }
+          ) encryptionKeys
+        );
+        encryptionConfigMounts =
+          kix.withMountsOn
+            [
+              "encryption"
+              "syncer"
+            ]
+            [
+              (kix.mount.emptyDir {
+                name = "encryption";
+                mountPath = builtins.dirOf encryptionFile;
+                medium = "Memory";
+                sizeLimit = "1Mi";
+              })
+            ];
         syncerMounts = kix.withMountsOn "syncer" (
           [
             (kix.mount.secret self.config {
@@ -1189,9 +1335,10 @@ in
 
         etcdPeerUrl = m: "https://${m}.${self.etcdHeadless.out.fqdn}:2380";
       in
-      if refusals != [ ] || storeProblems != [ ] then
+      if refusals != [ ] || storeProblems != [ ] || encryptionProblems != [ ] then
         scope.fail (
           storeProblems
+          ++ encryptionProblems
           ++ map (r: {
             option = "settings.${r.path}";
             message = "`settings.${r.path}` is not supported because ${r.reason}.";
@@ -1337,6 +1484,7 @@ in
             }
             |> controlPlaneMounts
             |> syncerMounts
+            |> (if encrypted then w: encryptionConfigMounts (encryptionMounts w) else lib.id)
             |> (if ha then scope.mkDeployment else scope.mkStatefulSet);
 
           etcdServiceAccount =
