@@ -99,12 +99,19 @@ in
           map (r: r.rawManifest or { }) ctx.allPartResources
         );
         # The pod workloads that need spread, on a cluster with more than
-        # one failure domain.
+        # one failure domain. Where pods have no owner, also those with one
+        # replica: a budget left from when there were three asks for two, and
+        # would stop every drain. Theirs asks for none.
+        single =
+          r:
+          config.cluster.capabilities.podOwners == false
+          && builtins.elem (r.rawManifest.kind or null) spreadKinds
+          && (r.rawManifest.spec.replicas or null) == 1;
         workloads =
           if failureDomainKeys == [ ] then
             [ ]
           else
-            builtins.filter (r: (ctx.marksOf r).spreads or false) ctx.allPartResources;
+            builtins.filter (r: (ctx.marksOf r).spreads or false || single r) ctx.allPartResources;
         # A workload below `node` with spread constraints that the
         # interceptor did not derive has placement its author chose.
         authorPlaced =
@@ -124,11 +131,28 @@ in
             apiVersion = "policy/v1";
             kind = "PodDisruptionBudget";
             name = m.metadata.name;
-            spec = {
-              maxUnavailable = (ctx.marksOf r).perNode;
-              selector.matchLabels = m.spec.selector.matchLabels;
-            };
+            spec =
+              avail.budget {
+                inherit (config.cluster) capabilities;
+                replicas = m.spec.replicas or null;
+                maxUnavailable = (ctx.marksOf r).perNode;
+              }
+              // {
+                selector.matchLabels = m.spec.selector.matchLabels;
+              };
           };
+        # Warn about a budget that stops every drain on this cluster.
+        uncountable = builtins.filter (
+          m: (m.spec.maxUnavailable or null) != null || builtins.isString (m.spec.minAvailable or null)
+        ) (lib.optionals (config.cluster.capabilities.podOwners == false) pdbs);
+        budgetWarnings = map (m: {
+          rule = "library.disruptionBudgetWithoutOwner";
+          message =
+            "PodDisruptionBudget '${m.metadata.name}' sets `maxUnavailable` or a percentage. "
+            + "Kubernetes needs the owner of its pods to count them, and on this cluster pods "
+            + "have none (`cluster.capabilities.podOwners = false`), so a drain never ends. "
+            + "Set `minAvailable` to a number.";
+        }) uncountable;
         # Warn when author-placed spread disables PodDisruptionBudget
         # derivation and no package-supplied budget selects the workload.
         placedWarnings = map (
@@ -149,7 +173,7 @@ in
       in
       {
         resources = map mkPdb (builtins.filter (r: !(authorPlaced r)) uncovered);
-        warnings = ownWarnings placedWarnings;
+        warnings = ownWarnings (placedWarnings ++ budgetWarnings);
       };
   };
 }

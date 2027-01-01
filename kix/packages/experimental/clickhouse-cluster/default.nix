@@ -342,16 +342,23 @@ in
           lib.recursiveUpdate builtinServerConfig config.serverConfig
         );
 
+        # The operator writes a budget with `maxUnavailable`, which lets
+        # nothing go where pods have no owner.
+        ownBudget = (clusterConfig.cluster.capabilities.podOwners or null) == false;
+
         baseSpec = {
           configuration = {
             clusters = [
-              {
-                name = config.clusterName;
-                layout = {
-                  shardsCount = 1;
-                  replicasCount = config.replicas;
-                };
-              }
+              (
+                {
+                  name = config.clusterName;
+                  layout = {
+                    shardsCount = 1;
+                    replicasCount = config.replicas;
+                  };
+                }
+                // lib.optionalAttrs ownBudget { pdbManaged = "no"; }
+              )
             ];
             zookeeper.nodes = [
               {
@@ -498,6 +505,27 @@ in
         scope.fail placementProblems
       else
         {
+          disruptionBudget =
+            if ownBudget then
+              scope.mkResource {
+                apiVersion = "policy/v1";
+                kind = "PodDisruptionBudget";
+                inherit name;
+                annotations.${kix.keys.operandOf} =
+                  "clickhouse.altinity.com/ClickHouseInstallation/${self.installation.out.name}";
+                spec =
+                  kix.availability.budget {
+                    inherit (clusterConfig.cluster) capabilities;
+                    inherit (config) replicas;
+                    maxUnavailable = 1;
+                  }
+                  // {
+                    selector.matchLabels = podSelector;
+                  };
+              }
+            else
+              null;
+
           installation = clickhouseOperator.out.mkClickHouseInstallation scope {
             inherit name;
             # An older server cannot read what some features of a newer one

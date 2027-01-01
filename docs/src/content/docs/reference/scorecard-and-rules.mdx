@@ -554,6 +554,7 @@ Package warnings use `library.packageWarning` unless the package declares a name
 | `library.capabilityUnset` | Availability capability (`multiNode` or `availabilityZones`) is unset in `cluster.capabilities` |
 | `library.requiredCapabilityUnset` | Instance requires a `cluster.capabilities` setting that is unset |
 | `library.spreadWithoutDisruptionBudget` | Workload below `node` sets custom `topologySpreadConstraints` with no matching `PodDisruptionBudget` |
+| `library.disruptionBudgetWithoutOwner` | `PodDisruptionBudget` sets `maxUnavailable` or a percentage while `cluster.capabilities.podOwners` is `false`, so a drain never ends |
 | `library.singleReplica` | Deployment or StatefulSet runs fewer than 2 replicas at `node` or `zone` availability |
 | `library.spreadMayNotSchedule` | Multi-replica workload uses required pod anti-affinity or a `DoNotSchedule` spread constraint while `cluster.capabilities.multiNode` is unset |
 | `library.metricsApiUnverified` | Workload requires `metrics.k8s.io` while `cluster.roles.metricsApi.binding` is unset |

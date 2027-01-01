@@ -17,6 +17,7 @@
       "managedControlPlane": null,
       "multiNode": null,
       "nodeAutoscaling": null,
+      "podOwners": null,
       "podSecurityEnforcement": null,
       "privilegedContainers": null
     },

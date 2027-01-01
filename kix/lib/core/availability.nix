@@ -374,6 +374,23 @@ let
     };
   };
 
+  # Return the part of a PodDisruptionBudget's spec that lets
+  # `maxUnavailable` of `replicas` pods be evicted at once. Kubernetes reads
+  # `maxUnavailable` against the replica count of the pods' owner. Where pods
+  # have no owner (`capabilities.podOwners = false`) it then allows no
+  # eviction at all, so the count is written out. With `replicas = null`, an
+  # autoscaler sets the count and one pod stays.
+  budget =
+    {
+      capabilities,
+      replicas,
+      maxUnavailable,
+    }:
+    if (capabilities.podOwners or null) != false then
+      { inherit maxUnavailable; }
+    else
+      { minAvailable = if replicas == null then 1 else lib.max 0 (replicas - maxUnavailable); };
+
   # Build `topologySpreadConstraints` for pods at `level` selected by
   # `selector` (`matchLabels`). Returns one constraint per failure-domain key
   # in `topology`, or `[ ]` on a single-node cluster. At `node` the host key
@@ -876,6 +893,7 @@ in
     requiredLimits
     derivedLimits
     separationProblems
+    budget
     operandProblems
     objectKey
     checkReplicasPerDomain

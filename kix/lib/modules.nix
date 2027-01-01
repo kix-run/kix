@@ -745,6 +745,19 @@ in
         '';
       };
 
+      podOwners = lib.mkOption {
+        type = lib.types.nullOr lib.types.bool;
+        default = null;
+        description = ''
+          Whether the cluster that runs the pods knows each pod's owner. In a
+          virtual cluster it is false: the host cluster gets the pods
+          without their Deployment or StatefulSet, and a PodDisruptionBudget
+          with `maxUnavailable` then lets a drain evict nothing. When false,
+          Kix writes `minAvailable` as a number. null = unknown, treated as
+          true.
+        '';
+      };
+
       gpu = lib.mkOption {
         type = lib.types.nullOr lib.types.bool;
         default = null;
