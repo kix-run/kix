@@ -264,12 +264,11 @@ let
   # names none. `instance` is "<namespace>/<name>" and `object` is
   # "<Kind>/<name>".
   #
-  # Return `{ severity; defaultSeverity; accepted; exceptions; aboveCap; }`.
+  # Return `{ severity; defaultSeverity; accepted; exceptions; }`.
   # `severity` is the level without any acceptance, or null when the finding
   # is off. `accepted` is `{ by; reason; }` or null. `exceptions` lists the
   # index of every accepting entry of `scorecard.exceptions` that matches,
-  # whichever entry won. `aboveCap` is true when a cluster's own rule reports
-  # at a level the cap would lower.
+  # whichever entry won.
   resolve =
     {
       settings ? { },
@@ -314,7 +313,6 @@ let
     {
       inherit defaultSeverity;
       severity = if level == "off" then null else level;
-      aboveCap = levelWinner == null && ruleSetting.level == null && overCap && ofCluster;
       accepted =
         if accepts then
           {
@@ -378,8 +376,6 @@ let
       message = finding.message or "check failed";
       inherit tags;
     }
-    # The change record of the rules that the cap no longer lowers.
-    // lib.optionalAttrs resolved.aboveCap { id = "K5849"; }
     // lib.optionalAttrs (finding.detail or false) { detail = true; }
     // lib.optionalAttrs (finding ? id) { inherit (finding) id; }
     // lib.optionalAttrs (resolved.accepted != null) { inherit (resolved) accepted; }
