@@ -554,6 +554,7 @@ Package warnings use `library.packageWarning` unless the package declares a name
 | `library.capabilityUnset` | Availability capability (`multiNode` or `availabilityZones`) is unset in `cluster.capabilities` |
 | `library.requiredCapabilityUnset` | Instance requires a `cluster.capabilities` setting that is unset |
 | `library.spreadWithoutDisruptionBudget` | Workload below `node` sets custom `topologySpreadConstraints` with no matching `PodDisruptionBudget` |
+| `library.disruptionBudgetsShareSelector` | Two `PodDisruptionBudget` objects in a virtual cluster have the same selector, because two namespaces hold an instance of the same name. On the host, no pod of either can be evicted. Or one has an empty selector, which on the host covers the pods of every namespace |
 | `library.disruptionBudgetWithoutOwner` | `PodDisruptionBudget` sets `maxUnavailable` or a percentage while `cluster.capabilities.podOwners` is `false`, so a drain never ends |
 | `library.singleReplica` | Deployment or StatefulSet runs fewer than 2 replicas at `node` or `zone` availability |
 | `library.spreadMayNotSchedule` | Multi-replica workload uses required pod anti-affinity or a `DoNotSchedule` spread constraint while `cluster.capabilities.multiNode` is unset |

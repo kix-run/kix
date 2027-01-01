@@ -227,9 +227,8 @@ in
     || throw "vcluster: two namespaces give ClusterRoles ${builtins.toJSON names}";
 
   # Locked and refused paths beyond setOwner: the kubeconfig Secret's name,
-  # the cluster domain, a list-valued refusal, and above `none` the API
-  # server's flags. The same paths at their defaults build (the controls
-  # are the other tests).
+  # the cluster domain, a list-valued refusal, and the API server's flags.
+  # The same paths at their defaults build (the controls are the other tests).
   vcluster-settings-refuses-owned-paths =
     evalFails (vclusterCluster {
       config.settings.exportKubeConfig.secret.name = "other";
@@ -243,15 +242,31 @@ in
     && evalFails (vclusterCluster {
       config.settings.controlPlane.distro.k8s.image.tag = "v1.35.0";
     })
-    && evalFails (
-      atLevel "zone" {
-        store = "etcd";
-        settings.controlPlane.distro.k8s.apiServer.extraArgs = [ "--v=4" ];
-      }
-    )
-    && !(evalFails (vclusterCluster {
+    && evalFails (vclusterCluster {
       config.settings.controlPlane.distro.k8s.apiServer.extraArgs = [ "--v=4" ];
-    }));
+    });
+
+  # The API server gets the caller's arguments on either store, after the
+  # etcd members with store `etcd`.
+  vcluster-api-server-extra-args =
+    let
+      argsOf = cluster: (configOf cluster).controlPlane.distro.k8s.apiServer.extraArgs;
+      apiServer.extraArgs = [ "--oidc-client-id=kubernetes" ];
+      etcd = argsOf (
+        atLevel "zone" {
+          inherit apiServer;
+          store = "etcd";
+        }
+      );
+    in
+    argsOf (vclusterCluster { }) == [ ]
+    &&
+      argsOf (vclusterCluster {
+        config = { inherit apiServer; };
+      }) == apiServer.extraArgs
+    && lib.length etcd == 2
+    && lib.hasPrefix "--etcd-servers=" (lib.head etcd)
+    && lib.last etcd == "--oidc-client-id=kubernetes";
 
   # A node selector shows only the matching nodes; with none, every node.
   vcluster-sync-nodes-selector =

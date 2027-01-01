@@ -67,6 +67,7 @@ let
     (warning "availabilityCapped" "A package or workload ceiling caps availability below the requested level")
     (warning "capabilityUnset" "An availability capability (`multiNode` or `availabilityZones`) is unset in `cluster.capabilities`")
     (warning "requiredCapabilityUnset" "An instance requires a `cluster.capabilities` setting that is unset")
+    (warning "disruptionBudgetsShareSelector" "Two PodDisruptionBudgets in a virtual cluster have the same selector, or one has an empty selector")
     (warning "disruptionBudgetWithoutOwner" "A PodDisruptionBudget sets `maxUnavailable` or a percentage on a cluster whose pods have no owner")
     (warning "spreadWithoutDisruptionBudget" "A workload sets custom `topologySpreadConstraints` with no matching PodDisruptionBudget")
     (warning "singleReplica" "A Deployment or StatefulSet runs 1 replica at `node` or `zone` availability")

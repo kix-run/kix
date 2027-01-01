@@ -75,6 +75,7 @@ let
     rke2 = "rke2-coredns-rke2-coredns.kube-system";
     scaleway = "kube-dns.kube-system";
     talos = "kube-dns.kube-system";
+    vcluster = "kube-dns.kube-system";
   };
 in
 {
@@ -141,13 +142,16 @@ in
   ) (builtins.attrNames expected);
 
   # Without a dependent or an override, the import stays dormant on every
-  # flavour except kind, which needs DNS to exist.
+  # flavour except kind and vcluster, which need DNS to exist.
   flavor-dns-optional-default = lib.all (
     name:
     let
       marker = byName "platform-dns" (ofKind "PackageInstance" (manifests (mkCluster [ (flavor name) ])));
     in
-    (marker != null) == (name == "kind")
+    (marker != null) == builtins.elem name [
+      "kind"
+      "vcluster"
+    ]
     || throw "flavour ${name}: platform-dns active is ${builtins.toJSON (marker != null)}"
   ) (builtins.attrNames expected);
 }
