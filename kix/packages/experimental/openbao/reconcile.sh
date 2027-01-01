@@ -78,6 +78,26 @@ if [ -n "$PREVIOUS_KEY_ID" ]; then
     echo "reconcile: OpenBao has no recovery key, so it still needs the previous unseal key \"$PREVIOUS_KEY_ID\". Keep previousUnsealKey. Make the recovery key as the package's notes say (\"Recovery key\"), then delete the Job $INSTANCE-reconcile and deploy again." >&2
     exit 1
   fi
+  # Only the leader has an active_time: when it became the leader. It then
+  # tries at once to encrypt the keys.
+  before=$(bao read -address="$leader" -field=active_time sys/leader)
   bao operator step-down -address="$leader"
-  echo "reconcile: a new leader encrypts the stored keys with the current unseal key. previousUnsealKey can go with the next deploy."
+  left=60
+  while :; do
+    leader=$(bao read -field=leader_address sys/leader 2>/dev/null) || leader=
+    if [ -n "$leader" ] &&
+      now=$(bao read -address="$leader" -field=active_time sys/leader 2>/dev/null) &&
+      [ "$now" != "$before" ]; then
+      break
+    fi
+    left=$((left - 1))
+    if [ "$left" = 0 ]; then
+      echo "reconcile: no pod has become the leader since this Job asked for a new one. Keep previousUnsealKey, and check the pods' logs." >&2
+      exit 1
+    fi
+    sleep 1
+  done
+  pod=${leader#https://}
+  pod=${pod%%.*}
+  echo "reconcile: $pod is the leader since $now. OpenBao does not show whether it encrypted its keys with the current unseal key. Before you remove previousUnsealKey, check its log: if it says \"post-unseal upgrade seal keys failed\" after that time, keep previousUnsealKey."
 fi
