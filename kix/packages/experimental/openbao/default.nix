@@ -20,6 +20,9 @@
 #                              raw, hex (64 characters), or base64 (44, or
 #                              43 unpadded URL-safe), with no trailing
 #                              newline (`openssl rand -hex 32 | tr -d '\n'`).
+#   backupBucket (optional)    the `s3Bucket` contract, such as a
+#                              garage-bucket instance. Raft snapshots go
+#                              there; see "Backup".
 #   storageClasses (optional)  the class of the volumes when
 #                              `storage.storageClassName` is unset.
 #   prometheus (optional)      a metrics listener, a metrics Service, a
@@ -57,8 +60,8 @@
 #
 # Going back is not supported by upstream. Its upgrade guide says that
 # replacing the binary "will not cleanly downgrade OpenBao" and that the
-# data store must be rolled back too. This package does not back up the
-# data before an upgrade, so take a Raft snapshot first. Going back means
+# data store must be rolled back too. A deploy takes no backup of its own,
+# so take one first (see "Backup"). Going back means
 # deploying the previous version of this package. When it runs an older minor
 # release, the deploy stops with `[K3398]` until you pass
 # `--accept-migrations`. Upstream's HA guide says
@@ -102,6 +105,61 @@
 # the StatefulSet makes only after pod 0 was ready. If it exists, pod 0
 # joins its peers. If the API server does not answer, pod 0 stops and starts
 # again.
+#
+# Backup. With a `backupBucket`, the CronJob `<instance>-backup` writes a
+# Raft snapshot to the bucket on `backup.schedule`, every six hours by
+# default, as `<backup.path>/<time in UTC>.snap`. It signs in with the role
+# `kix-backup`, which may take snapshots and nothing else. To take one now:
+#
+#   kubectl -n <namespace> create job backup-now --from=cronjob/<instance>-backup
+#
+# A snapshot is encrypted. It opens only with the `unsealKey` of its time,
+# so keep a copy of that key outside the cluster, for as long as you keep
+# its snapshots. Without the key they are useless. Put the bucket somewhere
+# that the loss of this cluster does not reach. The package deletes no
+# snapshot: give the bucket a lifecycle rule, such as
+# `lifecycle.expireAfterDays` of garage-bucket.
+#
+# Restore. It replaces everything OpenBao holds, its roles and policies
+# included, and what was written since the backup is lost.
+#
+# If no pod has its data any more, make the instance again first, empty and
+# with the same `unsealKey`. Delete the claims of all pods, also those whose
+# volume is well: while the claim of pod 1 exists, pod 0 waits for its peers
+# and initializes nothing. This destroys what the volumes still hold.
+#
+#   kubectl -n <namespace> scale statefulset/<instance> --replicas=0
+#   kubectl -n <namespace> delete pvc data-<instance>-0 data-<instance>-1 data-<instance>-2
+#
+# Then deploy. The instance initializes itself. Now restore:
+#
+#   1. List the backups. Without a SNAPSHOT this Job changes nothing, and
+#      names them in the log of its container `download`:
+#        kubectl -n <namespace> create job list-backups --from=cronjob/<instance>-restore
+#        kubectl -n <namespace> logs job/list-backups -c download
+#   2. Restore one:
+#        kubectl -n <namespace> create job restore --from=cronjob/<instance>-restore --dry-run=client -o json |
+#          kubectl set env --local -f - SNAPSHOT=<name> -o json | kubectl apply -f -
+#   3. When that Job is complete, restart every pod. Until then the pods that
+#      are not active answer from their old data, and every health check says
+#      that all is well:
+#        kubectl -n <namespace> rollout restart statefulset/<instance>
+#        kubectl -n <namespace> rollout status statefulset/<instance>
+#   4. Check that each pod started after the Job completed. A pod that did
+#      answers from the restored data. The cluster ID in `bao status` shows
+#      nothing: every pod reports the restored one at once.
+#        kubectl -n <namespace> get job restore -o jsonpath='{.status.completionTime}{"\n"}'
+#        kubectl -n <namespace> get pods -l app.kubernetes.io/instance=<instance>,app.kubernetes.io/component=server -o custom-columns=POD:.metadata.name,STARTED:.status.startTime
+#   5. If `policies`, `kubernetesAuth.roles`, or `secretsEngines` changed
+#      since the backup, delete the Job `<instance>-reconcile` and deploy.
+#
+# What the instance made itself before the restore is gone: its roles, its
+# sign-ins, and its recovery key. Those from the time of the backup count
+# again.
+#
+# The restore signs in as the reconcile Job, so it needs a working role
+# `kix-reconcile`. If that role is broken, restore into an instance with new
+# volumes.
 #
 # `out`:
 #   url, fqdn, port   the Service, as `https://<fqdn>:8200`.
@@ -174,6 +232,12 @@
 #                                     autopilot reports an unhealthy Raft
 #                                     peer, or the cluster tolerates no
 #                                     further peer failure.
+#   OpenBaoBackupMissing (warning, with a backupBucket)
+#                                     the last backup that reached the
+#                                     bucket is older than `backup.maxAge`.
+#   OpenBaoBackupNeverCompleted (warning, with a backupBucket)
+#                                     no backup has reached the bucket yet.
+#                                     Both read kube-state-metrics.
 #   OpenBaoMetricsMissing (warning)   pods are scraped but report no
 #                                     OpenBao metrics.
 # The package configures no audit device, so OpenBaoAuditFailing fires
@@ -203,6 +267,7 @@ let
     ns
     metricsServiceName
     reconcileRole
+    backupRole
     validName
     validMountPath
     reservedMount
@@ -273,16 +338,25 @@ in
         message = "policies has the names ${show (bad validName policyNames)}; a name starts with a letter or digit and holds only letters, digits, '_', '.', and '-'.";
       }
       {
-        assertion = !(builtins.elem reconcileRole policyNames) && !(config.policies ? root);
-        message = "policies declares \"root\" or \"${reconcileRole}\"; OpenBao owns root, and ${reconcileRole} is the reconcile Job's own policy. Rename the policy.";
+        assertion =
+          lib.intersectLists [
+            "root"
+            reconcileRole
+            backupRole
+          ] policyNames == [ ];
+        message = "policies declares \"root\", \"${reconcileRole}\", or \"${backupRole}\"; OpenBao owns root, and the package writes the other two for its own Jobs. Rename the policy.";
       }
       {
         assertion = bad validName roleNames == [ ];
         message = "kubernetesAuth.roles has the names ${show (bad validName roleNames)}; a name starts with a letter or digit and holds only letters, digits, '_', '.', and '-'.";
       }
       {
-        assertion = !(builtins.elem reconcileRole roleNames);
-        message = "kubernetesAuth.roles declares \"${reconcileRole}\", the reconcile Job's own role. Rename the role.";
+        assertion =
+          lib.intersectLists [
+            reconcileRole
+            backupRole
+          ] roleNames == [ ];
+        message = "kubernetesAuth.roles declares \"${reconcileRole}\" or \"${backupRole}\", which the package writes for its own Jobs. Rename the role.";
       }
       {
         assertion = unknownPolicies == [ ];
@@ -301,6 +375,8 @@ in
     package = "experimental.cert-manager";
     reads = [ "crds.Certificate" ];
   };
+
+  deps.backupBucket.contract = kix.contracts.s3Bucket;
 
   options = {
     image = kix.options.image {
@@ -357,13 +433,37 @@ in
       };
     };
 
+    backup = {
+      schedule = lib.mkOption {
+        type = lib.types.nonEmptyStr;
+        default = "17 */6 * * *";
+        description = "When a snapshot goes to the `backupBucket` dependency, in cron syntax and UTC.";
+      };
+      maxAge = lib.mkOption {
+        type = kix.types.promDuration;
+        default = "1d";
+        description = "Age of the last completed backup at which `OpenBaoBackupMissing` fires, as a Prometheus duration. Set it above the longest gap that `backup.schedule` leaves.";
+      };
+      path = lib.mkOption {
+        type = lib.types.strMatching "[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*";
+        default = "openbao";
+        description = "Path in the bucket for this instance's snapshots. Give each OpenBao that shares a bucket its own.";
+      };
+      image = kix.options.image {
+        repository = "docker.io/rclone/rclone";
+        tag = "1.76.1";
+        digest = "sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134";
+        description = "Image of rclone, which writes snapshots to the bucket and reads them for a restore.";
+      };
+    };
+
     policies = lib.mkOption {
       type = lib.types.attrsOf lib.types.lines;
       default = { };
       example = {
         app-read = ''path "secret/data/app/*" { capabilities = ["read"] }'';
       };
-      description = "ACL policies in HCL, by name, written by the reconcile Job. `root` and `kix-reconcile` are refused. A policy removed here stays in OpenBao, and the Job's log lists it.";
+      description = "ACL policies in HCL, by name, written by the reconcile Job. `root`, `kix-reconcile`, and `kix-backup` are refused. A policy removed here stays in OpenBao, and the Job's log lists it.";
     };
 
     kubernetesAuth.roles = lib.mkOption {
@@ -376,7 +476,7 @@ in
           token_policies = [ "app-read" ];
         };
       };
-      description = "Roles of the Kubernetes auth method at `auth/kubernetes`, by name, as the body of `auth/kubernetes/role/<name>`, written by the reconcile Job. `kix-reconcile` is refused. A role removed here stays in OpenBao, and the Job's log lists it.";
+      description = "Roles of the Kubernetes auth method at `auth/kubernetes`, by name, as the body of `auth/kubernetes/role/<name>`, written by the reconcile Job. `kix-reconcile` and `kix-backup` are refused. A role removed here stays in OpenBao, and the Job's log lists it.";
     };
 
     secretsEngines = lib.mkOption {
@@ -410,6 +510,7 @@ in
   build = [
     ./server.nix
     ./reconcile.nix
+    ./backup.nix
 
     # DI passes a build function only the arguments its formals name, so
     # the wrapper names every argument kix.monitor reads.
@@ -420,6 +521,7 @@ in
         scope,
         lib,
         prometheus ? null,
+        backupBucket ? null,
         ...
       }@args:
       let
@@ -434,6 +536,17 @@ in
         # `max` over the pod's series.
         unsealed = "on (${by}, pod) vault_core_unsealed{${sel}} == 1";
         active = "on (${by}, pod) vault_core_active{${sel}} == 1";
+        backups = ''kube_cronjob_status_last_successful_time{namespace="${ns}",cronjob="${name}-backup"}'';
+        backupPeriod = kix.schedules.period config.backup.schedule;
+        maxBackupAge =
+          if backupPeriod != null && backupPeriod > kix.durations.toSeconds config.backup.maxAge then
+            scope.fail {
+              option = "backup.maxAge";
+              message = "backup.schedule \"${config.backup.schedule}\" can leave ${kix.durations.fromSeconds backupPeriod} between two backups, and the alert OpenBaoBackupMissing fires after ${config.backup.maxAge} (backup.maxAge), so it would fire although every backup works.";
+              fix = "Set backup.maxAge to more than ${kix.durations.fromSeconds backupPeriod}, or back up more often.";
+            }
+          else
+            config.backup.maxAge;
         fromLeader = metric: "${metric}{${sel}} and ${active} and ${unsealed}";
       in
       kix.monitor {
@@ -486,6 +599,22 @@ in
             severity = "warning";
             summary = "OpenBao reports no metrics.";
             description = "The pods of ${instance} are scraped but report no vault_core_unsealed, so the seal and leader alerts cannot fire. Check `settings.telemetry` for a filter that drops the vault.core metrics, and the server log.";
+          };
+        }
+        // lib.optionalAttrs (backupBucket != null) {
+          OpenBaoBackupMissing = {
+            expr = "time() - max by (namespace) (${backups}) > ${toString (kix.durations.toSeconds maxBackupAge)}";
+            "for" = "15m";
+            severity = "warning";
+            summary = "OpenBao has no recent backup.";
+            description = "The last backup of ${instance} that reached the bucket is {{ $value | humanizeDuration }} old, over ${maxBackupAge} (backup.maxAge). Check the Jobs of the CronJob ${name}-backup in ${ns} and their logs.";
+          };
+          OpenBaoBackupNeverCompleted = {
+            expr = "group by (namespace) (vault_core_unsealed{${sel}}) unless on (namespace) group by (namespace) (${backups})";
+            "for" = maxBackupAge;
+            severity = "warning";
+            summary = "OpenBao has never been backed up.";
+            description = "For ${maxBackupAge}, Kubernetes has recorded no completed backup of ${instance}. Check the Jobs of the CronJob ${name}-backup in ${ns} and their logs. This alert also fires when kube-state-metrics is not scraped.";
           };
         }
         // lib.optionalAttrs (replicas > 1) {

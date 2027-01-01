@@ -9,6 +9,7 @@
   lib,
   kixKeys,
   kixlib,
+  eval,
   mkCluster,
   manifests,
   dataVersionsOf,
@@ -143,6 +144,41 @@ let
   zoneCluster = clusterWith { modules = [ multiZone ]; };
   withPrometheus.instances.monitoring.prometheus.package = prometheusStub;
   monitoredCluster = clusterWith { modules = [ withPrometheus ]; };
+
+  # A bucket outside the cluster, as the instance's `backupBucket`.
+  withBackup = backupTo { };
+  backupTo =
+    extra:
+    { ref, ... }:
+    {
+      instances.secrets = {
+        openbao.deps.backupBucket = ref.secrets.snapshots;
+        snapshots.package = eval.mkImport {
+          scope = "namespace";
+          out = {
+            url = "https://s3.example.net";
+            bucket = "snapshots";
+            region = "eu-example-1";
+            pathStyle = true;
+            credentials = ref.secrets.snapshots-key;
+          }
+          // extra;
+        };
+        snapshots-key = {
+          package = secretPackage;
+          config.stringData = {
+            accessKeyId = "test";
+            secretAccessKey = "test";
+          };
+        };
+      };
+    };
+  backupCluster = clusterWith {
+    modules = [
+      withBackup
+      netpolOn
+    ];
+  };
 
   initOf = c: builtins.fromJSON (find c "ConfigMap" "openbao-init").data."init.json";
   bootstrapRequests =
@@ -441,11 +477,11 @@ in
 
   # Reserved and invalid names, and roles naming undeclared policies.
   openbao-refuses-reserved-policy =
-    refusedOnlyBy { policies.kix-reconcile = ""; } "the reconcile Job's own policy"
+    refusedOnlyBy { policies.kix-reconcile = ""; } "the package writes the other two"
     && refusedOnlyBy { policies.root = ""; } "OpenBao owns root";
   openbao-refuses-reserved-role = refusedOnlyBy {
     kubernetesAuth.roles.kix-reconcile = role [ ];
-  } "the reconcile Job's own role";
+  } "which the package writes for its own Jobs";
   openbao-refuses-invalid-names =
     refusedOnlyBy { policies."a b" = ""; } "policies has the names"
     && refusedOnlyBy { kubernetesAuth.roles."-x" = role [ ]; } "kubernetesAuth.roles has the names";
@@ -549,6 +585,28 @@ in
           withPrometheus
         ];
       });
+      backedUp = rulesOf (clusterWith {
+        modules = [
+          withPrometheus
+          withBackup
+        ];
+      });
+      weekly =
+        backup:
+        clusterWith {
+          config.backup = {
+            schedule = "17 3 * * 0";
+          }
+          // backup;
+          modules = [
+            withPrometheus
+            withBackup
+          ];
+        };
+      backupRules = [
+        "OpenBaoBackupMissing"
+        "OpenBaoBackupNeverCompleted"
+      ];
       replicated = [
         "OpenBaoSealed"
         "OpenBaoRaftUnhealthy"
@@ -562,6 +620,13 @@ in
       && one ? OpenBaoAllSealed
       && !lib.any (n: one ? ${n}) replicated
       && lib.all (n: three ? ${n}) replicated
+      && lib.all (n: backedUp ? ${n} && !(one ? ${n})) backupRules
+      # A day by default. A weekly backup needs a longer limit.
+      && lib.hasSuffix "> 86400" backedUp.OpenBaoBackupMissing.expr
+      && evalFails (weekly { })
+      && !(evalFails (weekly {
+        maxAge = "15d";
+      }))
       && rulesOf cluster == null
       &&
         rulesOf (clusterWith {
@@ -585,4 +650,87 @@ in
       );
     in
     got == { "StatefulSet/openbao" = "2.7"; } || throw "openbao data versions: ${builtins.toJSON got}";
+
+  # With a bucket, a CronJob saves snapshots under a role that may do only
+  # that. The restore is suspended, signs in as the reconcile Job, and names
+  # no backup of its own. Without a bucket none of it renders.
+  openbao-backup =
+    let
+      cron = name: (find backupCluster "CronJob" name).spec;
+      podOf = name: (cron name).jobTemplate.spec.template.spec;
+      data = (find backupCluster "ConfigMap" "openbao-reconcile").data;
+      backupRole = builtins.fromJSON data."role.kix-backup.json";
+      mountsToken = c: lib.any (m: m.name == "token") c.volumeMounts;
+      envOf = c: lib.listToAttrs (map (e: lib.nameValuePair e.name (e.value or null)) c.env);
+      pods = map podOf [
+        "openbao-backup"
+        "openbao-restore"
+      ];
+      policies = map (m: m.metadata.name) (ofKind "CiliumNetworkPolicy" (manifests backupCluster));
+      plain = manifests cluster;
+      got = {
+        onlySnapshots =
+          data."policy.kix-backup.hcl" == ''path "sys/storage/raft/snapshot" { capabilities = ["read"] }'';
+        roleBinds =
+          backupRole.bound_service_account_names == [ "openbao-backup" ]
+          && backupRole.bound_service_account_namespaces == [ "secrets" ]
+          && backupRole.token_policies == [ "kix-backup" ];
+        reconcileMayRestore =
+          builtins.elem "sys/storage/raft/snapshot-force" (pathsOf data."reconcile.hcl")
+          && (bootstrapRequests backupCluster).reconcile-policy.data.policy == data."reconcile.hcl";
+        runs = !((cron "openbao-backup").suspend or false) && (cron "openbao-restore").suspend;
+        accounts =
+          map (p: p.serviceAccountName) pods == [
+            "openbao-backup"
+            "openbao-reconcile"
+          ];
+        # Only OpenBao's container can read the token.
+        tokens = lib.all (
+          p:
+          p.automountServiceAccountToken == false
+          && lib.all (c: mountsToken c == lib.hasInfix "/openbao" c.image) (p.initContainers ++ p.containers)
+        ) pods;
+        namesNoBackup = lib.all (c: (envOf c).SNAPSHOT == "") (
+          (podOf "openbao-restore").initContainers ++ (podOf "openbao-restore").containers
+        );
+        egress = lib.all (n: builtins.elem n policies) [
+          "openbao-backup-bucket"
+          "openbao-restore-bucket"
+        ];
+        absentWithoutBucket =
+          ofKind "CronJob" plain == [ ]
+          && !((find cluster "ConfigMap" "openbao-reconcile").data ? "policy.kix-backup.hcl")
+          && !(builtins.elem "sys/storage/raft/snapshot-force" (
+            pathsOf (find cluster "ConfigMap" "openbao-reconcile").data."reconcile.hcl"
+          ));
+      };
+    in
+    lib.all lib.id (builtins.attrValues got) || throw "openbao backup: ${builtins.toJSON got}";
+
+  # The refusals around the backup: the two names the package writes, the
+  # shamir seal, and a key that may not do both. The last three build a
+  # cluster, beside the same cluster without the fault.
+  openbao-backup-refusals =
+    let
+      fails =
+        config: extra:
+        evalFails (clusterWith {
+          inherit config;
+          modules = [ (backupTo extra) ];
+        });
+    in
+    refusedOnlyBy { policies.kix-backup = ""; } "Rename the policy"
+    && refusedOnlyBy { kubernetesAuth.roles.kix-backup = role [ ]; } "Rename the role"
+    && !(fails declared {
+      permissions = {
+        read = true;
+        write = true;
+      };
+    })
+    && fails declared { permissions.write = false; }
+    && fails declared { permissions.read = false; }
+    && !(evalFails (clusterWith {
+      config.seal.type = "shamir";
+    }))
+    && fails { seal.type = "shamir"; } { };
 }

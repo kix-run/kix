@@ -8,8 +8,10 @@
 # `openbao.out.externalSecretsProvider` limited to its namespace by
 # `conditions`, an ExternalSecret, and a reference to the Secret it writes.
 # The cluster's availability is `none`, so one OpenBao pod runs.
-# `openbao-ha` in `secrets-ha` declares nothing and runs three pods at
-# availability `pod`, so the alerts that need more than one replica render.
+# `openbao-ha` in `secrets-ha` runs three pods at availability `pod`, so the
+# alerts that need more than one replica render. It backs up to a bucket on
+# the Garage instance in `storage`, and its test-only role `seed` lets its own
+# ServiceAccount write and read a value, to try a restore with.
 # That level needs `multiNode`, which the cluster declares, so create the
 # kind cluster with a worker node.
 #
@@ -167,12 +169,61 @@ kix.buildCluster {
           openbao-ha = {
             package = packages.experimental.openbao;
             availability = "pod";
+            deps.backupBucket = ref.secrets-ha.snapshots;
+            config = {
+              secretsEngines.secret = {
+                type = "kv";
+                options.version = "2";
+              };
+              policies.seed = ''
+                path "secret/data/app/*" { capabilities = ["create", "update", "read"] }
+              '';
+              kubernetesAuth.roles.seed = {
+                bound_service_account_names = [ "openbao-ha" ];
+                bound_service_account_namespaces = [ "secrets-ha" ];
+                token_policies = [ "seed" ];
+                token_ttl = "5m";
+              };
+            };
+          };
+          snapshots = {
+            package = packages.experimental.garage-bucket;
+            deps.accessKey = ref.secrets-ha.snapshots-key;
+            config.lifecycle.expireAfterDays = 30;
+          };
+          snapshots-key = {
+            package = packages.secret;
+            config = {
+              source = ./dev-secrets/garage-uploads-key.sops.yaml;
+              keys = [
+                "accessKeyId"
+                "secretAccessKey"
+              ];
+            };
           };
           # Test value only.
           openbao-ha-unseal = {
             package = packages.secret;
             aliases = [ "unsealKey" ];
             config.stringData.key = "6f70656e62616f2d68612d746573742d6f6e6c792d6b65792d6e6f7420736563";
+          };
+        };
+
+        instances.storage = {
+          garage = {
+            package = packages.experimental.garage;
+            config.replicas = 1;
+          };
+          # Test values only.
+          garage-rpc = {
+            package = packages.secret;
+            aliases = [ "rpcSecret" ];
+            config.stringData.secret = "4c6f72656d20697073756d20646f6c6f722073697420616d65742c20636f6e73";
+          };
+          garage-admin = {
+            package = packages.secret;
+            aliases = [ "adminToken" ];
+            config.stringData.token = "garage-dev-admin-token";
           };
         };
 

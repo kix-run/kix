@@ -7,6 +7,7 @@
   scope,
   lib,
   kix,
+  backupBucket ? null,
   ...
 }:
 
@@ -17,6 +18,7 @@ let
     ns
     ports
     reconcileRole
+    backupRole
     dirs
     labelsFor
     uid
@@ -32,6 +34,24 @@ let
   tlsSecret = c.tlsSecret self;
   tlsSecretElsewhere = c.tlsSecretElsewhere self;
 
+  backups = backupBucket != null;
+  policies =
+    config.policies
+    // lib.optionalAttrs backups {
+      ${backupRole} = ''path "sys/storage/raft/snapshot" { capabilities = ["read"] }'';
+    };
+  roles =
+    config.kubernetesAuth.roles
+    // lib.optionalAttrs backups {
+      ${backupRole} = {
+        bound_service_account_names = [ self.backupServiceAccount.out.name ];
+        bound_service_account_namespaces = [ ns ];
+        token_policies = [ backupRole ];
+        token_ttl = "15m";
+        token_max_ttl = "15m";
+      };
+    };
+
   # Data the reconcile Job reads; see reconcile.sh.
   nameList = names: lib.concatMapStrings (n: "${n}\n") names;
   indexedEngines = lib.imap0 (i: path: {
@@ -40,17 +60,15 @@ let
   }) enginePaths;
   reconcileData = {
     "reconcile.sh" = builtins.readFile ./reconcile.sh;
-    "reconcile.hcl" = reconcilePolicy enginePaths;
-    "policies.txt" = nameList (builtins.attrNames config.policies);
-    "roles.txt" = nameList (builtins.attrNames config.kubernetesAuth.roles);
+    "reconcile.hcl" = reconcilePolicy { inherit enginePaths backups; };
+    "policies.txt" = nameList (builtins.attrNames policies);
+    "roles.txt" = nameList (builtins.attrNames roles);
     "mounts.txt" = lib.concatMapStrings (
       e: "${toString e.i} ${e.path} ${e.engine.type}\n"
     ) indexedEngines;
   }
-  // lib.mapAttrs' (n: text: lib.nameValuePair "policy.${n}.hcl" text) config.policies
-  // lib.mapAttrs' (
-    n: role: lib.nameValuePair "role.${n}.json" (builtins.toJSON role)
-  ) config.kubernetesAuth.roles
+  // lib.mapAttrs' (n: text: lib.nameValuePair "policy.${n}.hcl" text) policies
+  // lib.mapAttrs' (n: role: lib.nameValuePair "role.${n}.json" (builtins.toJSON role)) roles
   // builtins.listToAttrs (
     map (e: lib.nameValuePair "mount.${toString e.i}.json" (builtins.toJSON e.engine)) indexedEngines
   );

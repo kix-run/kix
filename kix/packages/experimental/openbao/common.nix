@@ -26,6 +26,9 @@ rec {
   # The role and policy self-initialization creates for the reconcile Job.
   reconcileRole = "kix-reconcile";
 
+  # The role and policy the backup CronJob signs in with.
+  backupRole = "kix-backup";
+
   dirs = {
     config = "/openbao/kix";
     init = "/openbao/init";
@@ -128,9 +131,10 @@ rec {
   # The KV version external-secrets' vault provider expects for an engine.
   kvVersion = engine: if (engine.options.version or "1") == "2" then "v2" else "v1";
 
-  # Policy of the reconcile Job, from the declared engine paths.
+  # Policy of the reconcile Job, from the declared engine paths. With
+  # backups, the restore Job signs in with it too.
   reconcilePolicy =
-    enginePaths:
+    { enginePaths, backups }:
     lib.concatStringsSep "\n" (
       [
         "# Write every declared policy, this one included, and list them for the drift report."
@@ -140,6 +144,10 @@ rec {
       ]
       ++ lib.optional (enginePaths != [ ]) "# Read and enable each declared secrets engine."
       ++ map (p: ''path "sys/mounts/${p}" { capabilities = ["create", "read", "update"] }'') enginePaths
+      ++ lib.optionals backups [
+        "# Restore a backup."
+        ''path "sys/storage/raft/snapshot-force" { capabilities = ["update"] }''
+      ]
     )
     + "\n";
 }
