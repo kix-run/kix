@@ -111,6 +111,7 @@ let
       openshift = ./flavors/openshift.nix;
       rke2 = ./flavors/rke2.nix;
       talos = ./flavors/talos.nix;
+      vcluster = ./flavors/vcluster.nix;
     };
 
     modules = import ../modules { inherit lib; };
