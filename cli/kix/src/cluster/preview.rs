@@ -206,6 +206,9 @@ impl Refusal {
             | ApplyError::StillBeingDeleted { .. }
             | ApplyError::ChangedSincePlan { .. }
             | ApplyError::KeepsChanging { .. }
+            | ApplyError::CreateNotOwned { .. }
+            | ApplyError::CreateUnfinished { .. }
+            | ApplyError::PortsOwnedElsewhere { .. }
             | ApplyError::ReadFailed { .. }
             | ApplyError::Interrupted { .. } => {
                 return Refusal::Other {
