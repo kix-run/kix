@@ -27,7 +27,15 @@ let
         size = config.storage.size;
         what = "data volume";
       };
-  slotBytes = kix.parseQuantity "memory" walVolume.size / 4;
+  walVolumeBytes = kix.parseQuantity "memory" walVolume.size;
+  # WAL that a slot with no consumer holds back on the primary, by slot.
+  retainedWal = "max by (namespace, job, pod, slot_name) (cnpg_pg_replication_slots_pg_wal_lsn_diff{${sel}} and on (namespace, job, pod, slot_name) cnpg_pg_replication_slots_active{${sel}} == 0 and on (namespace, job, pod) cnpg_pg_replication_in_recovery{${sel}} == 0)";
+  # Without a WAL volume, WAL has only the room that the databases leave.
+  halfOfWalRoom =
+    if walSize != null then
+      toString (walVolumeBytes / 2)
+    else
+      "on (namespace, job, pod) group_left () (${toString walVolumeBytes} - sum by (namespace, job, pod) (cnpg_pg_database_size_bytes{${sel}})) / 2";
   backupAge =
     if config.metrics.maxBackupAge != null then
       config.metrics.maxBackupAge
@@ -95,11 +103,18 @@ kix.alerts {
       description = "Database {{ $labels.datname }} of ${cluster} has a transaction ID or multixact age of {{ $value | humanize }}. PostgreSQL refuses writes at about 2.1 billion. Run VACUUM (FREEZE) on the database's oldest tables now and end the transactions that hold back the oldest XID.";
     };
     CNPGReplicationSlotInactive = {
-      expr = "max by (namespace, job, pod, slot_name) (cnpg_pg_replication_slots_pg_wal_lsn_diff{${sel}} and on (namespace, job, pod, slot_name) cnpg_pg_replication_slots_active{${sel}} == 0 and on (namespace, job, pod) cnpg_pg_replication_in_recovery{${sel}} == 0) > ${toString slotBytes}";
+      expr = "${retainedWal} > ${toString (walVolumeBytes / 4)}";
       "for" = "30m";
       severity = "warning";
       summary = "An inactive replication slot holds back WAL on a CloudNativePG primary.";
       description = "Replication slot {{ $labels.slot_name }} on primary {{ $labels.pod }} of ${cluster} is inactive and retains {{ $value | humanize }}B of WAL, over a quarter of the ${toString walVolume.size} ${walVolume.what}. PostgreSQL keeps that WAL until the slot's consumer reconnects or the slot is dropped.";
+    };
+    CNPGReplicationSlotFillingVolume = {
+      expr = "${retainedWal} > ${halfOfWalRoom}";
+      "for" = "5m";
+      severity = "critical";
+      summary = "An inactive replication slot is filling the volume of a CloudNativePG primary.";
+      description = "Replication slot {{ $labels.slot_name }} on primary {{ $labels.pod }} of ${cluster} is inactive and retains {{ $value | humanize }}B of WAL, over half of the room for WAL on the ${toString walVolume.size} ${walVolume.what}. PostgreSQL stops when the volume is full. Bring the slot's consumer back, or drop the slot; its consumer then needs the WAL archive or a new copy of the data.";
     };
     CNPGMetricsCollectionFailing = {
       expr = "max by (namespace, job, pod) (cnpg_collector_last_collection_error{${sel}}) == 1";

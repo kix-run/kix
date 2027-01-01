@@ -177,6 +177,51 @@ tests:
       - eval_time: 32m
         alertname: CNPGReplicationSlotInactive
         exp_alerts: []
+  # The databases take 300 MiB of the 1Gi volume, which leaves 724 MiB for WAL. Half of
+  # that is 379584512 bytes. The slot stays under it for 20 minutes, then passes it.
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_pg_replication_slots_pg_wal_lsn_diff{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187",slot_name="_cnpg_pg_2",slot_type="physical"}'
+        values: '379000000x20 380000000x20'
+      - series: 'cnpg_pg_replication_slots_active{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187",slot_name="_cnpg_pg_2",slot_type="physical"}'
+        values: '0x41'
+      - series: 'cnpg_pg_replication_in_recovery{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187"}'
+        values: '0x41'
+      - series: 'cnpg_pg_database_size_bytes{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187",datname="app"}'
+        values: '293601280x41'
+      - series: 'cnpg_pg_database_size_bytes{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187",datname="postgres"}'
+        values: '20971520x41'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CNPGReplicationSlotFillingVolume
+        exp_alerts: []
+      - eval_time: 27m
+        alertname: CNPGReplicationSlotFillingVolume
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "data"
+              job: "data/pg"
+              pod: "pg-1"
+              slot_name: "_cnpg_pg_2"
+            exp_annotations:
+              description: "Replication slot _cnpg_pg_2 on primary pg-1 of PostgreSQL cluster data/pg is inactive and retains 380MB of WAL, over half of the room for WAL on the 1Gi data volume. PostgreSQL stops when the volume is full. Bring the slot's consumer back, or drop the slot; its consumer then needs the WAL archive or a new copy of the data."
+              summary: "An inactive replication slot is filling the volume of a CloudNativePG primary."
+  # A slot in use does not count, however far its consumer is behind.
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_pg_replication_slots_pg_wal_lsn_diff{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187",slot_name="_cnpg_pg_2",slot_type="physical"}'
+        values: '700000000x40'
+      - series: 'cnpg_pg_replication_slots_active{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187",slot_name="_cnpg_pg_2",slot_type="physical"}'
+        values: '1x40'
+      - series: 'cnpg_pg_replication_in_recovery{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187"}'
+        values: '0x40'
+      - series: 'cnpg_pg_database_size_bytes{namespace="data",job="data/pg",pod="pg-1",instance="10.0.0.1:9187",datname="app"}'
+        values: '293601280x40'
+    alert_rule_test:
+      - eval_time: 32m
+        alertname: CNPGReplicationSlotFillingVolume
+        exp_alerts: []
   # A monitoring query fails.
   - interval: 1m
     input_series:
@@ -488,6 +533,9 @@ tests:
         exp_alerts: []
       - eval_time: 27h
         alertname: CNPGReplicationSlotInactive
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: CNPGReplicationSlotFillingVolume
         exp_alerts: []
       - eval_time: 27h
         alertname: CNPGMetricsCollectionFailing

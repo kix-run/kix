@@ -1,6 +1,10 @@
 use super::*;
 use crate::cluster::field_manager::FieldManager;
 use crate::cluster::test_fixtures::manifest;
+use kube::{
+    api::{Api, DynamicObject},
+    discovery::{ApiResource, Scope},
+};
 use serde_json::json;
 
 #[test]
@@ -1293,4 +1297,438 @@ fn detect_changes_replaces_for_a_fixed_field_the_old_build_records() {
         ),
         "{actions:?}"
     );
+}
+
+fn service(name: &str, spec: Value) -> Value {
+    json!({
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {
+            "name": name,
+            "namespace": "app",
+            "annotations": { "example.com/a": "1", "example.com/b": "2" },
+        },
+        "spec": spec,
+    })
+}
+
+fn web_spec() -> Value {
+    json!({ "selector": { "app": "web" }, "ports": [{ "name": "http", "port": 80 }] })
+}
+
+#[test]
+fn only_a_service_with_a_cluster_ip_is_created_first() {
+    assert!(super::ssa::gets_cluster_ip(&service("web", web_spec())));
+    let mut node_port = web_spec();
+    node_port["type"] = json!("NodePort");
+    assert!(super::ssa::gets_cluster_ip(&service("web", node_port)));
+    let mut headless = web_spec();
+    headless["clusterIP"] = json!("None");
+    assert!(!super::ssa::gets_cluster_ip(&service("web", headless)));
+    let external = json!({ "type": "ExternalName", "externalName": "db.example.com" });
+    assert!(!super::ssa::gets_cluster_ip(&service("web", external)));
+    let mut cm = service("web", web_spec());
+    cm["kind"] = json!("ConfigMap");
+    assert!(!super::ssa::gets_cluster_ip(&cm));
+}
+
+/// Return the fake API, its client, and the Service kind it serves.
+async fn service_api() -> (
+    crate::cluster::fake_api::FakeApi,
+    kube::Client,
+    ApiResource,
+    Scope,
+) {
+    use crate::cluster::{discovery, fake_api::FakeApi};
+
+    let api = FakeApi::default();
+    api.track_owners();
+    let client = api.client();
+    let discovery = discovery::discover_resources(&client).await.unwrap();
+    let (ar, scope) = discovery
+        .iter()
+        .find(|(ar, _)| ar.kind == "Service")
+        .unwrap()
+        .clone();
+    (api, client, ar, scope)
+}
+
+fn managers(obj: &Value) -> Vec<String> {
+    obj["metadata"]["managedFields"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|e| {
+            format!(
+                "{}/{}",
+                e["manager"].as_str().unwrap(),
+                e["operation"].as_str().unwrap()
+            )
+        })
+        .collect()
+}
+
+/// Apply `manifest` for real as the Kix cluster `cluster`.
+async fn apply_service(
+    (client, ar, scope): (&kube::Client, &ApiResource, &Scope),
+    cluster: &str,
+    manifest: &Value,
+) -> Result<super::ApplyResult, ApplyError> {
+    super::apply_resource(
+        client,
+        ar,
+        scope.clone(),
+        &FieldManager::of(cluster),
+        manifest,
+        false,
+        super::Takeover::No,
+    )
+    .await
+}
+
+fn with_port(port: u16) -> Value {
+    let mut spec = web_spec();
+    spec["ports"][0]["port"] = json!(port);
+    service("web", spec)
+}
+
+fn ports(obj: &Value) -> Vec<u64> {
+    obj["spec"]["ports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["port"].as_u64().unwrap())
+        .collect()
+}
+
+/// A new Service that gets a cluster IP is created with a plain create, and
+/// Kix's apply entry then owns what the create set. So a changed port
+/// replaces the old one, and a field the build drops leaves the cluster.
+#[tokio::test]
+async fn a_new_service_is_created_then_applied() {
+    let (api, client, ar, scope) = service_api().await;
+    let on = (&client, &ar, &scope);
+
+    let result = apply_service(on, "lab", &with_port(80)).await.unwrap();
+    assert_eq!(result.action, ApplyAction::Created);
+    assert!(result.applied_hash.is_some());
+    let writes: Vec<String> = api
+        .requests()
+        .into_iter()
+        .filter(|r| !r.starts_with("GET"))
+        .collect();
+    assert_eq!(writes.len(), 3, "{writes:?}");
+    assert!(writes[0].starts_with("POST"), "{writes:?}");
+    assert!(writes[0].contains("fieldManager=kix%2Flab"), "{writes:?}");
+    assert!(!writes[1].contains("fieldManager"), "{writes:?}");
+    assert!(writes[2].contains("fieldManager=kix%2Flab"), "{writes:?}");
+    assert_eq!(
+        managers(&api.object("Service", "web").unwrap()),
+        vec!["kix/lab/Apply"]
+    );
+
+    let mut smaller = with_port(81);
+    smaller["metadata"]["annotations"] = json!({ "example.com/a": "1" });
+    let result = apply_service(on, "lab", &smaller).await.unwrap();
+    assert_eq!(result.action, ApplyAction::Configured);
+    let stored = api.object("Service", "web").unwrap();
+    assert_eq!(ports(&stored), vec![81]);
+    assert_eq!(
+        stored["metadata"]["annotations"],
+        json!({ "example.com/a": "1" })
+    );
+    assert_eq!(managers(&stored), vec!["kix/lab/Apply"]);
+}
+
+/// An API server that makes the create under a name of its own, as vCluster
+/// does, leaves Kix the only owner all the same.
+#[tokio::test]
+async fn a_create_recorded_under_another_name_is_taken_over() {
+    let (api, client, ar, scope) = service_api().await;
+    let on = (&client, &ar, &scope);
+    api.on_create("web", |o| {
+        o["metadata"]["managedFields"][0]["manager"] = json!("vcluster");
+    });
+    apply_service(on, "lab", &with_port(80)).await.unwrap();
+    apply_service(on, "lab", &with_port(81)).await.unwrap();
+    let stored = api.object("Service", "web").unwrap();
+    assert_eq!(managers(&stored), vec!["kix/lab/Apply"]);
+    assert_eq!(ports(&stored), vec![81]);
+}
+
+/// A headless or `ExternalName` Service, a dry run, and a Service that
+/// exists are applied without a create first.
+#[tokio::test]
+async fn other_applies_create_nothing_first() {
+    let (api, client, ar, scope) = service_api().await;
+    let manager = FieldManager::of("lab");
+    let mut headless = web_spec();
+    headless["clusterIP"] = json!("None");
+    let external = json!({ "type": "ExternalName", "externalName": "db.example.com" });
+    for (manifest, dry_run) in [
+        (service("headless", headless), false),
+        (service("external", external), false),
+        (service("web", web_spec()), true),
+    ] {
+        super::apply_resource(
+            &client,
+            &ar,
+            scope.clone(),
+            &manager,
+            &manifest,
+            dry_run,
+            super::Takeover::No,
+        )
+        .await
+        .unwrap();
+    }
+    api.insert(service("old", web_spec()));
+    super::apply_resource(
+        &client,
+        &ar,
+        scope.clone(),
+        &manager,
+        &service("old", web_spec()),
+        false,
+        super::Takeover::No,
+    )
+    .await
+    .unwrap();
+    let writes: Vec<String> = api
+        .requests()
+        .into_iter()
+        .filter(|r| !r.starts_with("GET"))
+        .collect();
+    assert!(writes.iter().all(|r| !r.starts_with("POST")), "{writes:?}");
+    assert_eq!(api.object("Service", "web"), None);
+}
+
+/// A deploy that stopped after its create left a Service Kix never applied.
+/// The next deploy takes it over, also when the build changed since.
+#[tokio::test]
+async fn a_create_without_its_apply_is_finished_by_the_next_deploy() {
+    let (api, client, ar, scope) = service_api().await;
+    let on = (&client, &ar, &scope);
+    // The read of the Service and its create are answered, and nothing after.
+    api.cut_after(2);
+    apply_service(on, "lab", &with_port(80)).await.unwrap_err();
+    api.restore();
+    assert_eq!(
+        managers(&api.object("Service", "web").unwrap()),
+        vec!["kix/lab/Update"]
+    );
+
+    apply_service(on, "lab", &with_port(81)).await.unwrap();
+    let stored = api.object("Service", "web").unwrap();
+    assert_eq!(managers(&stored), vec!["kix/lab/Apply"]);
+    assert_eq!(ports(&stored), vec![81]);
+}
+
+/// When another Kix cluster creates the Service between this deploy's read
+/// and its create, the other cluster's object stays as it is, and the
+/// refusal names that cluster.
+#[tokio::test]
+async fn a_service_another_deploy_created_meanwhile_is_left_to_it() {
+    let (api, client, ar, scope) = service_api().await;
+    let on = (&client, &ar, &scope);
+    apply_service(on, "other", &with_port(80)).await.unwrap();
+    let before = api.object("Service", "web").unwrap();
+
+    let rid = ResourceId::from_value(&before);
+    let handle = crate::cluster::discovery::api_for(&client, &ar, &scope, &rid);
+    let lab = FieldManager::of("lab");
+    super::ssa::create_first(&handle, &with_port(81), &rid, &lab)
+        .await
+        .unwrap();
+    assert_eq!(api.object("Service", "web").unwrap(), before);
+
+    let err = apply_service(on, "lab", &with_port(81)).await.unwrap_err();
+    assert!(
+        matches!(err, ApplyError::KixClusterConflict { .. }),
+        "{err}"
+    );
+    assert!(err.to_string().contains("other"), "{err}");
+}
+
+/// A plan cannot take over what an interrupted deploy created, so when the
+/// build changed since, it says what to do.
+#[tokio::test]
+async fn a_plan_says_how_to_finish_an_interrupted_create() {
+    let (api, client, ar, scope) = service_api().await;
+    api.cut_after(2);
+    apply_service((&client, &ar, &scope), "lab", &with_port(80))
+        .await
+        .unwrap_err();
+    api.restore();
+
+    let mut changed = with_port(80);
+    changed["spec"]["selector"] = json!({ "app": "other" });
+    let plan = async |manifest: Value| {
+        super::apply_resource(
+            &client,
+            &ar,
+            scope.clone(),
+            &FieldManager::of("lab"),
+            &manifest,
+            true,
+            super::Takeover::No,
+        )
+        .await
+    };
+    let err = plan(changed).await.unwrap_err();
+    assert!(matches!(err, ApplyError::CreateUnfinished { .. }), "{err}");
+    assert!(err.to_string().contains("Delete Service"), "{err}");
+    plan(with_port(80)).await.unwrap();
+}
+
+/// A Service Kix applied before gets the same two requests as any object: a
+/// read and an apply.
+#[tokio::test]
+async fn a_service_kix_applied_before_is_only_applied() {
+    let (api, client, ar, scope) = service_api().await;
+    let on = (&client, &ar, &scope);
+    apply_service(on, "lab", &with_port(80)).await.unwrap();
+    let before = api.requests().len();
+    apply_service(on, "lab", &with_port(81)).await.unwrap();
+    let requests = api.requests()[before..].to_vec();
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert!(requests[0].starts_with("GET"), "{requests:?}");
+    assert!(requests[1].starts_with("PATCH"), "{requests:?}");
+}
+
+/// An `Update` entry under Kix's name without fields of `spec` is not a
+/// create's, so Kix leaves it: the migration write keeps a note for an older
+/// Kix under such an entry.
+#[test]
+fn a_note_is_not_taken_for_a_create() {
+    let lab = FieldManager::of("lab");
+    let with_fields = |fields: Value| -> DynamicObject {
+        let mut obj = service("web", web_spec());
+        obj["metadata"]["managedFields"] = json!([
+            { "manager": "kix/lab", "operation": "Update", "apiVersion": "v1",
+              "fieldsType": "FieldsV1", "fieldsV1": fields },
+        ]);
+        serde_json::from_value(obj).unwrap()
+    };
+    let note = with_fields(json!({ "f:metadata": { "f:annotations": {} } }));
+    let created = with_fields(json!({ "f:spec": { "f:selector": {} } }));
+    assert_eq!(super::ssa::create_entry(&note, "kix/lab", &lab), None);
+    assert_eq!(super::ssa::create_entry(&created, "kix/lab", &lab), Some(0));
+}
+
+/// Kubernetes refuses a changed port while another manager owns the old one.
+/// Kix recognises the refusal, which the API server gave on kind, and names
+/// that manager.
+#[test]
+fn a_port_another_manager_owns_is_recognised() {
+    let refusal = |message: &str| {
+        kube::Error::Api(Box::new(
+            kube::core::Status::failure(message, "Invalid").with_code(422),
+        ))
+    };
+    assert!(super::ssa::is_duplicate_port(&refusal(
+        r#"Service "web" is invalid: spec.ports[1].name: Duplicate value: "http""#
+    )));
+    assert!(!super::ssa::is_duplicate_port(&refusal(
+        r#"Service "web" is invalid: spec.ports[0].port: Invalid value: 0"#
+    )));
+
+    let mut obj = service("web", web_spec());
+    let entry = |manager: &str, operation: &str, fields: Value| {
+        json!({ "manager": manager, "operation": operation, "apiVersion": "v1",
+                "fieldsType": "FieldsV1", "fieldsV1": fields })
+    };
+    let ports = json!({ "f:spec": { "f:ports": {} } });
+    let applied = entry("kix/lab", "Apply", ports.clone());
+    let selector = entry("other", "Update", json!({ "f:spec": { "f:selector": {} } }));
+    obj["metadata"]["managedFields"] = json!([applied, selector]);
+    let owner =
+        |obj: &Value| super::ssa::ports_owner(&serde_json::from_value(obj.clone()).unwrap());
+    assert_eq!(owner(&obj), None);
+    obj["metadata"]["managedFields"] =
+        json!([applied, selector, entry("vcluster", "Update", ports)]);
+    assert_eq!(owner(&obj), Some("vcluster".to_string()));
+}
+
+/// When the answer to the create is lost, the client sends it again and the
+/// API server refuses the second one. Kix still takes over what the first
+/// one created.
+#[tokio::test]
+async fn a_create_sent_twice_is_taken_over() {
+    let (api, client, ar, scope) = service_api().await;
+    let on = (&client, &ar, &scope);
+    api.cut_after(2);
+    apply_service(on, "lab", &with_port(80)).await.unwrap_err();
+    api.restore();
+
+    let rid = ResourceId::from_value(&with_port(80));
+    let handle = crate::cluster::discovery::api_for(&client, &ar, &scope, &rid);
+    let lab = FieldManager::of("lab");
+    super::ssa::create_first(&handle, &with_port(80), &rid, &lab)
+        .await
+        .unwrap();
+    let stored = api.object("Service", "web").unwrap();
+    assert_eq!(managers(&stored), vec!["kix/lab/Apply"]);
+}
+
+/// Insert a Service whose create under `creator` Kix has not taken over, and
+/// return its API handle, its id, and the object as Kix read it before
+/// another writer changed it.
+async fn created_and_moved(
+    api: &crate::cluster::fake_api::FakeApi,
+    client: &kube::Client,
+    ar: &ApiResource,
+    scope: &Scope,
+) -> (Api<DynamicObject>, ResourceId, DynamicObject) {
+    let mut left = service("web", web_spec());
+    left["metadata"]["managedFields"] = json!([
+        { "manager": "a-controller", "operation": "Update", "apiVersion": "v1",
+          "fieldsType": "FieldsV1", "fieldsV1": { "f:metadata": { "f:labels": {} } } },
+        { "manager": "vcluster", "operation": "Update", "apiVersion": "v1",
+          "fieldsType": "FieldsV1", "fieldsV1": { "f:spec": { "f:selector": {} } } },
+    ]);
+    api.insert(left.clone());
+    let rid = ResourceId::from_value(&left);
+    let handle = crate::cluster::discovery::api_for(client, ar, scope, &rid);
+    let read = handle.get("web").await.unwrap();
+    api.patch_object("Service", "web", |o| {
+        o["metadata"]["labels"] = json!({ "touched": "yes" });
+    });
+    (handle, rid, read)
+}
+
+/// When the object changed after Kix read it, Kix reads it again and takes
+/// over the create's entry alone. Another writer's entry stays.
+#[tokio::test]
+async fn a_create_is_taken_over_on_an_object_that_moved() {
+    let (api, client, ar, scope) = service_api().await;
+    let (handle, rid, read) = created_and_moved(&api, &client, &ar, &scope).await;
+    let lab = FieldManager::of("lab");
+    super::ssa::own_create(&handle, &rid, read, "vcluster", &lab)
+        .await
+        .unwrap();
+    let stored = api.object("Service", "web").unwrap();
+    assert_eq!(
+        managers(&stored),
+        vec!["a-controller/Update", "kix/lab/Apply"]
+    );
+    assert_eq!(stored["metadata"]["labels"], json!({ "touched": "yes" }));
+}
+
+/// When the object changes each time Kix reads it, the deploy stops and
+/// says so.
+#[tokio::test]
+async fn a_create_that_cannot_be_taken_over_fails_the_apply() {
+    let (api, client, ar, scope) = service_api().await;
+    let (handle, rid, read) = created_and_moved(&api, &client, &ar, &scope).await;
+    for n in 0..super::TAKEOVER_ATTEMPTS {
+        api.after_get("web", move |o| {
+            o["metadata"]["labels"] = json!({ "touched": n.to_string() });
+        });
+    }
+    let lab = FieldManager::of("lab");
+    let err = super::ssa::own_create(&handle, &rid, read, "vcluster", &lab)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ApplyError::CreateNotOwned { .. }), "{err}");
 }
