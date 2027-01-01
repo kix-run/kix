@@ -123,6 +123,11 @@ impl Fetcher {
                 .user_agent(format!("kix/{}", version::running().release()))
                 .connect_timeout(self.timeouts.0)
                 .read_timeout(self.timeouts.1)
+                // Open a connection for each request. The runtime stands still
+                // between requests, so the client would not notice that the
+                // server has closed a kept connection, and asking again on it
+                // would fail without reaching the server.
+                .pool_max_idle_per_host(0)
                 .build()
                 .map_err(|e| FetchError::Unreachable(e.to_string()))?;
             self.runtime = Some((runtime, client));
