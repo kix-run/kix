@@ -91,9 +91,11 @@
 # reconcile Job logs in through that role and writes them. A policy or role
 # that it wrote and that is no longer declared, it deletes. Its log lists
 # the others that are not declared, which it leaves. A secrets engine that
-# already exists is left as it is, and never deleted. People get access through a declared role and policy. With
-# `seal.type = "shamir"` nothing is initialized, no Job runs, and the three
-# options must stay empty.
+# already exists is left as it is, and never deleted. A plan does not list such
+# a deletion: it shows the ConfigMap `<instance>-reconcile` as changed, with the
+# policy or role gone from it. People get access through a declared role and
+# policy. With `seal.type = "shamir"` nothing is initialized, no Job runs, and
+# the three options must stay empty.
 #
 # Replicas follow the cluster's availability level: one at `none`, three
 # from `pod` up (two would lose quorum with either pod). Pods start in order
@@ -551,7 +553,7 @@ in
       example = {
         app-read = ''path "secret/data/app/*" { capabilities = ["read"] }'';
       };
-      description = "ACL policies in HCL, by name, written by the reconcile Job. `root`, `kix-reconcile`, and `kix-backup` are refused. A policy removed here is deleted from OpenBao, and a token that has it loses its rights at once.";
+      description = "ACL policies in HCL, by name, written by the reconcile Job. `root`, `kix-reconcile`, and `kix-backup` are refused. A policy removed here is deleted from OpenBao, and a token that has it loses its rights at once. The plan shows this as a change of the ConfigMap `<instance>-reconcile`, not as a deletion.";
     };
 
     kubernetesAuth.roles = lib.mkOption {
@@ -564,7 +566,7 @@ in
           token_policies = [ "app-read" ];
         };
       };
-      description = "Roles of the Kubernetes auth method at `auth/kubernetes`, by name, as the body of `auth/kubernetes/role/<name>`, written by the reconcile Job. `kix-reconcile` and `kix-backup` are refused. A role removed here is deleted from OpenBao, and nobody can sign in with it. A token that it gave out works until it ends; to stop that too, remove its policy.";
+      description = "Roles of the Kubernetes auth method at `auth/kubernetes`, by name, as the body of `auth/kubernetes/role/<name>`, written by the reconcile Job. `kix-reconcile` and `kix-backup` are refused. A role removed here is deleted from OpenBao, and nobody can sign in with it. A token that it gave out works until it ends; to stop that too, remove its policy. The plan shows this as a change of the ConfigMap `<instance>-reconcile`, not as a deletion.";
     };
 
     secretsEngines = lib.mkOption {
