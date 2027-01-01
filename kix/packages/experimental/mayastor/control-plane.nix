@@ -263,7 +263,10 @@ in
     self.apiRest
     |> kix.service.fromWorkload {
       name = "${name}-api-rest";
-      labels = c.componentLabels "api-rest";
+      # `kubectl mayastor` finds the REST API by the label `app=api-rest`.
+      labels = c.componentLabels "api-rest" // {
+        app = "api-rest";
+      };
     }
     |> scope.mkResource;
 
