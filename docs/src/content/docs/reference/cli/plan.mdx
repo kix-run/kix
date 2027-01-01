@@ -387,8 +387,19 @@ This deploy deletes data: PersistentVolumeClaim/uploads@shop, SGCluster.stackgre
 Proceed with deploy? [y/N]
 ```
 
+The section also lists each adopted Secret or ConfigMap that loses a key, because
+the tool that installed it set the key and the build does not. Such a value can
+exist nowhere else, for example a password that a chart generated once:
+
+```
+This deploy deletes data (1):
+  × Secret/login@shop  Takes the object over and deletes the value of $.data.password, which the build does not set. If there is no other copy, the value is lost.
+```
+
 No extra flag is required to confirm a deploy that deletes data. Review the
-list, and omit `--prune` if you want to keep those objects on the cluster. In
+list, and omit `--prune` if you want to keep the pruned objects on the cluster.
+To keep a key of an adopted object, set it in the build or list it in
+`ownership.cede`. In
 JSON and YAML output from `kix plan`, `packages.summary.deleted_with_data`
 counts the pruned objects with `data.answer: "yes"` unless `data.outcome.fate`
 is `"kept"`.

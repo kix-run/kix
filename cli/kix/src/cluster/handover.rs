@@ -26,8 +26,8 @@
 //! These stay as they are:
 //!
 //! - fields of any other manager, such as an autoscaler or `kubectl edit`
-//! - fields the build cedes (`kix.run/cede-fields`), which stay with the
-//!   installer
+//! - fields the build cedes (`kix.run/cede-fields`), and the status, which
+//!   stay with the installer
 //! - fields an installer wrote through another API version than the build
 //!   uses, because the field paths of two versions can differ
 
@@ -56,9 +56,19 @@ const INSTALLERS: &[&str] = &[
     "kustomize-controller",
     "argocd-controller",
     "kubectl-client-side-apply",
-    // `kubectl apply --server-side`.
-    "kubectl",
 ];
+
+/// Return whether `entry` holds the fields of a tool that installed the
+/// object from a manifest: one of [`INSTALLERS`], or
+/// `kubectl apply --server-side`, which applies as `kubectl`. Other kubectl
+/// commands can write under that name too, with `Update`.
+fn is_installers(entry: &ManagedFieldsEntry) -> bool {
+    entry.subresource.is_none()
+        && entry.manager.as_deref().is_some_and(|m| {
+            INSTALLERS.contains(&m)
+                || (m == "kubectl" && entry.operation.as_deref() == Some("Apply"))
+        })
+}
 
 /// How many times a takeover reads an object again because it changed
 /// between the read and the write.
@@ -108,7 +118,10 @@ pub(crate) fn moves(
     manager: &FieldManager,
 ) -> Option<Moves> {
     let version = manifest.get("apiVersion").and_then(Value::as_str)?;
-    let ceded = apply::ceded_fields(manifest);
+    let mut ceded = apply::ceded_fields(manifest);
+    // A kind without a status subresource keeps its status in the main
+    // entry. A plan shows no status, so the installer keeps it.
+    ceded.push(vec![Seg::Field("status".into())]);
     let is_own = |e: &ManagedFieldsEntry| is_own(e, manager);
     let before = live.metadata.managed_fields.as_deref()?;
     let same_version = |e: &ManagedFieldsEntry| e.api_version.as_deref() == Some(version);
@@ -120,12 +133,7 @@ pub(crate) fn moves(
     let mut entries = Vec::new();
     let mut pending = false;
     for entry in before {
-        let installer = entry.subresource.is_none()
-            && same_version(entry)
-            && entry
-                .manager
-                .as_deref()
-                .is_some_and(|m| INSTALLERS.contains(&m));
+        let installer = is_installers(entry) && same_version(entry);
         if !installer && !is_own(entry) {
             entries.push(entry.clone());
             continue;

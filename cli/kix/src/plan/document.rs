@@ -853,6 +853,19 @@ pub struct RemovedField {
 }
 
 impl Adoption {
+    /// Return the values of a Secret or ConfigMap that the deploy removes.
+    /// Such a value can exist nowhere else, for example a password that a
+    /// chart generated once.
+    pub fn lost_values(&self) -> Vec<&RemovedField> {
+        let holds_values =
+            self.group.is_empty() && matches!(self.kind.as_str(), "Secret" | "ConfigMap");
+        self.removes
+            .iter()
+            .flatten()
+            .filter(|f| holds_values && f.is_value())
+            .collect()
+    }
+
     /// Return the id of the object adopted.
     pub fn resource_id(&self) -> ResourceId {
         ResourceId {
@@ -861,6 +874,18 @@ impl Adoption {
             namespace: self.namespace.clone(),
             name: self.name.clone(),
         }
+    }
+}
+
+impl RemovedField {
+    /// Return whether the field is a key of a Secret or ConfigMap, or all of
+    /// its keys.
+    fn is_value(&self) -> bool {
+        ["$.data", "$.binaryData"].iter().any(|keys| {
+            self.path
+                .strip_prefix(keys)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']))
+        })
     }
 }
 
@@ -1471,6 +1496,17 @@ impl Plan {
             .items()
             .iter()
             .filter(|p| p.deletes_data())
+            .collect()
+    }
+
+    /// Return the adopted objects that lose a value
+    /// ([`Adoption::lost_values`]). Every view of a plan lists these with
+    /// [`Plan::deletes_data`].
+    pub fn loses_values(&self) -> Vec<&Adoption> {
+        self.adopts
+            .items()
+            .iter()
+            .filter(|a| !a.lost_values().is_empty())
             .collect()
     }
 

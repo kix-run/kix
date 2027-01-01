@@ -164,6 +164,44 @@ fn what_only_the_installer_set_goes() {
     );
 }
 
+/// A kind without a status subresource keeps the status in the installer's
+/// main entry. A plan shows no status, so it stays with the installer.
+#[test]
+fn a_status_stays_with_the_installer() {
+    let status = json!({ "f:status": { "f:phase": {} } });
+    let widget = |fields: Value| -> DynamicObject {
+        serde_json::from_value(json!({
+            "apiVersion": "example.com/v1", "kind": "Widget",
+            "metadata": { "name": "w", "managedFields": [
+                entry("helm", "Update", "example.com/v1", fields),
+            ] },
+            "spec": { "size": 1, "old": true },
+            "status": { "phase": "Ready" },
+        }))
+        .unwrap()
+    };
+    let build = json!({
+        "apiVersion": "example.com/v1", "kind": "Widget",
+        "metadata": { "name": "w" }, "spec": { "size": 1 },
+    });
+    let manager = FieldManager::of("prod");
+    let live = widget(json!({
+        "f:spec": { "f:size": {}, "f:old": {} }, "f:status": { "f:phase": {} },
+    }));
+    let moved = moves(&live, &build, &manager).unwrap();
+    assert_eq!(
+        managers(&moved),
+        [("kix/prod", "Apply"), ("helm", "Update")]
+    );
+    assert_eq!(moved.others, status);
+    let before = serde_json::to_value(&live).unwrap();
+    let after = target(&before, &build, &moved);
+    assert_eq!(after["status"], json!({ "phase": "Ready" }));
+    assert_eq!(paths(&removed(&before, &after, &after)), ["$.spec.old"]);
+
+    assert_eq!(moves(&widget(status), &build, &manager), None);
+}
+
 /// A field the build leaves out can have a default in Kubernetes. It is
 /// listed when the default is another value than the installer's, as for a
 /// replica count that no autoscaler holds. A label whose key starts like a
@@ -248,6 +286,17 @@ fn entries_move_only_from_installers_of_the_same_version() {
         )])),
         None
     );
+    // `kubectl` is an installer only as `kubectl apply --server-side`.
+    let kubectl = |operation| {
+        moved(json!([entry(
+            "kubectl",
+            operation,
+            "apps/v1",
+            label("f:a")
+        )]))
+    };
+    assert_eq!(kubectl("Update"), None);
+    assert!(kubectl("Apply").is_some());
     // Only an earlier run that stopped leaves such an entry on an object
     // without Kix's label.
     let own = json!([entry("kix/prod", "Apply", "apps/v1", label("f:a"))]);

@@ -1563,7 +1563,9 @@ deploy` both refuse, naming the objects, a build whose plan leaves one out:
   those fields. A run that stopped between the two writes leaves the fields
   under Kix's manager on an object without Kix's label
   (`handover::interrupted`). The next plan lists them, and a run without a
-  dry run stops instead of removing them.
+  dry run stops instead of removing them. An adopted Secret or ConfigMap that
+  loses a key (`Plan::loses_values`) leads the plan with the prune deletes
+  that delete data.
 
 The result is `CheckedPlan::objects`, which the document carries as
 `objects` (`writes[]`: `kind`, `namespace`, `name`, `store_hash`,

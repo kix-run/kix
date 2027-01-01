@@ -123,7 +123,8 @@ Set `KIX_TUI_HEIGHT` to a number of rows to cap the live view of
    Under `--on-error stop`, a plan with a refused write
    or a refused prune delete stops the deploy here, before anything is
    applied. With `--offline` the plan is not sent to the cluster. When
-   pruning will delete or may delete stored data, the plan starts with a
+   pruning will delete or may delete stored data, or an adopted Secret or
+   ConfigMap loses a key, the plan starts with a
    `This deploy deletes data` section; see
    [Data deleted by pruning](/docs/reference/cli/plan/#data-deleted-by-pruning).
 5. Repeats any resources from `This deploy deletes data` right before the

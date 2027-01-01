@@ -55,31 +55,55 @@ fn data_loss_detail(p: &PruneEntry) -> String {
     }
 }
 
-/// Render the prune deletes that delete data, or may
-/// ([`Plan::deletes_data`]). Every text view of a plan starts with this
-/// section, so a reader who stops early still sees it. Empty when there
-/// are none.
+/// Return each object that loses data in the run, with what happens to the
+/// data in a sentence: the prune deletes that delete data, or may
+/// ([`Plan::deletes_data`]), then the adopted objects that lose a value
+/// ([`Plan::loses_values`]).
+fn data_losses(plan: &Plan, form: Form) -> Vec<(String, String)> {
+    let deletes = plan.deletes_data();
+    let deleted = deletes
+        .iter()
+        .map(|p| (p.resource.clone(), data_loss_detail(p)));
+    let adopted = plan.loses_values().into_iter().map(|a| {
+        let lost = a.lost_values();
+        let paths: Vec<String> = lost
+            .iter()
+            .map(|f| form.code(&kix::text::printable(&f.path)))
+            .collect();
+        let (value, lost) = if lost.len() == 1 {
+            ("value", "the value is lost")
+        } else {
+            ("values", "the values are lost")
+        };
+        let object = kix::text::printable(&a.resource_id().to_string());
+        let detail = format!(
+            "Takes the object over and deletes the {value} of {}, which the build does not set. If there is no other copy, {lost}.",
+            paths.join(", ")
+        );
+        (object, detail)
+    });
+    deleted.chain(adopted).collect()
+}
+
+/// Render the objects that lose data in the run ([`data_losses`]). Every
+/// text view of a plan starts with this section, so a reader who stops
+/// early still sees it. Empty when there are none.
 pub fn render_data_loss(plan: &Plan) -> String {
     written(|out| {
-        let deletes = plan.deletes_data();
-        if deletes.is_empty() {
+        let losses = data_losses(plan, Form::Text);
+        if losses.is_empty() {
             return Ok(());
         }
         writeln!(
             out,
             "{} ({}):",
             output::bold(&output::red("This deploy deletes data")),
-            deletes.len()
+            losses.len()
         )?;
-        let width = deletes.iter().map(|p| p.resource.len()).max().unwrap_or(0);
-        for p in deletes {
-            writeln!(
-                out,
-                "  {} {:width$}  {}",
-                output::red("×"),
-                p.resource,
-                data_loss_detail(p),
-            )?;
+        let width = losses.iter().map(|(object, _)| object.len()).max();
+        let width = width.unwrap_or(0);
+        for (object, detail) in &losses {
+            writeln!(out, "  {} {object:width$}  {detail}", output::red("×"))?;
         }
         Ok(())
     })
@@ -88,33 +112,33 @@ pub fn render_data_loss(plan: &Plan) -> String {
 /// Render the section [`render_data_loss`] prints, in Markdown.
 pub fn render_data_loss_markdown(plan: &Plan) -> String {
     written(|out| {
-        let deletes = plan.deletes_data();
-        if deletes.is_empty() {
+        let losses = data_losses(plan, Form::Markdown);
+        if losses.is_empty() {
             return Ok(());
         }
         writeln!(
             out,
             "#### :warning: This deploy deletes data ({})",
-            deletes.len()
+            losses.len()
         )?;
         writeln!(out)?;
-        for p in deletes {
-            writeln!(out, "- `{}`: {}", p.resource, data_loss_detail(p))?;
+        for (object, detail) in &losses {
+            writeln!(out, "- `{object}`: {detail}")?;
         }
         writeln!(out)
     })
 }
 
 /// Return the line a deploy or rollback prints right before it asks to go
-/// on, or logs when it does not ask: the objects whose delete deletes data
-/// ([`Plan::deletes_data`]). `noun` names the run, such as "deploy".
-/// `None` when no delete does.
+/// on, or logs when it does not ask: the objects that lose data
+/// ([`data_losses`]). `noun` names the run, such as "deploy". `None` when
+/// none does.
 pub fn data_loss_reminder(plan: &Plan, noun: &str) -> Option<String> {
-    let deletes = plan.deletes_data();
-    if deletes.is_empty() {
+    let losses = data_losses(plan, Form::Text);
+    if losses.is_empty() {
         return None;
     }
-    let names: Vec<&str> = deletes.iter().map(|p| p.resource.as_str()).collect();
+    let names: Vec<String> = losses.into_iter().map(|(object, _)| object).collect();
     Some(format!("This {noun} deletes data: {}.", names.join(", ")))
 }
 
@@ -658,6 +682,7 @@ fn write_adopts(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
         .iter()
         .map(|a| {
             let removes = a.removes.iter().flatten();
+            let lost = a.lost_values();
             Entry::new(&kix::text::printable(&a.resource_id().to_string()), by(a)).with_notes(
                 removes.map(|f| {
                     let code = |text: &String| form.code(&kix::text::printable(text)).to_string();
@@ -665,6 +690,8 @@ fn write_adopts(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
                     let path = code(&f.path);
                     let what = if f.defaulted {
                         format!("resets {path} to the Kubernetes default")
+                    } else if lost.contains(&f) {
+                        format!("deletes the value of {path}")
                     } else {
                         format!("removes {path}")
                     };
@@ -1932,6 +1959,55 @@ mod tests {
         plan.prune = Checked::found(Vec::new());
         assert!(render_data_loss(&plan).is_empty());
         assert!(data_loss_reminder(&plan, "deploy").is_none());
+    }
+
+    /// A value that only the old tool set can exist nowhere else, so a
+    /// takeover that deletes one leads the plan. A label, a field that gets
+    /// a default, and a `data` field of another kind do not.
+    #[test]
+    fn a_takeover_that_loses_values_leads_the_plan() {
+        let adopting = |kind: &str, fields: &[(&str, bool)]| {
+            let mut plan = plan_with(Vec::new());
+            let field = |(path, defaulted): &(&str, bool)| kix::plan::document::RemovedField {
+                path: path.to_string(),
+                managers: vec!["helm".into()],
+                defaulted: *defaulted,
+            };
+            plan.adopts = Checked::found(vec![Adoption {
+                kind: kind.into(),
+                namespace: "app".into(),
+                name: "login".into(),
+                group: String::new(),
+                uid: "u-1".into(),
+                managers: vec!["helm".into()],
+                removes: Some(fields.iter().map(field).collect()),
+            }]);
+            plan
+        };
+        let plan = adopting(
+            "Secret",
+            &[("$.data.password", false), ("$.metadata.labels.old", false)],
+        );
+        assert_eq!(
+            render_data_loss(&plan),
+            "This deploy deletes data (1):\n  \
+             × Secret/login@app  Takes the object over and deletes the value of \
+             $.data.password, which the build does not set. If there is no other copy, \
+             the value is lost.\n"
+        );
+        assert!(render_data_loss_markdown(&plan).contains("`$.data.password`"));
+        assert_eq!(
+            data_loss_reminder(&plan, "deploy").as_deref(),
+            Some("This deploy deletes data: Secret/login@app.")
+        );
+        let whole = adopting("ConfigMap", &[("$.data", false), ("$.binaryData.a", false)]);
+        assert!(render_data_loss(&whole).contains("the values of $.data, $.binaryData.a,"));
+        for plan in [
+            adopting("Secret", &[("$.metadata.labels.data", false)]),
+            adopting("Widget", &[("$.data.size", false)]),
+        ] {
+            assert!(render_data_loss(&plan).is_empty());
+        }
     }
 
     #[test]

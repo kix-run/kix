@@ -80,7 +80,7 @@ When the diff and conflicting fields are expected, deploy with
 
 The flag tells server-side apply to transfer conflicting fields in the Kix
 manifest to the Kix cluster's field manager, `kix/<cluster>`. The deploy also removes each field that
-`kubectl apply` set and the Kix manifest leaves out. The plan lists these fields under **Adopts**.
+`kubectl apply` set and the Kix manifest leaves out. The plan lists these fields under **Adopts**. If one is a key of a Secret or ConfigMap, the plan starts with that object, under **This deploy deletes data**. Copy the value first if you have no other copy.
 Fields that any other manager set, such as `kubectl edit` or an autoscaler, stay with that manager.
 
 Check the result and save its field ownership:
