@@ -227,8 +227,8 @@ in
     || throw "vcluster: two namespaces give ClusterRoles ${builtins.toJSON names}";
 
   # Locked and refused paths beyond setOwner: the kubeconfig Secret's name,
-  # the cluster domain, a list-valued refusal, and the API server's flags. The same paths at their defaults build (the controls
-  # are the other tests).
+  # the cluster domain, a list-valued refusal, and the API server's flags.
+  # The same paths at their defaults build (the controls are the other tests).
   vcluster-settings-refuses-owned-paths =
     evalFails (vclusterCluster {
       config.settings.exportKubeConfig.secret.name = "other";

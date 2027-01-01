@@ -141,27 +141,47 @@ in
 
     # vCluster puts every namespace's pods in one host namespace, and copies a
     # budget's selector as it is. Budgets with the same selector then count
-    # each other's pods, and Kubernetes evicts no pod that has two.
+    # each other's pods, and one with an empty selector counts every pod.
+    # Kubernetes evicts no pod that has two budgets.
     hooks.clusterProcessors.vcluster-disruption-budgets =
       ctx:
       let
         budgets = builtins.filter (m: m.kind or null == "PodDisruptionBudget") (
           map (r: r.rawManifest or { }) ctx.resources
         );
+        # An absent selector covers no pod, an empty one every pod.
+        coversAll =
+          m:
+          let
+            selector = m.spec.selector or null;
+          in
+          selector != null
+          && (selector.matchLabels or { }) == { }
+          && (selector.matchExpressions or [ ]) == [ ];
+        split = builtins.partition coversAll budgets;
         shared = builtins.filter (same: builtins.length same > 1) (
-          builtins.attrValues (builtins.groupBy (m: builtins.toJSON (m.spec.selector or null)) budgets)
+          builtins.attrValues (builtins.groupBy (m: builtins.toJSON (m.spec.selector or null)) split.wrong)
         );
       in
       {
-        warnings = map (same: {
-          rule = "library.disruptionBudgetsShareSelector";
-          message =
-            "PodDisruptionBudgets ${
-              lib.concatMapStringsSep ", " (m: "${m.metadata.namespace}/${m.metadata.name}") same
-            } have the same selector. On the host cluster, each of their pods then has more than "
-            + "one budget, and Kubernetes refuses to evict it, so no node drain ends. Give the "
-            + "instances different names.";
-        }) shared;
+        warnings =
+          map (m: {
+            rule = "library.disruptionBudgetsShareSelector";
+            message =
+              "PodDisruptionBudget ${m.metadata.namespace}/${m.metadata.name} has an empty selector. On the "
+              + "host cluster it covers every pod of the virtual cluster, in every namespace. A pod that has "
+              + "a budget of its own then has two, and Kubernetes refuses to evict it, so no node drain "
+              + "ends. Give the budget the labels of the pods it is for.";
+          }) split.right
+          ++ map (same: {
+            rule = "library.disruptionBudgetsShareSelector";
+            message =
+              "PodDisruptionBudgets ${
+                lib.concatMapStringsSep ", " (m: "${m.metadata.namespace}/${m.metadata.name}") same
+              } have the same selector. On the host cluster, each of their pods then has more than "
+              + "one budget, and Kubernetes refuses to evict it, so no node drain ends. Give the "
+              + "instances different names.";
+          }) shared;
       };
 
     hooks.clusterProcessors.vcluster-network-policy = _: {

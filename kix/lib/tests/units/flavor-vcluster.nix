@@ -141,4 +141,49 @@ in
       warns = name: builtins.elem "library.disruptionBudgetsShareSelector" (rulesWith name);
     in
     (warns "web" && !(warns "site")) || throw "rules: ${builtins.toJSON (rulesWith "web")}";
+
+  # An empty selector covers every pod, and on the host those of every
+  # namespace. An absent one covers none.
+  flavor-vcluster-warns-about-a-budget-for-every-pod =
+    let
+      warns =
+        spec:
+        builtins.elem "library.disruptionBudgetsShareSelector" (
+          map (w: w.rule)
+            (clusterWith { } {
+              meta.version = "test";
+              build =
+                { self, scope, ... }:
+                {
+                  pods = scope.createdPods { labels.app = "web"; };
+                  budget = scope.mkResource {
+                    apiVersion = "policy/v1";
+                    kind = "PodDisruptionBudget";
+                    name = "everything";
+                    spec = {
+                      minAvailable = 1;
+                    }
+                    // spec;
+                  };
+                  root = self.budget;
+                };
+            }).diagnostics.warnings
+        );
+    in
+    (
+      warns { selector = { }; }
+      && warns { selector.matchLabels = { }; }
+      && !(warns { selector.matchLabels.app = "web"; })
+      && !(warns { })
+    )
+    || throw "an empty selector, its long form, labels, none: ${
+      builtins.toJSON (
+        map warns [
+          { selector = { }; }
+          { selector.matchLabels = { }; }
+          { selector.matchLabels.app = "web"; }
+          { }
+        ]
+      )
+    }";
 }
