@@ -2535,6 +2535,10 @@ in
         });
       one = plain { instances = 1; };
       two = plain { instances = 2; };
+      ownWalVolume = plain {
+        instances = 2;
+        extraSpec.walStorage.size = "10Gi";
+      };
       backedUp = rulesOf (backups {
         modules = [ withPrometheus ];
       });
@@ -2562,6 +2566,9 @@ in
       && hasAll replication two
       && hasNone backupRules two
       && hasAll backupRules backedUp
+      # The databases take room from WAL only where they share its volume.
+      && lib.hasInfix "cnpg_pg_database_size_bytes" two.CNPGReplicationSlotFillingVolume.expr
+      && lib.hasSuffix " > 5368709120" ownWalVolume.CNPGReplicationSlotFillingVolume.expr
       &&
         rulesOf (cnpg {
           database = null;
