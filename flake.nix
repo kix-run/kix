@@ -168,10 +168,12 @@
             touch $out
           '';
       });
-      # Which starts of the openbao package's pod 0 may initialize a cluster.
-      openbaoStart = lib.genAttrs systems (system: {
-        openbao-start = inputs.nixpkgs.legacyPackages.${system}.runCommand "openbao-start" { } ''
+      # Which starts of the openbao package's pod 0 may initialize a cluster, and
+      # what its reconcile Job deletes.
+      openbaoScripts = lib.genAttrs systems (system: {
+        openbao-scripts = inputs.nixpkgs.legacyPackages.${system}.runCommand "openbao-scripts" { } ''
           sh ${./kix/packages/experimental/openbao/start-test.sh} ${./kix/packages/experimental/openbao/start.sh}
+          sh ${./kix/packages/experimental/openbao/reconcile-test.sh} ${./kix/packages/experimental/openbao/reconcile.sh}
           touch $out
         '';
       });
@@ -435,7 +437,7 @@
         system: clusterChecks:
         clusterChecks
         // (libTests.${system} or { })
-        // (openbaoStart.${system} or { })
+        // (openbaoScripts.${system} or { })
         // (clickhouseSwap.${system} or { })
         // (postgresSwap.${system} or { })
         // (gatewaySwap.${system} or { })

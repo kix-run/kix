@@ -142,10 +142,10 @@ rec {
     }:
     lib.concatStringsSep "\n" (
       [
-        "# Write every declared policy, this one included, and list them for the drift report."
-        ''path "sys/policies/acl/*" { capabilities = ["create", "update", "list"] }''
-        "# Write every declared Kubernetes auth role, and list them for the drift report."
-        ''path "auth/kubernetes/role/*" { capabilities = ["create", "update", "list"] }''
+        "# Write every declared policy, this one included, and delete those that are no longer declared."
+        ''path "sys/policies/acl/*" { capabilities = ["create", "read", "update", "delete", "list"] }''
+        "# The same for the Kubernetes auth roles."
+        ''path "auth/kubernetes/role/*" { capabilities = ["create", "update", "delete", "list"] }''
       ]
       ++ lib.optional (enginePaths != [ ]) "# Read and enable each declared secrets engine."
       ++ map (p: ''path "sys/mounts/${p}" { capabilities = ["create", "read", "update"] }'') enginePaths

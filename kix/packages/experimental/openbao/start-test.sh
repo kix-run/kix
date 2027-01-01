@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs start.sh with stand-ins for `bao` and `wget`, and checks which starts
-# load the initialize stanza. The flake check `openbao-start` runs it.
+# load the initialize stanza. The flake check `openbao-scripts` runs it.
 #
 # usage: start-test.sh <start.sh>
 set -eu
