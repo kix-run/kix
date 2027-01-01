@@ -67,3 +67,17 @@ if roles=$(bao list -format=json auth/kubernetes/role | tr -d '[]",'); then
 else
   echo "reconcile: could not list Kubernetes auth roles" >&2
 fi
+
+# A change of the unseal key. OpenBao encrypts its stored keys with the
+# current key when a pod becomes the leader, and only if it has a recovery
+# key. Without these two steps the previous key must never be removed.
+if [ -n "$PREVIOUS_KEY_ID" ]; then
+  # A standby keeps saying that there is no recovery key until it restarts.
+  leader=$(bao read -field=leader_address sys/leader)
+  if [ "$(bao read -address="$leader" -field=n sys/seal-status)" = "0" ]; then
+    echo "reconcile: OpenBao has no recovery key, so it still needs the previous unseal key \"$PREVIOUS_KEY_ID\". Keep previousUnsealKey. Make the recovery key as the package's notes say (\"Recovery key\"), then delete the Job $INSTANCE-reconcile and deploy again." >&2
+    exit 1
+  fi
+  bao operator step-down -address="$leader"
+  echo "reconcile: a new leader encrypts the stored keys with the current unseal key. previousUnsealKey can go with the next deploy."
+fi

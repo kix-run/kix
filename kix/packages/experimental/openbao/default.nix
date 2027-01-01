@@ -20,6 +20,9 @@
 #                              raw, hex (64 characters), or base64 (44, or
 #                              43 unpadded URL-safe), with no trailing
 #                              newline (`openssl rand -hex 32 | tr -d '\n'`).
+#   previousUnsealKey (optional)
+#                              the key before `unsealKey`, in the same form,
+#                              while the key changes; see "Key change".
 #   backupBucket (optional)    the `s3Bucket` contract, such as a
 #                              garage-bucket instance. Raft snapshots go
 #                              there; see "Backup".
@@ -83,7 +86,7 @@
 # first start (OpenBao's declarative self-initialization). It enables
 # Kubernetes auth and creates the policy and role `kix-reconcile`, bound
 # only to the reconcile Job's ServiceAccount. The root token is revoked
-# after that and no recovery keys exist. On every change to `policies`,
+# after that, and a person makes the recovery key (see below). On every change to `policies`,
 # `kubernetesAuth.roles`, or `secretsEngines`, the reconcile Job logs in
 # through that role and writes them. It creates and updates and never
 # deletes; its log lists the policies and roles OpenBao holds that are not
@@ -105,6 +108,41 @@
 # the StatefulSet makes only after pod 0 was ready. If it exists, pod 0
 # joins its peers. If the API server does not answer, pod 0 stops and starts
 # again.
+#
+# Recovery key. OpenBao makes none when it initializes itself. Make it right
+# after the first deploy, once, and keep it outside the cluster. Without it,
+# OpenBao runs, restarts, takes backups, and restores them as usual. Two
+# things are not possible: a change of the unseal key, which then stops after
+# its first deploy, and a new root token (`bao operator generate-root`), the
+# way back in when a policy or role locks everybody out.
+#
+# OpenBao hands the key out only once. Let it encrypt the key to a person's
+# GPG key, so that the key is never on a screen or in a log:
+#
+#   kubectl -n <namespace> create token <instance>-reconcile |
+#     kubectl -n <namespace> exec -i <instance>-0 -- sh -c 'export BAO_ADDR=https://127.0.0.1:8200
+#       BAO_TOKEN=$(bao write -field=token auth/kubernetes/login role=kix-reconcile jwt=-) && export BAO_TOKEN &&
+#       bao write -f -field=keys_base64 sys/rotate/recovery/init secret_shares=1 secret_threshold=1 pgp_keys="$0" |
+#       tr -d "[]"' "$(gpg --export <person> | base64 -w0)" > recovery-key
+#
+# Only that person can read it, with `base64 -d recovery-key | gpg -d`, which
+# prints it in hexadecimal. Try that before you rely on it. Without
+# `pgp_keys="$0"`, OpenBao hands out the key itself, in base64.
+#
+# Key change. It takes two deploys, and needs the recovery key:
+#
+#   1. Name the old key as `deps.previousUnsealKey` and its name as
+#      `seal.previousKeyId`. Give `unsealKey` the new key and `seal.keyId` a
+#      new name. Deploy. The pods restart one at a time. Then the reconcile
+#      Job hands over leadership, and the new leader encrypts the stored keys
+#      with the new key. Without a recovery key OpenBao would not do so: the
+#      Job then fails, and its log says what to do.
+#   2. When that deploy is complete, remove both settings and deploy.
+#
+# If a pod stays sealed after step 2, put the two settings back. The other
+# pods go on, because the StatefulSet waits for that one. Backups from before
+# the change still need the old key, so keep it as long as you keep them. To
+# restore one, set it as in step 1.
 #
 # Backup. With a `backupBucket`, the CronJob `<instance>-backup` writes a
 # Raft snapshot to the bucket on `backup.schedule`, every six hours by
@@ -193,9 +231,9 @@
 #     start again. The volume holds no secrets, because nobody could sign in
 #     yet. The pod's status says so too. A missing ServiceAccount token does
 #     not lead here: the pod stops before it writes.
-#   - The static key cannot be rotated. A changed `unsealKey` value
-#     restarts the pods, and they cannot unseal the existing data until the
-#     old value is restored.
+#   - A new `unsealKey` value under the old `seal.keyId` restarts the pods,
+#     and they cannot unseal the existing data until the old value is back.
+#     The build cannot see it. Change the key as "Key change" says.
 #
 # Metrics: with a prometheus dependency and `metrics.enabled`, each pod
 # opens a second listener on TCP 8202 that serves only `/v1/sys/metrics`,
@@ -334,6 +372,10 @@ in
         message = "seal.type is \"shamir\", and policies, kubernetesAuth.roles, or secretsEngines declare ${show declared}. They are applied by a Job that logs in through the role self-initialization creates, and self-initialization needs the static seal. Remove them and configure OpenBao through its API, or set seal.type = \"static\".";
       }
       {
+        assertion = config.seal.previousKeyId == null || config.seal.previousKeyId != config.seal.keyId;
+        message = "seal.previousKeyId and seal.keyId are both \"${config.seal.keyId}\", so OpenBao cannot tell the two keys apart. Give the new key a new seal.keyId.";
+      }
+      {
         assertion = bad validName policyNames == [ ];
         message = "policies has the names ${show (bad validName policyNames)}; a name starts with a letter or digit and holds only letters, digits, '_', '.', and '-'.";
       }
@@ -416,7 +458,13 @@ in
       keyId = lib.mkOption {
         type = lib.types.strMatching "[A-Za-z0-9_.-]+";
         default = "1";
-        description = "Identifier OpenBao records with data sealed by the static key (`current_key_id`). The package does not rotate keys: a changed `unsealKey` value leaves restarted pods unable to unseal until the old value is restored.";
+        description = "Name of the key in `unsealKey`, which OpenBao records with what the key encrypts (`current_key_id`). Give every new key a new name. A new value under the old name leaves restarted pods sealed until the old value is back.";
+      };
+      previousKeyId = lib.mkOption {
+        type = lib.types.nullOr (lib.types.strMatching "[A-Za-z0-9_.-]+");
+        default = null;
+        example = "1";
+        description = "Name of the key in `previousUnsealKey` (`previous_key_id`): the `keyId` it had. Set it only while the key changes, or to restore a backup from the time of that key.";
       };
     };
 

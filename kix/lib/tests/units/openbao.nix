@@ -180,6 +180,19 @@ let
     ];
   };
 
+  # The key before `unsealKey`, as the instance's `previousUnsealKey`.
+  withPreviousKey =
+    { ref, ... }:
+    {
+      instances.secrets = {
+        openbao.deps.previousUnsealKey = ref.secrets.old-unseal;
+        old-unseal = {
+          package = secretPackage;
+          config.stringData.key = "fedcba9876543210fedcba9876543210";
+        };
+      };
+    };
+
   initOf = c: builtins.fromJSON (find c "ConfigMap" "openbao-init").data."init.json";
   bootstrapRequests =
     c: lib.foldl' (acc: r: acc // r) { } (builtins.head (initOf c).initialize).kix-bootstrap.request;
@@ -211,7 +224,11 @@ let
     }).assertions;
   defaultConfig = {
     image.tag = "2.7.1";
-    seal.type = "static";
+    seal = {
+      type = "static";
+      keyId = "1";
+      previousKeyId = null;
+    };
     policies = { };
     kubernetesAuth.roles = { };
     secretsEngines = { };
@@ -252,8 +269,8 @@ in
     )
     || throw "openbao reconcile role: ${builtins.toJSON data}, Job SA ${jobSa}";
 
-  # The reconcile policy grants the policy and role paths and one mount path
-  # per declared engine, in self-initialization and in the Job's ConfigMap.
+  # The reconcile policy grants the policy and role paths, one mount path per
+  # declared engine, and the recovery key's first making, in self-initialization and in the Job's ConfigMap.
   openbao-reconcile-policy-paths =
     let
       expected = [
@@ -261,6 +278,7 @@ in
         "auth/kubernetes/role/*"
         "sys/mounts/pki"
         "sys/mounts/secret"
+        "sys/rotate/recovery/init"
       ];
       init = pathsOf (bootstrapRequests cluster).reconcile-policy.data.policy;
       job = pathsOf (find cluster "ConfigMap" "openbao-reconcile").data."reconcile.hcl";
@@ -706,6 +724,75 @@ in
       };
     in
     lib.all lib.id (builtins.attrValues got) || throw "openbao backup: ${builtins.toJSON got}";
+
+  # While the key changes, the server reads both keys under their names, a
+  # changed previous key restarts the pods, and the reconcile Job may hand
+  # over leadership. Without a change, none of that renders.
+  openbao-key-change =
+    let
+      c = clusterWith {
+        config = lib.recursiveUpdate declared {
+          seal = {
+            keyId = "2";
+            previousKeyId = "1";
+          };
+        };
+        modules = [ withPreviousKey ];
+      };
+      template = (find c "StatefulSet" "openbao").spec.template;
+      mounts = map (m: m.mountPath) (containerOf c).volumeMounts;
+      envOf =
+        cl:
+        lib.listToAttrs (
+          map (e: lib.nameValuePair e.name (e.value or null))
+            (builtins.head (find cl "Job" "openbao-reconcile").spec.template.spec.containers).env
+        );
+      policyOf = cl: pathsOf (find cl "ConfigMap" "openbao-reconcile").data."reconcile.hcl";
+      got = {
+        seal =
+          (serverConfigOf c).seal.static == {
+            current_key_id = "2";
+            current_key = "file:///openbao/unseal/key";
+            previous_key_id = "1";
+            previous_key = "file:///openbao/previous-unseal/key";
+          };
+        mounted = builtins.elem "/openbao/previous-unseal" mounts;
+        restarts = lib.any (lib.hasInfix "previousUnsealKey") (
+          builtins.attrNames template.metadata.annotations
+        );
+        job = (envOf c).PREVIOUS_KEY_ID == "1" && builtins.elem "sys/step-down" (policyOf c);
+        absent =
+          (envOf cluster).PREVIOUS_KEY_ID == ""
+          && !(builtins.elem "sys/step-down" (policyOf cluster))
+          && !((serverConfigOf cluster).seal.static ? previous_key);
+      };
+    in
+    lib.all lib.id (builtins.attrValues got) || throw "openbao key change: ${builtins.toJSON got}";
+
+  # Both halves of a key change or neither, no shamir seal, and two
+  # different names. Each refusal builds a cluster with one fault.
+  openbao-key-change-refusals =
+    let
+      fails =
+        seal: modules:
+        evalFails (clusterWith {
+          config = { inherit seal; };
+          inherit modules;
+        });
+      change = {
+        keyId = "2";
+        previousKeyId = "1";
+      };
+    in
+    !(fails change [ withPreviousKey ])
+    && fails change [ ]
+    && fails { } [ withPreviousKey ]
+    && fails (change // { type = "shamir"; }) [ withPreviousKey ]
+    && refusedOnlyBy {
+      seal = change // {
+        keyId = "1";
+      };
+    } "cannot tell the two keys apart";
 
   # The refusals around the backup: the two names the package writes, the
   # shamir seal, and a key that may not do both. The last three build a
