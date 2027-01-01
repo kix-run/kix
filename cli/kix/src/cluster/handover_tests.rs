@@ -226,6 +226,7 @@ fn a_field_that_gets_its_default_again_is_listed() {
         path: path.into(),
         managers: vec!["helm".into()],
         defaulted,
+        loses_data: false,
     };
     assert_eq!(
         removed(&live, &target, &result),
@@ -235,6 +236,39 @@ fn a_field_that_gets_its_default_again_is_listed() {
             field("$.spec.replicas", true),
         ]
     );
+}
+
+/// The keys of a Secret or ConfigMap are data that a takeover deletes. A
+/// label, a `data` field of another kind, and a path that starts like one
+/// are not.
+#[test]
+fn a_key_of_a_secret_or_config_map_is_data() {
+    let lost = |api: &str, kind: &str| -> Vec<String> {
+        let live = json!({
+            "apiVersion": api, "kind": kind,
+            "metadata": { "labels": { "data": "x" }, "managedFields": [
+                entry("helm", "Update", api, json!({
+                    "f:metadata": { "f:labels": { "f:data": {} } },
+                    "f:data": { "f:tls.key": {} }, "f:binaryData": { "f:b": {} }, "f:dataOld": {},
+                })),
+            ] },
+            "data": { "tls.key": "a", "kept": "b" }, "binaryData": { "b": "c" }, "dataOld": "d",
+        });
+        let build = json!({
+            "apiVersion": api, "kind": kind, "metadata": {}, "data": { "kept": "b" },
+        });
+        let fields = removed(&live, &build, &build);
+        assert_eq!(fields.len(), 4, "{fields:?}");
+        let data = fields.into_iter().filter(|f| f.loses_data);
+        data.map(|f| f.path).collect()
+    };
+    for kind in ["Secret", "ConfigMap"] {
+        let paths = lost("v1", kind);
+        assert_eq!(paths.len(), 2, "{paths:?}");
+        assert!(paths[0].starts_with("$.binaryData") && paths[1].starts_with("$.data"));
+    }
+    assert!(lost("example.com/v1", "Secret").is_empty());
+    assert!(lost("v1", "Service").is_empty());
 }
 
 /// A field the build cedes stays with the installer, and so does its value.

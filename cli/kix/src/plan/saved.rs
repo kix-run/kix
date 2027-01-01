@@ -1316,6 +1316,7 @@ mod tests {
                     path: path.to_string(),
                     managers: vec!["helm".into()],
                     defaulted: false,
+                    loses_data: false,
                 };
                 paths.iter().map(field).collect()
             });

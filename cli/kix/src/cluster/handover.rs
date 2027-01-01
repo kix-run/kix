@@ -558,6 +558,7 @@ pub(crate) fn removed(live: &Value, target: &Value, result: &Value) -> Vec<Remov
                 managers = holding(&|h| is_within(h, &d.path) || is_within(&d.path, h));
             }
             Some(RemovedField {
+                loses_data: !defaulted && holds_data(live, &d.path),
                 managers: managers.into_iter().map(str::to_string).collect(),
                 path: d.path,
                 defaulted,
@@ -566,6 +567,19 @@ pub(crate) fn removed(live: &Value, target: &Value, result: &Value) -> Vec<Remov
         .collect();
     out.sort();
     out
+}
+
+/// Return whether the diff path `path` of `live` is a key of a Secret or
+/// ConfigMap, or all of its keys.
+fn holds_data(live: &Value, path: &str) -> bool {
+    live.get("apiVersion").and_then(Value::as_str) == Some("v1")
+        && matches!(
+            live.get("kind").and_then(Value::as_str),
+            Some("Secret" | "ConfigMap")
+        )
+        && ["$.data", "$.binaryData"]
+            .iter()
+            .any(|keys| is_within(path, keys))
 }
 
 /// Return whether the diff path `path` is `outer` or lies inside it.

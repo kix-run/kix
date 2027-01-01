@@ -690,8 +690,8 @@ pub struct Summary {
     #[serde(default)]
     pub replaced: usize,
     /// How many objects the prune deletes that hold data whose data goes
-    /// with them ([`Plan::deletes_data`]). Zero when the plan did not judge
-    /// the prune.
+    /// with them ([`Plan::deletes_data`]), and how many adopted objects lose
+    /// data ([`Plan::loses_values`]). Zero when the plan judged neither.
     #[serde(default)]
     pub deleted_with_data: usize,
 }
@@ -850,19 +850,22 @@ pub struct RemovedField {
     /// another value than the live one. Left out when the field is gone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub defaulted: bool,
+    /// Whether the field holds data that the deploy deletes: a key of a
+    /// Secret or ConfigMap, or all of its keys. Such a value can exist
+    /// nowhere else, for example a password that a chart generated once.
+    /// Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loses_data: bool,
 }
 
 impl Adoption {
-    /// Return the values of a Secret or ConfigMap that the deploy removes.
-    /// Such a value can exist nowhere else, for example a password that a
-    /// chart generated once.
+    /// Return the removed fields whose value the deploy deletes
+    /// ([`RemovedField::loses_data`]).
     pub fn lost_values(&self) -> Vec<&RemovedField> {
-        let holds_values =
-            self.group.is_empty() && matches!(self.kind.as_str(), "Secret" | "ConfigMap");
         self.removes
             .iter()
             .flatten()
-            .filter(|f| holds_values && f.is_value())
+            .filter(|f| f.loses_data)
             .collect()
     }
 
@@ -874,18 +877,6 @@ impl Adoption {
             namespace: self.namespace.clone(),
             name: self.name.clone(),
         }
-    }
-}
-
-impl RemovedField {
-    /// Return whether the field is a key of a Secret or ConfigMap, or all of
-    /// its keys.
-    fn is_value(&self) -> bool {
-        ["$.data", "$.binaryData"].iter().any(|keys| {
-            self.path
-                .strip_prefix(keys)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']))
-        })
     }
 }
 
@@ -1510,13 +1501,15 @@ impl Plan {
             .collect()
     }
 
-    /// Set `summary.deleted_with_data` from the prune entries.
+    /// Set `summary.deleted_with_data` from the prune entries and the
+    /// adopted objects.
     pub fn count_deleted_with_data(&mut self) {
-        self.packages.summary.deleted_with_data = self
+        let pruned = self
             .deletes_data()
             .iter()
             .filter(|p| p.data.as_ref().is_some_and(|d| d.answer == DataAnswer::Yes))
             .count();
+        self.packages.summary.deleted_with_data = pruned + self.loses_values().len();
     }
 
     /// Return true when a deploy would stop on a conflict, a refused write, or

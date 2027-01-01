@@ -682,7 +682,6 @@ fn write_adopts(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
         .iter()
         .map(|a| {
             let removes = a.removes.iter().flatten();
-            let lost = a.lost_values();
             Entry::new(&kix::text::printable(&a.resource_id().to_string()), by(a)).with_notes(
                 removes.map(|f| {
                     let code = |text: &String| form.code(&kix::text::printable(text)).to_string();
@@ -690,7 +689,7 @@ fn write_adopts(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
                     let path = code(&f.path);
                     let what = if f.defaulted {
                         format!("resets {path} to the Kubernetes default")
-                    } else if lost.contains(&f) {
+                    } else if f.loses_data {
                         format!("deletes the value of {path}")
                     } else {
                         format!("removes {path}")
@@ -1854,6 +1853,7 @@ mod tests {
                 path: "$.metadata.labels.old".into(),
                 managers: vec!["helm".into()],
                 defaulted: false,
+                loses_data: false,
             }]),
         }]);
         let text = render_text(&plan);
@@ -1962,19 +1962,19 @@ mod tests {
     }
 
     /// A value that only the old tool set can exist nowhere else, so a
-    /// takeover that deletes one leads the plan. A label, a field that gets
-    /// a default, and a `data` field of another kind do not.
+    /// takeover that deletes one leads the plan and is counted.
     #[test]
     fn a_takeover_that_loses_values_leads_the_plan() {
-        let adopting = |kind: &str, fields: &[(&str, bool)]| {
+        let adopting = |fields: &[(&str, bool)]| {
             let mut plan = plan_with(Vec::new());
-            let field = |(path, defaulted): &(&str, bool)| kix::plan::document::RemovedField {
+            let field = |(path, loses_data): &(&str, bool)| kix::plan::document::RemovedField {
                 path: path.to_string(),
                 managers: vec!["helm".into()],
-                defaulted: *defaulted,
+                defaulted: false,
+                loses_data: *loses_data,
             };
             plan.adopts = Checked::found(vec![Adoption {
-                kind: kind.into(),
+                kind: "Secret".into(),
                 namespace: "app".into(),
                 name: "login".into(),
                 group: String::new(),
@@ -1982,12 +1982,11 @@ mod tests {
                 managers: vec!["helm".into()],
                 removes: Some(fields.iter().map(field).collect()),
             }]);
+            plan.count_deleted_with_data();
             plan
         };
-        let plan = adopting(
-            "Secret",
-            &[("$.data.password", false), ("$.metadata.labels.old", false)],
-        );
+        let plan = adopting(&[("$.data.password", true), ("$.metadata.labels.old", false)]);
+        assert_eq!(plan.packages.summary.deleted_with_data, 1);
         assert_eq!(
             render_data_loss(&plan),
             "This deploy deletes data (1):\n  \
@@ -2000,14 +1999,11 @@ mod tests {
             data_loss_reminder(&plan, "deploy").as_deref(),
             Some("This deploy deletes data: Secret/login@app.")
         );
-        let whole = adopting("ConfigMap", &[("$.data", false), ("$.binaryData.a", false)]);
-        assert!(render_data_loss(&whole).contains("the values of $.data, $.binaryData.a,"));
-        for plan in [
-            adopting("Secret", &[("$.metadata.labels.data", false)]),
-            adopting("Widget", &[("$.data.size", false)]),
-        ] {
-            assert!(render_data_loss(&plan).is_empty());
-        }
+        let two = adopting(&[("$.data", true), ("$.binaryData.a", true)]);
+        assert!(render_data_loss(&two).contains("the values of $.data, $.binaryData.a,"));
+        let none = adopting(&[("$.metadata.labels.old", false)]);
+        assert_eq!(none.packages.summary.deleted_with_data, 0);
+        assert!(render_data_loss(&none).is_empty());
     }
 
     #[test]
@@ -2524,11 +2520,13 @@ mod tests {
                     path: "$.data.old-key".into(),
                     managers: vec!["helm".into()],
                     defaulted: false,
+                    loses_data: true,
                 },
                 kix::plan::document::RemovedField {
                     path: "$.data.size".into(),
                     managers: vec!["helm".into()],
                     defaulted: true,
+                    loses_data: false,
                 },
             ]),
         }]);

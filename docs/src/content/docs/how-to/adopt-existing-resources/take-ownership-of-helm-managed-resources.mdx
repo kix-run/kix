@@ -91,13 +91,13 @@ manager that owns each field.
 
 Run `kix plan` with `--force-conflicts` to see the fields that the takeover
 removes. The plan lists them under **Adopts**, with their paths and field
-managers and without their values.
+managers and without their values. The deploy stops before it writes a resource
+that would lose a field its plan did not list.
 
 The takeover also deletes each key of a Secret or ConfigMap that Helm set and the
 build leaves out. Such a value can exist nowhere else, for example a password that
 the chart generated once. The plan therefore starts with these objects, under
-**This deploy deletes data**. Copy each value you still need before you deploy. The deploy stops before it writes a resource that would lose a
-field its plan did not list.
+**This deploy deletes data**. Copy each value you still need before you deploy.
 
 ## Transfer resource ownership
 
