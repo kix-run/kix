@@ -86,7 +86,13 @@ These are facts a `vcluster` flavor declares.
   ReplicaSets, CRDs, webhook configurations, PriorityClasses, and
   **PodDisruptionBudgets** stay inside. A host node drain therefore ignores
   every budget a tenant sets, which defeats Kix's availability levels inside
-  a virtual cluster.
+  a virtual cluster. With `sync.toHost.podDisruptionBudgets.enabled` they
+  reach the host, where two things differ (measured on 0.38.1). The host's
+  pods have no owner, so `maxUnavailable` and percentages allow no eviction,
+  and `minAvailable` as a number works. The selector is copied without the
+  namespace, so two instances of one name in two namespaces select each
+  other's pods, and Kubernetes evicts no pod with two budgets. `kubectl drain`
+  also needs `--force`.
 - **Nodes are fake by default.** A virtual cluster shows only the host nodes
   where it runs pods, with fake addresses and OS, so a DaemonSet covers only
   those nodes. With `sync.fromHost.nodes.enabled` it sees real host nodes (all
