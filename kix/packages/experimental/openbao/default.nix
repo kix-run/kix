@@ -86,16 +86,14 @@
 # first start (OpenBao's declarative self-initialization). It enables
 # Kubernetes auth and creates the policy and role `kix-reconcile`, bound
 # only to the reconcile Job's ServiceAccount. The root token is revoked
-# after that, and a person makes the recovery key (see below). On every change to `policies`,
-# `kubernetesAuth.roles`, or `secretsEngines`, the reconcile Job logs in
-# through that role and writes them. It creates and updates and never
-# deletes; its log lists the policies and roles OpenBao holds that are not
-# declared. A secrets engine that already exists is left as it is. The Job
-# can write any policy, its own included, so its ServiceAccount is as
-# powerful as a root token: anyone who can run a pod under it in this
-# namespace can take over OpenBao. People get access through a declared
-# role and policy. With `seal.type = "shamir"` nothing is initialized, no
-# Job runs, and the three options must stay empty.
+# after that, and a person makes the recovery key (see below). On every
+# change to `policies`, `kubernetesAuth.roles`, or `secretsEngines`, the
+# reconcile Job logs in through that role and writes them. It creates and
+# updates and never deletes; its log lists the policies and roles OpenBao
+# holds that are not declared. A secrets engine that already exists is left
+# as it is. People get access through a declared role and policy. With
+# `seal.type = "shamir"` nothing is initialized, no Job runs, and the three
+# options must stay empty.
 #
 # Replicas follow the cluster's availability level: one at `none`, three
 # from `pod` up (two would lose quorum with either pod). Pods start in order
@@ -108,6 +106,22 @@
 # the StatefulSet makes only after pod 0 was ready. If it exists, pod 0
 # joins its peers. If the API server does not answer, pod 0 stops and starts
 # again.
+#
+# Who can read every secret. The role `kix-reconcile` may write any policy,
+# its own included, so it can give itself every right. Whoever can act as
+# the ServiceAccount `<instance>-reconcile` therefore owns all secrets. That
+# is everyone who may do one of these in the instance's namespace:
+#
+#   - create a token for a ServiceAccount (`serviceaccounts/token`);
+#   - create a pod, or a Job or anything else that makes pods;
+#   - run a command in a pod, or read Secrets: the unseal key and a volume or
+#     a snapshot give the same.
+#
+# No policy in OpenBao limits them, so Kubernetes RBAC on this namespace is
+# the real lock. Give the instance a namespace of its own, and let only its
+# administrators create anything there. The audit log shows each sign-in
+# with this role. To find who made the token, read the audit log of the
+# Kubernetes API server.
 #
 # Recovery key. OpenBao makes none when it initializes itself. Make it right
 # after the first deploy, once, and keep it outside the cluster. Without it,
@@ -155,9 +169,15 @@
 #      Job hands over leadership, and the new leader encrypts the stored keys
 #      with the new key. Without a recovery key OpenBao would not do so: the
 #      Job then fails, and its log says what to do.
-#   2. When that deploy is complete, remove both settings and deploy.
+#   2. OpenBao shows nowhere whether the new leader encrypted its keys. The
+#      end of the Job's log names that pod and the time. If the pod's log
+#      says "post-unseal upgrade seal keys failed" after that time, keep the
+#      old key and find the cause.
+#        kubectl -n <namespace> logs job/<instance>-reconcile
+#        kubectl -n <namespace> logs <pod> | grep "upgrade seal keys"
+#   3. If it does not say so, remove both settings and deploy.
 #
-# If a pod stays sealed after step 2, put the two settings back. The other
+# If a pod stays sealed after step 3, put the two settings back. The other
 # pods go on, because the StatefulSet waits for that one. Backups from before
 # the change still need the old key, so keep it as long as you keep them. To
 # restore one, set it as in step 1.
