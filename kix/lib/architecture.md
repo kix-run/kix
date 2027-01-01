@@ -125,8 +125,9 @@ A sealed resource has a public surface and one private record:
   warnings outside the manifest.
 - `_build`: what the build keeps about the object outside the manifest.
   `kind` (from `core/resource.nix`); `builtBy`, `needs`, `accept`, and
-  `cloudIdentity` (from `sealWith`); `injectedResources`, `hookMarks`,
-  `availability`, `replicasPerDomain`, and `surge` (from `sealWorkload`);
+  `cloudIdentity` (from `sealWith`); `injectedResources`, `fromChart`,
+  `hookMarks`, `availability`, `replicasPerDomain`, and `surge` (from
+  `sealWorkload`);
   `acceptAbsent` (on chart objects).
   A layer adds fields with `r._build // { ... }`. A reader writes
   `r._build.<field> or <default>`, because an import marker or a hook's

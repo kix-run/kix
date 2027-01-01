@@ -50,6 +50,35 @@ rec {
       inst = builtins.elemAt parts 1;
     };
 
+  # Return an error for each key of `entries`, the value of instance option
+  # `option`, that is not in `keys`, the `"<Kind>/<name>"` keys of the
+  # workloads of `kinds` the instance has.
+  strayEntries =
+    {
+      namespaceName,
+      instanceName,
+      option,
+      kinds,
+      keys,
+      entries,
+    }:
+    let
+      path = "instances.${namespaceName}.${instanceName}.${option}";
+      kindText = lib.concatStringsSep " or " kinds;
+    in
+    map (key: {
+      instance = instKey namespaceName instanceName;
+      id = "K7981";
+      message = "${path} sets \"${key}\", which does not match any ${kindText} in this instance.";
+      fix =
+        if keys == [ ] then
+          "Remove \"${key}\" from ${path}; this instance has no ${kindText} workloads."
+        else
+          "Change \"${key}\" to one of this instance's workloads (${
+            lib.concatMapStringsSep ", " (k: "\"${k}\"") keys
+          }) in `<Kind>/<name>` format, or remove the entry.";
+    }) (builtins.filter (key: !(builtins.elem key keys)) (builtins.attrNames entries));
+
   # Return a resource's store path without string context, for use as an
   # attribute name.
   pathKey = r: builtins.unsafeDiscardStringContext (toString r.outPath);

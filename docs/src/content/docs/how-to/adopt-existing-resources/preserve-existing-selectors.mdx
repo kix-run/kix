@@ -39,6 +39,34 @@ labels, and Service helpers use it when selecting the workload.
 The package must build its selectors from `scope.selectorLabels` for this
 instance option to take effect.
 
+## Set a selector for each workload
+
+A package with several workloads adds a label to `scope.selectorLabels` for
+each one, and a Helm chart often gives each workload a selector of its own.
+One `selectorLabels` value cannot match them all. Use `selectors` instead,
+keyed by `"<Kind>/<name>"`:
+
+```nix
+instances.apps.web = {
+  package = packages.web;
+  selectors = {
+    "Deployment/web-api" = {
+      app = "api";
+      release = "web";
+    };
+    "StatefulSet/web-db" = {
+      app = "db";
+      release = "web";
+    };
+  };
+};
+```
+
+Each entry replaces the whole selector of that workload. Kix adds the labels
+to its pods and uses them in each Service built from the workload. The build
+fails when a key does not match a Deployment, DaemonSet, or StatefulSet of
+the instance.
+
 ## Check before deploying
 
 Evaluate the cluster:
@@ -72,5 +100,5 @@ owns the selector.
 :::caution
 Do not deploy if the rendered `spec.selector.matchLabels` differs from the
 live one, or if the plan reports the workload being replaced. Correct
-`selectorLabels` first.
+`selectorLabels` or `selectors` first.
 :::

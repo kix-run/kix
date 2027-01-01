@@ -31,6 +31,7 @@ let
     version = null;
     labelStyle = "kix";
     selectorLabels = null;
+    selectors = { };
     extraDeps = [ ];
     optional = false;
   };

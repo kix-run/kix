@@ -15,6 +15,7 @@ let
   inherit (import ../core/util.nix { inherit lib; }) reasonSentence listOr attrsOr;
   inherit (import ../core/workload-kinds.nix { inherit lib; }) spreadKinds;
   avail = import ../core/availability.nix { inherit lib; };
+  helpers = import ./helpers.nix { inherit lib; };
 
   # Return the resolved availability of resource `r`: the workload's own,
   # capped one when a workload builder sealed it, or else the instance's.
@@ -102,26 +103,16 @@ in
       # every entry also checks its form, including an entry no check uses.
       strayEntry =
         option: kinds:
-        let
+        helpers.strayEntries {
+          inherit
+            namespaceName
+            instanceName
+            option
+            kinds
+            ;
           keys = map keyOf (builtins.filter (r: builtins.elem r.rawManifest.kind kinds) workloads);
-          options = lib.concatMapStringsSep ", " (k: "\"${k}\"") keys;
-        in
-        lib.mapAttrsToList
-          (key: _: {
-            inherit instance;
-            id = "K7981";
-            message = "instances.${namespaceName}.${instanceName}.${option} sets \"${key}\", which does not match any ${lib.concatStringsSep " or " kinds} in this instance.";
-            fix =
-              if keys == [ ] then
-                "Remove \"${key}\" from instances.${namespaceName}.${instanceName}.${option}; this instance has no ${lib.concatStringsSep " or " kinds} workloads."
-              else
-                "Change \"${key}\" to one of this instance's workloads (${options}) in `<Kind>/<name>` format, or remove the entry.";
-          })
-          (
-            lib.filterAttrs (key: _: !(builtins.elem key keys)) (
-              if option == "surge" then surgeEntries else replicasPerDomainEntries
-            )
-          );
+          entries = if option == "surge" then surgeEntries else replicasPerDomainEntries;
+        };
       strayEntries =
         strayEntry "replicasPerDomain" [
           "Deployment"

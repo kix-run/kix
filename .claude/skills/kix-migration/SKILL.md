@@ -769,6 +769,7 @@ check what else reaches them first.
 
 - **`aliases`**: DI resolution matches arg names to instance names, `meta.defaultAliases`, *or* instance aliases. A provider's default aliases usually suffice; to choose between two candidates, wire `deps.<arg> = ref.<ns>.<inst>` rather than adding an alias. Packages that fill an infrastructure role (`meta.roles = [ "storageClasses" ]`, validated against the registry in `kix/lib/eval/roles.nix`) get the role name as an alias automatically. An instance alias is right for a secret dep (`aliases = [ "harborSecrets" ]` on a `secret` instance) and for making a non-role package instance the role provider (`aliases = [ "storageClasses" "zfsLocalPv" ]` on a CSI driver).
 - **`selectorLabels`**: override auto-generated selector labels per-instance. Use when the cluster has immutable selectors (e.g. StatefulSet).
+- **`selectors."<Kind>/<name>"`**: the exact selector of one Deployment, DaemonSet, or StatefulSet. Use it instead of `selectorLabels` when the live workloads of one instance have different selectors, as most Helm charts give them. Check in the rendered output that hand-written selectors in the package (network policies, affinity terms) still match the pods.
 - **`optional = true`**: instance only activates if something depends on it.
 - **`partsOverlays`**: per-instance post-build transforms on the parts attrset. `globalPartsOverlays` applies to all instances. Read `kix/lib/eval/instance.nix`.
 
