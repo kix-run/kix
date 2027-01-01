@@ -1,8 +1,12 @@
 #!/bin/sh
 # Applies the declared policies, Kubernetes auth roles, and secrets engines
 # to OpenBao, logged in through the role that self-initialization bound to
-# this Job's ServiceAccount. It creates and updates; it deletes nothing, and
-# lists the policies and roles OpenBao holds that are not declared.
+# this Job's ServiceAccount. It deletes a policy or role that it wrote before
+# and that is no longer declared. It lists, and leaves, the others that are
+# not declared. It deletes no secrets engine.
+#
+# What it wrote is listed in its own policy, as comments: "# kix policy NAME"
+# and "# kix role NAME". So the list is in every backup of OpenBao too.
 #
 # Inputs, from the ConfigMap mounted at $PWD:
 #   reconcile.hcl            this Job's own policy
@@ -15,9 +19,33 @@ BAO_TOKEN=$(bao write -field=token auth/kubernetes/login \
   role="$RECONCILE_ROLE" jwt=@/var/run/secrets/kubernetes.io/serviceaccount/token)
 export BAO_TOKEN
 
+declared() {
+  while read -r name; do [ -z "$name" ] || echo "# kix policy $name"; done < policies.txt
+  while read -r name; do [ -z "$name" ] || echo "# kix role $name"; done < roles.txt
+}
+
+# An earlier version of this Job wrote no list, and its policy did not let it
+# read the policy. After any other error the list would be lost: stop.
+if own=$(bao policy read "$RECONCILE_ROLE" 2>&1); then
+  written=$(echo "$own" | grep -E '^# kix (policy|role) ' || true)
+else
+  case "$own" in
+    *"Code: 403"*) written= ;;
+    *)
+      echo "$own" >&2
+      exit 1
+      ;;
+  esac
+fi
+
 # Its own policy first: it grants the secrets engine paths declared now,
-# which may differ from those self-initialization wrote.
-bao policy write "$RECONCILE_ROLE" reconcile.hcl
+# which may differ from those self-initialization wrote. The old list stays
+# in it until everything below is done, so that a second run can go on.
+{
+  cat reconcile.hcl
+  declared
+  echo "$written"
+} | bao policy write "$RECONCILE_ROLE" -
 
 while read -r name; do
   [ -n "$name" ] || continue
@@ -42,6 +70,25 @@ while read -r index path type; do
   fi
 done < mounts.txt
 
+# Delete what this Job wrote before and is no longer declared. Roles first:
+# without its role, no program can sign in for a new token.
+remove() { # KIND PATH
+  echo "$written" | while read -r _ _ kind name; do
+    [ "$kind" = "$1" ] || continue
+    if declared | grep -qxF "# kix $kind $name"; then continue; fi
+    # OpenBao refuses to delete its own policy `default`.
+    [ "$kind $name" != "policy default" ] || continue
+    bao delete "$2/$name"
+    echo "reconcile: deleted $kind $name, which is no longer declared"
+  done
+}
+remove role auth/kubernetes/role
+remove policy sys/policies/acl
+{
+  cat reconcile.hcl
+  declared
+} | bao policy write "$RECONCILE_ROLE" -
+
 # Drift: what OpenBao holds beyond the declaration. A failed listing is
 # reported and does not fail the Job.
 declared_policies=" root default $RECONCILE_ROLE $(tr '\n' ' ' < policies.txt) "
@@ -49,7 +96,7 @@ if policies=$(bao policy list); then
   for p in $policies; do
     case "$declared_policies" in
       *" $p "*) ;;
-      *) echo "reconcile: policy $p exists in OpenBao and is not declared; this Job does not delete it" ;;
+      *) echo "reconcile: policy $p exists in OpenBao, is not declared, and is not in the list of what this Job wrote, so this Job leaves it" ;;
     esac
   done
 else
@@ -61,7 +108,7 @@ if roles=$(bao list -format=json auth/kubernetes/role | tr -d '[]",'); then
   for r in $roles; do
     case "$declared_roles" in
       *" $r "*) ;;
-      *) echo "reconcile: Kubernetes auth role $r exists in OpenBao and is not declared; this Job does not delete it" ;;
+      *) echo "reconcile: Kubernetes auth role $r exists in OpenBao, is not declared, and is not in the list of what this Job wrote, so this Job leaves it" ;;
     esac
   done
 else
