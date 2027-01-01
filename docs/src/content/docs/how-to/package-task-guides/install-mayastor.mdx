@@ -291,9 +291,9 @@ still on the previous template:
 
 Restart the pods one node at a time, so that every volume keeps a replica
 while a node's targets are down. Before each, check that no volume is
-rebuilding through the api-rest `/v0/volumes` endpoint (or upstream's
-`kubectl mayastor get volumes` plugin, which Kix does not install), then
-delete the node's io-engine pod and wait until it is Ready and every volume is
+rebuilding through the api-rest `/v0/volumes` endpoint, or with upstream's
+plugin, which Kix does not install: `kubectl mayastor -n <namespace> get volumes`,
+with the namespace of the instance. Then delete the node's io-engine pod and wait until it is Ready and every volume is
 Online again.
 
 ## Monitoring

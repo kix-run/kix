@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::document::{Checked, MadeBy, NotCheckedReason, Plan, PlanFlags};
+use super::document::{Adoption, Checked, MadeBy, NotCheckedReason, Plan, PlanFlags};
 use crate::cluster::scheduler::PrunePolicy;
 use crate::manifest::types::ResourceId;
 
@@ -488,10 +488,8 @@ pub fn compare(reviewed: &Plan, fresh: &Plan) -> Comparison {
     // another uid, and nobody reviewed taking it over.
     match &reviewed.adopts {
         Checked::Checked { items } => {
-            let known: BTreeMap<ResourceId, &str> = items
-                .iter()
-                .map(|a| (a.resource_id(), a.uid.as_str()))
-                .collect();
+            let known: BTreeMap<ResourceId, &Adoption> =
+                items.iter().map(|a| (a.resource_id(), a)).collect();
             let new = fresh
                 .adopts
                 .items()
@@ -499,10 +497,32 @@ pub fn compare(reviewed: &Plan, fresh: &Plan) -> Comparison {
                 .filter_map(|a| {
                     let rid = a.resource_id();
                     match known.get(&rid) {
-                        Some(uid) if *uid == a.uid => None,
-                        Some(uid) => Some(format!(
-                            "{} would be adopted, but it was deleted and made again since the plan was saved (uid {uid} then, {} now)",
+                        Some(then) if then.uid == a.uid => {
+                            let shown: BTreeSet<&str> = then
+                                .removes
+                                .iter()
+                                .flatten()
+                                .map(|f| f.path.as_str())
+                                .collect();
+                            let more: Vec<&str> = a
+                                .removes
+                                .iter()
+                                .flatten()
+                                .map(|f| f.path.as_str())
+                                .filter(|path| !shown.contains(path))
+                                .collect();
+                            (!more.is_empty()).then(|| {
+                                format!(
+                                    "{} would lose fields the saved plan does not list: {}",
+                                    rid.display_id(),
+                                    more.join(", ")
+                                )
+                            })
+                        }
+                        Some(then) => Some(format!(
+                            "{} would be adopted, but it was deleted and made again since the plan was saved (uid {} then, {} now)",
                             rid.display_id(),
+                            then.uid,
                             a.uid
                         )),
                         None => Some(format!(
@@ -1253,6 +1273,7 @@ mod tests {
             group: String::new(),
             uid: uid.into(),
             managers: vec!["kubectl-create".into()],
+            removes: Some(Vec::new()),
         }
     }
 
@@ -1282,6 +1303,32 @@ mod tests {
         assert_eq!(rules(&new), vec![Rule::NewAdoption]);
         assert_eq!(new.mismatches[0].items.len(), 1);
         assert!(new.mismatches[0].items[0].starts_with("Namespace/other "));
+    }
+
+    /// A deploy removes from an object it adopts only the fields its plan
+    /// listed. A plan that lists none, as one from an older Kix, allows none.
+    #[test]
+    fn a_takeover_removes_only_the_fields_its_plan_showed() {
+        let removing = |removes: Option<&[&str]>| {
+            let mut a = adoption("builds", "u1");
+            a.removes = removes.map(|paths| {
+                let field = |path: &&str| crate::plan::document::RemovedField {
+                    path: path.to_string(),
+                    managers: vec!["helm".into()],
+                    defaulted: false,
+                    loses_data: false,
+                };
+                paths.iter().map(field).collect()
+            });
+            adopting(vec![a])
+        };
+        let reviewed = removing(Some(&["$.data.a", "$.data.b"]));
+        assert!(compare(&reviewed, &reviewed).matches);
+        assert!(compare(&reviewed, &removing(Some(&["$.data.b"]))).matches);
+        let more = compare(&reviewed, &removing(Some(&["$.data.b", "$.data.c"])));
+        assert_eq!(rules(&more), vec![Rule::NewAdoption]);
+        assert!(more.mismatches[0].items[0].ends_with("does not list: $.data.c"));
+        assert!(!compare(&removing(None), &reviewed).matches);
     }
 
     /// A plan file from a Kix that lists no adoptions reads as not checked,

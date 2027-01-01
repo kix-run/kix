@@ -1,0 +1,3 @@
+# 2027-01-01 · `kix/lib/core/resource.nix`, `kix/lib/eval/edited-parts.nix` · An overlay that changes `rawManifest` on a built part is rendered, but the object keeps its old identity hash.
+
+`base.config // { rawManifest = ...; }` reaches the cluster, unlike `// { data = ...; }`, which `[K6061]` refuses. The part's `outPath` still hashes the manifest the builder made, so the `kix.run/depends-on` hashes of the objects that depend on it do not change, and the builder's checks do not see the new manifest. Either refuse it too, or give overlays a helper that changes a manifest and seals the object again (see `2026-10-01-workload-placement-overlay-rebuilds-the-workload.md`).

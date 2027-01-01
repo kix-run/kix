@@ -60,6 +60,7 @@ let
   availabilityLib = import ../core/availability.nix { inherit lib; };
   availabilityChecks = import ./availability.nix { inherit lib; };
   selectorChecks = import ./selectors.nix { inherit lib; };
+  editedParts = import ./edited-parts.nix { inherit lib; };
   packageLib = import ../core/package.nix { inherit lib; };
   dnsPeersLib = import ../core/dns-peers.nix { inherit lib; };
 in
@@ -575,6 +576,10 @@ in
           topology = clusterConfig.cluster.topology;
           inherit (processorCtx) forwardReachable;
         };
+        editedGuard = editedParts.guard {
+          inherit namespaceName instanceName;
+          resources = allPartResources ++ [ rootRes ];
+        };
         selectorGuard = selectorChecks.guard {
           inherit namespaceName instanceName;
           entries = instCfg.selectors or { };
@@ -953,7 +958,7 @@ in
       # a workload over its ceiling, or a selector for a workload the
       # instance does not have, fails every build that reads this instance.
       builtins.seq diagnostics.evaluateWarnings (
-        builtins.seq (builtins.seq selectorGuard availabilityResult.guard) (
+        builtins.seq (builtins.seq editedGuard (builtins.seq selectorGuard availabilityResult.guard)) (
           let
             view' = mkPackageView {
               inherit (scope') fail;

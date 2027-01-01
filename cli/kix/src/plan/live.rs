@@ -184,6 +184,9 @@ pub struct LivePlan {
     unknown: Vec<crate::cluster::revision::RevisionObject>,
     /// The migration writes the run makes.
     migrations: crate::cluster::ops::Migrations,
+    /// The objects the run adopts. No dry run asked what a takeover would
+    /// remove from them, so they keep the fields of whoever installed them.
+    adopts: crate::cluster::ops::Handovers,
     /// Which object hash the run records each applied hash under.
     recording: crate::cluster::ops::Recording,
     /// The hashes of the build's objects, which the run's conversion of an
@@ -382,6 +385,11 @@ impl LivePlan {
             cluster,
             record,
             migrations: decided.migrations,
+            adopts: decided
+                .adopts
+                .into_iter()
+                .map(|a| (a.id, crate::cluster::ops::Removes::Unasked))
+                .collect(),
             recording,
             build_hashes: crate::cluster::revision::convert::BuildHashes::of(desired),
             plan,
@@ -514,6 +522,7 @@ impl LivePlan {
                 Force::None,
             )
             .with_migrations(self.migrations)
+            .with_handovers(self.adopts)
             .with_recording(self.recording),
             RecordConfig {
                 name: manage_lifecycle.then_some(self.record.name),
@@ -573,6 +582,8 @@ struct DecidedChanges {
     unrecorded: Vec<ResourceId>,
     /// The objects whose data the run takes back to an older version.
     older_data: Vec<crate::cluster::migrate::MigrationPair>,
+    /// The objects the run takes over.
+    adopts: Vec<decide::Adopted>,
 }
 
 /// Return every object of the build `desired` is part of: the objects
@@ -652,6 +663,7 @@ fn decided_changes(
         unknown: decided.unknown,
         unrecorded: decided.unrecorded,
         older_data: decided.older_data,
+        adopts: decided.adopts,
     })
 }
 
@@ -873,6 +885,7 @@ mod tests {
             drift_not_reverted: Vec::new(),
             unknown: Vec::new(),
             migrations: Default::default(),
+            adopts: Default::default(),
             recording: Default::default(),
             build_hashes: Default::default(),
         };
@@ -2253,6 +2266,191 @@ mod tests {
             let first = cli_deploy(&api, &v1).await.unwrap();
             assert_eq!(first.failed, 0, "{first:?}");
             assert_eq!(cli_plan(&api, &v1).await.adopts(), Some(&[][..]));
+        }
+
+        /// Plan `graph` with the deploy flags `flags` and ask the API server
+        /// about each write, as `kix deploy` does before it runs.
+        async fn cli_dry_run(
+            api: &FakeApi,
+            graph: &StoreGraph,
+            flags: &[&str],
+        ) -> (
+            crate::plan::CheckedPlan,
+            Vec<crate::cluster::preview::DryRunAnswer>,
+        ) {
+            let mut checked = cli_plan_with(api, "a", graph, flags).await;
+            let sops = crate::build_source::SopsSources::Local;
+            let target = crate::plan::Target::connect(api.client(), sops)
+                .await
+                .unwrap();
+            let observer = std::sync::Arc::new(crate::cluster::stream::NullObserver);
+            let (_, answers) = checked.dry_run(target, test_config(), observer).await;
+            (checked, answers)
+        }
+
+        /// Return a ConfigMap as Helm installs it, with one field a person
+        /// set since.
+        fn made_by_helm() -> Value {
+            let mut made = config_map("conf", "0");
+            made["metadata"]["labels"] = json!({ "chart": "web-1" });
+            made["metadata"]["uid"] = json!("u-made");
+            made["data"]["old"] = json!("x");
+            made["data"]["edited"] = json!("y");
+            made["metadata"]["managedFields"] = json!([
+                {
+                    "manager": "helm",
+                    "operation": "Update",
+                    "apiVersion": "v1",
+                    "fieldsType": "FieldsV1",
+                    "fieldsV1": {
+                        "f:metadata": { "f:labels": { "f:chart": {} } },
+                        "f:data": { "f:k": {}, "f:old": {} },
+                    },
+                },
+                {
+                    "manager": "kubectl-edit",
+                    "operation": "Update",
+                    "apiVersion": "v1",
+                    "fieldsType": "FieldsV1",
+                    "fieldsV1": { "f:data": { "f:edited": {} } },
+                },
+            ]);
+            made
+        }
+
+        /// A deploy that adopts an object Helm installed removes each field
+        /// only Helm set, and the plan lists them. A field a person set
+        /// stays. The plan writes nothing, and the next plan has nothing to
+        /// do.
+        #[tokio::test]
+        async fn a_takeover_from_helm_removes_what_the_build_leaves_out() {
+            let api = FakeApi::new([made_by_helm()]);
+            api.track_owners();
+            let v1 = release("a-v1", &[config_map("conf", "1")]);
+            let (checked, _) = cli_dry_run(&api, &v1, &["--force-conflicts"]).await;
+            let removes: Vec<(&str, &[String])> = checked.adopts().unwrap()[0]
+                .removes
+                .iter()
+                .flatten()
+                .map(|f| (f.path.as_str(), f.managers.as_slice()))
+                .collect();
+            let helm = &["helm".to_string()][..];
+            assert_eq!(
+                removes,
+                [("$.data.old", helm), ("$.metadata.labels.chart", helm)]
+            );
+            assert_eq!(api.object("ConfigMap", "conf").unwrap()["data"]["old"], "x");
+
+            let result = cli_run(&api, checked).await.unwrap();
+            assert_eq!(result.failed, 0, "{result:?}");
+            let after = api.object("ConfigMap", "conf").unwrap();
+            assert_eq!(after["data"], json!({ "k": "1", "edited": "y" }));
+            assert!(after["metadata"]["labels"].get("chart").is_none());
+            assert!(
+                !after["metadata"]["managedFields"]
+                    .to_string()
+                    .contains("helm")
+            );
+            assert_eq!(
+                written(cli_plan(&api, &v1).await.plan()),
+                Vec::<String>::new()
+            );
+        }
+
+        /// A takeover keeps what nobody agreed to lose. Without force, a
+        /// value Helm holds is a conflict. A plan that made no dry run lists
+        /// no field, so its deploy removes none. A field Helm set after the
+        /// plan was made stops the write.
+        #[tokio::test]
+        async fn a_takeover_removes_nothing_the_plan_did_not_show() {
+            let v1 = release("a-v1", &[config_map("conf", "1")]);
+            let object = |api: &FakeApi| api.object("ConfigMap", "conf").unwrap();
+
+            let api = FakeApi::new([made_by_helm()]);
+            api.track_owners();
+            let (checked, answers) = cli_dry_run(&api, &v1, &[]).await;
+            assert!(
+                answers.iter().any(|a| matches!(
+                    &a.outcome,
+                    crate::cluster::preview::DryRunOutcome::Refused(
+                        crate::cluster::preview::Refusal::Conflict { .. }
+                    )
+                )),
+                "{answers:?}"
+            );
+            assert_eq!(checked.adopts().unwrap()[0].removes, None);
+
+            let checked = cli_plan_with(&api, "a", &v1, &["--force-conflicts"]).await;
+            cli_run(&api, checked).await.unwrap();
+            assert_eq!(object(&api)["data"]["old"], "x");
+
+            let api = FakeApi::new([made_by_helm()]);
+            api.track_owners();
+            let (checked, _) = cli_dry_run(&api, &v1, &["--force-conflicts"]).await;
+            api.update_as("helm", None, "ConfigMap", "conf", |o| {
+                o["data"]["new"] = json!("z");
+            });
+            let Err(DeployError::NodesFailed { partial, .. }) = cli_run(&api, checked).await else {
+                panic!("the deploy removed a field its plan did not show");
+            };
+            assert!(
+                partial.failures[0].message.contains("show: $.data.new."),
+                "{partial:?}"
+            );
+            assert_eq!(object(&api)["data"]["new"], "z");
+            assert_eq!(object(&api)["data"]["k"], "0");
+        }
+
+        /// A run that stopped between its two writes leaves the installer's
+        /// fields under Kix's manager, where an apply removes them. The next
+        /// plan lists them, and a deploy without a dry run stops.
+        #[tokio::test]
+        async fn an_interrupted_takeover_removes_nothing_unseen() {
+            let mut made = made_by_helm();
+            let helm = &mut made["metadata"]["managedFields"][0];
+            helm["manager"] = json!("kix/a");
+            helm["operation"] = json!("Apply");
+            let api = FakeApi::new([made]);
+            api.track_owners();
+            let v1 = release("a-v1", &[config_map("conf", "1")]);
+
+            let unasked = cli_plan_with(&api, "a", &v1, &[]).await;
+            assert!(cli_run(&api, unasked).await.is_err());
+            assert_eq!(api.object("ConfigMap", "conf").unwrap()["data"]["old"], "x");
+
+            let (checked, _) = cli_dry_run(&api, &v1, &[]).await;
+            let removes = checked.adopts().unwrap()[0].removes.as_ref().unwrap();
+            assert_eq!(removes.len(), 2, "{removes:?}");
+            cli_run(&api, checked).await.unwrap();
+            assert_eq!(
+                api.object("ConfigMap", "conf").unwrap()["data"],
+                json!({ "k": "1", "edited": "y" })
+            );
+        }
+
+        /// An object Kix deploys already, on which an installer still holds
+        /// fields, keeps them: a later deploy that changes the object
+        /// adopts nothing and removes nothing the installer set.
+        #[tokio::test]
+        async fn an_object_taken_over_earlier_keeps_what_it_has() {
+            let api = FakeApi::new([made_by_helm()]);
+            api.track_owners();
+            let v1 = release("a-v1", &[config_map("conf", "1")]);
+            // A takeover without a dry run leaves Helm's fields, as one by
+            // an older Kix does.
+            let first = cli_plan_with(&api, "a", &v1, &["--force-conflicts"]).await;
+            cli_run(&api, first).await.unwrap();
+
+            let v2 = release("a-v2", &[config_map("conf", "2")]);
+            let (checked, _) = cli_dry_run(&api, &v2, &["--force-conflicts"]).await;
+            assert!(checked.adopts().unwrap().is_empty());
+            cli_run(&api, checked).await.unwrap();
+            let after = api.object("ConfigMap", "conf").unwrap();
+            assert_eq!(
+                after["data"],
+                json!({ "k": "2", "old": "x", "edited": "y" })
+            );
+            assert!(after["metadata"]["labels"].get("chart").is_some());
         }
 
         /// Plan, run, and plan again: the second plan writes nothing, from

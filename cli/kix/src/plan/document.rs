@@ -690,8 +690,8 @@ pub struct Summary {
     #[serde(default)]
     pub replaced: usize,
     /// How many objects the prune deletes that hold data whose data goes
-    /// with them ([`Plan::deletes_data`]). Zero when the plan did not judge
-    /// the prune.
+    /// with them ([`Plan::deletes_data`]), and how many adopted objects lose
+    /// data ([`Plan::loses_values`]). Zero when the plan judged neither.
     #[serde(default)]
     pub deleted_with_data: usize,
 }
@@ -809,8 +809,10 @@ pub struct DataVersionChange {
 /// An object of the build that is on the cluster and that no Kix cluster
 /// deploys: no deployment record of any Kix cluster on the Kubernetes
 /// cluster names it, and this Kix cluster's field manager has not applied
-/// it. The deploy applies the build to it and takes it over. Fields the
-/// build does not set keep their values and their field managers. A field
+/// it. The deploy applies the build to it and takes it over. Fields that the
+/// tool that installed it set (Helm, `kubectl apply`, Flux, or Argo CD) and
+/// that the build does not set are removed, and `removes` lists them. Fields
+/// of any other field manager keep their values and their manager. A field
 /// the build sets to another value than the one a manager holds is a
 /// conflict, which `conflicts` lists.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
@@ -829,9 +831,44 @@ pub struct Adoption {
     /// `kubectl-create`, sorted. They name the tool that made or changed
     /// it.
     pub managers: Vec<String>,
+    /// The fields the deploy removes from the object, sorted by path and
+    /// without their values. `null` when no dry run asked the API server, and then the
+    /// deploy removes none.
+    #[serde(default)]
+    pub removes: Option<Vec<RemovedField>>,
+}
+
+/// A field that a deploy removes from an object it adopts.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+pub struct RemovedField {
+    /// The field's path, such as `$.spec.template.spec.containers[old]`.
+    pub path: String,
+    /// The field managers that own the field on the live object, such as
+    /// `helm`.
+    pub managers: Vec<String>,
+    /// Whether Kubernetes gives the field its default instead, and that is
+    /// another value than the live one. Left out when the field is gone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub defaulted: bool,
+    /// Whether the field holds data that the deploy deletes: a key of a
+    /// Secret or ConfigMap, or all of its keys. Such a value can exist
+    /// nowhere else, for example a password that a chart generated once.
+    /// Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loses_data: bool,
 }
 
 impl Adoption {
+    /// Return the removed fields whose value the deploy deletes
+    /// ([`RemovedField::loses_data`]).
+    pub fn lost_values(&self) -> Vec<&RemovedField> {
+        self.removes
+            .iter()
+            .flatten()
+            .filter(|f| f.loses_data)
+            .collect()
+    }
+
     /// Return the id of the object adopted.
     pub fn resource_id(&self) -> ResourceId {
         ResourceId {
@@ -1453,13 +1490,26 @@ impl Plan {
             .collect()
     }
 
-    /// Set `summary.deleted_with_data` from the prune entries.
+    /// Return the adopted objects that lose a value
+    /// ([`Adoption::lost_values`]). Every view of a plan lists these with
+    /// [`Plan::deletes_data`].
+    pub fn loses_values(&self) -> Vec<&Adoption> {
+        self.adopts
+            .items()
+            .iter()
+            .filter(|a| !a.lost_values().is_empty())
+            .collect()
+    }
+
+    /// Set `summary.deleted_with_data` from the prune entries and the
+    /// adopted objects.
     pub fn count_deleted_with_data(&mut self) {
-        self.packages.summary.deleted_with_data = self
+        let pruned = self
             .deletes_data()
             .iter()
             .filter(|p| p.data.as_ref().is_some_and(|d| d.answer == DataAnswer::Yes))
             .count();
+        self.packages.summary.deleted_with_data = pruned + self.loses_values().len();
     }
 
     /// Return true when a deploy would stop on a conflict, a refused write, or

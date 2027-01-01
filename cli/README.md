@@ -1535,11 +1535,37 @@ deploy` both refuse, naming the objects, a build whose plan leaves one out:
   the ones the engine plan writes (a deploy with `--only` adopts only its
   instances), and the document carries them as `adopts`, with each live
   `uid`. `saved::compare` refuses (`Rule::NewAdoption`) a deploy that would
-  adopt an object the reviewed plan did not list with the same uid. A plan
+  adopt an object the reviewed plan did not list with the same uid, or
+  remove a field from it that the plan's `removes` did not list. A plan
   file without the section reads as `not_checked` with reason `older_kix`,
   and the rule is skipped; `saved::unusable` accepts that only from a Kix
   of 0.14.0 or earlier, so removing the section from a newer plan does not
   turn the rule off.
+
+- **Takeovers.** Before the first apply to an adopted object, the run moves
+  the installer's entries in `managedFields` (`helm`, `helm-controller`,
+  `kustomize-controller`, `argocd-controller`, `kubectl-client-side-apply`,
+  and `kubectl`) to this Kix cluster's manager (`cluster/handover.rs`). The
+  apply then removes each field those entries held that the build does not
+  set and no other manager holds. Ceded fields stay with the installer, and
+  so does an entry written through another API version than the build's.
+  Without `--force-conflicts`, a value the installer holds and the build
+  changes is a conflict, asked with an unforced dry-run apply before the
+  move. A dry run cannot chain the two writes, so `handover::target`
+  computes the object they leave, and `handover::preview` sends it as a
+  dry-run JSON patch for the API server to default and check. The answer is
+  the object's dry-run result. `CheckedPlan::dry_run` writes the paths that
+  go into each adoption's `removes`. The run computes the list again from
+  its own read and fails with `ApplyError::RemovesMoreThanPlanned` when a
+  path is new. After the move it asks the API server the same with a dry run
+  of the apply itself, before it sends the apply. An adoption no dry run asked about (`Removes::Unasked`), as
+  with `--offline` or in the operator, moves nothing, and the object keeps
+  those fields. A run that stopped between the two writes leaves the fields
+  under Kix's manager on an object without Kix's label
+  (`handover::interrupted`). The next plan lists them, and a run without a
+  dry run stops instead of removing them. An adopted Secret or ConfigMap that
+  loses a key (`Plan::loses_values`) leads the plan with the prune deletes
+  that delete data.
 
 The result is `CheckedPlan::objects`, which the document carries as
 `objects` (`writes[]`: `kind`, `namespace`, `name`, `store_hash`,
