@@ -305,3 +305,46 @@ tests:
       - eval_time: 12m
         alertname: OpenBaoRaftUnhealthy
         exp_alerts: []
+  # The last backup of openbao-ha that reached the bucket was at minute 10,
+  # and every later Job failed. The limit is a day (1440 minutes), and the
+  # alert waits 15 minutes more.
+  - interval: 1m
+    input_series:
+      - series: 'vault_core_unsealed{namespace="secrets-ha",service="openbao-ha-metrics",job="openbao-ha-metrics",pod="openbao-ha-0",instance="10.0.1.1:8202"}'
+        values: '1x1500'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="secrets-ha",cronjob="openbao-ha-backup",job="kube-state-metrics"}'
+        values: '600x1500'
+    alert_rule_test:
+      - eval_time: 1460m
+        alertname: OpenBaoBackupMissing
+        exp_alerts: []
+      - eval_time: 1470m
+        alertname: OpenBaoBackupMissing
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "secrets-ha"
+            exp_annotations:
+              summary: "OpenBao has no recent backup."
+              description: "The last backup of OpenBao secrets-ha/openbao-ha that reached the bucket is 1d 0h 20m 0s old, over 1d (backup.maxAge). Check the Jobs of the CronJob openbao-ha-backup in secrets-ha and their logs."
+      - eval_time: 1470m
+        alertname: OpenBaoBackupNeverCompleted
+        exp_alerts: []
+  # openbao-ha runs, and no backup has ever completed.
+  - interval: 1m
+    input_series:
+      - series: 'vault_core_unsealed{namespace="secrets-ha",service="openbao-ha-metrics",job="openbao-ha-metrics",pod="openbao-ha-0",instance="10.0.1.1:8202"}'
+        values: '1x1500'
+    alert_rule_test:
+      - eval_time: 1430m
+        alertname: OpenBaoBackupNeverCompleted
+        exp_alerts: []
+      - eval_time: 1450m
+        alertname: OpenBaoBackupNeverCompleted
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              namespace: "secrets-ha"
+            exp_annotations:
+              summary: "OpenBao has never been backed up."
+              description: "For 1d, Kubernetes has recorded no completed backup of OpenBao secrets-ha/openbao-ha. Check the Jobs of the CronJob openbao-ha-backup in secrets-ha and their logs. This alert also fires when kube-state-metrics is not scraped."

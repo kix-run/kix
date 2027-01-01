@@ -12,6 +12,7 @@
   unsealKey ? null,
   storageClasses ? null,
   prometheus ? null,
+  backupBucket ? null,
   ...
 }:
 
@@ -176,7 +177,10 @@ let
           kubernetes_host = "https://kubernetes.default.svc";
         })
         (request "reconcile-policy" "sys/policies/acl/${reconcileRole}" {
-          policy = reconcilePolicy enginePaths;
+          policy = reconcilePolicy {
+            inherit enginePaths;
+            backups = backupBucket != null;
+          };
         })
         (request "reconcile-role" "auth/kubernetes/role/${reconcileRole}" {
           bound_service_account_names = [ self.reconcileServiceAccount.out.name ];
