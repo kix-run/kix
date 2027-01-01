@@ -3,17 +3,22 @@
 # scripts/upgrade-package.py.
 #
 # usage: clusters/test-stackgres-operator.data.sh write|read <label>
+# covers: experimental.stackgres-cluster
 #
 # `write` stores 1000 rows that carry the label in `pg` and in `pg14`, through
 # each primary. The rows of `pg` hold a value of the `vector` extension.
-# `read` counts them on every instance, so it also checks that the replica of
-# `pg14` has them. It then checks that `pg` runs with the settings of its
+# It also stores when PostgreSQL started on each instance, and its version.
+# `read` counts the rows on every instance, so it also checks that the replica
+# of `pg14` has them. It fails when PostgreSQL has started again or has another
+# version, because an update of the operator alone must not restart a database.
+# It then checks that `pg` runs with the settings of its
 # SGPostgresConfig, and that it answers through PgBouncer in the pool mode of
 # its SGPoolingConfig.
 set -euo pipefail
 
 count=1000
 table=upgrade_check
+server="date_trunc('second', pg_postmaster_start_time()) || ', PostgreSQL ' || current_setting('server_version')"
 psql_in() { # POD ARGUMENTS...
   local pod=$1
   shift
@@ -31,15 +36,20 @@ same() { # WHAT FOUND WANTED
 case "${1:-} ${2:+label}" in
   "write label")
     for cluster in pg pg14; do
-      primary=$(pods_of "$cluster" role=master)
+      primary=$(pods_of "$cluster" role=primary)
       [ -n "$primary" ] || { echo "$cluster has no primary"; exit 1; }
       type=text value="'x' || n"
       if [ "$cluster" = pg ]; then
         psql_in "$primary" -c 'CREATE EXTENSION IF NOT EXISTS vector'
-        type='vector(3)' value="('[' || n || ',1,2)')::vector"
+        type='vector(3)' value="('[' || n || ',1,2]')::vector"
       fi
       psql_in "$primary" -c "CREATE TABLE IF NOT EXISTS $table (label text, n integer, value $type, PRIMARY KEY (label, n))"
       psql_in "$primary" -c "INSERT INTO $table SELECT '$2', n, $value FROM generate_series(1, $count) n ON CONFLICT DO NOTHING"
+      psql_in "$primary" -c 'CREATE TABLE IF NOT EXISTS upgrade_server (pod text PRIMARY KEY, server text)'
+      for pod in $(pods_of "$cluster"); do
+        started=$(psql_in "$pod" -c "SELECT $server")
+        psql_in "$primary" -c "INSERT INTO upgrade_server VALUES ('$pod', '$started') ON CONFLICT DO NOTHING"
+      done
     done
     ;;
   "read label")
@@ -59,9 +69,11 @@ case "${1:-} ${2:+label}" in
         done
         echo "$pod: $found of $count rows"
         [ "$found" = "$count" ] || exit 1
+        same "$pod started" "$(psql_in "$pod" -c "SELECT $server")" \
+          "$(psql_in "$pod" -c "SELECT server FROM upgrade_server WHERE pod = '$pod'")"
       done
     done
-    primary=$(pods_of pg role=master)
+    primary=$(pods_of pg role=primary)
     same work_mem "$(psql_in "$primary" -c 'SHOW work_mem')" 7MB
     same max_connections "$(psql_in "$primary" -c 'SHOW max_connections')" 120
     same pool_mode "$(psql_in "$primary" -p 6432 -U pgbouncer pgbouncer -c 'SHOW CONFIG' | grep '^pool_mode|' | cut -d'|' -f2)" transaction

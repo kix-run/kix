@@ -197,10 +197,10 @@ let
     "experimental/stackgres-operator" = {
       refuses = [ "1.24" ];
       noReason = true;
-      warns = [ "1.38" ];
+      warns = [ "1.39" ];
       accepts = [
         "1.25"
-        "1.37"
+        "1.38"
       ];
     };
     "experimental/tailscale" = {

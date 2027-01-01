@@ -36,22 +36,21 @@
 # `sgConfig` keeps its old value there; set it explicitly instead.
 #
 # Upgrades: upstream allows an upgrade to a release at most two minor
-# versions newer than the installed one (its Helm upgrade page), so 1.19.7
-# to 1.19.8 is one deploy. The operator reinstalls its CRDs and webhook
+# versions newer than the installed one (its Helm upgrade page), so 1.19.8
+# to 1.19.9 is one deploy. The operator reinstalls its CRDs and webhook
 # entries when it starts. It updates the StatefulSet of each SGCluster at
 # once, but it does not restart the Pods: each SGCluster reports
 # PendingRestart until a restart or a securityUpgrade SGDbOps moves its Pods
 # to the new images. A restart keeps the cluster's PostgreSQL minor. Only an
 # SGDbOps of type `minorVersionUpgrade` moves it to a newer minor of the
 # release's table. Upstream says nothing about going back to an older
-# release. 1.19.8 ships the same PostgreSQL minors and image builds as
-# 1.19.7, so deploying 1.19.7 over 1.19.8 works: the older operator reads
-# the cluster state and the data the newer one wrote, and its clusters move
-# back to the older cluster-controller image on their next restart. Going
-# back further fails for a cluster that runs a minor the older release does
-# not ship. Such a cluster keeps serving, but the operator refuses to
-# reconcile it ("Unsupported postgres version") until the newer release is
-# deployed again.
+# release. 1.19.9 ships the same PostgreSQL minors as 1.19.8 in newer image
+# builds, and deploying 1.19.8 over 1.19.9 works, also after the clusters
+# restarted on 1.19.9: their Pods keep running, and the next restart moves
+# them back to the images of 1.19.8. Going back further fails for a cluster
+# that runs a minor the older release does not ship. Such a cluster keeps
+# serving, but the operator refuses to reconcile it ("Unsupported postgres
+# version") until the newer release is deployed again.
 #
 # Minimal instance:
 #
@@ -193,6 +192,12 @@ let
   operatorSuffix = "/stackgres/operator";
   registryOf = repository: lib.removeSuffix operatorSuffix repository;
   fieldRef = path: { valueFrom.fieldRef.fieldPath = path; };
+
+  # The Secret with the CA certificate of a private extension repository. The
+  # operator adds /etc/stackgres-extensions-ca/ca.crt to the repository URLs
+  # when the SGConfig names one (ExtensionsConfigUtil.java), and reads the
+  # file from its own pod.
+  extensionsCaOf = config: config.sgConfig.extensions.caCertificate or null;
 in
 {
   meta = {
@@ -204,7 +209,7 @@ in
     k8s.minVersion = "1.25";
     k8s.supported = {
       minVersion = "1.25";
-      maxVersion = "1.37";
+      maxVersion = "1.38";
       source = "kubeVersion in the StackGres operator Helm chart's Chart.yaml";
     };
     network.intents = {
@@ -238,6 +243,7 @@ in
     { config, ... }:
     let
       refused = builtins.filter (k: config.sgConfig ? ${k}) refusedSgConfigKeys;
+      extensionsCa = extensionsCaOf config;
       imageTag = builtins.unsafeDiscardStringContext config.image.tag;
     in
     [
@@ -253,13 +259,17 @@ in
         assertion = refused == [ ];
         message = "sgConfig sets ${lib.concatStringsSep ", " refused}. StackGres reads these from operator variables, not from the SGConfig, or they configure the web console and collector, which this package does not run. Set operator variables through env, or remove them.";
       }
+      {
+        assertion = extensionsCa == null || (extensionsCa ? name && extensionsCa ? key);
+        message = "sgConfig.extensions.caCertificate needs both `name` and `key`: the name of a Secret in the operator's namespace, and the key in it that holds the CA certificate as PEM.";
+      }
     ];
 
   options = {
     image = kix.options.image {
       repository = "quay.io/stackgres/operator";
       tag = release;
-      digest = "sha256:687bdd2d144675c3d35cbcb31821efdef2f9021fca8c42e8e76311bbfd8ed633";
+      digest = "sha256:b174c10243751d90963183fceaaf614190a78321296d94a5b05ad584bb76cbc8";
       description = "Operator image. Its tag must be the package's StackGres release (a -jvm tag is accepted). The repository minus /stackgres/operator is the registry prefix StackGres pulls operand images from, and pullPolicy is their pull policy.";
     };
 
@@ -288,13 +298,22 @@ in
         live SGConfig, so removing a key leaves its old value: set it
         explicitly instead. Keys StackGres reads from operator variables, and
         keys for the REST API, web console, and collector, are refused.
+
+        If an extension repository has a certificate from a private CA, set
+        `extensions.caCertificate` to the `name` and `key` of a Secret in the
+        operator's namespace that holds the CA certificate as PEM. The
+        package mounts it in the operator pod, and the operator copies it to
+        each SGCluster. For a Secret created outside Kix, write the name as
+        `kix.untrackedRef "<name>"`. To stop using the CA, set
+        `extensions.caCertificate = null`. Without the key, the SGConfig keeps
+        the old value and the operator looks for a file that is not mounted.
       '';
     };
 
     webhookCheck.image = kix.options.image {
       repository = "quay.io/ongres/kubectl";
-      tag = "v1.37.3-build-6.60";
-      digest = "sha256:f34ec632d7a0d68a1bc41ae218c0e9d6fae08966c8a48d4313e8bac313b7fedf";
+      tag = "v1.38.0-build-6.61";
+      digest = "sha256:a429589fc2cbb99eb0cd747b8ba31da90cc7abff9a0dd76c05c8b0d86ad13543";
       description = "Image of the webhook-check Job, StackGres's kubectl image. It needs bash and kubectl. The declared tag is the newest kubectl entry in versions.properties. Its repository follows the registry prefix of `image.repository` and its pull policy follows `image.pullPolicy`.";
     };
 
@@ -332,6 +351,7 @@ in
         jvm = lib.hasSuffix "-jvm" imageTag;
         uid = if jvm then 185 else 1000;
         pullPolicy = config.image.pullPolicy;
+        extensionsCa = extensionsCaOf config;
 
         sgConfigSpec =
           kix.mergeGuarded
@@ -713,7 +733,12 @@ in
                           name = "tmp";
                           mountPath = "/tmp";
                         }
-                      ];
+                      ]
+                      ++ lib.optional (extensionsCa != null) {
+                        name = "extensions-ca-certificate";
+                        mountPath = "/etc/stackgres-extensions-ca";
+                        readOnly = true;
+                      };
                     }
                     // lib.optionalAttrs (pullPolicy != null) { imagePullPolicy = pullPolicy; }
                   )
@@ -735,7 +760,19 @@ in
                     name = "tmp";
                     emptyDir = { };
                   }
-                ];
+                ]
+                ++ lib.optional (extensionsCa != null) {
+                  name = "extensions-ca-certificate";
+                  secret = {
+                    secretName = extensionsCa.name;
+                    items = [
+                      {
+                        inherit (extensionsCa) key;
+                        path = "ca.crt";
+                      }
+                    ];
+                  };
+                };
               };
             };
           };
