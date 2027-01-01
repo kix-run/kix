@@ -138,7 +138,18 @@ let
         fix = "Remove ${if builtins.length settingsOwned == 1 then "it" else "them"} from settings.";
       }
     else
-      lib.recursiveUpdate baseConfig config.settings;
+      lib.recursiveUpdate baseConfig config.settings
+      # A list in `settings` would replace the package's audit device.
+      // lib.optionalAttrs (auditDevices != [ ]) { audit = auditDevices; };
+
+  auditDevices =
+    lib.optional config.auditLog.enabled {
+      file.kix-stdout = {
+        description = "The pod's log.";
+        options.file_path = "stdout";
+      };
+    }
+    ++ config.settings.audit or [ ];
 
   baseConfig = {
     listener = [

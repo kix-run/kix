@@ -348,3 +348,47 @@ tests:
             exp_annotations:
               summary: "OpenBao has never been backed up."
               description: "For 1d, Kubernetes has recorded no completed backup of OpenBao secrets-ha/openbao-ha. Check the Jobs of the CronJob openbao-ha-backup in secrets-ha and their logs. This alert also fires when kube-state-metrics is not scraped."
+  # From minute 10, three requests wait and no audit line is written. The
+  # failure counters do not move.
+  - interval: 1m
+    input_series:
+      - series: 'vault_core_in_flight_requests{namespace="secrets",service="openbao-metrics",job="openbao-metrics",pod="openbao-0",instance="10.0.0.1:8202"}'
+        values: '0x9 3x30'
+      - series: 'vault_audit_log_request_count{namespace="secrets",service="openbao-metrics",job="openbao-metrics",pod="openbao-0",instance="10.0.0.1:8202"}'
+        values: '0+20x10 200x30'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: OpenBaoAuditStuck
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: OpenBaoAuditStuck
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+              namespace: "secrets"
+              service: "openbao-metrics"
+              pod: "openbao-0"
+            exp_annotations:
+              summary: "OpenBao's requests wait for the audit log."
+              description: "Requests to pod openbao-0 of OpenBao secrets/openbao have been waiting for 10 minutes, and the pod has written no audit line in that time. OpenBao answers no request that it cannot log. Check that the node's container runtime reads the pod's output (`kubectl logs`) and that the node's disk has space. Then restart the pod."
+  # A busy OpenBao, and one that nobody asks anything.
+  - interval: 1m
+    input_series:
+      - series: 'vault_core_in_flight_requests{namespace="secrets",service="openbao-metrics",job="openbao-metrics",pod="openbao-0",instance="10.0.0.1:8202"}'
+        values: '3x40'
+      - series: 'vault_audit_log_request_count{namespace="secrets",service="openbao-metrics",job="openbao-metrics",pod="openbao-0",instance="10.0.0.1:8202"}'
+        values: '0+20x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: OpenBaoAuditStuck
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'vault_core_in_flight_requests{namespace="secrets",service="openbao-metrics",job="openbao-metrics",pod="openbao-0",instance="10.0.0.1:8202"}'
+        values: '0x40'
+      - series: 'vault_audit_log_request_count{namespace="secrets",service="openbao-metrics",job="openbao-metrics",pod="openbao-0",instance="10.0.0.1:8202"}'
+        values: '200x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: OpenBaoAuditStuck
+        exp_alerts: []

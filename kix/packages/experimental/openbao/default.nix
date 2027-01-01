@@ -129,6 +129,24 @@
 # prints it in hexadecimal. Try that before you rely on it. Without
 # `pgp_keys="$0"`, OpenBao hands out the key itself, in base64.
 #
+# Audit log. Every request and its response is one line of JSON in the log of
+# the container, between the server's own lines, which are not JSON. A line
+# says who asked, from where, for which path, and when. Values are hashed.
+# The paths of secrets are not, and neither are the names of roles and
+# users. Health probes write no lines.
+#
+# If OpenBao cannot write the log, it stops answering. OpenBao is made that
+# way, so that nobody reads a secret without a trace. When the container's
+# output is stuck, every request waits, while the health endpoint still
+# answers 200 (alert OpenBaoAuditStuck). A log store that is down does not
+# stop OpenBao.
+#
+# The kubelet rotates the log, and deletes the oldest part: by default it
+# keeps five files of about 10 MiB for each container (`containerLogMaxSize`
+# and `containerLogMaxFiles`). It looks every few seconds, so a flood of
+# requests can take more for a short time. Collect the log if you need to
+# keep it.
+#
 # Key change. It takes two deploys, and needs the recovery key:
 #
 #   1. Name the old key as `deps.previousUnsealKey` and its name as
@@ -261,6 +279,9 @@
 #                                     device among several that log does
 #                                     not count; that shows only in the
 #                                     server log.
+#   OpenBaoAuditStuck (critical)      requests wait and no audit line is
+#                                     written, as when the container's
+#                                     output is stuck.
 #   OpenBaoSealed (warning, 3 replicas)
 #                                     one pod is sealed while another is
 #                                     not. With the static seal check the
@@ -278,16 +299,15 @@
 #                                     Both read kube-state-metrics.
 #   OpenBaoMetricsMissing (warning)   pods are scraped but report no
 #                                     OpenBao metrics.
-# The package configures no audit device, so OpenBaoAuditFailing fires
-# only for a device added through the API. Left to
+# Left to
 # prometheus-default-rules: full volumes (KubePersistentVolumeFillingUp),
 # crash loops, and a failed reconcile Job (KubeJobFailed); the server
 # certificate to cert-manager's alerts. Lease and token counts depend on
 # the site.
 #
 # Escape hatches: `settings` for server configuration keys the package does
-# not set, `env`, and the instance's `partsOverlays`. Audit devices and the
-# web UI are not configured.
+# not set, `env`, and the instance's `partsOverlays`. The web UI is
+# not configured.
 
 {
   scope,
@@ -539,13 +559,19 @@ in
       description = "Secrets engines by mount path, as the body of `sys/mounts/<path>`. The reconcile Job enables a missing engine and leaves an existing one of the same type unchanged; one of another type fails the Job.";
     };
 
+    auditLog.enabled = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Write every request and its response to the container's log, as JSON. Secret values, passwords, and tokens appear only as hashes. OpenBao refuses to turn this off through its API. When OpenBao cannot write the log, as when the output is stuck, it answers no request.";
+    };
+
     settings = lib.mkOption {
       type = lib.types.attrsOf lib.types.anything;
       default = { };
       example = {
         log_level = "debug";
       };
-      description = "Server configuration keys merged over the package's, as JSON. The package sets `listener`, `storage`, `seal`, `api_addr`, `cluster_addr`, and `initialize`, and refuses them here; with metrics, also `telemetry.disable_hostname`, `telemetry.prometheus_retention_time`, and `telemetry.metrics_prefix`.";
+      description = "Server configuration keys merged over the package's, as JSON. The package sets `listener`, `storage`, `seal`, `api_addr`, `cluster_addr`, and `initialize`, and refuses them here; with metrics, also `telemetry.disable_hostname`, `telemetry.prometheus_retention_time`, and `telemetry.metrics_prefix`. Audit devices in `audit` are added to the one of `auditLog`. Give each a `description`: without one, OpenBao does not start.";
     };
 
     env = kix.options.env // {
@@ -640,6 +666,15 @@ in
             severity = "critical";
             summary = "OpenBao refuses requests it cannot audit.";
             description = "No audit device of ${instance} could log some requests in the last 10 minutes, so OpenBao refused them. Check the audit devices (`bao audit list`) and the space or endpoint they write to.";
+          };
+          # A device that blocks counts no failure, and the health endpoint
+          # still answers 200.
+          OpenBaoAuditStuck = {
+            expr = "min by (${by}, pod) (min_over_time(vault_core_in_flight_requests{${sel}}[5m])) > 0 and sum by (${by}, pod) (increase(vault_audit_log_request_count{${sel}}[5m])) == 0";
+            "for" = "5m";
+            severity = "critical";
+            summary = "OpenBao's requests wait for the audit log.";
+            description = "Requests to pod {{ $labels.pod }} of ${instance} have been waiting for 10 minutes, and the pod has written no audit line in that time. OpenBao answers no request that it cannot log. Check that the node's container runtime reads the pod's output (`kubectl logs`) and that the node's disk has space. Then restart the pod.";
           };
           OpenBaoMetricsMissing = {
             expr = "count by (${by}) (up{${sel}} == 1) unless on (${by}) count by (${by}) (vault_core_unsealed{${sel}})";
