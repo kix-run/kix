@@ -248,14 +248,10 @@ in
     ]
     || throw "openbao self-init order: ${builtins.toJSON names}";
 
-  # At level zone, three pods: every pod is a retry_join target, and pod 0
-  # checks pods 1 and 2 before it initializes.
+  # At level zone, three pods: every pod is a retry_join target.
   openbao-retry-join-per-pod =
     let
       joins = map (j: j.leader_api_addr) (serverConfigOf zoneCluster).storage.raft.retry_join;
-      env = builtins.listToAttrs (
-        map (e: lib.nameValuePair e.name (e.value or null)) (containerOf zoneCluster).env
-      );
       podUrl = i: "https://openbao-${toString i}.openbao-headless.secrets.svc.cluster.local:8200";
     in
     (
@@ -266,9 +262,37 @@ in
           1
           2
         ]
-      && env.PEER_ADDRS == "${podUrl 1} ${podUrl 2}"
     )
-    || throw "openbao retry_join: ${builtins.toJSON joins}, PEER_ADDRS ${env.PEER_ADDRS}";
+    || throw "openbao retry_join: ${builtins.toJSON joins}";
+
+  # With three pods, pod 0 asks for the claim the StatefulSet makes for pod 1,
+  # and may read that claim only. A single pod has no peer and no permission.
+  openbao-pod-zero-asks-for-the-peer-claim =
+    let
+      asked =
+        c: (lib.findFirst (e: e.name == "PEER_CLAIM") { value = null; } (containerOf c).env).value or null;
+      single = clusterWith { modules = [ { cluster.availability.default = "none"; } ]; };
+      ss = find zoneCluster "StatefulSet" "openbao";
+      claim = "${(builtins.head ss.spec.volumeClaimTemplates).metadata.name}-${ss.metadata.name}-1";
+      role = find zoneCluster "Role" "openbao-peer-claim";
+      binding = find zoneCluster "RoleBinding" "openbao-peer-claim";
+    in
+    (
+      asked zoneCluster == claim
+      &&
+        role.rules == [
+          {
+            apiGroups = [ "" ];
+            resources = [ "persistentvolumeclaims" ];
+            resourceNames = [ claim ];
+            verbs = [ "get" ];
+          }
+        ]
+      && map (x: x.name) binding.subjects == [ ss.spec.template.spec.serviceAccountName ]
+      && asked single == ""
+      && builtins.all (r: r.metadata.name != "openbao-peer-claim") (ofKind "Role" (manifests single))
+    )
+    || throw "openbao peer claim: three pods ask for ${builtins.toJSON (asked zoneCluster)}, one pod for ${builtins.toJSON (asked single)}, rules ${builtins.toJSON role.rules}";
 
   # Kubernetes expands $(POD_NAME) only in variables listed after it.
   openbao-pod-name-env-first =

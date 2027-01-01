@@ -96,9 +96,12 @@
 # and join pod 0 through `retry_join` over the headless Service. Standbys
 # forward requests to the active pod, so the Service selects every pod.
 # Scaling down leaves the removed pods in the Raft configuration until
-# `bao operator raft remove-peer` removes them. Pod 0 started on an empty
-# volume skips self-initialization and joins its peers when one of them
-# answers within five seconds and reports an initialized cluster.
+# `bao operator raft remove-peer` removes them. Pod 0 on a new volume
+# initializes a cluster only if there was none before. With three pods it
+# asks the API server whether the claim `data-<instance>-1` exists, which
+# the StatefulSet makes only after pod 0 was ready. If it exists, pod 0
+# joins its peers. If the API server does not answer, pod 0 stops and starts
+# again.
 #
 # `out`:
 #   url, fqdn, port   the Service, as `https://<fqdn>:8200`.
@@ -118,20 +121,20 @@
 #       `conditions` to limit the namespaces that use it.
 #
 # Network policy: an intent opens egress to the API server for the server
-# pods, for token reviews. A ClusterSecretStore built from
+# pods, for token reviews and for the claim pod 0 asks about. A ClusterSecretStore built from
 # `out.externalSecretsProvider` names the Service address, and the
 # external-secrets package declares that its controller dials a store's
 # provider, so Kix opens the controller's egress to port 8200 and this
 # instance's ingress from the controller.
 #
 # Known limits:
-#   - If self-initialization fails on pod 0's first start (a request
-#     refused, the ServiceAccount token not mounted), OpenBao has already
-#     initialized the volume and revoked the root token, and refuses to
-#     unseal on every later start. No root token or recovery key exists.
-#     Delete the claim `data-<instance>-0` and the pod, and let it start
-#     again; self-initialization runs only on an empty volume, so the
-#     claim holds nothing else.
+#   - If self-initialization fails on pod 0's first start, OpenBao has
+#     already written to the volume and revoked the root token, and ends
+#     with `self-initialization failed: refusing to unseal` on every later
+#     start. Delete the claim `data-<instance>-0` and the pod, and let it
+#     start again. The volume holds no secrets, because nobody could sign in
+#     yet. The pod's status says so too. A missing ServiceAccount token does
+#     not lead here: the pod stops before it writes.
 #   - The static key cannot be rotated. A changed `unsealKey` value
 #     restarts the pods, and they cannot unseal the existing data until the
 #     old value is restored.
