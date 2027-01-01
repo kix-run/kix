@@ -248,7 +248,7 @@ Evaluation fails when:
 - the cluster has no `cloudIdentity` provider;
 - the identity's cloud does not match the cluster's `cloudIdentity` provider or the cloud API the package calls;
 - the package does not accept that dependency (`[K3646]`); or
-- a workload with `hostNetwork: true` uses a ServiceAccount with a GKE identity (`[K2669]`), because GKE does not grant Workload Identity to host-network pods and runs them as the node's service account. This check runs in the workload builders (`scope.mkDeployment`, `mkStatefulSet`, `mkDaemonSet`, `mkJob`, and `mkCronJob`), including when a `partsOverlays` entry rebuilds a workload with one of them. An overlay that patches `hostNetwork` onto an already built workload (such as `base.deployment // { spec = ...; }`) is not checked.
+- a workload with `hostNetwork: true` uses a ServiceAccount with a GKE identity (`[K2669]`), because GKE does not grant Workload Identity to host-network pods and runs them as the node's service account. This check runs in the workload builders (`scope.mkDeployment`, `mkStatefulSet`, `mkDaemonSet`, `mkJob`, and `mkCronJob`), including when a `partsOverlays` entry rebuilds a workload with one of them.
 
 When an operator creates the ServiceAccount and pods (as CloudNativePG does for `cnpg-cluster`), changing a cloud identity does not restart those pods automatically. Kix writes the cloud identity annotations to the operator's custom resource (`spec.serviceAccountTemplate` on the `Cluster`) and cannot add `checksum/cloud-identity` to the pods. Restart the pods after deploying the change (for `cnpg-cluster`, run `kubectl cnpg restart <cluster>`). With `cnpg-cluster`'s default settings, CloudNativePG recreates the primary pod last without switching over to a replica, so the database is unavailable until the new primary pod is ready.
 
@@ -448,9 +448,10 @@ instances.apps.web = {
   package = packages.web;
   partsOverlays = [
     (scope: self: base: {
-      # Modify an existing resource part:
-      deployment = base.deployment // {
-        spec = lib.recursiveUpdate base.deployment.spec {
+      # Build an existing workload again with one change:
+      deployment = scope.mkDeployment {
+        inherit (base.deployment.rawManifest.metadata) name;
+        spec = lib.recursiveUpdate base.deployment.rawManifest.spec {
           template.spec.priorityClassName = self.highPriority.out.name;
         };
       };
@@ -466,6 +467,8 @@ instances.apps.web = {
   ];
 };
 ```
+
+A part is an object that a builder returned, and `rawManifest` is its manifest. To change the manifest, build the object again with its builder, as above. The build stops with `[K6061]` when an overlay sets a manifest field with `//`, such as `base.deployment // { spec = ...; }`, because Kix does not read that field. An overlay may set `out` with `//`.
 
 ### Evaluation order and arguments
 

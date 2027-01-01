@@ -38,11 +38,15 @@ a part drops any labels or annotations that the overlay does not copy. It also
 drops `requires` and `extraDeps`, because those ordering edges are not part of
 the manifest.
 
-Avoid overlaying a workload. Rebuilding a Deployment with the generic
-`scope.mkResource` skips the selector and Pod-template labels added by
-`scope.mkDeployment`. It also skips the network policies attached by the
-workload builders. Prefer overlaying a leaf resource, such as the ConfigMap in
-this example. For broader changes, add a typed option to the package.
+Do not set a manifest field on a built part with `//`, as in
+`base.clientConfig // { data = ...; }`. Kix does not read such a field, and the
+build stops with `[K6061]`.
+
+Prefer overlaying a leaf resource, such as the ConfigMap in this example. To
+change a workload, build it again with its own builder, such as
+`scope.mkDeployment`, which checks the pods again and adds their labels and
+network policies. `scope.mkResource` refuses a workload. For broader changes, add
+a typed option to the package.
 
 ## Check the result
 
