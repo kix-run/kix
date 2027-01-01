@@ -268,6 +268,110 @@ in
     && lib.hasPrefix "--etcd-servers=" (lib.head etcd)
     && lib.last etcd == "--oidc-client-id=kubernetes";
 
+  # With a key, an init container writes the API server's encryption
+  # configuration and only it mounts the key. The first provider encrypts:
+  # the key of `encryptionKey`, or none when there is only a `decryptionKey`.
+  # Without a key nothing of this renders. The flag cannot be replaced.
+  vcluster-encryption =
+    let
+      keySecret = value: {
+        package = import ../../../packages/stable/secret;
+        config.stringData.key = value;
+      };
+      withKeys =
+        level: config: deps:
+        atLevelWith level config {
+          instances.vc-env-a = {
+            new-key = keySecret "bmV3";
+            old-key = keySecret "b2xk";
+          };
+        } deps;
+      atLevelWith =
+        level: config: extra: deps:
+        mkCluster [
+          multiZone
+          { cluster.availability.default = lib.mkForce level; }
+          (
+            { ref, ... }:
+            lib.recursiveUpdate extra {
+              instances.vc-env-a.env-a = {
+                package = vclusterPackage;
+                inherit config;
+                deps = lib.mapAttrs (_: n: ref.vc-env-a.${n}) deps;
+              };
+            }
+          )
+        ];
+      podOf =
+        cluster:
+        let
+          ms = manifests cluster;
+          workload = byName "env-a" (ofKind "StatefulSet" ms ++ ofKind "Deployment" ms);
+        in
+        workload.spec.template.spec;
+      argsOf = cluster: (configOf cluster).controlPlane.distro.k8s.apiServer.extraArgs;
+      initOf = cluster: byContainer "encryption" (podOf cluster).initContainers;
+      byContainer = n: cs: lib.findFirst (c: c.name == n) null cs;
+      mountsOf = c: map (m: m.mountPath) c.volumeMounts;
+      # What follows the output file: the providers, in order.
+      providersOf = cluster: lib.tail (initOf cluster).args;
+      flag = "--encryption-provider-config=/encryption/config.json";
+      new = withKeys "none" { } { encryptionKey = "new-key"; };
+      change = withKeys "zone" { store = "etcd"; } {
+        encryptionKey = "new-key";
+        decryptionKey = "old-key";
+      };
+      readOnly = withKeys "none" { } { decryptionKey = "new-key"; };
+      none = vclusterCluster { };
+      got = {
+        new = providersOf new;
+        change = providersOf change;
+        readOnly = providersOf readOnly;
+      };
+    in
+    (
+      got == {
+        new = [
+          "/encryption-keys/encryptionKey"
+          "identity"
+        ];
+        change = [
+          "/encryption-keys/encryptionKey"
+          "/encryption-keys/decryptionKey"
+          "identity"
+        ];
+        readOnly = [
+          "identity"
+          "/encryption-keys/decryptionKey"
+        ];
+      }
+      && builtins.elem flag (argsOf new)
+      && builtins.elem flag (argsOf change)
+      && lib.hasPrefix "--etcd-servers=" (lib.head (argsOf change))
+      && builtins.elem "/encryption-keys/encryptionKey" (mountsOf (initOf new))
+      && builtins.elem "/encryption" (mountsOf (byContainer "syncer" (podOf new).containers))
+      && !(lib.any (lib.hasPrefix "/encryption-keys") (
+        mountsOf (byContainer "syncer" (podOf new).containers)
+      ))
+      && initOf none == null
+      && argsOf none == [ ]
+      # A Secret that does not have the key `key` stops the build.
+      && evalFails (
+        atLevelWith "none" { } {
+          instances.vc-env-a.new-key = {
+            package = import ../../../packages/stable/secret;
+            config.stringData.other = "bmV3";
+          };
+        } { encryptionKey = "new-key"; }
+      )
+      && evalFails (
+        withKeys "none" { apiServer.extraArgs = [ "--encryption-provider-config=/mine" ]; } {
+          encryptionKey = "new-key";
+        }
+      )
+    )
+    || throw "vcluster encryption: ${builtins.toJSON got}";
+
   # A node selector shows only the matching nodes; with none, every node.
   vcluster-sync-nodes-selector =
     let
