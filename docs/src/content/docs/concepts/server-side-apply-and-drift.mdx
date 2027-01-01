@@ -21,7 +21,7 @@ Kix applies manifests with Kubernetes Server-Side Apply under a field manager na
 
 When two writers try to set the same field, Kubernetes returns a field ownership conflict instead of letting one overwrite the other silently. How you handle a conflict depends on who should own the field:
 
-- **When Kix should own the field:** If someone edited a Kix-managed field in the cluster with `kubectl`, Kix's plan shows the modified field and field manager, and deploying takes the field back after checking that nothing else changed since the plan ran. When adopting an existing resource into Kix for the first time, passing a one-time conflict-transfer flag hands field ownership to Kix.
+- **When Kix should own the field:** If someone edited a Kix-managed field in the cluster with `kubectl`, Kix's plan shows the modified field and field manager, and deploying takes the field back after checking that nothing else changed since the plan ran. When adopting an existing resource into Kix for the first time, passing a one-time conflict-transfer flag hands field ownership to Kix. Kix also takes over every other field that the tool that installed the resource set, such as Helm or `kubectl apply`, and removes the ones your build leaves out. The plan lists them first.
 - **When an in-cluster controller should own the field:** For fields such as an autoscaled Deployment's replica count or webhook conversion settings on a custom resource definition, the package cedes ownership of that field path to the controller. Kix sends an initial value when creating the object, omits controller-owned fields on later deploys (including forced ones), and never treats controller updates on those paths as drift.
 
 ## Detecting real drift without noisy annotations

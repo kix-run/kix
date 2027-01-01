@@ -1,0 +1,240 @@
+use super::*;
+
+const WEB: &str = r#"k:{"name":"web"}"#;
+const OLD: &str = r#"k:{"name":"old"}"#;
+const TCP: &str = r#"k:{"containerPort":53,"protocol":"TCP"}"#;
+const UDP: &str = r#"k:{"containerPort":53,"protocol":"UDP"}"#;
+
+fn entry(manager: &str, operation: &str, version: &str, fields: Value) -> Value {
+    json!({
+        "manager": manager,
+        "operation": operation,
+        "apiVersion": version,
+        "fieldsType": "FieldsV1",
+        "fieldsV1": fields,
+    })
+}
+
+/// Return a Deployment as Helm installed it, with an environment variable a
+/// person added and a replica count an autoscaler set.
+fn installed() -> DynamicObject {
+    let ports = json!({
+        ".": {},
+        (TCP): { ".": {}, "f:containerPort": {}, "f:protocol": {} },
+        (UDP): { ".": {}, "f:containerPort": {}, "f:protocol": {}, "f:name": {} },
+    });
+    let web = json!({
+        ".": {}, "f:name": {}, "f:image": {}, "f:args": {}, "f:ports": ports,
+        "f:livenessProbe": { ".": {}, "f:httpGet": { ".": {}, "f:port": {} } },
+    });
+    serde_json::from_value(json!({
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+            "name": "web", "namespace": "app", "resourceVersion": "7",
+            "labels": { "app": "web", "helm.sh/chart": "web-1" },
+            "managedFields": [
+                entry("helm", "Update", "apps/v1", json!({
+                    "f:metadata": { "f:labels": { ".": {}, "f:app": {}, "f:helm.sh/chart": {} } },
+                    "f:spec": {
+                        "f:selector": {},
+                        "f:template": { "f:spec": {
+                            "f:hostNetwork": {},
+                            "f:containers": { (WEB): web, (OLD): { ".": {}, "f:name": {}, "f:image": {} } },
+                        } },
+                    },
+                })),
+                entry("kubectl-edit", "Update", "apps/v1", json!({
+                    "f:spec": { "f:template": { "f:spec": { "f:containers": { (WEB): {
+                        "f:env": { ".": {}, "k:{\"name\":\"DEBUG\"}": { ".": {}, "f:name": {}, "f:value": {} } },
+                    } } } } },
+                })),
+                entry("autoscaler", "Update", "apps/v1", json!({ "f:spec": { "f:replicas": {} } })),
+            ],
+        },
+        "spec": {
+            "replicas": 4,
+            "selector": { "matchLabels": { "app": "web" } },
+            "template": { "spec": {
+                "hostNetwork": true,
+                "containers": [
+                    {
+                        "name": "web", "image": "web:1", "args": ["--a", "--b"],
+                        "env": [{ "name": "DEBUG", "value": "1" }],
+                        "ports": [
+                            { "containerPort": 53, "protocol": "TCP" },
+                            { "containerPort": 53, "protocol": "UDP", "name": "dns" },
+                        ],
+                        "livenessProbe": { "httpGet": { "port": 80 } },
+                    },
+                    { "name": "old", "image": "old:1" },
+                ],
+            } },
+        },
+    }))
+    .unwrap()
+}
+
+fn build() -> Value {
+    json!({
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": { "name": "web", "namespace": "app", "labels": { "app": "web" } },
+        "spec": {
+            "selector": { "matchLabels": { "app": "web" } },
+            "template": { "spec": { "containers": [
+                { "name": "new", "image": "new:1" },
+                {
+                    "name": "web", "image": "web:2", "args": ["--a"],
+                    "env": [{ "name": "MODE", "value": "x" }],
+                    "ports": [{ "containerPort": 53 }],
+                    "livenessProbe": { "tcpSocket": { "port": 80 } },
+                },
+            ] } },
+        },
+    })
+}
+
+fn paths(fields: &[RemovedField]) -> Vec<&str> {
+    fields.iter().map(|f| f.path.as_str()).collect()
+}
+
+fn managers(moves: &Moves) -> Vec<(&str, &str)> {
+    fn name(field: &Option<String>) -> &str {
+        field.as_deref().unwrap_or_default()
+    }
+    moves
+        .entries
+        .iter()
+        .map(|e| (name(&e.manager), name(&e.operation)))
+        .collect()
+}
+
+/// A container, a port, a probe, a label, and a field that only Helm set go.
+/// A list Kubernetes treats as one value is the build's. An environment
+/// variable a person added and a replica count an autoscaler set stay.
+#[test]
+fn what_only_the_installer_set_goes() {
+    let live = installed();
+    let manager = FieldManager::of("prod");
+    let moves = moves(&live, &build(), &manager).unwrap();
+    assert_eq!(
+        managers(&moves),
+        [
+            ("kix/prod", "Apply"),
+            ("kubectl-edit", "Update"),
+            ("autoscaler", "Update"),
+        ]
+    );
+    let before = serde_json::to_value(&live).unwrap();
+    let after = target(&before, &build(), &moves);
+    let pod = &after["spec"]["template"]["spec"];
+    assert_eq!(pod.get("hostNetwork"), None);
+    assert_eq!(after["spec"]["replicas"], 4);
+    assert_eq!(after["metadata"]["labels"], json!({ "app": "web" }));
+    assert_eq!(
+        pod["containers"],
+        json!([
+            { "name": "new", "image": "new:1" },
+            {
+                "name": "web", "image": "web:2", "args": ["--a"],
+                "env": [{ "name": "MODE", "value": "x" }, { "name": "DEBUG", "value": "1" }],
+                "ports": [{ "containerPort": 53 }],
+                "livenessProbe": { "tcpSocket": { "port": 80 } },
+            },
+        ])
+    );
+    assert_eq!(
+        paths(&removed(&before, &after)),
+        [
+            "$.metadata.labels.helm.sh/chart",
+            "$.spec.template.spec.containers[old]",
+            "$.spec.template.spec.containers[web].args[1]",
+            "$.spec.template.spec.containers[web].livenessProbe.httpGet",
+            // The API server gives the port its protocol again.
+            "$.spec.template.spec.containers[web].ports[53:TCP].protocol",
+            "$.spec.template.spec.containers[web].ports[53:UDP]",
+            "$.spec.template.spec.hostNetwork",
+        ]
+    );
+    assert!(
+        removed(&before, &after)
+            .iter()
+            .all(|f| f.managers == ["helm"])
+    );
+}
+
+/// A field the build cedes stays with the installer, and so does its value.
+#[test]
+fn a_ceded_field_stays_with_the_installer() {
+    let mut manifest = build();
+    manifest["metadata"]["annotations"] =
+        json!({ (crate::manifest::keys::CEDE_FIELDS): "spec.template.spec.hostNetwork" });
+    let live = installed();
+    let moves = moves(&live, &manifest, &FieldManager::of("prod")).unwrap();
+    assert_eq!(managers(&moves)[1], ("helm", "Update"));
+    assert_eq!(
+        moves.entries[1].fields_v1.as_ref().unwrap().0,
+        json!({ "f:spec": { "f:template": { "f:spec": { "f:hostNetwork": {} } } } })
+    );
+    let after = target(&serde_json::to_value(&live).unwrap(), &manifest, &moves);
+    assert_eq!(after["spec"]["template"]["spec"]["hostNetwork"], true);
+}
+
+/// Nothing moves from an object no installer wrote, nor from an entry
+/// written through another API version. Two installers' entries and Kix's
+/// own become one.
+#[test]
+fn entries_move_only_from_installers_of_the_same_version() {
+    let manager = FieldManager::of("prod");
+    let object = |entries: Value| -> DynamicObject {
+        let mut live = installed();
+        live.metadata.managed_fields = serde_json::from_value(entries).unwrap();
+        live
+    };
+    let label = |name: &str| json!({ "f:metadata": { "f:labels": { (name): {} } } });
+    let moved = |entries| moves(&object(entries), &build(), &manager);
+
+    assert_eq!(
+        moved(json!([entry(
+            "kubectl-create",
+            "Update",
+            "apps/v1",
+            label("f:a")
+        )])),
+        None
+    );
+    assert_eq!(
+        moved(json!([entry(
+            "helm",
+            "Update",
+            "apps/v1beta1",
+            label("f:a")
+        )])),
+        None
+    );
+    assert_eq!(
+        moved(json!([entry("kix/prod", "Apply", "apps/v1", label("f:a"))])),
+        None
+    );
+    let mut status = entry("helm", "Update", "apps/v1", label("f:a"));
+    status["subresource"] = json!("status");
+    assert_eq!(moved(json!([status])), None);
+
+    let all = moved(json!([
+        entry(
+            "kubectl-client-side-apply",
+            "Update",
+            "apps/v1",
+            label("f:a")
+        ),
+        entry("kix/prod", "Apply", "apps/v1", label("f:b")),
+        entry("helm", "Apply", "apps/v1", label("f:c")),
+    ]))
+    .unwrap();
+    assert_eq!(managers(&all), [("kix/prod", "Apply")]);
+    assert_eq!(
+        all.own,
+        json!({ "f:metadata": { "f:labels": { "f:a": {}, "f:b": {}, "f:c": {} } } })
+    );
+}

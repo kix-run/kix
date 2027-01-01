@@ -633,7 +633,7 @@ fn write_adopts(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
         (format!("{n} objects"), "them")
     };
     let line = format!(
-        "{}This deploy adopts {objects} made outside Kix. No Kix cluster deploys {them} now, and this deploy takes {them} over. Fields the build does not set keep their values.",
+        "{}This deploy adopts {objects} made outside Kix. No Kix cluster deploys {them} now, and this deploy takes {them} over. It removes each field that the tool that installed the object (Helm, `kubectl apply`, Flux, or Argo CD) set and the build does not. These fields are listed below. Fields set by anyone else keep their values.",
         form.label("Adopts: ")
     );
     // A field manager's name is whatever the tool that wrote the object
@@ -656,7 +656,19 @@ fn write_adopts(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
     };
     let entries: Vec<Entry> = adopts
         .iter()
-        .map(|a| Entry::new(&kix::text::printable(&a.resource_id().to_string()), by(a)))
+        .map(|a| {
+            let removes = a.removes.iter().flatten();
+            Entry::new(&kix::text::printable(&a.resource_id().to_string()), by(a)).with_notes(
+                removes.map(|f| {
+                    let code = |text: &String| form.code(&kix::text::printable(text)).to_string();
+                    let set_by: Vec<String> = f.managers.iter().map(code).collect();
+                    match set_by.as_slice() {
+                        [] => format!("removes {}", code(&f.path)),
+                        _ => format!("removes {}, set by {}", code(&f.path), set_by.join(", ")),
+                    }
+                }),
+            )
+        })
         .collect();
     write_section(
         out,
@@ -1805,6 +1817,10 @@ mod tests {
                 "e".into(),
                 "f".into(),
             ],
+            removes: Some(vec![kix::plan::document::RemovedField {
+                path: "$.metadata.labels.old".into(),
+                managers: vec!["helm".into()],
+            }]),
         }]);
         let text = render_text(&plan);
         assert!(
@@ -1825,6 +1841,14 @@ mod tests {
             markdown.contains(
                 "- `Namespace/builds`: made by `kubectl-create`, `evil⟨U+001B⟩[31m`, `[ok](https://x) 'x'`, `d`, `e`, and 1 more"
             ),
+            "{markdown}"
+        );
+        assert!(
+            text.contains("removes $.metadata.labels.old, set by helm"),
+            "{text}"
+        );
+        assert!(
+            markdown.contains("removes `$.metadata.labels.old`, set by `helm`"),
             "{markdown}"
         );
         plan.adopts = Checked::found(Vec::new());
@@ -2412,6 +2436,10 @@ mod tests {
             group: String::new(),
             uid: "u-1".into(),
             managers: vec!["helm".into(), "kubectl-create".into()],
+            removes: Some(vec![kix::plan::document::RemovedField {
+                path: "$.data.old-key".into(),
+                managers: vec!["helm".into()],
+            }]),
         }]);
         plan.being_deleted = vec![BeingDeleted {
             resource: "PersistentVolumeClaim/data@app".into(),

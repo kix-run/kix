@@ -18,9 +18,10 @@ The deploy would stop on 3 writes:
 
 #### :inbox_tray: Adopted objects
 
-This deploy adopts 1 object made outside Kix. No Kix cluster deploys it now, and this deploy takes it over. Fields the build does not set keep their values.
+This deploy adopts 1 object made outside Kix. No Kix cluster deploys it now, and this deploy takes it over. It removes each field that the tool that installed the object (Helm, `kubectl apply`, Flux, or Argo CD) set and the build does not. These fields are listed below. Fields set by anyone else keep their values.
 
 - `ConfigMap/by-hand@app`: made by `helm`, `kubectl-create`
+  - removes `$.data.old-key`, set by `helm`
 
 #### :warning: These objects are being deleted on the cluster
 

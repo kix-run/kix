@@ -45,10 +45,12 @@ impl DryRun {
         force: super::resources::Force,
         sops: SopsSources,
         migrations: super::Migrations,
+        handovers: super::Handovers,
     ) -> Self {
         DryRun {
             resources: KubeResources::dry_run(client, discovery, cluster, force)
-                .with_migrations(migrations),
+                .with_migrations(migrations)
+                .with_handovers(handovers),
             secrets: SopsHydrator::new(sops),
             journal: Journal::default(),
         }
@@ -288,6 +290,7 @@ mod tests {
             discovery.into_resources(),
             "a".into(),
             super::super::resources::Force::None,
+            Default::default(),
             Default::default(),
             Default::default(),
         )

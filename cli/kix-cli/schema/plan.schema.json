@@ -44,7 +44,7 @@
       "type": "object"
     },
     "Adoption": {
-      "description": "An object of the build that is on the cluster and that no Kix cluster\ndeploys: no deployment record of any Kix cluster on the Kubernetes\ncluster names it, and this Kix cluster's field manager has not applied\nit. The deploy applies the build to it and takes it over. Fields the\nbuild does not set keep their values and their field managers. A field\nthe build sets to another value than the one a manager holds is a\nconflict, which `conflicts` lists.",
+      "description": "An object of the build that is on the cluster and that no Kix cluster\ndeploys: no deployment record of any Kix cluster on the Kubernetes\ncluster names it, and this Kix cluster's field manager has not applied\nit. The deploy applies the build to it and takes it over. Fields that the\ntool that installed it set (Helm, `kubectl apply`, Flux, or Argo CD) and\nthat the build does not set are removed, and `removes` lists them. Fields\nof any other field manager keep their values and their manager. A field\nthe build sets to another value than the one a manager holds is a\nconflict, which `conflicts` lists.",
       "properties": {
         "group": {
           "description": "The API group. Left out for the core group.",
@@ -66,6 +66,17 @@
         "namespace": {
           "description": "`_cluster` for a cluster-scoped object.",
           "type": "string"
+        },
+        "removes": {
+          "default": null,
+          "description": "The fields the deploy removes from the object, sorted by path and\nwithout their values. `null` when no dry run asked the API server, and then the\ndeploy removes none.",
+          "items": {
+            "$ref": "#/$defs/RemovedField"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "uid": {
           "description": "The live object's `metadata.uid`. An object deleted and made again\nunder the same name has another.",
@@ -1925,6 +1936,27 @@
           "type": "string"
         }
       ]
+    },
+    "RemovedField": {
+      "description": "A field that a deploy removes from an object it adopts.",
+      "properties": {
+        "managers": {
+          "description": "The field managers that own the field on the live object, such as\n`helm`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "path": {
+          "description": "The field's path, such as `$.spec.template.spec.containers[old]`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "managers"
+      ],
+      "type": "object"
     },
     "Replaced": {
       "description": "An object the deploy deletes, waits to be gone, and creates again,\nbecause the build changes a field that Kubernetes does not let change on\na live object.",

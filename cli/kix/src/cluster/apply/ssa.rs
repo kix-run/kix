@@ -66,6 +66,16 @@ pub enum ApplyError {
     )]
     ChangedSincePlan { resource: String },
 
+    /// The fields a takeover would remove are no longer those the plan
+    /// showed ([`super::super::handover`]).
+    #[error(
+        "{resource} was not updated because this deploy would now remove fields from it that the plan did not show: {}. {resource} changed on the cluster after the plan was made. Run the command again to review a fresh plan.", .fields.join(", ")
+    )]
+    RemovesMoreThanPlanned {
+        resource: String,
+        fields: Vec<String>,
+    },
+
     /// A forced apply found the object changed between its read and its
     /// write each time it tried.
     #[error(
@@ -1330,7 +1340,7 @@ pub(super) fn without_ceded_conflicts(manifest: &Value, message: &str) -> Option
 /// errors to [`ApplyError::CrdStoredVersion`], HTTP 422 immutable-field errors
 /// to [`ApplyError::ImmutableConflict`], and all other errors to
 /// [`ApplyError::PatchFailed`].
-fn classify_apply_error(rid: &ResourceId, err: kube::Error) -> ApplyError {
+pub(crate) fn classify_apply_error(rid: &ResourceId, err: kube::Error) -> ApplyError {
     match super::super::errors::classify(&err) {
         FailureClass::Conflict => {
             return ApplyError::Conflict {

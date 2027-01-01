@@ -23,6 +23,7 @@ use super::super::cancel::CancelToken;
 use super::super::discovery::{self, KindLookup};
 use super::super::errors::FetchError;
 use super::super::field_manager::FieldManager;
+use super::super::handover;
 use super::super::migration_write::{self, WriteError};
 use super::super::prune_guard::{PruneGuard, Pruned};
 use super::super::readiness::{
@@ -99,6 +100,11 @@ impl Force {
     }
 }
 
+/// The objects a run adopts, each with the paths of the fields the plan
+/// showed that the takeover removes ([`handover::removed`]). `None` in a dry
+/// run, which finds them.
+pub(crate) type Handovers = HashMap<ResourceId, Option<Vec<String>>>;
+
 /// The part of a temporary name that follows the object's own name.
 const TEMPORARY_NAME_MARK: &str = "-kix-dry-run-";
 
@@ -144,6 +150,8 @@ pub(crate) struct KubeResources {
     force: Force,
     /// The migration writes the plan listed.
     migrations: Migrations,
+    /// The objects whose installer's fields the run takes over.
+    handovers: Handovers,
     /// The objects of [`Migrations::objects`] the run has not written the
     /// migration write to yet.
     unmigrated: std::sync::Mutex<HashSet<ResourceId>>,
@@ -194,6 +202,7 @@ impl KubeResources {
             cluster,
             force,
             migrations: Migrations::default(),
+            handovers: Handovers::new(),
             unmigrated: std::sync::Mutex::new(HashSet::new()),
             prune_guard: tokio::sync::OnceCell::new(),
             applied: std::sync::Mutex::new(BTreeMap::new()),
@@ -211,6 +220,12 @@ impl KubeResources {
     pub(crate) fn with_migrations(mut self, migrations: Migrations) -> Self {
         self.unmigrated = std::sync::Mutex::new(migrations.objects.clone());
         self.migrations = migrations;
+        self
+    }
+
+    /// Take over the fields of the tool that installed each of `handovers`.
+    pub(crate) fn with_handovers(mut self, handovers: Handovers) -> Self {
+        self.handovers = handovers;
         self
     }
 
@@ -474,6 +489,13 @@ impl KubeResources {
                 Err(e) => return Err(ApplyError::Migration(Box::new(e))),
             }
         }
+        if let Some(shown) = self.handovers.get(&rid)
+            && let Some(previewed) = self
+                .take_over(ar, &scope, manifest, &takeover, shown.as_deref())
+                .await?
+        {
+            return Ok(previewed);
+        }
         let result = apply::apply_resource(
             &self.client,
             ar,
@@ -488,6 +510,110 @@ impl KubeResources {
             self.note_applied(manifest, hash.clone());
         }
         Ok(result)
+    }
+
+    /// Move the fields of the tool that installed the object of `manifest`
+    /// to this cluster's manager ([`handover`]), so that the apply after it
+    /// removes each one the build does not set. A dry run writes nothing and
+    /// returns the apply's result instead.
+    ///
+    /// The object is left alone, and `None` returned, when it is gone, when
+    /// Kubernetes is deleting it, or when no installer holds a field of it.
+    /// Without force, an apply that would change a field the installer holds
+    /// is refused before the move, as for any other manager. A run is
+    /// refused when a field would go that `shown`, the plan's list, does not
+    /// name.
+    async fn take_over(
+        &self,
+        ar: &ApiResource,
+        scope: &Scope,
+        manifest: &Value,
+        takeover: &apply::Takeover,
+        shown: Option<&[String]>,
+    ) -> Result<Option<ApplyResult>, ApplyError> {
+        let rid = ResourceId::from_value(manifest);
+        let api = self.api_for(ar, scope, &rid);
+        let refused = |e| apply::classify_apply_error(&rid, e);
+        for _ in 0..handover::ATTEMPTS {
+            let read = api.get_opt(&rid.name).await;
+            let live = read.map_err(|source| ApplyError::ReadFailed {
+                resource: rid.display_id(),
+                source,
+            })?;
+            let Some(live) = live.filter(|o| o.metadata.deletion_timestamp.is_none()) else {
+                return Ok(None);
+            };
+            let Some(moves) = handover::moves(&live, manifest, &self.manager) else {
+                return Ok(None);
+            };
+            if *takeover == apply::Takeover::No {
+                // The object can hold a mix of the installer's fields and the
+                // build's that Kubernetes refuses, which the takeover never
+                // writes. Only a conflict counts here.
+                let asked = apply::apply_resource(
+                    &self.client,
+                    ar,
+                    scope.clone(),
+                    &self.manager,
+                    manifest,
+                    true,
+                    apply::Takeover::No,
+                )
+                .await;
+                if let Err(
+                    e @ (ApplyError::Conflict { .. }
+                    | ApplyError::SecretDataConflict { .. }
+                    | ApplyError::KixClusterConflict { .. }),
+                ) = asked
+                {
+                    return Err(e);
+                }
+            }
+            let sent = apply::forced_manifest(manifest, &live, &self.manager);
+            let result = match handover::preview(&api, &live, &sent, &moves, &self.manager)
+                .await
+                .map_err(refused)?
+            {
+                handover::Answer::Done(result) => result,
+                handover::Answer::Moved => continue,
+            };
+            let result = serde_json::to_value(&result).unwrap_or(Value::Null);
+            let before = serde_json::to_value(&live).unwrap_or(Value::Null);
+            if self.dry() {
+                let not_kept = crate::cluster::kept::not_kept(&sent, &result);
+                return Ok(Some(ApplyResult {
+                    action: apply::ApplyAction::Configured,
+                    preview: Some(Box::new(apply::ApplyPreview {
+                        live: Some(before),
+                        result,
+                        not_kept: not_kept.clone(),
+                    })),
+                    not_kept,
+                    applied_hash: None,
+                }));
+            }
+            let fields: Vec<String> = handover::removed(&before, &result)
+                .into_iter()
+                .map(|field| field.path)
+                .filter(|path| !shown.is_some_and(|s| s.contains(path)))
+                .collect();
+            if !fields.is_empty() {
+                return Err(ApplyError::RemovesMoreThanPlanned {
+                    resource: rid.display_id(),
+                    fields,
+                });
+            }
+            match handover::write(&api, &live, &moves, &self.manager)
+                .await
+                .map_err(refused)?
+            {
+                handover::Answer::Done(_) => return Ok(None),
+                handover::Answer::Moved => continue,
+            }
+        }
+        Err(ApplyError::KeepsChanging {
+            resource: rid.display_id(),
+        })
     }
 
     /// Ask Kubernetes whether it would accept `manifest` as a new object,

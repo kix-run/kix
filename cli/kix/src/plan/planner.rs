@@ -877,6 +877,20 @@ impl CheckedPlan {
             .extend(shared.iter().map(|s| s.rid.clone()));
     }
 
+    /// Return the objects whose installer's fields a run takes over, each
+    /// with what `shown` says of it. An object it gives `None` for is left
+    /// out.
+    fn handovers(
+        &self,
+        shown: impl Fn(&super::document::Adoption) -> Option<Option<Vec<String>>>,
+    ) -> crate::cluster::ops::Handovers {
+        self.adopts
+            .iter()
+            .flatten()
+            .filter_map(|a| Some((a.resource_id(), shown(a)?)))
+            .collect()
+    }
+
     /// Return the order in which the prune deletes the plan's orphans.
     pub(crate) fn prune_order(&self) -> DeleteOrder {
         scheduler::prune_order(&self.orphans, &self.prior)
@@ -901,6 +915,7 @@ impl CheckedPlan {
             self.force(),
             target.sops,
             self.migrations.clone(),
+            self.handovers(|_| Some(None)),
         ));
         let result = scheduler::run_deploy(
             Cluster::dry_run(dry.clone()),
@@ -913,6 +928,7 @@ impl CheckedPlan {
         )
         .await;
         let mut answers = dry.take_answers();
+        note_removed(self.adopts.as_mut(), &answers);
         read_prune_controllers(&mut answers, &self.prune_order(), &*dry).await;
         read_prune_volumes(&mut answers, &*dry).await;
         self.plan.prune_deletes_data = Some(prune_deletes_data(&self.orphan_data(), &answers));
@@ -935,6 +951,11 @@ impl CheckedPlan {
         let ending = self.ending();
         let only = self.applied_instances();
         let force = self.force();
+        // An object whose removed fields no dry run found keeps them.
+        let handovers = self.handovers(|a| {
+            let removes = a.removes.as_ref()?;
+            Some(Some(removes.iter().map(|f| f.path.clone()).collect()))
+        });
         lock.stop_with(&config.cancel);
         let (cluster, _) = Cluster::new(
             KubeResources::new(
@@ -944,6 +965,7 @@ impl CheckedPlan {
                 force,
             )
             .with_migrations(self.migrations)
+            .with_handovers(handovers)
             .with_recording(crate::cluster::ops::Recording::of_revisions(
                 &self.revisions,
             )),
@@ -975,6 +997,24 @@ impl CheckedPlan {
             observer,
         )
         .await
+    }
+}
+
+/// Write into each of `adopts` the fields that `answers`, the API server's
+/// answers to a dry run, say the deploy removes from it.
+fn note_removed(adopts: Option<&mut Vec<super::document::Adoption>>, answers: &[DryRunAnswer]) {
+    for adoption in adopts.into_iter().flatten() {
+        let rid = adoption.resource_id();
+        adoption.removes = answers
+            .iter()
+            .find(|a| a.rid == rid)
+            .and_then(|a| match &a.outcome {
+                DryRunOutcome::Applied(p) => Some(crate::cluster::handover::removed(
+                    p.live.as_ref()?,
+                    &p.result,
+                )),
+                _ => None,
+            });
     }
 }
 
@@ -2090,6 +2130,7 @@ impl<'a> Planner<'a> {
                     name: a.id.name,
                     uid: a.uid,
                     managers: a.managers,
+                    removes: None,
                 })
                 .collect()
         });

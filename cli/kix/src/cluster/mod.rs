@@ -17,6 +17,7 @@ pub mod fake_api;
 pub mod field_manager;
 pub mod fieldsv1;
 pub mod graph;
+pub(crate) mod handover;
 pub mod head;
 pub mod inventory;
 pub mod kept;

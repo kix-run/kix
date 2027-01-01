@@ -66,12 +66,10 @@ management metadata and lose Helm release metadata, test hooks, and fields
 that only repeat Kubernetes defaults. Correct any other difference before
 deploying.
 
-A field that Helm set and the Kix build leaves out stays on the live object,
-even with `--force-conflicts`. For example, a `hostPath` volume that the build
-drops stays in the Deployment's Pod template. If the deploy also enforces the
-`baseline` Pod Security level on the namespace, Kubernetes refuses the new Pods
-and the rollout stops partway. Remove such a field with a last `helm upgrade`
-before the takeover.
+The takeover removes each field that Helm set and the Kix build leaves out,
+such as a volume, a container, or a label. Set every field you want to keep in
+the Kix definition. Fields that another field manager set since, such as an
+autoscaler or `kubectl edit`, stay.
 
 ## Confirm the ownership conflict
 
@@ -86,6 +84,11 @@ replace them, change the Kix definition instead of forcing the deployment.
 A chart takeover may conflict on several resources. The dry run carries on
 past a conflict, so the plan lists every conflicting resource with the
 manager that owns each field.
+
+Run `kix plan` with `--force-conflicts` to see the fields that the takeover
+removes. The plan lists them under **Adopts**, with their paths and without
+their values. The deploy stops before it writes a resource that would lose a
+field its plan did not list.
 
 ## Transfer resource ownership
 

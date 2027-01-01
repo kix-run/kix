@@ -809,8 +809,10 @@ pub struct DataVersionChange {
 /// An object of the build that is on the cluster and that no Kix cluster
 /// deploys: no deployment record of any Kix cluster on the Kubernetes
 /// cluster names it, and this Kix cluster's field manager has not applied
-/// it. The deploy applies the build to it and takes it over. Fields the
-/// build does not set keep their values and their field managers. A field
+/// it. The deploy applies the build to it and takes it over. Fields that the
+/// tool that installed it set (Helm, `kubectl apply`, Flux, or Argo CD) and
+/// that the build does not set are removed, and `removes` lists them. Fields
+/// of any other field manager keep their values and their manager. A field
 /// the build sets to another value than the one a manager holds is a
 /// conflict, which `conflicts` lists.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
@@ -828,6 +830,21 @@ pub struct Adoption {
     /// The field managers that hold fields of the live object, such as
     /// `kubectl-create`, sorted. They name the tool that made or changed
     /// it.
+    pub managers: Vec<String>,
+    /// The fields the deploy removes from the object, sorted by path and
+    /// without their values. `null` when no dry run asked the API server, and then the
+    /// deploy removes none.
+    #[serde(default)]
+    pub removes: Option<Vec<RemovedField>>,
+}
+
+/// A field that a deploy removes from an object it adopts.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+pub struct RemovedField {
+    /// The field's path, such as `$.spec.template.spec.containers[old]`.
+    pub path: String,
+    /// The field managers that own the field on the live object, such as
+    /// `helm`.
     pub managers: Vec<String>,
 }
 
