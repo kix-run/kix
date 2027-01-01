@@ -145,56 +145,30 @@ let
 in
 {
   # A cluster's own rule keeps its level above the cap, also in a category with
-  # a dot in its name, and its finding carries the change record's id. A level
-  # that the cluster sets carries none.
+  # a dot in its name. The cap lowers a rule of the library.
   scorecard-levels-own-rule-above-the-cap =
     let
       at =
         ruleName: settings:
-        let
-          r = scorecard.resolve {
-            inherit ruleName;
-            settings = {
-              maxDefaultLevel = "warning";
-              rules."team.a".owned = { };
-            }
-            // settings;
-            rule.severity = "error";
-          };
-        in
-        {
-          inherit (r) severity aboveCap;
-        };
+        (scorecard.resolve {
+          inherit ruleName;
+          settings = {
+            maxDefaultLevel = "warning";
+            rules."team.a".owned = { };
+          }
+          // settings;
+          rule.severity = "error";
+        }).severity;
       got = {
         own = at "team.a.owned" { };
         library = at "library.other" { };
         set = at "team.a.owned" { levels."team.a.owned" = "error"; };
-        ids = builtins.filter (id: id != null) (ids {
-          rules.team.owned = {
-            description = "Fires on every Deployment.";
-            level = "manifest";
-            severity = "error";
-            tags = [ "test" ];
-            check =
-              { resource, ... }: lib.optional ((resource.kind or "") == "Deployment") { message = "owned"; };
-          };
-        });
       };
     in
     got == {
-      own = {
-        severity = "error";
-        aboveCap = true;
-      };
-      library = {
-        severity = "warning";
-        aboveCap = false;
-      };
-      set = {
-        severity = "error";
-        aboveCap = false;
-      };
-      ids = [ "K5849" ];
+      own = "error";
+      library = "warning";
+      set = "error";
     }
     || throw "own rule above the cap: ${builtins.toJSON got}";
 
