@@ -531,6 +531,43 @@ in
         settings.log_level = "debug";
       };
     }));
+  # The audit log is on by default. Devices in `settings`
+  # are added to it, and without any the key is absent: OpenBao does not
+  # start with an empty list.
+  openbao-audit-log =
+    let
+      auditOf =
+        config:
+        (serverConfigOf (clusterWith {
+          config = declared // config;
+        })).audit or null;
+      file = name: description: file_path: {
+        file.${name} = {
+          inherit description;
+          options = { inherit file_path; };
+        };
+      };
+      own = file "kix-stdout" "The pod's log." "stdout";
+      extra = file "more" "A file." "/tmp/audit.log";
+      off.auditLog.enabled = false;
+      more.settings.audit = [ extra ];
+      got = {
+        default = auditOf { };
+        more = auditOf more;
+        off = auditOf off;
+        offMore = auditOf (off // more);
+      };
+    in
+    got == {
+      default = [ own ];
+      more = [
+        own
+        extra
+      ];
+      off = null;
+      offMore = [ extra ];
+    }
+    || throw "openbao audit log: ${builtins.toJSON got}";
   openbao-env-owned =
     evalFails (clusterWith {
       config = declared // {
