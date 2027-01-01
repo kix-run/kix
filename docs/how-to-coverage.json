@@ -109,7 +109,8 @@
       "offlineCaptures": [
         "how-to/adoption-preserve-selectors/check",
         "how-to/adoption-preserve-selectors/deployment"
-      ]
+      ],
+      "unverifiedNixBlocks": 1
     },
     {
       "page": "adopt-existing-resources/preserve-helm-compatible-labels",
