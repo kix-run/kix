@@ -16,6 +16,7 @@ use tokio::sync::RwLock;
 use crate::legacy_domain::LegacyDomainError;
 use crate::manifest::fixed::{FixedFields, Owned};
 use crate::manifest::types::ResourceId;
+use crate::plan::document::RemovedField;
 
 use super::super::activation::{OpenedRecords, Records};
 use super::super::apply::{self, ApplyError, ApplyResult};
@@ -114,6 +115,19 @@ pub(crate) enum Removes {
     Fields(Vec<String>),
     /// No dry run asked, so the installer keeps its fields.
     Unasked,
+}
+
+impl Removes {
+    /// Return the paths of the fields in `removed` that the plan does not
+    /// show.
+    fn without(&self, removed: Vec<RemovedField>) -> Vec<String> {
+        let shown: &[String] = match self {
+            Removes::Fields(fields) => fields,
+            Removes::Asking | Removes::Unasked => &[],
+        };
+        let paths = removed.into_iter().map(|field| field.path);
+        paths.filter(|path| !shown.contains(path)).collect()
+    }
 }
 
 /// The part of a temporary name that follows the object's own name.
@@ -566,37 +580,34 @@ impl KubeResources {
                 // The object can hold a mix of the installer's fields and the
                 // build's that Kubernetes refuses, which the takeover never
                 // writes. Only a conflict counts here.
-                let asked = apply::apply_resource(
-                    &self.client,
-                    ar,
-                    scope.clone(),
-                    &self.manager,
-                    manifest,
-                    true,
-                    apply::Takeover::No,
-                )
-                .await;
+                let conflict = self.dry_apply(ar, scope, manifest, takeover).await;
                 if let Err(
                     e @ (ApplyError::Conflict { .. }
                     | ApplyError::SecretDataConflict { .. }
                     | ApplyError::KixClusterConflict { .. }),
-                ) = asked
+                ) = conflict
                 {
                     return Err(e);
                 }
             }
             let sent = apply::forced_manifest(manifest, &live, &self.manager);
-            let result = match handover::preview(&api, &live, &sent, &moves, &self.manager)
-                .await
-                .map_err(refused)?
-            {
-                handover::Answer::Done(result) => result,
-                handover::Answer::Moved => continue,
+            let asked = || self.dry_apply(ar, scope, manifest, takeover);
+            let result = if moves.pending {
+                match handover::preview(&api, &live, &sent, &moves, &self.manager)
+                    .await
+                    .map_err(refused)?
+                {
+                    handover::Answer::Done(result) => {
+                        serde_json::to_value(&result).unwrap_or(Value::Null)
+                    }
+                    handover::Answer::Moved => continue,
+                }
+            } else {
+                asked().await?
             };
-            let result = serde_json::to_value(&result).unwrap_or(Value::Null);
             let before = serde_json::to_value(&live).unwrap_or(Value::Null);
-            let removed =
-                handover::removed(&before, &handover::target(&before, &sent, &moves), &result);
+            let target = handover::target(&before, &sent, &moves);
+            let removed = handover::removed(&before, &target, &result);
             if self.dry() {
                 let not_kept = crate::cluster::kept::not_kept(&sent, &result);
                 return Ok(Some(ApplyResult {
@@ -611,28 +622,59 @@ impl KubeResources {
                     applied_hash: None,
                 }));
             }
-            let fields: Vec<String> = removed
-                .into_iter()
-                .map(|field| field.path)
-                .filter(|path| !matches!(shown, Removes::Fields(f) if f.contains(path)))
-                .collect();
-            if !fields.is_empty() {
-                return Err(ApplyError::RemovesMoreThanPlanned {
-                    resource: rid.display_id(),
-                    fields,
-                });
+            let unseen = |fields: Vec<String>| ApplyError::RemovesMoreThanPlanned {
+                resource: rid.display_id(),
+                fields,
+            };
+            let more = shown.without(removed);
+            if !more.is_empty() {
+                return Err(unseen(more));
+            }
+            if !moves.pending {
+                return Ok(None);
             }
             match handover::write(&api, &live, &moves, &self.manager)
                 .await
                 .map_err(refused)?
             {
-                handover::Answer::Done(_) => return Ok(None),
+                handover::Answer::Done(_) => {
+                    // The removals so far are what Kix computed. The server
+                    // can now answer for the apply itself.
+                    let result = asked().await?;
+                    let more = shown.without(handover::removed(&before, &target, &result));
+                    if !more.is_empty() {
+                        return Err(unseen(more));
+                    }
+                    return Ok(None);
+                }
                 handover::Answer::Moved => continue,
             }
         }
         Err(ApplyError::KeepsChanging {
             resource: rid.display_id(),
         })
+    }
+
+    /// Return the object that the API server says the apply of `manifest`
+    /// leaves. Nothing is written.
+    async fn dry_apply(
+        &self,
+        ar: &ApiResource,
+        scope: &Scope,
+        manifest: &Value,
+        takeover: &apply::Takeover,
+    ) -> Result<Value, ApplyError> {
+        let answer = apply::apply_resource(
+            &self.client,
+            ar,
+            scope.clone(),
+            &self.manager,
+            manifest,
+            true,
+            takeover.clone(),
+        )
+        .await?;
+        Ok(answer.preview.map_or(Value::Null, |p| p.result))
     }
 
     /// Ask Kubernetes whether it would accept `manifest` as a new object,

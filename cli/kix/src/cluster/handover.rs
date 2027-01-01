@@ -20,7 +20,8 @@
 //! it, and its answer is what the plan shows. The plan lists each field
 //! that goes ([`removed`]). The run computes the same list again from the
 //! object it reads and stops when a field is on it that the plan did not
-//! list.
+//! list. Between the two writes it asks the server the same with a dry run
+//! of the apply itself.
 //!
 //! These stay as they are:
 //!
@@ -73,6 +74,9 @@ pub(crate) struct Moves {
     own: Value,
     /// The fields every other entry holds after the write.
     others: Value,
+    /// Whether an installer's fields still have to move. False when an
+    /// earlier run moved them and stopped ([`interrupted`]).
+    pub(crate) pending: bool,
 }
 
 /// Return whether an earlier run moved the installer's fields on `live` to
@@ -114,7 +118,7 @@ pub(crate) fn moves(
 
     let mut own: Option<ManagedFieldsEntry> = None;
     let mut entries = Vec::new();
-    let mut moved = interrupted(live, manager);
+    let mut pending = false;
     for entry in before {
         let installer = entry.subresource.is_none()
             && same_version(entry)
@@ -142,7 +146,7 @@ pub(crate) fn moves(
             });
         }
         if let Some(taken) = taken {
-            moved |= installer;
+            pending |= installer;
             own = Some(match own {
                 Some(mut own) => {
                     if let Some(held) = own.fields_v1.as_mut() {
@@ -159,7 +163,7 @@ pub(crate) fn moves(
             });
         }
     }
-    let own = own.filter(|_| moved)?;
+    let own = own.filter(|_| pending || interrupted(live, manager))?;
     let mut others = json!({});
     for fields in entries.iter().filter_map(|e| e.fields_v1.as_ref()) {
         unite(&mut others, &fields.0);
@@ -170,6 +174,7 @@ pub(crate) fn moves(
         entries,
         own: held,
         others,
+        pending,
     })
 }
 

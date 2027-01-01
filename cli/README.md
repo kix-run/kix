@@ -1557,7 +1557,8 @@ deploy` both refuse, naming the objects, a build whose plan leaves one out:
   the object's dry-run result. `CheckedPlan::dry_run` writes the paths that
   go into each adoption's `removes`. The run computes the list again from
   its own read and fails with `ApplyError::RemovesMoreThanPlanned` when a
-  path is new. An adoption no dry run asked about (`Removes::Unasked`), as
+  path is new. After the move it asks the API server the same with a dry run
+  of the apply itself, before it sends the apply. An adoption no dry run asked about (`Removes::Unasked`), as
   with `--offline` or in the operator, moves nothing, and the object keeps
   those fields. A run that stopped between the two writes leaves the fields
   under Kix's manager on an object without Kix's label
