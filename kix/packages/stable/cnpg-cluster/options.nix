@@ -403,9 +403,9 @@
       dependency, `enableSuperuserAccess` and `superuserSecret`.
       `topologySpreadConstraints` replaces the spread derived from the
       availability level, and at `node` and `zone` must still keep the
-      instances on separate nodes or zones (`[K3077]`). `enablePDB` and
-      `primaryUpdateMethod` (`switchover` with two or more `instances`)
-      replace the package defaults.
+      instances on separate nodes or zones (`[K3077]`). `enablePDB`,
+      `smartShutdownTimeout` (`0`), and `primaryUpdateMethod` (`switchover`
+      with two or more `instances`) replace the package defaults.
     '';
   };
 }
