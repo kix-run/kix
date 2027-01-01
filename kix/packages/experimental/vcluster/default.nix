@@ -1082,9 +1082,12 @@ in
           };
 
         # The API server takes the last of two equal flags, which would leave
-        # the Secrets unencrypted without a word.
+        # the Secrets unencrypted without a word. It reads `_` in a flag's name
+        # as `-`.
+        flagName = arg: builtins.replaceStrings [ "_" ] [ "-" ] (builtins.head (lib.splitString "=" arg));
         encryptionProblems =
-          lib.optional (encrypted && builtins.any (lib.hasPrefix encryptionFlag) config.apiServer.extraArgs)
+          lib.optional
+            (encrypted && builtins.any (arg: flagName arg == encryptionFlag) config.apiServer.extraArgs)
             {
               option = "apiServer.extraArgs";
               message = "`apiServer.extraArgs` sets `${encryptionFlag}`, which this instance sets from `deps.encryptionKey` and `deps.decryptionKey`.";

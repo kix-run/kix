@@ -323,6 +323,8 @@ in
       };
       readOnly = withKeys "none" { } { decryptionKey = "new-key"; };
       none = vclusterCluster { };
+      withArgs =
+        extraArgs: withKeys "none" { apiServer = { inherit extraArgs; }; } { encryptionKey = "new-key"; };
       got = {
         new = providersOf new;
         change = providersOf change;
@@ -364,10 +366,18 @@ in
           };
         } { encryptionKey = "new-key"; }
       )
-      && evalFails (
-        withKeys "none" { apiServer.extraArgs = [ "--encryption-provider-config=/mine" ]; } {
-          encryptionKey = "new-key";
-        }
+      && lib.all (args: evalFails (withArgs args)) [
+        [ "--encryption-provider-config=/mine" ]
+        [
+          "--encryption-provider-config"
+          "/mine"
+        ]
+        [ "--encryption_provider_config=/mine" ]
+        [ "--encryption-provider_config=/mine" ]
+      ]
+      # Another flag that begins the same.
+      && builtins.elem "--encryption-provider-config-automatic-reload=true" (
+        argsOf (withArgs [ "--encryption-provider-config-automatic-reload=true" ])
       )
     )
     || throw "vcluster encryption: ${builtins.toJSON got}";
