@@ -6,7 +6,7 @@ name: Library tests
 # package-checks.yml uses for the cluster checks. It also builds the swap
 # checks, which compare what a consumer renders on two providers of one
 # contract, and runs the unit tests of the scripts that packages ship
-# (test_*.py beside a package).
+# (test_*.py beside a package, and the flake check `openbao-start`).
 
 on:
   pull_request:
@@ -58,7 +58,7 @@ jobs:
           hash: ${{ hashFiles('flake.lock') }}
 
       - name: kix/lib tests
-        run: nix build ".#checks.x86_64-linux.kix-lib-tests" --no-link --print-build-logs
+        run: nix build ".#checks.x86_64-linux.kix-lib-tests" ".#checks.x86_64-linux.openbao-start" --no-link --print-build-logs
 
       - name: Swap checks
         run: |

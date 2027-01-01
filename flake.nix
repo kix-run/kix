@@ -168,6 +168,13 @@
             touch $out
           '';
       });
+      # Which starts of the openbao package's pod 0 may initialize a cluster.
+      openbaoStart = lib.genAttrs systems (system: {
+        openbao-start = inputs.nixpkgs.legacyPackages.${system}.runCommand "openbao-start" { } ''
+          sh ${./kix/packages/experimental/openbao/start-test.sh} ${./kix/packages/experimental/openbao/start.sh}
+          touch $out
+        '';
+      });
       # Evaluate every directory under kix/packages/stable/ in a synthetic cluster of
       # its own (kix/package-eval.nix), once at availability "none", once at
       # "zone", and once with every default limit off, so a package that no
@@ -428,6 +435,7 @@
         system: clusterChecks:
         clusterChecks
         // (libTests.${system} or { })
+        // (openbaoStart.${system} or { })
         // (clickhouseSwap.${system} or { })
         // (postgresSwap.${system} or { })
         // (gatewaySwap.${system} or { })

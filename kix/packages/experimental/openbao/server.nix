@@ -66,6 +66,9 @@ let
   storageClassName = kix.storage.classNameFor config.storage.storageClassName storageClasses;
 
   headlessFqdn = self.headlessService.out.fqdn;
+  # Exists once the cluster has been initialized; start.sh asks for it. Empty
+  # for a single pod, which has no peer to join.
+  peerClaim = lib.optionalString (selfInit && replicas > 1) "data-${name}-1";
   podUrl = i: "https://${name}-${toString i}.${headlessFqdn}:${toString ports.api}";
   enginePaths = builtins.attrNames config.secretsEngines;
 
@@ -211,7 +214,8 @@ let
             INIT_DIR = dirs.init;
             TLS_DIR = dirs.tls;
             SELF_INIT = lib.boolToString selfInit;
-            PEER_ADDRS = lib.concatMapStringsSep " " podUrl (lib.range 1 (replicas - 1));
+            DATA_DIR = dirs.data;
+            PEER_CLAIM = peerClaim;
           };
           names = [
             "POD_NAME"
@@ -273,6 +277,27 @@ in
       ];
     };
   };
+
+  # Lets pod 0 see whether the claim of pod 1 exists.
+  peerClaimRole = lib.optionalAttrs (peerClaim != "") (
+    scope.rbac.mkRoleSet scope {
+      subjects = [
+        {
+          kind = "ServiceAccount";
+          name = self.serviceAccount.out.name;
+          namespace = ns;
+        }
+      ];
+      roles."${name}-peer-claim" = [
+        {
+          apiGroups = [ "" ];
+          resources = [ "persistentvolumeclaims" ];
+          resourceNames = [ peerClaim ];
+          verbs = [ "get" ];
+        }
+      ];
+    }
+  );
 
   # A CA that outlives the server certificates, so `ca.crt` stays the
   # same across renewals and clients keep trusting a renewed server.
@@ -360,6 +385,7 @@ in
       # Upstream supports no downgrade. Patch releases count as one version
       # here, because 2.7.3 ran on the volumes that 2.7.4 had written.
       dataVersion = kix.image.minorVersion config.image;
+      requires = builtins.attrValues self.peerClaimRole;
       spec = {
         inherit replicas;
         headlessService = self.headlessService;
@@ -391,6 +417,8 @@ in
                 name = "openbao";
                 image = kix.image.ref config.image;
                 imagePullPolicy = config.image.pullPolicy;
+                # `kubectl describe pod` then shows why a start failed.
+                terminationMessagePolicy = "FallbackToLogsOnError";
                 command = [
                   "/bin/sh"
                   "${dirs.config}/start.sh"
