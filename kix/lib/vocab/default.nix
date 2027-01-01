@@ -135,6 +135,7 @@ let
         atLeast
         rank
         spreadConstraints
+        budget
         operandProblems
         ;
     };

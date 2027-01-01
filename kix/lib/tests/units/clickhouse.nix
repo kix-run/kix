@@ -228,6 +228,45 @@ in
     )
     || throw "clickhouse-keeper placement: ${builtins.toJSON spec3}";
 
+  # Where pods have no owner, the operators write no budget, since theirs
+  # would let no pod go. Kix's own say how many must stay: one server of two,
+  # two Keepers of three.
+  clickhouse-budgets-without-pod-owners =
+    let
+      cluster = replicated { modules = [ { cluster.capabilities.podOwners = false; } ]; };
+      managed =
+        lib.concatMap
+          (
+            kind:
+            map (c: c.pdbManaged or null)
+              (builtins.head (ofKind kind (manifests cluster))).spec.configuration.clusters
+          )
+          [
+            "ClickHouseInstallation"
+            "ClickHouseKeeperInstallation"
+          ];
+      budgets = ofKind "PodDisruptionBudget" (manifests cluster);
+      stay = lib.sort builtins.lessThan (
+        map (b: b.spec.minAvailable or null) (
+          builtins.filter (
+            b: lib.any (lib.hasInfix "altinity.com") (builtins.attrNames b.spec.selector.matchLabels)
+          ) budgets
+        )
+      );
+    in
+    (
+      managed == [
+        "no"
+        "no"
+      ]
+      &&
+        stay == [
+          1
+          2
+        ]
+    )
+    || throw "managed ${builtins.toJSON managed}, stay ${builtins.toJSON stay}";
+
   # At `node` each ClickHouse server replica gets a node of its own through
   # the hard hostname spread, with no podDistribution rule of the
   # operator's. One replica gets no spread.

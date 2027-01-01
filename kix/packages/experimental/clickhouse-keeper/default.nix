@@ -185,15 +185,26 @@ in
 
         storageClassName = kix.storage.classNameFor config.storage.storageClassName storageClasses;
 
+        # The operator writes a budget with `maxUnavailable`, which lets
+        # nothing go where pods have no owner.
+        ownBudget = (clusterConfig.cluster.capabilities.podOwners or null) == false;
+
         baseSpec = {
           configuration.clusters = [
-            {
-              name = "keeper";
-              layout.replicasCount = config.replicas;
-              # The operator's default, stated so the quorum's budget does
-              # not depend on it.
-              pdbMaxUnavailable = 1;
-            }
+            (
+              {
+                name = "keeper";
+                layout.replicasCount = config.replicas;
+              }
+              // (
+                if ownBudget then
+                  { pdbManaged = "no"; }
+                else
+                  # The operator's default, stated so the quorum's budget does
+                  # not depend on it.
+                  { pdbMaxUnavailable = 1; }
+              )
+            )
           ];
           # The operator's default Keeper config has no metrics endpoint.
           configuration.settings = {
@@ -320,6 +331,27 @@ in
         scope.fail placementProblems
       else
         {
+          disruptionBudget =
+            if ownBudget then
+              scope.mkResource {
+                apiVersion = "policy/v1";
+                kind = "PodDisruptionBudget";
+                inherit name;
+                annotations.${kix.keys.operandOf} =
+                  "clickhouse-keeper.altinity.com/ClickHouseKeeperInstallation/${self.keeper.out.name}";
+                spec =
+                  kix.availability.budget {
+                    inherit (clusterConfig.cluster) capabilities;
+                    inherit (config) replicas;
+                    maxUnavailable = 1;
+                  }
+                  // {
+                    selector.matchLabels = podSelector;
+                  };
+              }
+            else
+              null;
+
           keeper = clickhouseOperator.out.mkKeeperInstallation scope {
             inherit name;
             # Keeper refuses a snapshot in a newer format than its own

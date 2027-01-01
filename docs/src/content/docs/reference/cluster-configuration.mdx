@@ -185,6 +185,7 @@ Some packages derive runtime settings from `resources.limits.memory` or require 
 | `availabilityZones` | `nullOr (listOf str)` | `null` | List of availability zone names. Use `[ ]` for a known single-zone cluster. Two or more entries enable the `"zone"` availability level. |
 | `nodeAutoscaling` | `nullOr bool` | `null` | Whether a node autoscaler (such as Karpenter, cluster-autoscaler, or GKE Autopilot) can add nodes dynamically. |
 | `managedControlPlane` | `nullOr bool` | `null` | Whether the control plane is managed by a cloud provider. |
+| `podOwners` | `nullOr bool` | `null` | Whether the cluster that runs the pods knows which Deployment or StatefulSet owns each pod. When `false`, Kix writes `minAvailable` as a number in every PodDisruptionBudget it derives, because `maxUnavailable` would stop every drain. It is `false` in a virtual cluster, whose host gets pods without an owner. |
 | `gpu` | `nullOr bool` | `null` | Whether GPU scheduling (`nvidia.com/gpu`) is available on cluster nodes. |
 | `privilegedContainers` | `nullOr bool` | `null` | Whether pods may run privileged containers or use host namespaces (`hostNetwork`, `hostPID`, `hostIPC`). Set to `false` by `gke-autopilot` and `openshift`. |
 | `podSecurityEnforcement` | `nullOr ("privileged" \| "baseline" \| "restricted")` | `null` | Cluster-wide Pod Security Admission or Security Context Constraint level enforced by the platform. |
