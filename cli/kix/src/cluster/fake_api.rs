@@ -12,7 +12,8 @@
 //! POST (create, 409 when the name is taken, giving the field manager an
 //! `Update` entry for every field when ownership is tracked), PUT (replace, honoring
 //! `metadata.resourceVersion`), DELETE (honoring `preconditions` and `metadata.finalizers`), and
-//! server-side apply on the objects it holds. A DELETE of an object with
+//! server-side apply on the objects it holds. A JSON patch sent with
+//! `dryRun=All` answers without storing. A DELETE of an object with
 //! finalizers sets its `deletionTimestamp` and keeps it, and a PATCH that
 //! leaves such an object without finalizers removes it, as Kubernetes does. An apply stores the manifest sent as it is, and a dry-run apply
 //! (`dryRun=All`) answers without storing. A DELETE also deletes the
@@ -936,7 +937,9 @@ impl FakeApi {
                 }
                 let rv = st.bump();
                 patched["metadata"]["resourceVersion"] = json!(rv);
-                st.objects[i] = patched.clone();
+                if !query.split('&').any(|q| q == "dryRun=All") {
+                    st.objects[i] = patched.clone();
+                }
                 (200, patched)
             }
             ("PATCH", Some(_)) => {

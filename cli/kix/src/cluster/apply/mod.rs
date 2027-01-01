@@ -27,7 +27,8 @@ use serde_json::Value;
 pub use ssa::{ApplyAction, ApplyError, ApplyPreview, namespaceless};
 pub(crate) use ssa::{
     ApplyResult, Seg, TAKEOVER_ATTEMPTS, Takeover, Takes, apply_resource, bound_to, ceded_fields,
-    conflict_paths, covered_part, covers, forced_manifest, remove_covered, remove_path, takes_back,
+    classify_apply_error, conflict_paths, covered_part, covers, forced_manifest, remove_covered,
+    remove_path, takes_back,
 };
 #[cfg(test)]
 use ssa::{

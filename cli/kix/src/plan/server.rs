@@ -437,6 +437,7 @@ mod tests {
                 live,
                 result,
                 not_kept: Vec::new(),
+                removes: None,
             })),
         }
     }
@@ -460,6 +461,7 @@ mod tests {
                     live,
                     result: served(&stored),
                     not_kept,
+                    removes: None,
                 })),
             }
         };
@@ -489,6 +491,7 @@ mod tests {
                 live: None,
                 not_kept: kept::not_kept(&record_sent, &record),
                 result: record,
+                removes: None,
             })),
         };
         let answers = [created, updated, skipped, record];

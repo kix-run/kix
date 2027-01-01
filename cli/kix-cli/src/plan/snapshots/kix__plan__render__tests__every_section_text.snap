@@ -13,8 +13,10 @@ use ClusterIP
   ✗ ConfigMap/locked@app prune delete refused
       denied by policy
 
-Adopts: This deploy adopts 1 object made outside Kix. No Kix cluster deploys it now, and this deploy takes it over. Fields the build does not set keep their values.
+Adopts: This deploy adopts 1 object made outside Kix. No Kix cluster deploys it now, and this deploy takes it over. It removes each field that the tool that installed the object (Helm, `kubectl apply`, Flux, or Argo CD) set and the build does not. These fields are listed below. Fields set by anyone else keep their values.
   < ConfigMap/by-hand@app made by helm, kubectl-create
+      deletes the value of $.data.old-key, set by helm
+      resets $.data.size to the Kubernetes default, set by helm
 
 1 object in the build is being deleted on the cluster. The deploy will wait until it is gone, then recreate it:
   ↻ PersistentVolumeClaim/data@app being deleted since 2026-11-24T15:54:00Z, waiting for example.com/hold

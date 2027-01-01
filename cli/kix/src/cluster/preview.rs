@@ -205,6 +205,7 @@ impl Refusal {
             | ApplyError::BeingDeleted { .. }
             | ApplyError::StillBeingDeleted { .. }
             | ApplyError::ChangedSincePlan { .. }
+            | ApplyError::RemovesMoreThanPlanned { .. }
             | ApplyError::KeepsChanging { .. }
             | ApplyError::CreateNotOwned { .. }
             | ApplyError::CreateUnfinished { .. }

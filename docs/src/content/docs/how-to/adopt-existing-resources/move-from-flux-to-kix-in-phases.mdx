@@ -5,7 +5,7 @@ description: "Migrate a Flux cluster to Kix one layer at a time without deleting
 
 import Command from '/src/components/Command.astro';
 
-You can move a Flux-managed cluster to Kix one layer at a time while your workloads stay up. Build a matching Kix definition beside your Flux repository, move each leaf layer on its own, clear Flux's server-side apply field ownership after each step, and move shared infrastructure and uninstall Flux last. This guide covers Flux only.
+You can move a Flux-managed cluster to Kix one layer at a time while your workloads stay up. Build a matching Kix definition beside your Flux repository, move each leaf layer on its own, and move shared infrastructure and uninstall Flux last. This guide covers Flux only.
 
 The examples below migrate a Flux repository into a Kix cluster named `test`. The Flux setup has three leaf layers (`web`, `podinfo`, and `api`) and one shared layer (`infra`). It uses `Kustomization` objects with `prune: true` and `dependsOn`, `HelmRelease` charts, `age`-encrypted SOPS secrets, and cluster variables from `postBuild.substitute` and `postBuild.substituteFrom`.
 
@@ -129,61 +129,11 @@ Start with `instances.web.web` enabled in `clusters/test.nix` and follow these s
      ]}
    />
 
-   `kix deploy test` updates the existing `web` objects in place (`configured` on the `Deploy complete:` line) and creates `web`'s `PackageInstance` record (`created`). Both `kustomize-controller` and `kix` now co-own the shared fields on `web`, and Flux's `kustomize.toolkit.fluxcd.io/*` labels remain on the objects.
+   `kix deploy test` updates the existing `web` objects in place (`configured` on the `Deploy complete:` line) and creates `web`'s `PackageInstance` record (`created`). The deploy also takes over the fields that `kustomize-controller` owned, and removes the ones that Kix does not set, such as Flux's `kustomize.toolkit.fluxcd.io/*` labels. The plan lists these fields under **Adopts**.
 
 4. Delete the `web` `Kustomization` from Git and push while `web` stays suspended. Flux deletes the suspended `Kustomization` object and leaves the `web` workloads running.
 
-5. Clear `kustomize-controller` field ownership. As long as `kustomize-controller` co-owns fields on the adopted objects, Kix refuses later changes to those fields. Changing `replicas` from `2` to `3`, for example, stops on `kix deploy test --dry-run`:
-
-   <Command commands={["kix deploy test --dry-run"]} />
-
-   {/* Output in this guide is maintained by hand. It comes from a test run with Flux 2.10.0, which the docs capture pipeline cannot reproduce. */}
-
-   ```text
-   The deploy would stop on 1 write:
-     ✗ Deployment.apps/web@web field ownership conflict
-         kustomize-controller owns .spec.replicas
-         --force-conflicts takes the fields; `ownership.cede` on the resource leaves them to the other manager
-   ```
-
-   :::note[Concepts]
-   Flux's `kustomize-controller` applies as field manager `kustomize-controller`, `helm-controller` applies as `helm-controller`, and Kix applies as `kix`. Applying a minimal stub manifest under Flux's manager name removes that manager from `metadata.managedFields` and deletes any field that only Flux owned. Fields co-owned by `kix` stay in place. See [Server-side apply and drift](/docs/concepts/server-side-apply-and-drift/).
-   :::
-
-   Write a stub file containing only `apiVersion`, `kind`, `metadata.name`, and `metadata.namespace` for each object in the layer:
-
-   ```yaml title="release-flux-web.yaml"
-   apiVersion: apps/v1
-   kind: Deployment
-   metadata:
-     name: web
-     namespace: web
-   ---
-   apiVersion: v1
-   kind: Service
-   metadata:
-     name: web
-     namespace: web
-   ---
-   apiVersion: v1
-   kind: ConfigMap
-   metadata:
-     name: web-content
-     namespace: web
-   ```
-
-   Preview the apply with `--dry-run=server -o yaml` first to check whether any Flux-only field you still need would be deleted, then apply the stub file:
-
-   <Command
-     commands={[
-       "kubectl apply --server-side --field-manager=kustomize-controller -f release-flux-web.yaml --dry-run=server -o yaml",
-       "kubectl apply --server-side --field-manager=kustomize-controller -f release-flux-web.yaml",
-     ]}
-   />
-
-   This removes `kustomize-controller` from `managedFields` and strips the `kustomize.toolkit.fluxcd.io/name` and `kustomize.toolkit.fluxcd.io/namespace` labels without restarting pods. Later edits to `replicas` plan cleanly.
-
-6. Check every object with `--reconcile` to confirm that no expected field was lost:
+5. Check every object with `--reconcile` to confirm that no expected field was lost:
 
    <Command commands={["kix plan test --reconcile"]} />
 
@@ -254,17 +204,11 @@ Enable `instances.podinfo.podinfo` in `clusters/test.nix` to migrate the `podinf
    Never run `helm uninstall` to remove the release record. `helm uninstall` deletes the live `Deployment` and `Service` along with the release `Secret`.
    :::
 
-8. Write `release-flux-podinfo.yaml` with `Deployment` and `Service` stubs in `podinfo`, preview and apply it under `--field-manager=helm-controller`, and verify with `--reconcile`:
+8. Check that every live object matches Kix's output:
 
-   <Command
-     commands={[
-       "kubectl apply --server-side --field-manager=helm-controller -f release-flux-podinfo.yaml --dry-run=server -o yaml",
-       "kubectl apply --server-side --field-manager=helm-controller -f release-flux-podinfo.yaml",
-       "kix plan test --reconcile",
-     ]}
-   />
+   <Command commands={["kix plan test --reconcile"]} />
 
-   Clearing `helm-controller` removes the `helm.sh/chart` label, `helm.toolkit.fluxcd.io/*` labels, and `meta.helm.sh/*` annotations without restarting pods.
+   The takeover removed the `helm.sh/chart` label, the `helm.toolkit.fluxcd.io/*` labels, and the `meta.helm.sh/*` annotations, because `helm-controller` set them and Kix does not.
 
 ## Move a layer with SOPS secrets (`api`)
 
@@ -300,7 +244,7 @@ If you pass Flux's encrypted `Secret` manifest to `scope.mkSecret`, `kix plan` a
 
    Open `secrets/api-credentials.enc.yaml` before committing and confirm that `username` and `password` show `ENC[...]` values.
 
-### Adopt `api` and clear Flux field ownership
+### Adopt `api`
 
 1. Enable `instances.api.api` in `clusters/test.nix`, suspend the `api` `Kustomization`, run a dry run, and deploy:
 
@@ -317,21 +261,9 @@ If you pass Flux's encrypted `Secret` manifest to `scope.mkSecret`, `kix plan` a
 
    `kix deploy test` decrypts and writes both keys (`Secret/api-credentials@api> hydrated 2 keys from SOPS` in line-log output). Delete the `api` `Kustomization` from Git while it stays suspended.
 
-2. Clear `kustomize-controller` field ownership on the `api` resources.
+2. Check that every live object matches Kix's output:
 
-   Kix writes `Secret` values under `data`, so after `kix deploy test`, both `kix` and `kustomize-controller` own every key in `api-credentials`. Applying the stub manifest removes `kustomize-controller`, and the keys stay in place because Kix still owns them.
-
-   Preview `release-flux-api.yaml` with `--dry-run=server -o yaml` first and check that `api-credentials` still holds `username` and `password` under `data`. Then apply the stub file and verify with `kix plan test --reconcile`:
-
-   <Command
-     commands={[
-       "kubectl apply --server-side --field-manager=kustomize-controller -f release-flux-api.yaml --dry-run=server -o yaml",
-       "kubectl apply --server-side --field-manager=kustomize-controller -f release-flux-api.yaml",
-       "kix plan test --reconcile",
-     ]}
-   />
-
-   If `data` disappears in the preview, an earlier version of Kix deployed `api-credentials` through the write-only `stringData` field and does not own `data` yet. Run `kix deploy test --reconcile` so Kix rewrites the `Secret` and takes ownership under `data`, then run the preview again before applying the stub file.
+   <Command commands={["kix plan test --reconcile"]} />
 
 ## Detach Namespaces from `infra` and uninstall Flux
 

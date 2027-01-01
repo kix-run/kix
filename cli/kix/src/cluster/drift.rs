@@ -621,7 +621,7 @@ fn is_ceded(ceded: &[Vec<apply::Seg>], keys: &[String]) -> bool {
 
 /// Convert a fieldsV1 key chain to the segments of a field path. A set
 /// element (`v:`) has no such segment, so its chain gives `None`.
-fn segs(keys: &[String]) -> Option<Vec<apply::Seg>> {
+pub(crate) fn segs(keys: &[String]) -> Option<Vec<apply::Seg>> {
     keys.iter()
         .map(|key| {
             if let Some(name) = key.strip_prefix("f:") {
