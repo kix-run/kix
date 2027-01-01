@@ -54,6 +54,11 @@
 # the next run of the writer's Job, which clears them when both options are
 # null. Garage has no versioning, so expiry deletes for good.
 #
+# Quota: `maxSize` limits the total size of the bucket's objects (Garage's
+# bucket quota `maxSize`, doc/book/reference-manual/admin-api.md). Garage
+# keeps every bucket on the same disks, so a bucket without one can fill
+# them for all.
+#
 # Minimal instance, beside an app that takes deps.s3Bucket:
 #
 #   uploads = {
@@ -174,6 +179,13 @@ in
       };
     };
 
+    maxSize = lib.mkOption {
+      type = lib.types.nullOr kix.types.quantity;
+      default = null;
+      example = "50Gi";
+      description = "Largest total size of the objects in the bucket. Garage refuses an upload that would exceed it. Garage's disks are shared by every bucket, so without a limit one consumer can fill them for all. `null` leaves the bucket's quota as it is, including one set with `garage bucket set-quotas`. Requires `permissions.write = true`.";
+    };
+
     image = kix.options.image {
       inherit (kix.healthCheck.runtimes.python.image) repository tag digest;
       description = "Python container image for the Job that creates and configures the bucket.";
@@ -192,6 +204,12 @@ in
         option = "lifecycle";
         message = "`lifecycle` is set while `permissions.write` is `false`. Read-only `garage-bucket` instances do not update bucket lifecycle rules, so Kix cannot apply `lifecycle` on this instance.";
         fix = "Move `lifecycle` to the `garage-bucket` instance that writes to this bucket and remove `lifecycle` here, or set `permissions.write = true` if this instance should write to the bucket.";
+      }
+      {
+        assertion = config.permissions.write || config.maxSize == null;
+        option = "maxSize";
+        message = "`maxSize` is set while `permissions.write` is `false`. An instance that only reads cannot fill the bucket, and its Job does not change the bucket's settings.";
+        fix = "Move `maxSize` to the `garage-bucket` instance that writes to this bucket.";
       }
     ];
 
@@ -229,6 +247,8 @@ in
         "app.kubernetes.io/instance" = serverSideName;
       };
 
+      maxSize = if config.maxSize == null then null else kix.parseQuantity "storage" config.maxSize;
+
       lifecycleRules =
         lib.optional
           (
@@ -256,6 +276,16 @@ in
             what = "the lifecycle rules of the bucket \"${config.bucket}\" on ${garage._meta.namespaceName}/${garage._meta.instanceName}";
             value = lifecycleRules;
             fix = "Set the same `lifecycle` in all of them, or `permissions.write = false` in those that only read.";
+          }
+        else
+          null;
+
+      maxSizeClaim =
+        if config.maxSize != null then
+          scope.claim {
+            what = "the largest size of the bucket \"${config.bucket}\" on ${garage._meta.namespaceName}/${garage._meta.instanceName}";
+            value = maxSize;
+            fix = "Set the same `maxSize` in all of them, or set it in one only.";
           }
         else
           null;
@@ -329,6 +359,7 @@ in
                       PERMISSIONS = builtins.toJSON config.permissions;
                       # null: a read-only instance leaves the rules alone.
                       LIFECYCLE_RULES = builtins.toJSON (if config.permissions.write then lifecycleRules else null);
+                      MAX_SIZE = builtins.toJSON maxSize;
                     };
                     resources = {
                       requests = {

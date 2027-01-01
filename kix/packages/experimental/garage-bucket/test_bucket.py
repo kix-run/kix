@@ -21,6 +21,7 @@ os.environ.update(
     KEY_NAME="apps/media",
     PERMISSIONS=json.dumps({"read": True, "write": True, "owner": False}),
     LIFECYCLE_RULES="[]",
+    MAX_SIZE="null",
 )
 
 
@@ -42,10 +43,11 @@ def http_error(code):
 class Garage:
     """The admin API calls bucket.py makes, over an in-memory state."""
 
-    def __init__(self, key=None, deleted_key=False, rules=None):
+    def __init__(self, key=None, deleted_key=False, rules=None, quotas=None):
         self.key = key
         self.deleted_key = deleted_key
         self.rules = rules or []
+        self.quotas = quotas or {"maxSize": None, "maxObjects": None}
         self.calls = []
 
     def __call__(self, method, path, body=None, query=None):
@@ -61,7 +63,12 @@ class Garage:
                         "permissions": self.key["permissions"],
                     }
                 ]
-            return {"id": "b1", "keys": keys, "lifecycleRules": self.rules}
+            return {
+                "id": "b1",
+                "keys": keys,
+                "lifecycleRules": self.rules,
+                "quotas": self.quotas,
+            }
         if path == "/v2/GetKeyInfo":
             if self.key is None:
                 raise http_error(404)
@@ -75,7 +82,8 @@ class Garage:
             self.key["permissions"].update(body["permissions"])
             return {}
         if path == "/v2/UpdateBucket":
-            self.rules = body["lifecycleRules"]
+            self.rules = body.get("lifecycleRules", self.rules)
+            self.quotas = body.get("quotas", self.quotas)
             return {}
         raise AssertionError(f"unexpected call {method} {path}")
 
@@ -142,6 +150,19 @@ class BucketTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn("/v2/UpdateBucket", garage.calls)
         self.assertEqual(garage.rules, [rule])
+
+    def test_quota_is_set_once_and_keeps_the_object_count(self):
+        garage = Garage(quotas={"maxSize": None, "maxObjects": 5})
+        self.assertEqual(run(garage, MAX_SIZE="1073741824")[0], 0)
+        self.assertEqual(garage.quotas, {"maxSize": 1073741824, "maxObjects": 5})
+        garage.calls.clear()
+        self.assertEqual(run(garage, MAX_SIZE="1073741824")[0], 0)
+        self.assertNotIn("/v2/UpdateBucket", garage.calls)
+
+    def test_no_quota_leaves_the_one_there(self):
+        garage = Garage(quotas={"maxSize": 7, "maxObjects": None})
+        self.assertEqual(run(garage)[0], 0)
+        self.assertEqual(garage.quotas["maxSize"], 7)
 
 
 if __name__ == "__main__":
