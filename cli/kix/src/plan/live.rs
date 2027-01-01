@@ -184,6 +184,9 @@ pub struct LivePlan {
     unknown: Vec<crate::cluster::revision::RevisionObject>,
     /// The migration writes the run makes.
     migrations: crate::cluster::ops::Migrations,
+    /// The objects the run adopts. No dry run asked what a takeover would
+    /// remove from them, so they keep the fields of whoever installed them.
+    adopts: crate::cluster::ops::Handovers,
     /// Which object hash the run records each applied hash under.
     recording: crate::cluster::ops::Recording,
     /// The hashes of the build's objects, which the run's conversion of an
@@ -382,6 +385,11 @@ impl LivePlan {
             cluster,
             record,
             migrations: decided.migrations,
+            adopts: decided
+                .adopts
+                .into_iter()
+                .map(|a| (a.id, crate::cluster::ops::Removes::Unasked))
+                .collect(),
             recording,
             build_hashes: crate::cluster::revision::convert::BuildHashes::of(desired),
             plan,
@@ -514,6 +522,7 @@ impl LivePlan {
                 Force::None,
             )
             .with_migrations(self.migrations)
+            .with_handovers(self.adopts)
             .with_recording(self.recording),
             RecordConfig {
                 name: manage_lifecycle.then_some(self.record.name),
@@ -573,6 +582,8 @@ struct DecidedChanges {
     unrecorded: Vec<ResourceId>,
     /// The objects whose data the run takes back to an older version.
     older_data: Vec<crate::cluster::migrate::MigrationPair>,
+    /// The objects the run takes over.
+    adopts: Vec<decide::Adopted>,
 }
 
 /// Return every object of the build `desired` is part of: the objects
@@ -652,6 +663,7 @@ fn decided_changes(
         unknown: decided.unknown,
         unrecorded: decided.unrecorded,
         older_data: decided.older_data,
+        adopts: decided.adopts,
     })
 }
 
@@ -873,6 +885,7 @@ mod tests {
             drift_not_reverted: Vec::new(),
             unknown: Vec::new(),
             migrations: Default::default(),
+            adopts: Default::default(),
             recording: Default::default(),
             build_hashes: Default::default(),
         };
@@ -2386,6 +2399,33 @@ mod tests {
             );
             assert_eq!(object(&api)["data"]["new"], "z");
             assert_eq!(object(&api)["data"]["k"], "0");
+        }
+
+        /// A run that stopped between its two writes leaves the installer's
+        /// fields under Kix's manager, where an apply removes them. The next
+        /// plan lists them, and a deploy without a dry run stops.
+        #[tokio::test]
+        async fn an_interrupted_takeover_removes_nothing_unseen() {
+            let mut made = made_by_helm();
+            let helm = &mut made["metadata"]["managedFields"][0];
+            helm["manager"] = json!("kix/a");
+            helm["operation"] = json!("Apply");
+            let api = FakeApi::new([made]);
+            api.track_owners();
+            let v1 = release("a-v1", &[config_map("conf", "1")]);
+
+            let unasked = cli_plan_with(&api, "a", &v1, &[]).await;
+            assert!(cli_run(&api, unasked).await.is_err());
+            assert_eq!(api.object("ConfigMap", "conf").unwrap()["data"]["old"], "x");
+
+            let (checked, _) = cli_dry_run(&api, &v1, &[]).await;
+            let removes = checked.adopts().unwrap()[0].removes.as_ref().unwrap();
+            assert_eq!(removes.len(), 2, "{removes:?}");
+            cli_run(&api, checked).await.unwrap();
+            assert_eq!(
+                api.object("ConfigMap", "conf").unwrap()["data"],
+                json!({ "k": "1", "edited": "y" })
+            );
         }
 
         /// An object Kix deploys already, on which an installer still holds

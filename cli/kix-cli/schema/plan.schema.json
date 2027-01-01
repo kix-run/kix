@@ -1940,6 +1940,10 @@
     "RemovedField": {
       "description": "A field that a deploy removes from an object it adopts.",
       "properties": {
+        "defaulted": {
+          "description": "Whether Kubernetes gives the field its default instead, and that is\nanother value than the live one. Left out when the field is gone.",
+          "type": "boolean"
+        },
         "managers": {
           "description": "The field managers that own the field on the live object, such as\n`helm`.",
           "items": {

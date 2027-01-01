@@ -69,7 +69,7 @@ pub enum ApplyError {
     /// The fields a takeover would remove are no longer those the plan
     /// showed ([`super::super::handover`]).
     #[error(
-        "{resource} was not updated because this deploy would now remove fields from it that the plan did not show: {}. {resource} changed on the cluster after the plan was made. Run the command again to review a fresh plan.", .fields.join(", ")
+        "{resource} was not updated because this deploy would remove fields from it that the plan did not show: {}. Run `kix deploy` again to review a plan that lists them (without `--offline` and `--operator`, which list none).", .fields.join(", ")
     )]
     RemovesMoreThanPlanned {
         resource: String,
@@ -300,6 +300,10 @@ pub struct ApplyPreview {
     pub result: Value,
     /// Fields of the manifest sent that `result` does not keep as sent.
     pub not_kept: Vec<NotKeptField>,
+    /// The fields the apply ends on an object whose installer's fields it
+    /// takes over ([`crate::cluster::handover::removed`]). `None` for every
+    /// other apply.
+    pub removes: Option<Vec<crate::plan::document::RemovedField>>,
 }
 
 /// Action taken during apply, serialized in `snake_case` in the deploy log.
@@ -728,6 +732,7 @@ pub(crate) async fn apply_resource(
             live: live.and_then(|o| serde_json::to_value(o).ok()),
             result,
             not_kept: not_kept.clone(),
+            removes: None,
         })
     });
     Ok(ApplyResult {

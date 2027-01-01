@@ -432,6 +432,7 @@ mod tests {
                 live,
                 result: manifest.clone(),
                 not_kept: Vec::new(),
+                removes: None,
             })),
         }
     }

@@ -22,6 +22,7 @@ This deploy adopts 1 object made outside Kix. No Kix cluster deploys it now, and
 
 - `ConfigMap/by-hand@app`: made by `helm`, `kubectl-create`
   - removes `$.data.old-key`, set by `helm`
+  - resets `$.data.size` to the Kubernetes default, set by `helm`
 
 #### :warning: These objects are being deleted on the cluster
 

@@ -67,9 +67,13 @@ that only repeat Kubernetes defaults. Correct any other difference before
 deploying.
 
 The takeover removes each field that Helm set and the Kix build leaves out,
-such as a volume, a container, or a label. Set every field you want to keep in
-the Kix definition. Fields that another field manager set since, such as an
-autoscaler or `kubectl edit`, stay.
+such as a volume, a container, or a label. Where Kubernetes has a default for
+the field, the field goes back to that default: a Deployment without `replicas`
+in the build goes to one Pod, unless an autoscaler has set the count. To keep a
+field, set it in the Kix definition, or list it in
+[`ownership.cede`](/docs/reference/resources-and-out/) to leave it with Helm.
+Fields that another field manager set since, such as an autoscaler or
+`kubectl edit`, stay.
 
 ## Confirm the ownership conflict
 
@@ -86,8 +90,8 @@ past a conflict, so the plan lists every conflicting resource with the
 manager that owns each field.
 
 Run `kix plan` with `--force-conflicts` to see the fields that the takeover
-removes. The plan lists them under **Adopts**, with their paths and without
-their values. The deploy stops before it writes a resource that would lose a
+removes. The plan lists them under **Adopts**, with their paths and field
+managers and without their values. The deploy stops before it writes a resource that would lose a
 field its plan did not list.
 
 ## Transfer resource ownership

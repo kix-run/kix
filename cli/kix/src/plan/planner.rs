@@ -72,6 +72,7 @@ use crate::cluster::migrate::{
     DataHeld, MigrationPair, builds_going_back, detect_migration_pairs, replaces_losing_data,
     with_older_data,
 };
+use crate::cluster::ops::Removes;
 use crate::cluster::ops::ResourceIo;
 use crate::cluster::ops::{
     Cluster, DryRun, Force, KubeResources, RecordConfig, kept_orphans_revision,
@@ -878,16 +879,15 @@ impl CheckedPlan {
     }
 
     /// Return the objects whose installer's fields a run takes over, each
-    /// with what `shown` says of it. An object it gives `None` for is left
-    /// out.
+    /// with what `shown` says the plan shows of it.
     fn handovers(
         &self,
-        shown: impl Fn(&super::document::Adoption) -> Option<Option<Vec<String>>>,
+        shown: impl Fn(&super::document::Adoption) -> Removes,
     ) -> crate::cluster::ops::Handovers {
         self.adopts
             .iter()
             .flatten()
-            .filter_map(|a| Some((a.resource_id(), shown(a)?)))
+            .map(|a| (a.resource_id(), shown(a)))
             .collect()
     }
 
@@ -915,7 +915,7 @@ impl CheckedPlan {
             self.force(),
             target.sops,
             self.migrations.clone(),
-            self.handovers(|_| Some(None)),
+            self.handovers(|_| Removes::Asking),
         ));
         let result = scheduler::run_deploy(
             Cluster::dry_run(dry.clone()),
@@ -951,10 +951,9 @@ impl CheckedPlan {
         let ending = self.ending();
         let only = self.applied_instances();
         let force = self.force();
-        // An object whose removed fields no dry run found keeps them.
-        let handovers = self.handovers(|a| {
-            let removes = a.removes.as_ref()?;
-            Some(Some(removes.iter().map(|f| f.path.clone()).collect()))
+        let handovers = self.handovers(|a| match &a.removes {
+            Some(fields) => Removes::Fields(fields.iter().map(|f| f.path.clone()).collect()),
+            None => Removes::Unasked,
         });
         lock.stop_with(&config.cancel);
         let (cluster, _) = Cluster::new(
@@ -1009,10 +1008,16 @@ fn note_removed(adopts: Option<&mut Vec<super::document::Adoption>>, answers: &[
             .iter()
             .find(|a| a.rid == rid)
             .and_then(|a| match &a.outcome {
-                DryRunOutcome::Applied(p) => Some(crate::cluster::handover::removed(
-                    p.live.as_ref()?,
-                    &p.result,
-                )),
+                // An apply that took no installer's fields over ends only
+                // fields this Kix cluster applied before.
+                DryRunOutcome::Applied(p) => match &p.removes {
+                    Some(removes) => Some(removes.clone()),
+                    None => Some(crate::cluster::handover::removed(
+                        p.live.as_ref()?,
+                        &p.result,
+                        &p.result,
+                    )),
+                },
                 _ => None,
             });
     }
@@ -3374,6 +3379,7 @@ mod tests {
                 live: Some(live),
                 result,
                 not_kept: Vec::new(),
+                removes: None,
             })),
         };
         let (answers, kept) = p.hide_live_values(&[answer]);

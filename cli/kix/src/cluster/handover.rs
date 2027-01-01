@@ -40,6 +40,7 @@ use super::apply::{self, Seg};
 use super::drift;
 use super::field_manager::FieldManager;
 use super::fieldsv1;
+use super::inventory;
 use crate::manifest::diff::engine::structural_diff;
 use crate::manifest::diff::{DiffConfig, DiffKind};
 use crate::plan::document::RemovedField;
@@ -74,9 +75,29 @@ pub(crate) struct Moves {
     others: Value,
 }
 
+/// Return whether an earlier run moved the installer's fields on `live` to
+/// `manager` and stopped before its apply. That apply would have given the
+/// object Kix's label.
+pub(crate) fn interrupted(live: &DynamicObject, manager: &FieldManager) -> bool {
+    !inventory::is_labelled(live)
+        && live
+            .metadata
+            .managed_fields
+            .iter()
+            .flatten()
+            .any(|e| is_own(e, manager))
+}
+
+/// Return whether `entry` holds the fields that `manager` applied.
+fn is_own(entry: &ManagedFieldsEntry, manager: &FieldManager) -> bool {
+    entry.manager.as_deref() == Some(manager.name())
+        && entry.operation.as_deref() == Some("Apply")
+        && entry.subresource.is_none()
+}
+
 /// Return how the installer's fields on `live` move to `manager`, for an
-/// apply of `manifest`, or `None` when no installer holds a field that
-/// moves.
+/// apply of `manifest`. Return `None` when no installer holds a field that
+/// moves, unless an earlier run moved them and stopped ([`interrupted`]).
 pub(crate) fn moves(
     live: &DynamicObject,
     manifest: &Value,
@@ -84,11 +105,7 @@ pub(crate) fn moves(
 ) -> Option<Moves> {
     let version = manifest.get("apiVersion").and_then(Value::as_str)?;
     let ceded = apply::ceded_fields(manifest);
-    let is_own = |e: &ManagedFieldsEntry| {
-        e.manager.as_deref() == Some(manager.name())
-            && e.operation.as_deref() == Some("Apply")
-            && e.subresource.is_none()
-    };
+    let is_own = |e: &ManagedFieldsEntry| is_own(e, manager);
     let before = live.metadata.managed_fields.as_deref()?;
     let same_version = |e: &ManagedFieldsEntry| e.api_version.as_deref() == Some(version);
     if before.iter().any(|e| is_own(e) && !same_version(e)) {
@@ -97,7 +114,7 @@ pub(crate) fn moves(
 
     let mut own: Option<ManagedFieldsEntry> = None;
     let mut entries = Vec::new();
-    let mut moved = false;
+    let mut moved = interrupted(live, manager);
     for entry in before {
         let installer = entry.subresource.is_none()
             && same_version(entry)
@@ -475,39 +492,73 @@ async fn send(
     }
 }
 
-/// Return the fields that `live` holds and `result` does not, sorted by
-/// path, each with the managers that own it on `live`, and without its
-/// value.
-pub(crate) fn removed(live: &Value, result: &Value) -> Vec<RemovedField> {
+/// Return the fields of `live` that a takeover ends, sorted by path, each
+/// with the managers that own it on `live`, and without its value.
+/// `target` is the object without them ([`target`]), and `result` is what
+/// the API server makes of it. A field the server gives its default again is
+/// listed only when that changes its value ([`RemovedField::defaulted`]).
+pub(crate) fn removed(live: &Value, target: &Value, result: &Value) -> Vec<RemovedField> {
     let config = DiffConfig::new("live", "planned");
-    let gone = |from: &Value| -> BTreeSet<String> {
-        structural_diff(&comparable(from), &comparable(result), "$", &config)
+    let diff = |a: &Value, b: &Value| structural_diff(&comparable(a), &comparable(b), "$", &config);
+    let ended = |from: &Value| -> Vec<String> {
+        diff(from, target)
             .into_iter()
             .filter(|d| d.kind == DiffKind::MissingInB)
             .map(|d| d.path)
             .collect()
     };
-    let owners: Vec<(&str, BTreeSet<String>)> = live
+    // The differ writes a label key with its dots, so one path can look like
+    // a part of another. A field the build sets differs in `target` under
+    // its own path.
+    let (all, set): (Vec<_>, Vec<_>) = diff(live, target)
+        .into_iter()
+        .partition(|d| d.kind == DiffKind::MissingInB);
+    let is_default = |path: &str| {
+        !set.iter().any(|d| d.path == path) && all.iter().any(|d| is_within(path, &d.path))
+    };
+    let owners: Vec<(&str, Vec<String>)> = live
         .pointer("/metadata/managedFields")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|e| {
             let held = fieldsv1::project(live, e.get("fieldsV1")?);
-            Some((e.get("manager")?.as_str()?, gone(&held)))
+            Some((e.get("manager")?.as_str()?, ended(&held)))
         })
         .collect();
-    gone(live)
+    let mut out: Vec<RemovedField> = diff(live, result)
         .into_iter()
-        .map(|path| RemovedField {
-            managers: owners
-                .iter()
-                .filter(|(_, held)| held.contains(&path))
-                .map(|(manager, _)| manager.to_string())
-                .collect(),
-            path,
+        .filter_map(|d| {
+            let defaulted = d.kind != DiffKind::MissingInB;
+            if defaulted && !is_default(&d.path) {
+                return None;
+            }
+            let holding = |fits: &dyn Fn(&str) -> bool| -> BTreeSet<&str> {
+                owners
+                    .iter()
+                    .filter(|(_, held)| held.iter().any(|h| fits(h)))
+                    .map(|(manager, _)| *manager)
+                    .collect()
+            };
+            let mut managers = holding(&|h| h == d.path);
+            if managers.is_empty() {
+                managers = holding(&|h| is_within(h, &d.path) || is_within(&d.path, h));
+            }
+            Some(RemovedField {
+                managers: managers.into_iter().map(str::to_string).collect(),
+                path: d.path,
+                defaulted,
+            })
         })
-        .collect()
+        .collect();
+    out.sort();
+    out
+}
+
+/// Return whether the diff path `path` is `outer` or lies inside it.
+fn is_within(path: &str, outer: &str) -> bool {
+    path.strip_prefix(outer)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']))
 }
 
 #[cfg(test)]

@@ -1315,6 +1315,7 @@ mod tests {
                 let field = |path: &&str| crate::plan::document::RemovedField {
                     path: path.to_string(),
                     managers: vec!["helm".into()],
+                    defaulted: false,
                 };
                 paths.iter().map(field).collect()
             });

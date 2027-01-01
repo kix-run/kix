@@ -662,9 +662,15 @@ fn write_adopts(out: &mut String, plan: &Plan, form: Form) -> fmt::Result {
                 removes.map(|f| {
                     let code = |text: &String| form.code(&kix::text::printable(text)).to_string();
                     let set_by: Vec<String> = f.managers.iter().map(code).collect();
+                    let path = code(&f.path);
+                    let what = if f.defaulted {
+                        format!("resets {path} to the Kubernetes default")
+                    } else {
+                        format!("removes {path}")
+                    };
                     match set_by.as_slice() {
-                        [] => format!("removes {}", code(&f.path)),
-                        _ => format!("removes {}, set by {}", code(&f.path), set_by.join(", ")),
+                        [] => what,
+                        _ => format!("{what}, set by {}", set_by.join(", ")),
                     }
                 }),
             )
@@ -1820,6 +1826,7 @@ mod tests {
             removes: Some(vec![kix::plan::document::RemovedField {
                 path: "$.metadata.labels.old".into(),
                 managers: vec!["helm".into()],
+                defaulted: false,
             }]),
         }]);
         let text = render_text(&plan);
@@ -2436,10 +2443,18 @@ mod tests {
             group: String::new(),
             uid: "u-1".into(),
             managers: vec!["helm".into(), "kubectl-create".into()],
-            removes: Some(vec![kix::plan::document::RemovedField {
-                path: "$.data.old-key".into(),
-                managers: vec!["helm".into()],
-            }]),
+            removes: Some(vec![
+                kix::plan::document::RemovedField {
+                    path: "$.data.old-key".into(),
+                    managers: vec!["helm".into()],
+                    defaulted: false,
+                },
+                kix::plan::document::RemovedField {
+                    path: "$.data.size".into(),
+                    managers: vec!["helm".into()],
+                    defaulted: true,
+                },
+            ]),
         }]);
         plan.being_deleted = vec![BeingDeleted {
             resource: "PersistentVolumeClaim/data@app".into(),

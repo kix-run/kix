@@ -846,6 +846,10 @@ pub struct RemovedField {
     /// The field managers that own the field on the live object, such as
     /// `helm`.
     pub managers: Vec<String>,
+    /// Whether Kubernetes gives the field its default instead, and that is
+    /// another value than the live one. Left out when the field is gone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub defaulted: bool,
 }
 
 impl Adoption {

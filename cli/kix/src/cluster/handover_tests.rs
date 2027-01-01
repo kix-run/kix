@@ -145,7 +145,7 @@ fn what_only_the_installer_set_goes() {
         ])
     );
     assert_eq!(
-        paths(&removed(&before, &after)),
+        paths(&removed(&before, &after, &after)),
         [
             "$.metadata.labels.helm.sh/chart",
             "$.spec.template.spec.containers[old]",
@@ -158,9 +158,44 @@ fn what_only_the_installer_set_goes() {
         ]
     );
     assert!(
-        removed(&before, &after)
+        removed(&before, &after, &after)
             .iter()
             .all(|f| f.managers == ["helm"])
+    );
+}
+
+/// A field the build leaves out can have a default in Kubernetes. It is
+/// listed when the default is another value than the installer's, as for a
+/// replica count that no autoscaler holds. A label whose key starts like a
+/// removed one is the build's.
+#[test]
+fn a_field_that_gets_its_default_again_is_listed() {
+    let live = json!({
+        "metadata": { "managedFields": [
+            entry("helm", "Update", "apps/v1", json!({ "f:spec": {
+                "f:replicas": {}, "f:paused": {}, "f:revisionHistoryLimit": {},
+            }, "f:metadata": { "f:labels": { "f:app": {}, "f:app.io/by": {} } } })),
+        ], "labels": { "app": "web", "app.io/by": "Helm" } },
+        "spec": { "replicas": 5, "paused": true, "revisionHistoryLimit": 10, "minReadySeconds": 3 },
+    });
+    let metadata = json!({ "labels": { "app.io/by": "kix" } });
+    let target = json!({ "metadata": metadata, "spec": { "minReadySeconds": 4 } });
+    let result = json!({
+        "metadata": metadata,
+        "spec": { "replicas": 1, "revisionHistoryLimit": 10, "minReadySeconds": 4 }
+    });
+    let field = |path: &str, defaulted| RemovedField {
+        path: path.into(),
+        managers: vec!["helm".into()],
+        defaulted,
+    };
+    assert_eq!(
+        removed(&live, &target, &result),
+        [
+            field("$.metadata.labels.app", false),
+            field("$.spec.paused", false),
+            field("$.spec.replicas", true),
+        ]
     );
 }
 
@@ -213,10 +248,17 @@ fn entries_move_only_from_installers_of_the_same_version() {
         )])),
         None
     );
-    assert_eq!(
-        moved(json!([entry("kix/prod", "Apply", "apps/v1", label("f:a"))])),
-        None
-    );
+    // Only an earlier run that stopped leaves such an entry on an object
+    // without Kix's label.
+    let own = json!([entry("kix/prod", "Apply", "apps/v1", label("f:a"))]);
+    let stopped = object(own);
+    assert!(interrupted(&stopped, &manager));
+    assert!(moves(&stopped, &build(), &manager).is_some());
+    let mut deployed = stopped;
+    let labels = deployed.metadata.labels.get_or_insert_default();
+    labels.insert("app.kubernetes.io/managed-by".into(), "kix".into());
+    assert!(!interrupted(&deployed, &manager));
+    assert_eq!(moves(&deployed, &build(), &manager), None);
     let mut status = entry("helm", "Update", "apps/v1", label("f:a"));
     status["subresource"] = json!("status");
     assert_eq!(moved(json!([status])), None);

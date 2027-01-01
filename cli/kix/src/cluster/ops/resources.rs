@@ -100,10 +100,21 @@ impl Force {
     }
 }
 
-/// The objects a run adopts, each with the paths of the fields the plan
-/// showed that the takeover removes ([`handover::removed`]). `None` in a dry
-/// run, which finds them.
-pub(crate) type Handovers = HashMap<ResourceId, Option<Vec<String>>>;
+/// The objects a run adopts, each with what its plan says the takeover
+/// removes.
+pub(crate) type Handovers = HashMap<ResourceId, Removes>;
+
+/// What a plan shows of the fields a takeover removes from an object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Removes {
+    /// This run is the dry run that finds them.
+    Asking,
+    /// The paths of the fields ([`handover::removed`]). The run removes no
+    /// other.
+    Fields(Vec<String>),
+    /// No dry run asked, so the installer keeps its fields.
+    Unasked,
+}
 
 /// The part of a temporary name that follows the object's own name.
 const TEMPORARY_NAME_MARK: &str = "-kix-dry-run-";
@@ -491,7 +502,7 @@ impl KubeResources {
         }
         if let Some(shown) = self.handovers.get(&rid)
             && let Some(previewed) = self
-                .take_over(ar, &scope, manifest, &takeover, shown.as_deref())
+                .take_over(ar, &scope, manifest, &takeover, shown)
                 .await?
         {
             return Ok(previewed);
@@ -522,14 +533,16 @@ impl KubeResources {
     /// Without force, an apply that would change a field the installer holds
     /// is refused before the move, as for any other manager. A run is
     /// refused when a field would go that `shown`, the plan's list, does not
-    /// name.
+    /// name. That counts also when an earlier run stopped after it moved the
+    /// fields ([`handover::interrupted`]), because the apply then removes
+    /// them.
     async fn take_over(
         &self,
         ar: &ApiResource,
         scope: &Scope,
         manifest: &Value,
         takeover: &apply::Takeover,
-        shown: Option<&[String]>,
+        shown: &Removes,
     ) -> Result<Option<ApplyResult>, ApplyError> {
         let rid = ResourceId::from_value(manifest);
         let api = self.api_for(ar, scope, &rid);
@@ -546,6 +559,9 @@ impl KubeResources {
             let Some(moves) = handover::moves(&live, manifest, &self.manager) else {
                 return Ok(None);
             };
+            if *shown == Removes::Unasked && !handover::interrupted(&live, &self.manager) {
+                return Ok(None);
+            }
             if *takeover == apply::Takeover::No {
                 // The object can hold a mix of the installer's fields and the
                 // build's that Kubernetes refuses, which the takeover never
@@ -579,6 +595,8 @@ impl KubeResources {
             };
             let result = serde_json::to_value(&result).unwrap_or(Value::Null);
             let before = serde_json::to_value(&live).unwrap_or(Value::Null);
+            let removed =
+                handover::removed(&before, &handover::target(&before, &sent, &moves), &result);
             if self.dry() {
                 let not_kept = crate::cluster::kept::not_kept(&sent, &result);
                 return Ok(Some(ApplyResult {
@@ -587,15 +605,16 @@ impl KubeResources {
                         live: Some(before),
                         result,
                         not_kept: not_kept.clone(),
+                        removes: Some(removed),
                     })),
                     not_kept,
                     applied_hash: None,
                 }));
             }
-            let fields: Vec<String> = handover::removed(&before, &result)
+            let fields: Vec<String> = removed
                 .into_iter()
                 .map(|field| field.path)
-                .filter(|path| !shown.is_some_and(|s| s.contains(path)))
+                .filter(|path| !matches!(shown, Removes::Fields(f) if f.contains(path)))
                 .collect();
             if !fields.is_empty() {
                 return Err(ApplyError::RemovesMoreThanPlanned {
