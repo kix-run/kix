@@ -316,7 +316,11 @@ let
     "controlPlane.distro.k8s.imagePullPolicy"
     "controlPlane.distro.k8s.resources"
     "controlPlane.distro.k8s.securityContext"
-    "controlPlane.distro.k8s.apiServer.extraArgs"
+    {
+      path = "controlPlane.distro.k8s.apiServer.extraArgs";
+      use = "apiServer.extraArgs";
+      id = "K6311";
+    }
     "exportKubeConfig.secret"
     "privateNodes"
     "rbac"
