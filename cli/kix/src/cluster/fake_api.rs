@@ -9,7 +9,8 @@
 //! selector), PATCH (as a JSON merge patch, on the object or its `status`,
 //! or as a JSON patch of `test`, `add`, `replace`, and `remove` operations,
 //! refused with 422 when one fails, with `managedFields` patched as given),
-//! POST (create, 409 when the name is taken), PUT (replace, honoring
+//! POST (create, 409 when the name is taken, giving the field manager an
+//! `Update` entry for every field when ownership is tracked), PUT (replace, honoring
 //! `metadata.resourceVersion`), DELETE (honoring `preconditions` and `metadata.finalizers`), and
 //! server-side apply on the objects it holds. A DELETE of an object with
 //! finalizers sets its `deletionTimestamp` and keeps it, and a PATCH that
@@ -63,7 +64,8 @@
 //! the element's keys (`k:{"port":80,"protocol":"TCP"}`), as Kubernetes
 //! records it. An apply that sends the list then conflicts on that field
 //! when its value differs. An apply gives each port of a Service without a
-//! `protocol` the protocol `TCP`, as Kubernetes defaults it.
+//! `protocol` the protocol `TCP`, and so does a create, as Kubernetes
+//! defaults it.
 //! [`FakeApi::update_as`] changes an object as another manager's update
 //! does, taking the fields it changes.
 
@@ -820,6 +822,16 @@ impl FakeApi {
                     meta["namespace"] = json!(ns);
                 }
                 let name = meta["name"].as_str().unwrap_or_default().to_string();
+                default_service_ports(&mut obj);
+                if st.owners {
+                    let manager = query
+                        .split('&')
+                        .find_map(|q| q.strip_prefix("fieldManager="))
+                        .unwrap_or("unknown")
+                        .replace("%2F", "/");
+                    let fields = owners::fields_of(&obj);
+                    owners::take(&mut obj, &manager, None, &fields);
+                }
                 if let Some(h) = st.on_create.iter().position(|(n, _)| *n == name) {
                     let (_, hook) = st.on_create.remove(h);
                     hook(&mut obj);

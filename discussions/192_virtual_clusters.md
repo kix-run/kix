@@ -402,10 +402,25 @@ filter, the two API servers allocate different IPs, and the syncer deletes
 and recreates the virtual Service (`syncer.go` 94-108, 249-272). No
 open-source setting changes this; equal Service CIDRs do not help (vCluster
 already uses the host's range); an explicit `spec.clusterIP` makes it worse.
-Headless and ExternalName Services are not recreated. Annotations and labels
-survive; the UID and the client's field manager do not. Creating an absent
-Service with POST and then applying it as usual leaves one object with both
-managers and no recreation, and works the same on any cluster.
+Headless and ExternalName Services are not recreated. The UID and the
+client's field manager do not survive, and after a Kix deploy the
+annotations were gone too (Kix 0.16.0, vCluster 0.38.1).
+
+Four orders of steps, each followed by a server-side apply that changes the
+port of a named port, on kind inside a virtual cluster:
+
+| Steps for an absent Service | Owners after the first deploy | A later change of the port |
+|---|---|---|
+| Apply | `vcluster` (`Update`) | Refused: `spec.ports[1].name: Duplicate value` |
+| POST, then apply | `vcluster` (`Update`) and Kix | Refused the same way |
+| POST, empty `managedFields`, then apply | `before-first-apply` (`Update`) and Kix | Refused the same way |
+| POST, rewrite the create's entry as Kix's `Apply` entry, then apply | Kix only | Accepted |
+
+A create records an `Update` entry that owns every field it set, and an
+apply shares those fields instead of taking them. The port list is keyed by
+port number, so the old port stays while that entry owns it. The last row
+also behaves the same on a cluster without vCluster, and Kix does that
+(`cli/README.md`, "New Services").
 
 **G: control plane availability.** Without a licence, the backing store is
 embedded SQLite or etcd that the chart deploys; embedded etcd and an
@@ -430,7 +445,8 @@ of storage, three times the single replica. A single replica restarts in
 ## 12. Open questions
 
 1. **Recreated Services.** Answered (§11 F): Kix creates an absent Service
-   that needs a ClusterIP with POST, then applies it.
+   that needs a ClusterIP with POST, takes over the create's fields, then
+   applies it.
 2. **Two writers.** A tenant's Flux with cluster-admin can delete Kix's
    objects, its Activation records, or its CRDs. Do we split by namespace and
    detect overlap in `kix drift`, or give Flux a namespace-scoped account?

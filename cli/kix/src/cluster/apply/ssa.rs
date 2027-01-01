@@ -12,7 +12,7 @@ use crate::manifest::keys;
 use crate::manifest::sent;
 use crate::manifest::types::{CLUSTER_SCOPED, ResourceId};
 use kube::{
-    api::{Api, DynamicObject, Patch, PatchParams},
+    api::{Api, DynamicObject, Patch, PatchParams, PostParams},
     client::Client,
     discovery::{ApiResource, Scope},
 };
@@ -97,6 +97,39 @@ pub enum ApplyError {
     )]
     CrdStoredVersion {
         resource: String,
+        #[source]
+        source: kube::Error,
+    },
+
+    /// Kix created the object, but could not take its fields over from the
+    /// create ([`own_create`]), because the object changed each time.
+    #[error(
+        "{resource} was created, but Kix could not take ownership of its fields, because another writer modified {resource} each of the {TAKEOVER_ATTEMPTS} times Kix tried. Until Kix owns them, a later change to {resource} can be refused. Run the deploy again."
+    )]
+    CreateNotOwned { resource: String },
+
+    /// The dry run of a change to a Service that an interrupted deploy
+    /// created and never applied was refused. A real apply first takes the
+    /// Service over ([`own_create`]), which a dry run cannot do.
+    #[error(
+        "{resource} was created by a deploy that stopped before it finished, so Kubernetes refuses to change it. Delete {resource}, then run the deploy again. Or deploy the earlier version again first, which finishes {resource}, and then this one. Kubernetes reported: {}", reported(.source)
+    )]
+    CreateUnfinished {
+        resource: String,
+        #[source]
+        source: kube::Error,
+    },
+
+    /// A changed port of a Service was refused, because another field
+    /// manager owns the old port, so the apply adds the new one beside it.
+    /// In a vCluster virtual cluster, `vcluster` owns the ports of a Service
+    /// that an older Kix deployed.
+    #[error(
+        "{resource} was not updated. The field manager {owner} also owns its ports, so the old port stays beside the new one, and Kubernetes refuses two ports with one name or node port. Delete {resource}, then run the deploy again: Kix creates it as its only owner. Clients cannot reach it in between. Kubernetes reported: {}", reported(.source)
+    )]
+    PortsOwnedElsewhere {
+        resource: String,
+        owner: String,
         #[source]
         source: kube::Error,
     },
@@ -567,6 +600,7 @@ pub(crate) async fn apply_resource(
             // dry run keeps the live object for its preview. A forced apply
             // needs the read to leave ceded fields to their manager.
             let read = api.get_opt(&name).await;
+            let absent = matches!(read, Ok(None));
             let live = match (&takeover, read) {
                 (_, Ok(live)) => live,
                 (Takeover::Always, Err(source)) => {
@@ -587,12 +621,41 @@ pub(crate) async fn apply_resource(
                 (Takeover::Always, Some(obj)) => forced_manifest(manifest, obj, manager),
                 _ => unforced_manifest(manifest),
             };
+            let unfinished = live.as_ref().filter(|obj| {
+                gets_cluster_ip(manifest) && create_entry(obj, manager.name(), manager).is_some()
+            });
+            if !dry_run {
+                if let Some(obj) = unfinished {
+                    own_create(&api, &rid, obj.clone(), manager.name(), manager).await?;
+                } else if absent && gets_cluster_ip(manifest) {
+                    create_first(&api, &sent, &rid, manager).await?;
+                }
+            }
             // Transient errors (429, 5xx, connection loss) are retried by the
             // client transport (cluster::client), not here. 409 conflicts are
             // permanent and surface immediately as ApplyError::Conflict so the
             // user sees an actionable error pointing at --force-conflicts.
             match apply_patch(&api, &name, &pp, &sent, &rid).await {
                 Ok(echo) => (live, echo, sent),
+                Err(
+                    ApplyError::Conflict { resource, source }
+                    | ApplyError::PatchFailed { resource, source },
+                ) if dry_run
+                    && unfinished.is_some()
+                    && matches!(&source, kube::Error::Api(s) if matches!(s.code, 409 | 422)) =>
+                {
+                    return Err(ApplyError::CreateUnfinished { resource, source });
+                }
+                Err(ApplyError::PatchFailed { resource, source })
+                    if is_duplicate_port(&source)
+                        && let Some(owner) = live.as_ref().and_then(ports_owner) =>
+                {
+                    return Err(ApplyError::PortsOwnedElsewhere {
+                        resource,
+                        owner,
+                        source,
+                    });
+                }
                 Err(ApplyError::Conflict { resource, source }) => {
                     // A conflict confined to fields the resource ceded is not
                     // a failure: the other manager has taken what it was
@@ -663,6 +726,187 @@ pub(crate) async fn apply_resource(
         not_kept,
         applied_hash,
     })
+}
+
+/// Return whether `manifest` is a Service that gets a cluster IP: one that
+/// is neither headless (`clusterIP: None`) nor of type `ExternalName`.
+pub(super) fn gets_cluster_ip(manifest: &Value) -> bool {
+    use crate::manifest::kinds::{GroupKind, SERVICE};
+    let spec = &manifest["spec"];
+    GroupKind::of_manifest(manifest) == SERVICE
+        && spec["type"].as_str() != Some("ExternalName")
+        && spec["clusterIP"].as_str() != Some("None")
+}
+
+/// Return whether the API server refused a Service whose port list names one
+/// port twice.
+pub(super) fn is_duplicate_port(err: &kube::Error) -> bool {
+    matches!(err, kube::Error::Api(status) if status.code == 422
+        && status.message.contains("spec.ports[")
+        && status.message.contains("Duplicate value"))
+}
+
+/// Return the field manager with an `Update` entry that owns ports of the
+/// Service `obj`.
+pub(super) fn ports_owner(obj: &DynamicObject) -> Option<String> {
+    obj.metadata
+        .managed_fields
+        .iter()
+        .flatten()
+        .find(|e| {
+            e.operation.as_deref() == Some("Update")
+                && e.fields_v1
+                    .as_ref()
+                    .is_some_and(|f| f.0.pointer("/f:spec/f:ports").is_some())
+        })
+        .and_then(|e| e.manager.clone())
+}
+
+/// Create the absent object `sent` with a plain create, and take its fields
+/// over for `manager`'s applies ([`own_create`]).
+///
+/// Kix does this for a Service that gets a cluster IP
+/// ([`gets_cluster_ip`]), because the IP is allocated by whatever admits the
+/// create, and an API server may take part only when the request is a
+/// create. A vCluster virtual cluster, for example, gives a Service it
+/// creates the host cluster's IP, but deletes and recreates a Service that
+/// server-side apply created. An object that appeared since Kix read it is
+/// left to the apply, unless Kix's own create made it: the client sends a
+/// create again when its answer is lost.
+pub(super) async fn create_first(
+    api: &Api<DynamicObject>,
+    sent: &Value,
+    rid: &ResourceId,
+    manager: &FieldManager,
+) -> Result<(), ApplyError> {
+    let obj: DynamicObject =
+        serde_json::from_value(sent.clone()).map_err(|e| ApplyError::PatchFailed {
+            resource: rid.display_id(),
+            source: kube::Error::SerdeError(e),
+        })?;
+    let pp = PostParams {
+        field_manager: Some(manager.name().to_string()),
+        ..PostParams::default()
+    };
+    let created = match api.create(&pp, &obj).await {
+        Ok(created) => created,
+        Err(kube::Error::Api(status)) if status.code == 409 => {
+            let found = api
+                .get_opt(&rid.name)
+                .await
+                .map_err(|source| ApplyError::ReadFailed {
+                    resource: rid.display_id(),
+                    source,
+                })?;
+            return match found {
+                Some(found) => own_create(api, rid, found, manager.name(), manager).await,
+                None => Ok(()),
+            };
+        }
+        Err(e) => return Err(classify_apply_error(rid, e)),
+    };
+    // The API server may have made the create under a name of its own, as
+    // vCluster does. The answer to the create holds no other writer's entry.
+    let Some(creator) = created
+        .metadata
+        .managed_fields
+        .iter()
+        .flatten()
+        .find(|e| e.operation.as_deref() == Some("Update") && e.subresource.is_none())
+        .and_then(|e| e.manager.clone())
+    else {
+        return Ok(());
+    };
+    own_create(api, rid, created, &creator, manager).await
+}
+
+/// Turn the `Update` entry `creator`'s create left on `obj` into `manager`'s
+/// `Apply` entry.
+///
+/// A create records an `Update` entry that owns every field it set, and an
+/// apply does not take those fields from it. While the entry stays, a field
+/// Kix stops sending is not removed, and a changed port is added beside the
+/// old one. As the `Apply` entry, the next apply compares with it, and
+/// changes or removes what Kix changed or removed.
+///
+/// The patch tests the `resourceVersion` it was built from. When the test
+/// fails, Kix reads the object again and builds the patch again, up to
+/// [`TAKEOVER_ATTEMPTS`] times.
+pub(super) async fn own_create(
+    api: &Api<DynamicObject>,
+    rid: &ResourceId,
+    mut obj: DynamicObject,
+    creator: &str,
+    manager: &FieldManager,
+) -> Result<(), ApplyError> {
+    let failed = |source| ApplyError::PatchFailed {
+        resource: rid.display_id(),
+        source,
+    };
+    for _ in 0..TAKEOVER_ATTEMPTS {
+        let Some(i) = create_entry(&obj, creator, manager) else {
+            return Ok(());
+        };
+        let version = obj.metadata.resource_version.clone().unwrap_or_default();
+        let entry = format!("/metadata/managedFields/{i}");
+        let ops = serde_json::json!([
+            { "op": "test", "path": "/metadata/resourceVersion", "value": version },
+            { "op": "replace", "path": format!("{entry}/manager"), "value": manager.name() },
+            { "op": "replace", "path": format!("{entry}/operation"), "value": "Apply" },
+        ]);
+        let patch = Patch::<Value>::Json(
+            serde_json::from_value(ops).expect("a JSON patch of test and replace always parses"),
+        );
+        let refused = match api.patch(&rid.name, &PatchParams::default(), &patch).await {
+            Ok(_) => return Ok(()),
+            Err(e) => e,
+        };
+        // Kubernetes refuses a patch whose `test` fails with 422. The test
+        // failed only if the object is at another version now.
+        if !matches!(&refused, kube::Error::Api(status) if status.code == 422) {
+            return Err(failed(refused));
+        }
+        match api.get_opt(&rid.name).await.map_err(failed)? {
+            Some(now) if now.metadata.resource_version != obj.metadata.resource_version => {
+                obj = now;
+            }
+            Some(_) => return Err(failed(refused)),
+            None => return Ok(()),
+        }
+    }
+    Err(ApplyError::CreateNotOwned {
+        resource: rid.display_id(),
+    })
+}
+
+/// Return the index in `obj`'s `managedFields` of the `Update` entry that
+/// the create of `obj` left under `creator`, if `manager` has not applied
+/// `obj` yet. Under `manager`'s own name, it is the create of a deploy that
+/// stopped before its apply. The create's entry owns fields of `spec`. An
+/// entry without them is another write's, such as the note the migration
+/// write keeps for an older Kix, which an apply must not remove.
+pub(super) fn create_entry(
+    obj: &DynamicObject,
+    creator: &str,
+    manager: &FieldManager,
+) -> Option<usize> {
+    let entries = obj.metadata.managed_fields.as_ref()?;
+    let position = |name: &str, operation: &str| {
+        entries.iter().position(|e| {
+            e.manager.as_deref() == Some(name)
+                && e.operation.as_deref() == Some(operation)
+                && e.subresource.is_none()
+        })
+    };
+    match position(manager.name(), "Apply") {
+        Some(_) => None,
+        None => position(creator, "Update").filter(|i| {
+            entries[*i]
+                .fields_v1
+                .as_ref()
+                .is_some_and(|f| f.0.get("f:spec").is_some())
+        }),
+    }
 }
 
 /// Return the refusal to apply to `obj` while Kubernetes deletes it.
