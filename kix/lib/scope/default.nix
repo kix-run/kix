@@ -65,6 +65,9 @@ rec {
       clusterLabels ? { },
       labelStyle ? "kix",
       selectorLabelsOverride ? null,
+      # The instance's `selectors` option: the exact selector of single
+      # workloads, keyed by `"<Kind>/<name>"`.
+      workloadSelectors ? { },
       clusterDomain,
       capabilities ? { },
       networkPolicyEnforcer ? null,
@@ -186,6 +189,7 @@ rec {
           clusterDomain
           instanceLabels
           selectorLabels
+          workloadSelectors
           validators
           edgeAnalysis
           workloadInterceptors

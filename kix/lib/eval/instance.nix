@@ -59,6 +59,7 @@ let
   inherit (import ../core/resource.nix { inherit lib; }) resourcesIn;
   availabilityLib = import ../core/availability.nix { inherit lib; };
   availabilityChecks = import ./availability.nix { inherit lib; };
+  selectorChecks = import ./selectors.nix { inherit lib; };
   packageLib = import ../core/package.nix { inherit lib; };
   dnsPeersLib = import ../core/dns-peers.nix { inherit lib; };
 in
@@ -236,6 +237,7 @@ in
           namespaces = nsResources;
           labelStyle = instCfg.labelStyle;
           selectorLabelsOverride = instCfg.selectorLabels;
+          workloadSelectors = instCfg.selectors or { };
           inherit (clusterConfig) clusterDomain;
           capabilities = clusterConfig.cluster.capabilities or { };
           inherit factBehaviorOverrides;
@@ -572,6 +574,11 @@ in
           zones = clusterConfig.cluster.capabilities.availabilityZones or null;
           topology = clusterConfig.cluster.topology;
           inherit (processorCtx) forwardReachable;
+        };
+        selectorGuard = selectorChecks.guard {
+          inherit namespaceName instanceName;
+          entries = instCfg.selectors or { };
+          resources = allPartResources;
         };
         processorResources = builtins.concatMap (r: r.resources or [ ]) processorResults;
         processorWarnings = builtins.concatMap (r: r.warnings or [ ]) processorResults;
@@ -942,10 +949,11 @@ in
         };
 
       in
-      # Force the availability guard with the warnings, so that a workload
-      # over its ceiling fails every build that reads this instance.
+      # Force the availability and selector guards with the warnings, so that
+      # a workload over its ceiling, or a selector for a workload the
+      # instance does not have, fails every build that reads this instance.
       builtins.seq diagnostics.evaluateWarnings (
-        builtins.seq availabilityResult.guard (
+        builtins.seq (builtins.seq selectorGuard availabilityResult.guard) (
           let
             view' = mkPackageView {
               inherit (scope') fail;

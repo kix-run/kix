@@ -477,6 +477,7 @@ rec {
                 version = null;
                 labelStyle = "kix";
                 selectorLabels = null;
+                selectors = { };
                 optional = false;
                 _autoInstantiated = true;
               };

@@ -13,8 +13,8 @@
 #
 # Each sealed resource keeps what the build needs outside its manifest under
 # `_build`. This file adds `builtBy`, `needs`, `accept`, and `cloudIdentity`
-# in `sealWith`, and `injectedResources`, `hookMarks`, `availability`,
-# `replicasPerDomain`, and `surge` in `sealWorkload`. Add a field with
+# in `sealWith`, and `injectedResources`, `fromChart`, `hookMarks`,
+# `availability`, `replicasPerDomain`, and `surge` in `sealWorkload`. Add a field with
 # `_build // { ... }`, never by replacing the record. `emitFor` gives a hook
 # its `ctx.emit`, which writes `kix.run/derived-by`, and the package
 # builders refuse that annotation.
@@ -48,6 +48,7 @@ in
       clusterDomain,
       instanceLabels,
       selectorLabels,
+      workloadSelectors,
       validators,
       edgeAnalysis,
       workloadInterceptors,
@@ -897,6 +898,7 @@ in
           rawSelector = selector;
           _build = workload._build // {
             injectedResources = interceptorResources;
+            inherit fromChart;
             # Each interceptor's marks under its hook name, which the
             # instance processor of the same name reads as `ctx.marksOf`.
             hookMarks = interceptorMarks;
@@ -1139,10 +1141,22 @@ in
           rawTemplateSpec = checkServiceAccountField "${kind} `${name}`" (template.spec or { });
           templateSpec = _expandServiceAccount rawTemplateSpec;
 
-          # The labels that claim the workload's pods: `spec.selector` when
-          # the kind has one, and otherwise the template labels. A CronJob
-          # without template labels gets the scope's selector labels.
-          selector =
+          # The selector the instance's `selectors` option sets for this
+          # workload, or null.
+          instanceSelector =
+            if kindInfo.selectorRequired or false then
+              workloadSelectors.${availabilityLib.objectKey kind name} or null
+            else
+              null;
+
+          # The labels that claim the workload's pods: the instance's own
+          # selector for it, or the package's.
+          selector = if instanceSelector != null then instanceSelector else packageSelector;
+
+          # The package's selector: `spec.selector` when the kind has one,
+          # and otherwise the template labels. A CronJob without template
+          # labels gets the scope's selector labels.
+          packageSelector =
             if hasSelector && rawSpec ? selector.matchLabels then
               rawSpec.selector.matchLabels
             else if kindInfo.selectorRequired or false then
@@ -1176,14 +1190,19 @@ in
           # the author sets on the template, so a template that sets one label
           # of its own still matches the selector. `checkSelectorSubset`
           # refuses an author label that gives a selector key another value.
+          # With a selector from the instance, the package's selector labels
+          # stay on the workload and its pods, because other objects of the
+          # package may select on them, and the instance's labels win.
           appName = lib.optionalAttrs serves { "app.kubernetes.io/name" = instanceName; };
-          workloadLabels = appName // selector // (attrs.labels or { });
+          fromInstance = lib.optionalAttrs (instanceSelector != null) instanceSelector;
+          workloadLabels = appName // packageSelector // (attrs.labels or { }) // fromInstance;
           templateLabels =
             lib.optionalAttrs serves {
               "app.kubernetes.io/name" = workloadLabels."app.kubernetes.io/name";
             }
-            // selector
-            // (templateMeta.labels or { });
+            // packageSelector
+            // (templateMeta.labels or { })
+            // fromInstance;
 
           # Return `obj` with `value` at `path`.
           setAt =

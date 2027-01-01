@@ -355,6 +355,22 @@ in
                   or Helm naming convention.
                 '';
               };
+              selectors = lib.mkOption {
+                type = lib.types.attrsOf (lib.types.attrsOf lib.types.str);
+                default = { };
+                example = lib.literalExpression ''
+                  { "StatefulSet/web-db" = { app = "db"; release = "web"; }; }
+                '';
+                description = ''
+                  Exact `spec.selector.matchLabels` for specific Deployments,
+                  DaemonSets, and StatefulSets in this instance, keyed by
+                  `"<Kind>/<name>"`. Use it to adopt an instance whose live
+                  workloads each have a selector of their own. Kix adds the
+                  labels to the workload's pod template, where they win over
+                  the package's labels. Overrides `labelStyle` and
+                  `selectorLabels` for the named workload.
+                '';
+              };
               extraDeps = lib.mkOption {
                 type = lib.types.listOf lib.types.raw;
                 default = [ ];
