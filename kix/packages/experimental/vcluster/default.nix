@@ -106,9 +106,10 @@
 #     controlPlane.advanced.serviceAccount and workloadServiceAccount,
 #     controlPlane.distro.k8s image and container settings,
 #     controlPlane.coredns.enabled, embedded, and deployment.image,
-#     exportKubeConfig.secret, rbac, and with store `etcd`
-#     controlPlane.distro.k8s.apiServer.extraArgs   what the package
-#     renders itself, or what `out` publishes
+#     controlPlane.distro.k8s.apiServer.extraArgs (from
+#     `apiServer.extraArgs`, after `--etcd-servers` with store `etcd`),
+#     exportKubeConfig.secret, rbac   what the package renders itself, or
+#     what `out` publishes
 #   sync.toHost.namespaces, privateNodes   other topologies, with other RBAC
 #
 # The config Secret is configuration: it holds no credential the package
@@ -289,39 +290,37 @@ let
   at = cfg: path: lib.attrByPath path null cfg;
 
   # Paths the package writes, or renders objects for, itself.
-  lockedPaths =
-    ha:
-    [
-      "experimental.syncSettings.setOwner"
-      "telemetry.enabled"
-      "sync.toHost.networkPolicies.enabled"
-      "sync.toHost.pods.useSecretsForSATokens"
-      "sync.toHost.namespaces"
-      "sync.fromHost.storageClasses.enabled"
-      "sync.fromHost.nodes.enabled"
-      "sync.fromHost.nodes.selector"
-      "policies.podSecurityStandard"
-      "networking.replicateServices.fromHost"
-      "exportKubeConfig.server"
-      "networking.advanced.clusterDomain"
-      "controlPlane.statefulSet"
-      "controlPlane.backingStore"
-      "controlPlane.service"
-      "controlPlane.proxy.port"
-      "controlPlane.coredns.deployment.image"
-      "controlPlane.advanced.serviceAccount"
-      "controlPlane.advanced.workloadServiceAccount"
-      "controlPlane.coredns.enabled"
-      "controlPlane.coredns.embedded"
-      "controlPlane.distro.k8s.image"
-      "controlPlane.distro.k8s.imagePullPolicy"
-      "controlPlane.distro.k8s.resources"
-      "controlPlane.distro.k8s.securityContext"
-      "exportKubeConfig.secret"
-      "privateNodes"
-      "rbac"
-    ]
-    ++ lib.optional ha "controlPlane.distro.k8s.apiServer.extraArgs";
+  lockedPaths = [
+    "experimental.syncSettings.setOwner"
+    "telemetry.enabled"
+    "sync.toHost.networkPolicies.enabled"
+    "sync.toHost.pods.useSecretsForSATokens"
+    "sync.toHost.namespaces"
+    "sync.fromHost.storageClasses.enabled"
+    "sync.fromHost.nodes.enabled"
+    "sync.fromHost.nodes.selector"
+    "policies.podSecurityStandard"
+    "networking.replicateServices.fromHost"
+    "exportKubeConfig.server"
+    "networking.advanced.clusterDomain"
+    "controlPlane.statefulSet"
+    "controlPlane.backingStore"
+    "controlPlane.service"
+    "controlPlane.proxy.port"
+    "controlPlane.coredns.deployment.image"
+    "controlPlane.advanced.serviceAccount"
+    "controlPlane.advanced.workloadServiceAccount"
+    "controlPlane.coredns.enabled"
+    "controlPlane.coredns.embedded"
+    "controlPlane.distro.k8s.image"
+    "controlPlane.distro.k8s.imagePullPolicy"
+    "controlPlane.distro.k8s.resources"
+    "controlPlane.distro.k8s.securityContext"
+    "controlPlane.distro.k8s.apiServer.extraArgs"
+    "exportKubeConfig.secret"
+    "privateNodes"
+    "rbac"
+  ];
 
   # Settings only the chart reads, or features whose RBAC this package does
   # not derive. Each is off in defaults.json.
@@ -863,6 +862,17 @@ in
       };
     };
 
+    apiServer.extraArgs = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [
+        "--oidc-issuer-url=https://login.example.com"
+        "--oidc-client-id=kubernetes"
+        "--oidc-groups-claim=groups"
+      ];
+      description = "Extra command-line arguments for the virtual cluster's `kube-apiserver` (`controlPlane.distro.k8s.apiServer.extraArgs`), such as the `--oidc-*` arguments that let people sign in through an OpenID Connect provider. The API server must be able to reach that provider: if network policy enforcement is enabled on the host cluster, add a host network policy that allows it. With `store = \"etcd\"`, Kix sets `--etcd-servers` itself.";
+    };
+
     settings = lib.mkOption {
       type = lib.types.attrsOf lib.types.anything;
       default = { };
@@ -938,19 +948,20 @@ in
               );
               inherit (config.kubernetesImage) tag;
             };
+            distro.k8s.apiServer.extraArgs =
+              lib.optional ha "--etcd-servers=${etcdServers}" ++ config.apiServer.extraArgs;
           }
           // lib.optionalAttrs ha {
             backingStore.etcd.deploy = {
               enabled = true;
               statefulSet.highAvailability.replicas = replicas;
             };
-            distro.k8s.apiServer.extraArgs = [ "--etcd-servers=${etcdServers}" ];
           };
         };
 
         guarded = kix.mergeGuarded {
           inherit scope;
-          locked = lockedPaths ha;
+          locked = lockedPaths;
           option = "settings";
         } (lib.recursiveUpdate upstreamDefaults owned) config.settings;
         # vCluster's serving certificate names `<instance>.<namespace>` and
