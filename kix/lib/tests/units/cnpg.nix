@@ -492,6 +492,7 @@ in
         clusterConfig = {
           instances = 2;
           extraSpec.primaryUpdateMethod = "restart";
+          extraSpec.smartShutdownTimeout = 60;
         };
       });
     in
@@ -506,6 +507,8 @@ in
       && two.enablePDB == true
       && two.primaryUpdateMethod == "switchover"
       && inPlace.primaryUpdateMethod == "restart"
+      && one.smartShutdownTimeout == 0
+      && inPlace.smartShutdownTimeout == 60
       &&
         (builtins.head two.topologySpreadConstraints).labelSelector.matchLabels == {
           "cnpg.io/cluster" = "postgres";

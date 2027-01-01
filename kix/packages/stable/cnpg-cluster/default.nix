@@ -108,6 +108,13 @@
 # `extraSpec.primaryUpdateMethod = "restart"` to restart the primary in
 # place.
 #
+# A stopping instance disconnects its clients at once
+# (`smartShutdownTimeout: 0`). To let them finish first, set
+# `extraSpec.smartShutdownTimeout` in seconds. PostgreSQL refuses new
+# connections during that wait, and an open connection pool uses up all of it.
+# At 180 or more, `kix deploy` stops waiting for the Cluster before the
+# instance restarts.
+#
 # Extension images: each entry of `extensions` is an image the operator
 # mounts read-only into the instance pods, such as CloudNativePG's
 # `ghcr.io/cloudnative-pg/pgvector`. Its `provides` names the extensions
@@ -812,6 +819,9 @@ in
             ];
           };
           enablePDB = config.instances > 1;
+          # The operator's default since 1.31. A Cluster made before that keeps
+          # the 180 seconds the operator stored in it, unless the spec says 0.
+          smartShutdownTimeout = 0;
         }
         // lib.optionalAttrs (config.instances > 1) {
           # The operator's default restarts the primary in place, and clients
