@@ -18,7 +18,9 @@ let
 
   # Return a package with one workload of kind `builder`, `podSpec` merged
   # into its pods.
-  workload = builder: podSpec: {
+  workload = workloadWith { };
+  # The same, with `extraSpec` merged into the workload's own spec.
+  workloadWith = extraSpec: builder: podSpec: {
     meta.version = "test";
     meta.network.intents.api.egress = [ { to = "apiserver"; } ];
     build =
@@ -43,7 +45,8 @@ let
               }
               // podSpec;
             };
-          };
+          }
+          // extraSpec;
         };
         root = self.app;
       };
@@ -108,4 +111,34 @@ in
         byName "platform-storage" (ofKind "PackageInstance" (manifests (clusterWith settings deployment)));
     in
     storageOf { } == null && storageOf { cluster.flavor.vcluster.storageClassName = "fast"; } != null;
+
+  # The host gets the pods without an owner, so a budget names how many must
+  # stay.
+  flavor-vcluster-budget-is-a-number =
+    let
+      cluster = clusterWith { cluster.capabilities.multiNode = true; } (
+        workloadWith { replicas = 3; } "mkDeployment" { }
+      );
+      budget = byName "web" (ofKind "PodDisruptionBudget" (manifests cluster));
+    in
+    budget.spec.minAvailable == 2 || throw "budget: ${builtins.toJSON budget.spec}";
+
+  # The same app in two namespaces gets two budgets that select the pods of
+  # both on the host.
+  flavor-vcluster-warns-about-one-name-in-two-namespaces =
+    let
+      rulesWith =
+        name:
+        map (w: w.rule)
+          (mkCluster [
+            flavor
+            {
+              cluster.capabilities.multiNode = true;
+              instances.app.web.package = workloadWith { replicas = 3; } "mkDeployment" { };
+              instances.other.${name}.package = workloadWith { replicas = 3; } "mkDeployment" { };
+            }
+          ]).diagnostics.warnings;
+      warns = name: builtins.elem "library.disruptionBudgetsShareSelector" (rulesWith name);
+    in
+    (warns "web" && !(warns "site")) || throw "rules: ${builtins.toJSON (rulesWith "web")}";
 }

@@ -101,6 +101,7 @@ in
       nodeAutoscaling = lib.mkDefault false;
       privilegedContainers = lib.mkDefault false;
       daemonSets = lib.mkDefault false;
+      podOwners = lib.mkDefault false;
     };
 
     cluster.network.apiServer = {
@@ -137,6 +138,31 @@ in
         nodeRangeHoldsOnlyNodes = true;
       });
     };
+
+    # vCluster puts every namespace's pods in one host namespace, and copies a
+    # budget's selector as it is. Budgets with the same selector then count
+    # each other's pods, and Kubernetes evicts no pod that has two.
+    hooks.clusterProcessors.vcluster-disruption-budgets =
+      ctx:
+      let
+        budgets = builtins.filter (m: m.kind or null == "PodDisruptionBudget") (
+          map (r: r.rawManifest or { }) ctx.resources
+        );
+        shared = builtins.filter (same: builtins.length same > 1) (
+          builtins.attrValues (builtins.groupBy (m: builtins.toJSON (m.spec.selector or null)) budgets)
+        );
+      in
+      {
+        warnings = map (same: {
+          rule = "library.disruptionBudgetsShareSelector";
+          message =
+            "PodDisruptionBudgets ${
+              lib.concatMapStringsSep ", " (m: "${m.metadata.namespace}/${m.metadata.name}") same
+            } have the same selector. On the host cluster, each of their pods then has more than "
+            + "one budget, and Kubernetes refuses to evict it, so no node drain ends. Give the "
+            + "instances different names.";
+        }) shared;
+      };
 
     hooks.clusterProcessors.vcluster-network-policy = _: {
       checks = [
