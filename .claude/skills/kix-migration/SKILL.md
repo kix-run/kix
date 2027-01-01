@@ -771,7 +771,7 @@ check what else reaches them first.
 - **`selectorLabels`**: override auto-generated selector labels per-instance. Use when the cluster has immutable selectors (e.g. StatefulSet).
 - **`selectors."<Kind>/<name>"`**: the exact selector of one Deployment, DaemonSet, or StatefulSet. Use it instead of `selectorLabels` when the live workloads of one instance have different selectors, as most Helm charts give them. Check in the rendered output that hand-written selectors in the package (network policies, affinity terms) still match the pods.
 - **`optional = true`**: instance only activates if something depends on it.
-- **`partsOverlays`**: per-instance post-build transforms on the parts attrset. `globalPartsOverlays` applies to all instances. Read `kix/lib/eval/instance.nix`.
+- **`partsOverlays`**: per-instance post-build transforms on the parts attrset. To change a manifest field, build the object again from `base.<part>.rawManifest` with its builder; the build refuses `base.<part> // { spec = ...; }` with `[K6061]`, because Kix renders `rawManifest`. `globalPartsOverlays` applies to all instances. Read `kix/lib/eval/instance.nix`.
 
 ### Cluster-level options
 

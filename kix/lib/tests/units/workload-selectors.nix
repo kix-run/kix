@@ -123,6 +123,60 @@ in
     && refused { app-db = live; }
     && refused { "DaemonSet/app-db" = { }; };
 
+  # A workload from a Helm chart keeps the chart's selector, so an entry for
+  # it would have no effect.
+  workload-selectors-refuse-a-chart-workload =
+    let
+      helm = import ../../helm.nix {
+        inherit lib;
+        readRender = _: [
+          {
+            apiVersion = "apps/v1";
+            kind = "Deployment";
+            metadata.name = "web";
+            spec = {
+              selector.matchLabels.app = "web";
+              template = {
+                metadata.labels.app = "web";
+                spec.containers = [
+                  {
+                    name = "main";
+                    image = "registry.example.com/web:1.0.0";
+                  }
+                ];
+              };
+            };
+          }
+        ];
+      };
+      chart =
+        selectors:
+        mkCluster [
+          {
+            instances.apps.chart = {
+              inherit selectors;
+              package = {
+                meta.version = "test";
+                build =
+                  { scope, ... }:
+                  let
+                    resources = helm.importChart {
+                      inherit scope;
+                      chart = "/nix/store/00000000000000000000000000000000-chart";
+                      releaseName = "web";
+                    };
+                  in
+                  resources.mkParts { root = resources.get "Deployment" "web"; };
+              };
+            };
+          }
+        ];
+    in
+    !(evalFails (chart { }))
+    && evalFails (chart {
+      "Deployment/web" = live;
+    });
+
   # The entry wins over the selector of the whole instance.
   workload-selectors-win-over-selector-labels =
     let
