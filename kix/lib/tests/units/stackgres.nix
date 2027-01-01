@@ -347,6 +347,55 @@ in
     (!spec.deploy.restapi && !spec.deploy.collector && !spec.grafana.autoEmbed)
     || throw "SGCONFIG: ${builtins.toJSON spec}";
 
+  # StackGres reads the CA certificate of a private extension repository from
+  # a fixed path in the operator pod, and the SGConfig only names the Secret.
+  stackgres-operator-mounts-the-extensions-ca =
+    let
+      podOf =
+        operatorConfig:
+        (byName "stackgres-operator" (
+          ofKind "Deployment" (
+            manifests (sgCluster {
+              inherit operatorConfig;
+            })
+          )
+        )).spec.template.spec;
+      caVolumes = builtins.filter (v: v.name == "extensions-ca-certificate");
+      withCa = podOf {
+        sgConfig.extensions.caCertificate = {
+          name = kixlib.untrackedRef "extensions-ca";
+          key = "root.pem";
+        };
+      };
+      mounts = pod: caVolumes (builtins.head pod.containers).volumeMounts;
+    in
+    (
+      caVolumes withCa.volumes == [
+        {
+          name = "extensions-ca-certificate";
+          secret = {
+            secretName = "extensions-ca";
+            items = [
+              {
+                key = "root.pem";
+                path = "ca.crt";
+              }
+            ];
+          };
+        }
+      ]
+      && map (m: m.mountPath) (mounts withCa) == [ "/etc/stackgres-extensions-ca" ]
+      && caVolumes (podOf { }).volumes == [ ]
+      && mounts (podOf { }) == [ ]
+      && says "sgConfig.extensions.caCertificate needs both `name` and `key`" (failedMessages {
+        package = operatorPackage;
+        instanceName = "stackgres-operator";
+        namespaceName = "stackgres-system";
+        config.sgConfig.extensions.caCertificate.name = "extensions-ca";
+      })
+    )
+    || throw "extensions CA: ${builtins.toJSON withCa.volumes}";
+
   # The operator's refusals: a tag other than the release, a repository
   # outside the quay.io layout, SGConfig keys StackGres reads elsewhere, and
   # a variable the package sets.
@@ -738,7 +787,7 @@ in
     in
     (
       pg16.minor == "16.16"
-      && pg16.images.patroni == "quay.io/ongres/patroni:v4.1.5-pg16.16-build-6.60"
+      && pg16.images.patroni == "quay.io/ongres/patroni:v4.1.6-pg16.16-build-6.61"
       && (resolve "17.6").images.postgresUtil == "quay.io/ongres/postgres-util:v17.6-build-6.44"
       && fails "latest"
       && fails "19"
@@ -759,9 +808,9 @@ in
         };
     in
     (
-      images "1.34" == [ "quay.io/ongres/kubectl:v1.33.13-build-6.60" ]
-      && images "v1.37.2-gke.100" == [ "quay.io/ongres/kubectl:v1.37.3-build-6.60" ]
-      && images "1.10" == [ "quay.io/ongres/kubectl:v1.37.3-build-6.60" ]
+      images "1.34" == [ "quay.io/ongres/kubectl:v1.33.13-build-6.61" ]
+      && images "v1.37.2-gke.100" == [ "quay.io/ongres/kubectl:v1.38.0-build-6.61" ]
+      && images "1.10" == [ "quay.io/ongres/kubectl:v1.38.0-build-6.61" ]
       && builtins.length (images null) == 8
     )
     || throw "kubectlImages: ${builtins.toJSON (images "1.34")}";
