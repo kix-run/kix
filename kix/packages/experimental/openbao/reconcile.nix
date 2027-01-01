@@ -8,6 +8,7 @@
   lib,
   kix,
   backupBucket ? null,
+  previousUnsealKey ? null,
   ...
 }:
 
@@ -60,7 +61,10 @@ let
   }) enginePaths;
   reconcileData = {
     "reconcile.sh" = builtins.readFile ./reconcile.sh;
-    "reconcile.hcl" = reconcilePolicy { inherit enginePaths backups; };
+    "reconcile.hcl" = reconcilePolicy {
+      inherit enginePaths backups;
+      keyChange = previousUnsealKey != null;
+    };
     "policies.txt" = nameList (builtins.attrNames policies);
     "roles.txt" = nameList (builtins.attrNames roles);
     "mounts.txt" = lib.concatMapStrings (
@@ -204,6 +208,8 @@ in
                     BAO_ADDR = serviceUrl;
                     BAO_CACERT = "${dirs.tls}/ca.crt";
                     RECONCILE_ROLE = reconcileRole;
+                    INSTANCE = name;
+                    PREVIOUS_KEY_ID = if previousUnsealKey == null then "" else config.seal.previousKeyId;
                     HOME = "/tmp";
                   };
                   resources = {

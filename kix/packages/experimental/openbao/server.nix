@@ -10,6 +10,7 @@
   availability,
   certManager,
   unsealKey ? null,
+  previousUnsealKey ? null,
   storageClasses ? null,
   prometheus ? null,
   backupBucket ? null,
@@ -61,6 +62,33 @@ let
         inherit scope;
         arg = "unsealKey";
         dep = unsealKey;
+        keys = [ "key" ];
+      };
+
+  previousUnseal =
+    if (previousUnsealKey == null) != (config.seal.previousKeyId == null) then
+      scope.fail {
+        dependency = "previousUnsealKey";
+        message =
+          if previousUnsealKey == null then
+            "seal.previousKeyId is set, and there is no previousUnsealKey dependency."
+          else
+            "deps.previousUnsealKey is set, and seal.previousKeyId is not.";
+        fix = "While the unseal key changes, set both: the old key, and the name it had in seal.keyId. Otherwise set neither.";
+      }
+    else if previousUnsealKey == null then
+      null
+    else if !selfInit then
+      scope.fail {
+        dependency = "previousUnsealKey";
+        message = "deps.previousUnsealKey is set and seal.type is \"${config.seal.type}\", which has no unseal key in the cluster.";
+        fix = "Remove deps.previousUnsealKey and seal.previousKeyId.";
+      }
+    else
+      kix.contracts.secret.helpers.use {
+        inherit scope;
+        arg = "previousUnsealKey";
+        dep = previousUnsealKey;
         keys = [ "key" ];
       };
 
@@ -157,6 +185,10 @@ let
     seal.static = {
       current_key_id = config.seal.keyId;
       current_key = "file://${dirs.unseal}/key";
+    }
+    // lib.optionalAttrs (previousUnseal != null) {
+      previous_key_id = config.seal.previousKeyId;
+      previous_key = "file://${dirs.previousUnseal}/key";
     };
   };
 
@@ -180,6 +212,7 @@ let
           policy = reconcilePolicy {
             inherit enginePaths;
             backups = backupBucket != null;
+            keyChange = previousUnseal != null;
           };
         })
         (request "reconcile-role" "auth/kubernetes/role/${reconcileRole}" {
@@ -403,6 +436,7 @@ in
           metadata.annotations = kix.checksums {
             config = self.configMap;
             unsealKey = unseal;
+            previousUnsealKey = previousUnseal;
           };
           spec = {
             serviceAccount = self.serviceAccount;
@@ -515,6 +549,18 @@ in
           ];
         })
       ]
+      ++ lib.optional (previousUnseal != null) (
+        kix.mount.secret previousUnseal {
+          name = "previous-unseal";
+          mountPath = dirs.previousUnseal;
+          items = [
+            {
+              key = "key";
+              path = "key";
+            }
+          ];
+        }
+      )
     )
     |> scope.mkStatefulSet;
 

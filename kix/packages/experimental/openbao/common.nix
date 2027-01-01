@@ -34,6 +34,7 @@ rec {
     init = "/openbao/init";
     tls = "/openbao/tls";
     unseal = "/openbao/unseal";
+    previousUnseal = "/openbao/previous-unseal";
     data = "/openbao/data";
   };
 
@@ -134,7 +135,11 @@ rec {
   # Policy of the reconcile Job, from the declared engine paths. With
   # backups, the restore Job signs in with it too.
   reconcilePolicy =
-    { enginePaths, backups }:
+    {
+      enginePaths,
+      backups,
+      keyChange,
+    }:
     lib.concatStringsSep "\n" (
       [
         "# Write every declared policy, this one included, and list them for the drift report."
@@ -144,6 +149,14 @@ rec {
       ]
       ++ lib.optional (enginePaths != [ ]) "# Read and enable each declared secrets engine."
       ++ map (p: ''path "sys/mounts/${p}" { capabilities = ["create", "read", "update"] }'') enginePaths
+      ++ [
+        "# Let a person make the recovery key. OpenBao hands one out only once."
+        ''path "sys/rotate/recovery/init" { capabilities = ["create", "update"] }''
+      ]
+      ++ lib.optionals keyChange [
+        "# Hand over leadership, upon which OpenBao encrypts its keys again."
+        ''path "sys/step-down" { capabilities = ["update", "sudo"] }''
+      ]
       ++ lib.optionals backups [
         "# Restore a backup."
         ''path "sys/storage/raft/snapshot-force" { capabilities = ["update"] }''
