@@ -9,17 +9,7 @@
   "consumer": "acme",
   "facts": {
     "capabilities": {
-      "availabilityZones": null,
-      "criticalPriorityNamespaces": null,
-      "daemonSets": null,
-      "fillsContainerRequests": false,
-      "gpu": null,
-      "managedControlPlane": null,
-      "multiNode": null,
-      "nodeAutoscaling": null,
-      "podOwners": null,
-      "podSecurityEnforcement": null,
-      "privilegedContainers": null
+      "fillsContainerRequests": false
     },
     "clusterDomain": "cluster.local",
     "k8sVersion": null,

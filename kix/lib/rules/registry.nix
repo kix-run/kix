@@ -54,6 +54,7 @@ let
     (warning "packageDeprecated" "An instance uses a deprecated package")
     (warning "noDnsInstance" "The cluster declares no DNS instance, so Kix does not wait for DNS to be ready before deploying workloads")
     (warning "consumerPodSecurityUnset" "The platform sets no Pod Security level for some namespaces of a consumer, so the consumer chooses it")
+    (warning "platformCapabilityUnknown" "The platform's interface sets a cluster capability that this version of Kix does not know, so the consumer's build does not take it into account")
     (warning "consumerQuotaAvoidable" "The platform sets a quota for a consumer's CPU or memory limits without a `min` and `default` in `limitRange`, so a pod can run without a limit and the quota does not count it")
     (warning "optionalDependencyInOtherNamespace" "Kix skipped an optional dependency whose only match is in another namespace")
     (warning "redundantRequires" "A resource lists a dependency in `requires` that its manifest already references")

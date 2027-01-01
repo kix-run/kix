@@ -645,6 +645,64 @@ in
       )
     }";
 
+  # A capability that the platform does not set stays out of the interface,
+  # because a consumer on an older Kix has no option of that name.
+  lib-consumers-interface-leaves-out-unset-capabilities =
+    let
+      capabilitiesOf = modules: (interfaceOf (platformWith ([ grant ] ++ modules))).facts.capabilities;
+      none = capabilitiesOf [ ];
+      one = capabilitiesOf [ { cluster.capabilities.podOwners = false; } ];
+    in
+    builtins.all (v: v != null) (builtins.attrValues none)
+    && !(none ? podOwners)
+    && one == none // { podOwners = false; }
+    || throw "capabilities in the interface: ${builtins.toJSON { inherit none one; }}";
+
+  # The interface can come from a newer Kix than the consumer's. A capability
+  # the consumer does not know is a warning, and one without a value is not
+  # worth one. Those it knows still reach the consumer.
+  lib-consumers-unknown-capability-warns =
+    let
+      withCapabilities =
+        capabilities:
+        consumerWith {
+          file = fixtureWith (
+            i:
+            i
+            // {
+              facts = i.facts // {
+                inherit capabilities;
+              };
+            }
+          );
+        } [ ];
+      newer = withCapabilities {
+        multiNode = true;
+        fromTheFuture = [ "a" ];
+      };
+      unset = withCapabilities {
+        multiNode = null;
+        fromTheFuture = null;
+      };
+      unknownOf =
+        cluster:
+        map (w: w.message) (
+          builtins.filter (w: w.rule == "library.platformCapabilityUnknown") cluster.diagnostics.warnings
+        );
+    in
+    builtins.deepSeq [ (manifests newer) (manifests unset) ] true
+    && builtins.length (unknownOf newer) == 1
+    && lib.hasInfix "prod's interface sets the capability `fromTheFuture`" (
+      builtins.head (unknownOf newer)
+    )
+    && unknownOf unset == [ ]
+    || throw "warnings about unknown capabilities: ${
+      builtins.toJSON {
+        newer = unknownOf newer;
+        unset = unknownOf unset;
+      }
+    }";
+
   lib-consumers-interface-reads-in-modules =
     (consumer.instances.acme-app.db.out.fqdn == "db.dbns.svc.cluster.local")
     || throw "the db import does not carry the platform's out";

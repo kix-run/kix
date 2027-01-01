@@ -7,6 +7,8 @@ name: Library tests
 # checks, which compare what a consumer renders on two providers of one
 # contract, and runs the unit tests of the scripts that packages ship
 # (test_*.py beside a package, and the flake check `openbao-scripts`).
+# Last, it builds a consumer cluster with the last release of Kix against the
+# interface file this library writes.
 
 on:
   pull_request:
@@ -16,6 +18,9 @@ on:
       - 'clusters/test-cli-fixture.nix'
       # The clusters of the swap checks.
       - 'clusters/test-*-swap/**'
+      # The platform and the consumer of the check with the last release.
+      - 'clusters/test-consumers/**'
+      - 'scripts/check-last-release-reads-interface.sh'
       - 'flake.nix'
       - 'flake.lock'
       - '.github/workflows/lib-tests.yml'
@@ -27,6 +32,9 @@ on:
       - 'clusters/test-cli-fixture.nix'
       # The clusters of the swap checks.
       - 'clusters/test-*-swap/**'
+      # The platform and the consumer of the check with the last release.
+      - 'clusters/test-consumers/**'
+      - 'scripts/check-last-release-reads-interface.sh'
       - 'flake.nix'
       - 'flake.lock'
       - '.github/workflows/lib-tests.yml'
@@ -59,6 +67,9 @@ jobs:
 
       - name: kix/lib tests
         run: nix build ".#checks.x86_64-linux.kix-lib-tests" ".#checks.x86_64-linux.openbao-scripts" --no-link --print-build-logs
+
+      - name: A consumer on the last release reads this library's interface file
+        run: scripts/check-last-release-reads-interface.sh
 
       - name: Swap checks
         run: |

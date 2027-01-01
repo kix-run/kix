@@ -45,6 +45,21 @@ let
   interfaceHash =
     file: builtins.hashString "sha256" (builtins.toJSON (builtins.fromJSON (builtins.readFile file)));
 
+  withoutNulls = lib.filterAttrsRecursive (_: v: v != null);
+
+  # Split an interface's capabilities into those that this Kix has an option
+  # for (`known`) and the names of the others (`unknown`). `declared` is the
+  # option tree of `cluster.capabilities`.
+  splitCapabilities =
+    declared: capabilities:
+    let
+      said = withoutNulls capabilities;
+    in
+    {
+      known = builtins.intersectAttrs declared said;
+      unknown = builtins.attrNames (removeAttrs said (builtins.attrNames declared));
+    };
+
   isDnsLabel =
     s: builtins.stringLength s <= 63 && builtins.match "[a-z0-9]([-a-z0-9]*[a-z0-9])?" s != null;
 
@@ -329,7 +344,9 @@ in
           provider = cfg.cluster.provider;
           k8sVersion = cfg.k8sVersion;
           clusterDomain = cfg.clusterDomain;
-          capabilities = cfg.cluster.capabilities;
+          # Leave out what the platform does not say. A consumer whose Kix has
+          # no such capability could not read its name.
+          capabilities = withoutNulls cfg.cluster.capabilities;
           networkPolicy = cfg.networkPolicy.enable or false;
         };
         namespaces = lib.mapAttrs (_: n: {
@@ -569,12 +586,13 @@ in
   # exact namespace name in the grant.
   interface =
     arg:
-    { lib, ... }:
+    { lib, options, ... }:
     let
       file = if builtins.isAttrs arg && !(arg ? outPath) then arg.file else arg;
       data = builtins.fromJSON (builtins.readFile file);
       where = instancePinsLib.relativeFile (toString file);
       facts = data.facts or { };
+      capabilities = splitCapabilities options.cluster.capabilities (facts.capabilities or { });
       # Set every capability with `mkDefault` so the consumer cluster can
       # override it.
       defaults = v: if builtins.isAttrs v then lib.mapAttrs (_: defaults) v else lib.mkDefault v;
@@ -616,9 +634,10 @@ in
         clusterDomain = lib.mkDefault facts.clusterDomain;
         k8sVersion = lib.mkDefault facts.k8sVersion;
         cluster.provider = lib.mkDefault facts.provider;
-        cluster.capabilities = defaults (facts.capabilities or { });
+        cluster.capabilities = defaults capabilities.known;
         interfaces.${data.platform} = data // {
           inherit file;
+          unknownCapabilities = capabilities.unknown;
         };
         instances = lib.optionalAttrs (imports != [ ]) {
           ${home} = builtins.listToAttrs (
@@ -739,6 +758,12 @@ in
         # messages, or return null when the interface does not set one.
         podSecuritySourceOf =
           ns: if (settingsOf ns).podSecurity != null then "set by ${data.platform}'s interface" else null;
+
+        # Name each capability of the platform that this Kix does not know.
+        warnings = map (capability: {
+          rule = "library.platformCapabilityUnknown";
+          message = "${data.platform}'s interface sets the capability `${capability}`, which this version of Kix does not know, so this build does not take it into account. Upgrade Kix in this project to the version that ${data.platform} uses.";
+        }) (data.unknownCapabilities or [ ]);
 
         recordInterfaces.${data.platform} = {
           inherit (data) consumer;

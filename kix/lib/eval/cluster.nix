@@ -1023,6 +1023,7 @@ in
           ++ map (named "library.hookWarning") clusterHookWarnings
           ++ dnsWarnings
           ++ lib.optionals (platformSide != null) platformSide.warnings
+          ++ lib.optionals (consumerSide != null) consumerSide.warnings
           ++ kubernetesVersionCheck.warnings
           ++ validate.rbacWarnings crossResourceInputs
         );

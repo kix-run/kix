@@ -3,16 +3,7 @@
   "clusterScoped": [],
   "consumer": "acme",
   "facts": {
-    "capabilities": {
-      "availabilityZones": null,
-      "daemonSets": null,
-      "gpu": null,
-      "managedControlPlane": null,
-      "multiNode": null,
-      "nodeAutoscaling": null,
-      "podSecurityEnforcement": null,
-      "privilegedContainers": null
-    },
+    "capabilities": {},
     "clusterDomain": "cluster.local",
     "k8sVersion": null,
     "networkPolicy": false,
