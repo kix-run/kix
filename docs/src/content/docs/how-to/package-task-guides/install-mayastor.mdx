@@ -267,6 +267,35 @@ needs its own key is built from `out.crds.DiskPool`.
 
 Only io-engine and the DiskPool operator may read the key Secret, by name.
 
+### Encrypted pools that Kix does not declare
+
+Wire `deps.poolEncryptionKey` also when something else creates the DiskPools,
+for example when you move a running Mayastor from Helm to Kix and keep its
+pools where they are. Name the Secret that the pools use:
+
+<Command commands={[
+  "kubectl -n <namespace> get diskpools.openebs.io -o custom-columns=POOL:.metadata.name,SECRET:.spec.encryptionConfig.source.secret.name",
+]} />
+
+io-engine reads the key each time it starts, before it can open an encrypted
+pool. Kix gives it access to that Secret only through this dependency, and
+Kix cannot tell that a pool it does not declare is encrypted. Without the
+dependency, the deploy succeeds and the running io-engine pods keep their
+pools open. The next io-engine pod that restarts becomes Ready, but it cannot
+open its encrypted pools, and the replicas on them stay offline.
+
+After the deploy, and before any io-engine pod restarts, check the access.
+This command must print `yes`:
+
+<Command commands={[
+  "kubectl -n <namespace> auth can-i get secret/<secret> --as=system:serviceaccount:<namespace>:<instance>-io-engine",
+]} />
+
+If a pool is already offline for this reason, its DiskPool shows the reason
+`InvalidSuperBlock`, and the message says that the Secret `is forbidden`. The
+disk is not damaged, so do not delete the DiskPool. Wire the dependency and
+deploy: io-engine then opens the pool without a restart.
+
 ## Snapshots
 
 `volumeSnapshotClasses` needs the snapshot API, which the `snapshotController`
@@ -322,12 +351,30 @@ Under a network-policy enforcer, the derived rules cover the traffic between
 the control plane's pods. The node agents and the CSI controller run on the
 host network, which pod-based rules cannot select, so the package also opens
 a fixed set of ports to every pod in the cluster: etcd (2379), api-rest
-(8081), agent-core (50051), and agent-ha-cluster (50052). The rules apply to
+(8080 and 8081), agent-core (50051), and agent-ha-cluster (50052). The rules apply to
 every pod workload of the instance. Three of these endpoints take requests
 without authentication: etcd, api-rest (which can create and delete volumes
 and pools), and agent-core's gRPC. Upstream's chart policies are no narrower.
 Treat any pod in the cluster as able to manage Mayastor, and keep workloads
 you do not trust off clusters that run it.
+
+## Priority
+
+Mayastor's pods use `system-node-critical` and `system-cluster-critical`. When
+one of them has to start on a full node, Kubernetes evicts pods of lower
+priority to make room. To use another class, wire a `priority-class` instance.
+With `preemptionPolicy = "Never"`, Kubernetes evicts nothing, and the Mayastor
+pod waits for room:
+
+```nix
+instances.mayastor = {
+  storage-priority = {
+    package = packages.priority-class;
+    config = { value = 1000000000; preemptionPolicy = "Never"; };
+  };
+  mayastor.deps.priorityClass = ref.mayastor.storage-priority;
+};
+```
 
 ## What the package does not render
 
