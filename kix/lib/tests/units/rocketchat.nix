@@ -288,7 +288,7 @@ in
       got = dataVersionsOf (
         manifests (clusterWith {
           config.image = {
-            tag = "9.1.2";
+            tag = "9.1.3";
             digest = null;
           };
         })
