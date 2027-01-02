@@ -30,9 +30,16 @@
 #                             headless metrics Service (root)
 #   out.version               the Vector version `image.tag` names
 #
+# Of the labels and annotations of the pod, its namespace, and its node, Vector
+# attaches to each line only the pod's labels, which the table holds, and those
+# that `settings` names. ./vector-agent.nix says why.
+#
 # Escape hatches: `settings` (Vector's own config, merged over the
 # package's; a null removes an unlocked key), `extraArgs`, `env`, and the
 # instance's `partsOverlays` for tolerations, extra volumes and the rest.
+#
+# Limits: after a hard kill, a few lines can be lost or stored twice
+# (./vector-agent.nix).
 #
 # The agent runs as uid 0 to read the kubelet's log files and mounts host
 # paths, so the cluster approves each path in the instance's
@@ -155,7 +162,12 @@ in
       let
         db = clickhouseDatabase.out;
 
-        builtinSettings = lib.recursiveUpdate vectorAgent.baseConfig {
+        baseConfig = vectorAgent.baseConfig {
+          # The table's `labels` column.
+          uses = [ "pod_labels" ];
+          inherit (config) settings;
+        };
+        builtinSettings = lib.recursiveUpdate baseConfig {
           # Vector no longer expands environment variables in its config
           # (0.58 puts that behind --dangerously-allow-env-var-interpolation).
           # Its secrets backend reads the credentials Secret, mounted as a
@@ -254,7 +266,7 @@ in
         daemonSet =
           {
             inherit name;
-            spec = {
+            spec = vectorAgent.rollout // {
               selector.matchLabels = scope.selectorLabels;
               template = {
                 metadata.annotations."checksum/config" = self.configMap.out.contentHash;

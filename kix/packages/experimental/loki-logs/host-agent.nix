@@ -157,7 +157,7 @@ rec {
       ${part "DaemonSet"} =
         {
           name = agentName;
-          spec = {
+          spec = vectorAgent.rollout // {
             selector.matchLabels = scope.selectorLabels // {
               "app.kubernetes.io/name" = agentName;
             };

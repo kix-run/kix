@@ -255,9 +255,157 @@ let
     && settings ? thrown
     && builtins.all (f: lib.hasInfix f settings.thrown) fragments;
 
+  # Both packages that run the shared agent.
+  bothPackages = [
+    {
+      name = "loki-logs";
+      cluster = config: lokiLogsCluster { inherit config; };
+      sink = "loki";
+      uses = [ ];
+    }
+    {
+      name = "clickhouse-logs";
+      cluster = config: clickhouseLogsCluster { inherit config; };
+      sink = "clickhouse";
+      uses = [ "pod_labels" ];
+    }
+  ];
+  # The fields without an upper bound that Vector attaches to each line, as
+  # `{ <field> = <whether it is attached>; }`.
+  attachedOf =
+    name: cluster:
+    let
+      source = (vectorConfigOf name cluster).sources.kubernetes_logs;
+      attached = option: field: (source.${option}.${field} or "on") != "";
+    in
+    {
+      pod_labels = attached "pod_annotation_fields" "pod_labels";
+      pod_annotations = attached "pod_annotation_fields" "pod_annotations";
+      namespace_labels = attached "namespace_annotation_fields" "namespace_labels";
+      namespace_annotations = attached "namespace_annotation_fields" "namespace_annotations";
+      node_labels = attached "node_annotation_fields" "node_labels";
+    };
+  attachedNames = attached: builtins.attrNames (lib.filterAttrs (_: on: on) attached);
+  threadsOf =
+    container: (lib.findFirst (e: e.name == "VECTOR_THREADS") { value = null; } container.env).value;
+
   lockedMessage = what: "settings overrides ${what}, which this package sets itself.";
 in
 {
+  # Vector starts a thread for each processor of the node by itself, and each
+  # one holds up to 1,000 lines in memory. The container's limit decides.
+  log-agents-threads-follow-the-cpu-limit =
+    let
+      threads = p: config: threadsOf (containerOf p.name (p.cluster config));
+      limit = cpu: { resources.limits.cpu = cpu; };
+      got = map (p: {
+        default = threads p { };
+        whole = threads p (limit "2");
+        part = threads p (limit "2500m");
+        none = threads p (limit null);
+        chosen = threads p { env.VECTOR_THREADS = "6"; };
+      }) bothPackages;
+      want = {
+        default = "1";
+        whole = "2";
+        part = "3";
+        none = "2";
+        chosen = "6";
+      };
+    in
+    lib.all (g: g == want) got || throw (builtins.toJSON got);
+
+  # The host agents run the same program.
+  log-agents-host-agents-limit-threads-and-rollout =
+    let
+      cluster = lokiLogsCluster {
+        config = {
+          hostAuth.enabled = true;
+          apiServerAudit = {
+            enabled = true;
+            path = "/var/log/kubernetes/audit/audit.log";
+          };
+        };
+      };
+      wrong =
+        builtins.filter
+          (
+            name:
+            threadsOf (containerOf name cluster) != "1" || (daemonSetOf name cluster).spec.minReadySeconds != 45
+          )
+          [
+            "loki-logs"
+            "loki-logs-host-auth"
+            "loki-logs-audit"
+          ];
+    in
+    wrong == [ ] || throw (toString wrong);
+
+  # A pod that dies soon after its start must not count as ready, and a deploy
+  # must not take a minute for each node.
+  log-agents-rollout-waits-and-goes-in-parts =
+    let
+      specs = map (p: (daemonSetOf p.name (p.cluster { })).spec) bothPackages;
+    in
+    lib.all (s: s.minReadySeconds == 45 && s.updateStrategy.rollingUpdate.maxUnavailable == "50%") specs
+    || throw (builtins.toJSON (map (s: removeAttrs s [ "template" ]) specs));
+
+  log-agents-attach-only-what-the-package-reads =
+    let
+      wrong = builtins.filter (
+        p: attachedNames (attachedOf p.name (p.cluster { })) != p.uses
+      ) bothPackages;
+    in
+    wrong == [ ] || throw (toString (map (p: p.name) wrong));
+
+  # A field that `settings` names anywhere stays attached: in a Loki label, in
+  # a remap program, or as the source's own option.
+  log-agents-attach-what-settings-name =
+    let
+      names = p: settings: attachedNames (attachedOf p.name (p.cluster { inherit settings; }));
+      extra = field: p: lib.sort lib.lessThan (lib.unique (p.uses ++ [ field ]));
+      cases = p: [
+        (
+          names p {
+            transforms.team = {
+              type = "remap";
+              inputs = [ "kubernetes_logs" ];
+              source = ".team = .kubernetes.node_labels.team";
+            };
+          } == extra "node_labels" p
+        )
+        (
+          names p {
+            sources.kubernetes_logs.namespace_annotation_fields.namespace_labels = ".kubernetes.namespace_labels";
+          } == extra "namespace_labels" p
+        )
+      ];
+      label = names (builtins.head bothPackages) {
+        sinks.loki.labels.app = "{{ kubernetes.pod_labels.app }}";
+      };
+      # A sink that sends the whole event names no field, so it gets none until
+      # `settings` switches one on.
+      wholeEvent = {
+        sinks.archive = {
+          type = "http";
+          inputs = [ "kubernetes_logs" ];
+          uri = "http://archive.example.net";
+          encoding.codec = "json";
+        };
+      };
+      sends = names (builtins.head bothPackages) wholeEvent;
+      sendsLabels = names (builtins.head bothPackages) (
+        wholeEvent
+        // {
+          sources.kubernetes_logs.pod_annotation_fields.pod_labels = ".kubernetes.pod_labels";
+        }
+      );
+    in
+    lib.all (p: lib.all (ok: ok) (cases p)) bothPackages
+    && label == [ "pod_labels" ]
+    && sends == [ ]
+    && sendsLabels == [ "pod_labels" ];
+
   # The default instance pushes to the loki instance's out.serviceUrl,
   # mounts its config where --config points, and names its ClusterRole and
   # read-position directory `<namespace>.<instance>`.
