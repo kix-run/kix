@@ -150,20 +150,23 @@ let
   };
 in
 {
-  # `kubectl mayastor` finds the REST API by this label, and its port by name.
+  # `kubectl mayastor` finds the REST API's Service and its pod by this label,
+  # and the port by name.
   mayastor-rest-service-has-the-label-of-the-kubectl-plugin =
     let
       service = byName "mayastor-api-rest" (ofKind "Service" (ms (clusterWith { })));
+      pod = (deployment "api-rest" (clusterWith { })).spec.template;
     in
     (
       service.metadata.labels.app == "api-rest"
+      && pod.metadata.labels.app == "api-rest"
       &&
         map (p: p.name) service.spec.ports == [
           "http"
           "https"
         ]
     )
-    || throw "service: ${builtins.toJSON service}";
+    || throw "service and pod: ${builtins.toJSON { inherit service pod; }}";
 
   # Every pod takes the class of deps.priorityClass. Without it they keep
   # Kubernetes' two system classes.
