@@ -3,9 +3,17 @@ title: "Shared clusters"
 description: "Run multiple teams, repositories, and deployment pipelines on one Kubernetes cluster with platform-defined interfaces, enforced quotas, and safe coexistence alongside non-Kix tools."
 ---
 
+import Video from '/src/components/Video.astro';
+
 In larger organizations, a single Kubernetes cluster rarely belongs to one team or one Git repository. A platform team manages networking, ingress, observability, and shared databases, while product teams deploy their own applications on separate release schedules, and older services may still run under Helm, Flux, or Argo CD. Kix supports shared clusters directly through three boundaries: **platform and consumer clusters** across separate repositories, **team fragments** inside one repository, and **safe coexistence** alongside non-Kix tools.
 
-{/* Video slot: add <Video> for explanation-shared-clusters once published to media.kix.run. */}
+<Video
+  title="Shared clusters"
+  duration="3:37"
+  src="https://media.kix.run/videos/explanation-shared-clusters/v1/explanation-shared-clusters.mp4"
+  poster="https://media.kix.run/videos/explanation-shared-clusters/v1/poster.webp"
+  captions="https://media.kix.run/videos/explanation-shared-clusters/v1/captions.en.vtt"
+/>
 
 ## Platforms and consumers
 
