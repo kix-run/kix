@@ -368,11 +368,9 @@ For packages that define `PrometheusRule` alerts without a `ServiceMonitor` (for
 
 ### When Kix applies alert rules
 
-Kix applies the rules of `kix.monitor` and `kix.alerts` after the package's `root` and its Deployments, StatefulSets, and DaemonSets are ready. A first deploy that stops before a program runs therefore leaves no "is down" alert for it. The rules stay on the cluster once they are there, so an alert still fires when the program disappears later.
+Kix applies every `PrometheusRule` and `VMRule` of an instance after the instance's `root` and its Deployments, StatefulSets, and DaemonSets are ready. This also holds for rules that a `partsOverlays` entry builds again. A first deploy that stops before a program runs therefore leaves no "is down" alert for it. The rules stay on the cluster once they are there, so an alert still fires when the program disappears later.
 
 Until the programs are ready, a deploy does not apply changed rules of the package either. To stop a noisy alert during an outage, silence it in Alertmanager. The next deploy that finds the programs ready applies the changed rules.
-
-A `partsOverlays` entry that builds the `PrometheusRule` again loses this order. Set `extraDeps` to the workload in the new object, as in `extraDeps = [ base.deployment ];`.
 
 ### No target answers (`kix.targetDownExpr`)
 

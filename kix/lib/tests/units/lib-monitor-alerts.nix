@@ -5,6 +5,8 @@
   lib,
   kixlib,
   mkCluster,
+  manifests,
+  ofKind,
   prometheusStub,
   ...
 }:
@@ -26,13 +28,7 @@ let
       )
       {
         inherit lib;
-        self.metricsService = {
-          kind = "Service";
-          out.selector.app = "foo";
-        };
-        self.root = {
-          kind = "Service";
-        };
+        self.metricsService.out.selector.app = "foo";
         config.metrics.enabled = true;
         scope = {
           instanceName = "foo";
@@ -43,73 +39,127 @@ let
           mkPrometheusRule = _scope: args: args;
         };
       };
-in
-{
-  # An alert rule is applied after the package's root and its workloads, so a
-  # first deploy that stops before them leaves no rule.
-  lib-monitor-alerts-come-after-the-programs =
+
+  # The names of what the alert rules of an instance are applied after, for a
+  # package with a ConfigMap as its root and a Deployment in a nested part.
+  # Building the manifests finds a circle.
+  rulesComeAfter =
+    instance:
     let
       cluster = mkCluster [
         {
           instances.monitoring.prometheus.package = prometheusStub;
-          instances.ops.web.package = {
-            meta.version = "test";
-            build = [
-              (
-                { self, scope, ... }:
-                {
-                  settings = scope.mkResource {
-                    apiVersion = "v1";
-                    kind = "ConfigMap";
-                    name = "web";
-                  };
-                  servers.main = scope.mkDeployment {
-                    name = "web";
-                    spec = {
-                      selector.matchLabels = scope.selectorLabels;
-                      template.spec.containers = [
-                        {
-                          name = "web";
-                          image = "example.com/web:1";
-                        }
-                      ];
+          instances.ops.web = {
+            package = {
+              meta.version = "test";
+              build = [
+                (
+                  { self, scope, ... }:
+                  {
+                    settings = scope.mkResource {
+                      apiVersion = "v1";
+                      kind = "ConfigMap";
+                      name = "web";
                     };
-                  };
-                  root = self.settings;
-                }
-              )
-              (kixlib.alerts { alerts.WebDown.expr = "up == 0"; })
-            ];
+                    servers.main = scope.mkDeployment {
+                      name = "web";
+                      spec = {
+                        selector.matchLabels = scope.selectorLabels;
+                        template.spec.containers = [
+                          {
+                            name = "web";
+                            image = "example.com/web:1";
+                          }
+                        ];
+                      };
+                    };
+                    root = {
+                      resource = self.settings;
+                      requires = [ self.prometheusRules ];
+                    };
+                  }
+                )
+                (kixlib.alerts { alerts.WebDown.expr = "up == 0"; })
+              ];
+            };
+          }
+          // instance;
+        }
+      ];
+    in
+    builtins.deepSeq (manifests cluster) (
+      map (r: "${r.kind}/${r.name}") cluster.instances.ops.web.raw.prometheusRules.extraDeps
+    );
+  programs = [
+    "ConfigMap/web"
+    "Deployment/web"
+  ];
+in
+{
+  # Alert rules are applied after the package's root and its workloads, so a
+  # first deploy that stops before them leaves no rule.
+  lib-monitor-alerts-come-after-the-programs =
+    let
+      after = rulesComeAfter { };
+    in
+    after == programs || throw "alert rules come after: ${builtins.toJSON after}";
+
+  # An overlay that builds the rules again from the base gives no circle, and
+  # its rules keep the order. The same holds for a rule in the nested part that
+  # holds the workload.
+  lib-monitor-alerts-built-again-keep-the-order =
+    let
+      again =
+        scope: base: name:
+        let
+          old = base.prometheusRules.rawManifest;
+        in
+        scope.mkResource {
+          inherit (old) apiVersion kind spec;
+          inherit name;
+          inherit (base.prometheusRules) requires;
+        };
+      after = rulesComeAfter {
+        partsOverlays = [
+          (scope: _self: base: {
+            prometheusRules = again scope base "web-alerts";
+            servers = base.servers // {
+              rules = again scope base "web-more-alerts";
+            };
+          })
+        ];
+      };
+    in
+    after == programs || throw "rebuilt alert rules come after: ${builtins.toJSON after}";
+
+  # A package whose root is a rule has no program of its own to wait for.
+  lib-monitor-alerts-alone-wait-for-nothing =
+    let
+      cluster = mkCluster [
+        {
+          instances.monitoring.prometheus.package = prometheusStub;
+          instances.ops.rules.package = {
+            meta.version = "test";
+            build =
+              {
+                self,
+                scope,
+                prometheus,
+                ...
+              }:
+              {
+                rules = prometheus.out.mkPrometheusRule scope {
+                  name = "general";
+                  spec.groups = [ ];
+                };
+                root = self.rules;
+              };
           };
         }
       ];
-      rules = cluster.instances.ops.web.raw.prometheusRules;
-      after = map (r: "${r.kind}/${r.name}") rules.extraDeps;
     in
-    after == [
-      "ConfigMap/web"
-      "Deployment/web"
-    ]
-    || throw "alert rules come after: ${builtins.toJSON after}";
-
-  # A package that builds its rules without kix.monitor and kix.alerts has no
-  # such order. This package's rules watch programs of other packages.
-  lib-monitor-alerts-only-known-packages-build-their-own-rules =
-    let
-      packages = ../../../packages;
-      buildsRules =
-        file:
-        let
-          text = builtins.readFile file;
-        in
-        lib.hasSuffix ".nix" (toString file)
-        && builtins.replaceStrings [ "mkPrometheusRule scope" "mkVMRule scope" ] [ "" "" ] text != text;
-      found = map (file: lib.removePrefix "${toString packages}/" (toString file)) (
-        builtins.filter buildsRules (lib.filesystem.listFilesRecursive packages)
-      );
-    in
-    found == [ "experimental/prometheus-default-rules/default.nix" ]
-    || throw "these packages build alert rules themselves, so nothing applies the rules after the program they watch: ${toString found}. Use kix.monitor or kix.alerts.";
+    builtins.length (ofKind "PrometheusRule" (manifests cluster)) == 1
+    && cluster.instances.ops.rules.raw.rules.extraDeps == [ ];
 
   # `authorization` is set on the primary endpoint only, and is absent when
   # it is not given.

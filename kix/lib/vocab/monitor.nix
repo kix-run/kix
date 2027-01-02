@@ -2,23 +2,6 @@
 { lib }:
 
 let
-  inherit (import ../core/workload-kinds.nix { inherit lib; }) servingKinds;
-  inherit (import ../eval/helpers.nix { inherit lib; }) collectTypedAttrs;
-
-  # Return what an instance's alert rules are applied after: the package's
-  # root, and each Deployment, StatefulSet, and DaemonSet in its parts. A rule
-  # that fires when a program's metrics are absent would otherwise fire for a
-  # program that a first deploy never started.
-  programsOf =
-    self:
-    let
-      root = self.root.resource or self.root;
-      workloads = builtins.filter (r: builtins.elem (r.kind or null) servingKinds) (
-        collectTypedAttrs { excludeKeys = [ "root" ]; } self
-      );
-    in
-    lib.optional (!(builtins.elem root.kind servingKinds)) root ++ workloads;
-
   # Build the PrometheusRule part shared by `alerts` and `monitor`. Kept
   # separate because `monitor` takes an `alerts` argument that would shadow the
   # public `alerts` helper.
@@ -30,7 +13,6 @@ let
       rulesPart,
     }:
     {
-      self,
       config,
       scope,
       prometheus ? null,
@@ -75,7 +57,6 @@ let
           prometheus.out.mkPrometheusRule scope {
             name = "${ruleName}-alerts";
             labels = extraLabels;
-            extraDeps = programsOf self;
             spec = {
               groups = [
                 {

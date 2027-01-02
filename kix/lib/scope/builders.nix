@@ -51,6 +51,8 @@ in
       workloadSelectors,
       validators,
       edgeAnalysis,
+      # What the instance's alert rules are applied after (`eval/instance.nix`).
+      programs,
       workloadInterceptors,
       peekedPackageMeta,
       clusterCtx,
@@ -498,7 +500,13 @@ in
           classArgs = lib.optionalAttrs (classProvider != null) {
             extraDeps = (args.extraDeps or [ ]) ++ [ classProvider.root ];
           };
-          sealedArgs = withDerivedBy derivedBy (args // classArgs // identityArgs);
+          # An alert that no target answers is also true for a program that
+          # never ran, so the rules come after the instance's programs. A first
+          # deploy that stops before them then leaves no rule.
+          alertArgs = lib.optionalAttrs (builtins.elem (args.kind or null) workloadKinds.alertRuleKinds) {
+            extraDeps = (args.extraDeps or [ ]) ++ programs;
+          };
+          sealedArgs = withDerivedBy derivedBy (args // classArgs // alertArgs // identityArgs);
           accepted = checkAccept builder args;
           needs = checkNeeds builder args;
           # Check the reasons against the object only when it is emitted, as
