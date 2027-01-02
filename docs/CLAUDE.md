@@ -21,8 +21,12 @@ little or no Nix experience:
 - Teach the small subset of Nix expression syntax that users write in `.nix`
   files, and slow down at Kix dependency wiring and package/instance boundaries.
 - Treat `kix` as the only CLI the reader runs. Do not contrast `kix` commands
-  with `nix build`, `nix flake check`, or `nix eval` in normal guides, and do
-  not assume the reader has Nix installed separately.
+  with `nix build`, `nix flake check`, or `nix eval` in normal guides, do not
+  write `nix eval` commands against `legacyPackages.<system>.kixClusters.*`,
+  and do not assume the reader has Nix installed separately. Use
+  `kix export <cluster> --interface <consumer>` for consumer interface files
+  and `kix out <cluster> <instance> [<field>] [--parts]` for exported `out`
+  values (such as `iamPolicies`) or package parts (`raw`).
 - Explain Kix behavior in Kix terms ("Kix's local store", "content-addressed
   manifest", "resource") rather than Nix implementation terms ("the local Nix
   store", `/nix/store`, "Nix store derivation", "the Nix sandbox"). Keep Nix
