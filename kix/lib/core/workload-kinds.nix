@@ -103,6 +103,12 @@ rec {
   # and DaemonSet.
   servingKinds = kindsWhere "serves";
 
+  # The kinds whose objects hold alert rules about such programs.
+  alertRuleKinds = [
+    "PrometheusRule"
+    "VMRule"
+  ];
+
   # The built kinds whose `spec.selector` claims their pods.
   selectorKinds = kindsWhere "selector";
 

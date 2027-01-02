@@ -1,0 +1,3 @@
+# 2027-01-02 · `cli/kix/src/cluster/scheduler/plan.rs` · A changed alert rule is not applied while the program it watches is not ready.
+
+Alert rules come after the programs of their package, so that a first deploy leaves no rule for a program that never ran. During an outage, this also holds back a deploy that only quietens a noisy rule. The scheduler already lets a changed autoscaler pass a workload that this deploy leaves unchanged (`needs_only_existence`). A rule could pass in the same way, but only when it is already on the cluster: otherwise the second try of a stopped first deploy would apply it before its program. `ChangeAction::Apply` does not say whether the object is new or changed.

@@ -107,6 +107,8 @@ Phase 1 and the instance call the package with the same availability and
 The store path is the resource's identity, and a dependency is the store path
 of another resource in the manifest's string context. Nothing declares an edge
 by hand, except `requires` and `extraDeps` for ordering without a reference.
+`sealWith` (`scope/builders.nix`) adds one such order itself: an alert rule comes
+after the instance's `programs` (`eval/instance.nix`).
 `kix.run/depends-on` records every edge, tagged by kind. Sealing is one-way, so
 anything that adds a dependency to a workload runs before the seal, in
 `sealWorkload`.

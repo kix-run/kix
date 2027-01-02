@@ -57,6 +57,7 @@ let
   inherit (import_) evaluateImportInstance;
   inherit (import ./dependency-checks.nix { inherit lib; }) checkDependency;
   inherit (import ../core/resource.nix { inherit lib; }) resourcesIn;
+  inherit (import ../core/workload-kinds.nix { inherit lib; }) alertRuleKinds servingKinds;
   availabilityLib = import ../core/availability.nix { inherit lib; };
   availabilityChecks = import ./availability.nix { inherit lib; };
   selectorChecks = import ./selectors.nix { inherit lib; };
@@ -244,6 +245,7 @@ in
           inherit factBehaviorOverrides;
           # The outer fixpoint settles this value before the first mkWorkload call forces it.
           edgeAnalysis = _edgeAnalysis;
+          inherit programs;
         };
         scope' = scopeParts.scope;
 
@@ -323,24 +325,57 @@ in
             availability = availability.level;
           } resolvedDeps;
 
-        parts = lib.fix (
-          self:
+        # `built` holds the parts as the package builds them, and `parts` the
+        # same parts after the overlays.
+        inherit
+          (lib.fix (
+            settled:
+            let
+              self = settled.parts;
+              # mergeCollide compares key sets only, keeping the fixpoint lazy.
+              # partsOverlays use `//` so they can replace existing parts.
+              built = builtins.foldl' (
+                acc: fn:
+                helpers.mergeCollide {
+                  inherit (scope') fail;
+                  error = helpers.duplicatePartsError;
+                } acc (callBuildFn self fn)
+              ) { } rawBuildEntries;
+            in
+            {
+              inherit built;
+              parts = builtins.foldl' (acc: overlay: acc // (overlay self acc)) built boundOverlays;
+            }
+          ))
+          built
+          parts
+          ;
+
+        # What the instance's alert rules are applied after: its root, and each
+        # Deployment, StatefulSet, and DaemonSet. The walk reads a part after
+        # the overlays only where `built` has a workload, because a rule that
+        # an overlay built from `base.<part>` needs this list itself.
+        programs =
           let
-            # mergeCollide compares key sets only, keeping the fixpoint lazy.
-            # partsOverlays use `//` so they can replace existing parts.
-            merged = builtins.foldl' (
-              acc: fn:
-              helpers.mergeCollide {
-                inherit (scope') fail;
-                error = helpers.duplicatePartsError;
-              } acc (callBuildFn self fn)
-            ) { } rawBuildEntries;
+            isWorkload = r: builtins.elem (r.kind or null) servingKinds;
+            workloadsIn =
+              depth: before: after:
+              if before ? _type then
+                lib.optional (isWorkload before && isWorkload after) after
+              else if builtins.isList before && builtins.isList after then
+                builtins.concatLists (lib.zipListsWith (workloadsIn depth) before after)
+              else if builtins.isAttrs before && builtins.isAttrs after && depth > 0 then
+                builtins.concatMap (n: workloadsIn (depth - 1) before.${n} after.${n}) (
+                  builtins.attrNames (builtins.intersectAttrs before after)
+                )
+              else
+                [ ];
           in
-          if boundOverlays != [ ] then
-            builtins.foldl' (acc: overlay: acc // (overlay self acc)) merged boundOverlays
-          else
-            merged
-        );
+          lib.optional (!(builtins.elem rootRes.kind (servingKinds ++ alertRuleKinds))) rootRes
+          ++ workloadsIn 4 (removeAttrs built [
+            "root"
+            "meta"
+          ]) parts;
 
         rawRoot =
           parts.root or (fail {

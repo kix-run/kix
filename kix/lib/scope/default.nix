@@ -84,6 +84,7 @@ rec {
       },
       factBehaviorOverrides ? { },
       edgeAnalysis ? emptyEdgeAnalysis,
+      programs ? [ ],
       clusterCtx ? {
         config = { };
         findRoleProvider = _: null;
@@ -168,6 +169,7 @@ rec {
             workloadInterceptors
             clusterCtx
             availability
+            programs
             ;
           # Clear `dnsRoot` so resources emitted into another namespace do not
           # inherit DNS readiness ordering from the caller's scope.
@@ -192,6 +194,7 @@ rec {
           workloadSelectors
           validators
           edgeAnalysis
+          programs
           workloadInterceptors
           peekedPackageMeta
           clusterCtx
