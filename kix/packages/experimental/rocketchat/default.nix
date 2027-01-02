@@ -199,6 +199,15 @@ in
     version = release;
     description = "Rocket.Chat, a team chat server, with its data in MongoDB";
     owner = "app-team";
+    # Rocket.Chat's guide "Deploy with Kubernetes" asks for a Kubernetes
+    # version that the Kubernetes project currently supports. These were 1.35
+    # to 1.38 in January 2027. Nothing is known to fail outside that range, so
+    # Kix only warns. Move `supported` with `release`.
+    k8s.supported = {
+      minVersion = "1.35";
+      maxVersion = "1.38";
+      source = "Rocket.Chat's guide \"Deploy with Kubernetes\", which asks for a currently supported Kubernetes version";
+    };
     warnings.usageReportsOff.description = "Usage reports are off and env sets no licence. Without one, Rocket.Chat stops people sending messages";
     availability = {
       max = "none";

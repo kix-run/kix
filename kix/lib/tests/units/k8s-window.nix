@@ -194,6 +194,16 @@ let
         "1.38"
       ];
     };
+    "experimental/rocketchat" = {
+      warns = [
+        "1.34"
+        "1.39"
+      ];
+      accepts = [
+        "1.35"
+        "1.38"
+      ];
+    };
     "experimental/stackgres-operator" = {
       refuses = [ "1.24" ];
       noReason = true;
