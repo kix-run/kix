@@ -2553,6 +2553,7 @@ in
       backupRules = [
         "CNPGWALArchivingFailing"
         "CNPGWALArchivingStalled"
+        "CNPGWALArchiveBehind"
         "CNPGBackupMissing"
         "CNPGBackupNeverCompleted"
         "CNPGBackupFailed"
@@ -2579,6 +2580,105 @@ in
       && plain { metrics.enabled = false; } == null
     )
     || throw "cnpg-cluster alerts: one ${builtins.toJSON (builtins.attrNames one)}, two ${builtins.toJSON (builtins.attrNames two)}, backup ${builtins.toJSON (builtins.attrNames backedUp)}";
+
+  # The kept WAL is a tenth of the volume that holds it, between 512 MB, which
+  # is the operator's default and not rendered, and 4 GB. Only with a standby
+  # and a backup. A value set by hand wins, and the alert follows each.
+  cnpg-cluster-wal-keep =
+    let
+      withPrometheus.instances.monitoring.prometheus.package = prometheusStub;
+      cluster =
+        config:
+        backups {
+          modules = [
+            withPrometheus
+            { instances.data.postgres = { inherit config; }; }
+          ];
+        };
+      # What the Cluster says, and the bytes at which the alert fires.
+      look =
+        config:
+        let
+          m = ms (cluster config);
+          rules = alertRulesOf "PrometheusRule" "postgres" m;
+        in
+        [
+          ((byName "postgres" (ofKind "Cluster" m)).spec.postgresql.parameters.wal_keep_size or null)
+          (
+            lib.toInt (
+              builtins.head (builtins.match ".*[*] 16777216 > ([0-9]+) and .*" rules.CNPGWALArchiveBehind.expr)
+            )
+            / 1048576
+          )
+        ];
+      sized = size: {
+        instances = 2;
+        storage = { inherit size; };
+      };
+      got = {
+        small = look (sized "5Gi");
+        middle = look (sized "20Gi");
+        large = look (sized "50Gi");
+        walVolume = look (sized "50Gi" // { extraSpec.walStorage.size = "10Gi"; });
+        alone = look (sized "50Gi" // { instances = 1; });
+        option = look (sized "50Gi" // { walKeepSize = "1Gi"; });
+        byHand = look (sized "50Gi" // { extraSpec.postgresql.parameters.wal_keep_size = "3GB"; });
+        byHandNumber = look (sized "50Gi" // { extraSpec.postgresql.parameters.wal_keep_size = "800"; });
+      };
+      want = {
+        small = [
+          null
+          256
+        ];
+        middle = [
+          "2048MB"
+          1024
+        ];
+        large = [
+          "4096MB"
+          2048
+        ];
+        walVolume = [
+          "1024MB"
+          512
+        ];
+        alone = [
+          null
+          256
+        ];
+        option = [
+          "1024MB"
+          512
+        ];
+        byHand = [
+          "3GB"
+          1536
+        ];
+        byHandNumber = [
+          "800"
+          400
+        ];
+      };
+      withoutBackup = plain: (byName "postgres" (ofKind "Cluster" (ms plain))).spec ? postgresql;
+    in
+    (
+      got == want
+      && !withoutBackup (cnpg {
+        clusterConfig = sized "50Gi";
+        database = null;
+      })
+      && evalFails (
+        cluster (
+          sized "50Gi"
+          // {
+            walKeepSize = "1Gi";
+            extraSpec.postgresql.parameters.wal_keep_size = "1GB";
+          }
+        )
+      )
+      && evalFails (cluster (sized "50Gi" // { extraSpec.postgresql.parameters.wal_keep_size = "much"; }))
+    )
+    || throw "cnpg-cluster walKeepSize: ${builtins.toJSON got}";
 
   # The operator's rules select its metrics Service and need a prometheus
   # dependency and metrics.enabled.

@@ -108,6 +108,19 @@
 # `extraSpec.primaryUpdateMethod = "restart"` to restart the primary in
 # place.
 #
+# Kept WAL: each instance keeps WAL for a standby that is behind
+# (`walKeepSize`). When a node is lost, its primary may have written WAL that
+# was not archived yet. A standby that comes back later finds it only on the
+# new primary. Where every write waits for a standby, writes stop until one
+# has caught up. With two or more instances and a backup, the package keeps a
+# tenth of the volume that holds the WAL, at least 512 MB and at most 4 GB.
+# That space belongs to the WAL: plan it beside the data. The alert
+# `CNPGWALArchiveBehind` warns when half as much waits to be archived.
+# When `kix plan` shows `Can't change image name and configuration at the same
+# time`, the build brings a new image and another `wal_keep_size`. Set
+# `walKeepSize = "512Mi"`, deploy, remove the line, and deploy again. A new
+# digest of the same version is a new image too.
+#
 # A stopping instance disconnects its clients at once
 # (`smartShutdownTimeout: 0`). To let them finish first, set
 # `extraSpec.smartShutdownTimeout` in seconds. PostgreSQL refuses new
@@ -800,6 +813,15 @@ in
           ];
         };
 
+        walKeep = import ./wal-keep.nix {
+          inherit
+            config
+            scope
+            lib
+            kix
+            ;
+        };
+
         baseSpec = {
           inherit (config) instances resources;
           imageName = kix.image.ref config.image;
@@ -835,27 +857,36 @@ in
           enableSuperuserAccess = true;
           superuserSecret.name = superuser.out.name;
         }
-        // lib.optionalAttrs (config.extensions != [ ]) {
-          postgresql.extensions = map (
-            e:
-            {
-              inherit (e) name;
-              image = {
-                reference = kix.image.ref e.image;
+        // (
+          let
+            postgresql =
+              lib.optionalAttrs (walKeep.parameter != null) {
+                parameters.wal_keep_size = "${toString walKeep.parameter}MB";
               }
-              // lib.optionalAttrs (e.image.pullPolicy != null) { inherit (e.image) pullPolicy; };
-            }
-            // lib.filterAttrs (_: v: v != null) {
-              inherit (e)
-                extension_control_path
-                dynamic_library_path
-                ld_library_path
-                bin_path
-                ;
-            }
-            // lib.optionalAttrs (e.env != [ ]) { inherit (e) env; }
-          ) config.extensions;
-        }
+              // lib.optionalAttrs (config.extensions != [ ]) {
+                extensions = map (
+                  e:
+                  {
+                    inherit (e) name;
+                    image = {
+                      reference = kix.image.ref e.image;
+                    }
+                    // lib.optionalAttrs (e.image.pullPolicy != null) { inherit (e.image) pullPolicy; };
+                  }
+                  // lib.filterAttrs (_: v: v != null) {
+                    inherit (e)
+                      extension_control_path
+                      dynamic_library_path
+                      ld_library_path
+                      bin_path
+                      ;
+                  }
+                  // lib.optionalAttrs (e.env != [ ]) { inherit (e) env; }
+                ) config.extensions;
+              };
+          in
+          lib.optionalAttrs (postgresql != { }) { inherit postgresql; }
+        )
         // lib.optionalAttrs (spread != [ ]) {
           topologySpreadConstraints = spread;
         }
