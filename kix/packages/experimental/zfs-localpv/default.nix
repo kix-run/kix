@@ -308,6 +308,12 @@ in
             node = 2;
             zone = 2;
           };
+          # csi-provisioner makes the ReplicaSet of its pod the owner of each
+          # CSIStorageCapacity. While an older ReplicaSet exists, its objects
+          # refuse a second owner, so their capacity would stay as it was
+          # before the rollout. Without a history, Kubernetes deletes the old
+          # ReplicaSet with its objects, and csi-provisioner makes new ones.
+          revisionHistoryLimit = 0;
           selector.matchLabels = component "controller";
           template.spec = {
             serviceAccount = self.controllerServiceAccount;
