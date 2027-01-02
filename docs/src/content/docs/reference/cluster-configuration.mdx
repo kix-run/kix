@@ -501,6 +501,10 @@ Kix does not refuse a consumer that still uses a service you removed from `servi
 
 To let a consumer go, first delete it from `consumers` and deploy the platform. Only then can the consumer remove `kix.interface` and deploy as an independent cluster.
 
+:::note[Concepts]
+See [Shared clusters](/docs/concepts/shared-clusters/) for how platforms, consumers, team fragments, and non-Kix tools share one Kubernetes cluster.
+:::
+
 ## autoNamespace
 
 `autoNamespace` sets the default namespace for packages that Kix instantiates automatically from `availablePackages`.

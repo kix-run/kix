@@ -162,6 +162,7 @@ export default defineConfig({
                     'concepts/scorecard-levels',
                     'concepts/helm-integration',
                     'concepts/server-side-apply-and-drift',
+                    'concepts/shared-clusters',
                   ],
                 },
               ],
