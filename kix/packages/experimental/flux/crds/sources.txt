@@ -1,0 +1,4 @@
+# The Flux distribution's install manifest, at the release `release` in
+# release.nix names. It holds the CustomResourceDefinitions of all seven
+# controllers (the script leaves its other kinds out).
+https://github.com/fluxcd/flux2/releases/download/v2.10.2/install.yaml

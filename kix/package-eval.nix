@@ -303,6 +303,7 @@ let
         mayastor
         smartctl-exporter
         falco
+        flux
         spegel
         datadog-agent
         kubevirt

@@ -231,6 +231,12 @@ repo = "https://github.com/falcosecurity/falco"
 packages = ["experimental.filebrowser"]
 repo = "https://github.com/filebrowser/filebrowser"
 
+[flux]
+packages = ["experimental.flux"]
+repo = "https://github.com/fluxcd/flux2"
+# Each controller has a version of its own. The release's install.yaml names
+# the seven that belong together, and release.nix holds them with their digests.
+
 [garage]
 packages = ["experimental.garage"]
 also = ["experimental.garage-bucket"]
