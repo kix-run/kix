@@ -366,6 +366,14 @@ For packages that define `PrometheusRule` alerts without a `ServiceMonitor` (for
 
 `kix.alerts` accepts `alerts`, `name` (defaults to `scope.instanceName`), `extraLabels`, and `rulesPart` (defaults to `"prometheusRules"`), and is gated by `config.metrics.enabled` (default `true`).
 
+### When Kix applies alert rules
+
+Kix applies the rules of `kix.monitor` and `kix.alerts` after the package's `root` and its Deployments, StatefulSets, and DaemonSets are ready. A first deploy that stops before a program runs therefore leaves no "is down" alert for it. The rules stay on the cluster once they are there, so an alert still fires when the program disappears later.
+
+Until the programs are ready, a deploy does not apply changed rules of the package either. To stop a noisy alert during an outage, silence it in Alertmanager. The next deploy that finds the programs ready applies the changed rules.
+
+A `partsOverlays` entry that builds the `PrometheusRule` again loses this order. Set `extraDeps` to the workload in the new object, as in `extraDeps = [ base.deployment ];`.
+
 ### No target answers (`kix.targetDownExpr`)
 
 `kix.targetDownExpr` returns the PromQL expression for an alert that fires when Prometheus reaches none of an application's targets. `up == 0` alone does not fire once every target is gone, because the series is then absent, so the expression also tests for that.

@@ -1,7 +1,13 @@
 # Tests for the rules kix.monitor renders from its `alerts` argument, and for
 # the `authorization` of its endpoint.
 
-{ lib, kixlib, ... }:
+{
+  lib,
+  kixlib,
+  mkCluster,
+  prometheusStub,
+  ...
+}:
 
 let
   # The PrometheusRule arguments kix.monitor builds for `alerts`.
@@ -20,7 +26,13 @@ let
       )
       {
         inherit lib;
-        self.metricsService.out.selector.app = "foo";
+        self.metricsService = {
+          kind = "Service";
+          out.selector.app = "foo";
+        };
+        self.root = {
+          kind = "Service";
+        };
         config.metrics.enabled = true;
         scope = {
           instanceName = "foo";
@@ -33,6 +45,72 @@ let
       };
 in
 {
+  # An alert rule is applied after the package's root and its workloads, so a
+  # first deploy that stops before them leaves no rule.
+  lib-monitor-alerts-come-after-the-programs =
+    let
+      cluster = mkCluster [
+        {
+          instances.monitoring.prometheus.package = prometheusStub;
+          instances.ops.web.package = {
+            meta.version = "test";
+            build = [
+              (
+                { self, scope, ... }:
+                {
+                  settings = scope.mkResource {
+                    apiVersion = "v1";
+                    kind = "ConfigMap";
+                    name = "web";
+                  };
+                  servers.main = scope.mkDeployment {
+                    name = "web";
+                    spec = {
+                      selector.matchLabels = scope.selectorLabels;
+                      template.spec.containers = [
+                        {
+                          name = "web";
+                          image = "example.com/web:1";
+                        }
+                      ];
+                    };
+                  };
+                  root = self.settings;
+                }
+              )
+              (kixlib.alerts { alerts.WebDown.expr = "up == 0"; })
+            ];
+          };
+        }
+      ];
+      rules = cluster.instances.ops.web.raw.prometheusRules;
+      after = map (r: "${r.kind}/${r.name}") rules.extraDeps;
+    in
+    after == [
+      "ConfigMap/web"
+      "Deployment/web"
+    ]
+    || throw "alert rules come after: ${builtins.toJSON after}";
+
+  # A package that builds its rules without kix.monitor and kix.alerts has no
+  # such order. This package's rules watch programs of other packages.
+  lib-monitor-alerts-only-known-packages-build-their-own-rules =
+    let
+      packages = ../../../packages;
+      buildsRules =
+        file:
+        let
+          text = builtins.readFile file;
+        in
+        lib.hasSuffix ".nix" (toString file)
+        && builtins.replaceStrings [ "mkPrometheusRule scope" "mkVMRule scope" ] [ "" "" ] text != text;
+      found = map (file: lib.removePrefix "${toString packages}/" (toString file)) (
+        builtins.filter buildsRules (lib.filesystem.listFilesRecursive packages)
+      );
+    in
+    found == [ "experimental/prometheus-default-rules/default.nix" ]
+    || throw "these packages build alert rules themselves, so nothing applies the rules after the program they watch: ${toString found}. Use kix.monitor or kix.alerts.";
+
   # `authorization` is set on the primary endpoint only, and is absent when
   # it is not given.
   lib-monitor-authorization =
