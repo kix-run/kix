@@ -1,0 +1,50 @@
+---
+title: "Shared clusters"
+description: "Run multiple teams, repositories, and deployment pipelines on one Kubernetes cluster with platform-defined interfaces, enforced quotas, and safe coexistence alongside non-Kix tools."
+---
+
+import Video from '/src/components/Video.astro';
+
+In larger organizations, a single Kubernetes cluster rarely belongs to one team or one Git repository. A platform team manages networking, ingress, observability, and shared databases, while product teams deploy their own applications on separate release schedules, and older services may still run under Helm, Flux, or Argo CD. Kix supports shared clusters directly through three boundaries: **platform and consumer clusters** across separate repositories, **team fragments** inside one repository, and **safe coexistence** alongside non-Kix tools.
+
+<Video
+  title="Shared clusters"
+  duration="3:37"
+  src="https://media.kix.run/videos/explanation-shared-clusters/v1/explanation-shared-clusters.mp4"
+  poster="https://media.kix.run/videos/explanation-shared-clusters/v1/poster.webp"
+  captions="https://media.kix.run/videos/explanation-shared-clusters/v1/captions.en.vtt"
+/>
+
+## Platforms and consumers
+
+When teams own separate repositories and deploy independently onto the same Kubernetes cluster, Kix splits the cluster into one **platform** and one or more **consumers**. Each side is a complete Kix cluster of its own, with its own repository, deployment history, and Kubernetes permissions.
+
+The platform declares what each consumer is allowed to use on the cluster: which namespace name patterns it may create, the maximum number of namespaces it may hold, its Pod Security standard, CPU, memory, pod, and storage quotas, default container limits, and which shared platform services it may connect to. Building the platform writes an **interface file** for each consumer, and the platform team hands that JSON file to the consumer team.
+
+The consumer commits the interface file into its own repository and loads it into its cluster definition. Every platform service granted by the interface appears in the consumer's build as an ordinary dependency, so an application team can wire straight into a shared PostgreSQL database, cache, or ingress controller without seeing or editing the rest of the platform configuration.
+
+## Three layers of enforcement
+
+On a shared cluster, guardrails have to hold even when a consumer falls behind or tries to step outside its grant. Kix checks and enforces the platform's boundaries at three stages.
+
+First, at **build time**, Kix validates the consumer's cluster definition against its committed copy of the interface file. Requesting an ungranted namespace, exceeding the granted namespace count, pushing workload requests over the granted quota, or omitting required Pod Security hardening fails the consumer's local check before anything reaches CI or the cluster.
+
+Second, at **plan, deploy, and rollback time**, Kix reads the platform's live activation record on the Kubernetes cluster and compares the consumer's build against what the platform currently grants. Even if a consumer keeps an older interface file in Git, Kix refuses any deploy or rollback that goes beyond the live grant.
+
+Third, at **runtime**, Kubernetes enforces the Pod Security level, ResourceQuota, and LimitRange on every consumer namespace. By default, the platform also installs Kubernetes ValidatingAdmissionPolicies that prevent a consumer's own pods or any account with only namespace-scoped permissions from weakening those labels, quotas, or limits. When automatic network policies are enabled, the platform opens ingress on each granted Service only from the namespaces belonging to the consumers that were granted that service.
+
+## Changing grants and revoking access
+
+Updating what a consumer may use follows a two-step handoff. The platform team edits the consumer's grant and deploys the platform first, then exports the updated interface file for the consumer repository. Existing consumer pods keep running without interruption while the consumer team updates its definition.
+
+When the platform narrows a grant, Kix's status check reports that the consumer's interface file is out of date, and Kix refuses new consumer deploys until the build fits the tightened limits. If the platform removes a shared service from a consumer's grant and deploys with pruning enabled, the generated network policy allowing that consumer to reach the service is removed immediately. Releasing a consumer into an independent Kix cluster works in the same order: remove the consumer from the platform and deploy the platform before the consumer drops the interface file.
+
+## Choosing the right multi-team boundary
+
+Not every multi-team setup needs separate repositories and interface files. Kix gives teams three ways to divide ownership depending on how closely they ship together:
+
+- **One repository, multiple team fragments:** When a platform team and application teams share one repository and release together, each team can maintain its own fragment of namespaces and package instances alongside its code and merge them into one cluster build. Kix detects conflicting namespace policies or duplicate settings at build time, while giving everyone one unified dependency graph.
+- **Separate repositories, shared Kubernetes cluster:** When teams have separate repositories, separate CI credentials, independent release cadences, or hard tenancy boundaries, split into a platform Kix cluster and consumer Kix clusters connected by interface files. Each team deploys only its own namespaces while keeping compile-time checks across shared services.
+- **Coexisting with non-Kix actors:** When other teams on the same Kubernetes cluster use Helm, Kustomize, Flux, Argo CD, or plain manifests, Kix does not require taking over the whole cluster. Each Kix cluster tracks only its own resources under its own Server-Side Apply field manager, scopes status checks and pruning strictly to its own deployment records, and leaves namespaces and objects owned by other teams untouched.
+
+Next, build a local kind cluster in the [Tutorials](/docs/tutorials/) or browse the [How-to guides](/docs/how-to/) for specific tasks. For exact platform, consumer, and interface file syntax, see [Platforms and consumers](/docs/reference/cluster-configuration/#platforms-and-consumers) and [`kix export --interface`](/docs/reference/cli/export/#consumer-interface-files). For combining team-owned fragments in one repository, see [Compose multi-team clusters with `mergeFragments`](/docs/how-to/author-packages-and-clusters/compose-multi-team-clusters-with-mergefragments/).
