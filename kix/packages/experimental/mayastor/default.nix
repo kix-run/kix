@@ -47,7 +47,10 @@
 #   snapshotController (optional) Snapshot API (`csi-snapshotter` and
 #                                 `volumeSnapshotClasses`).
 #   poolEncryptionKey (optional)  Secret with key `encryption_parameters` for
-#                                 encrypted pools.
+#                                 encrypted pools. Wire it also when something
+#                                 else creates the pools: io-engine reads the
+#                                 key at each start, and may read only this
+#                                 Secret.
 #   prometheus (optional)         io-engine metrics Service, ServiceMonitor,
 #                                 and DiskPool alerts.
 #   priorityClass (optional)      the PriorityClass of every pod. Without it
