@@ -268,6 +268,29 @@ in
     && lib.hasPrefix "--etcd-servers=" (lib.head etcd)
     && lib.last etcd == "--oidc-client-id=kubernetes";
 
+  # `affinity` reaches the control plane's pods in both shapes, and only them.
+  vcluster-affinity =
+    let
+      affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution = [
+        {
+          topologyKey = "kubernetes.io/hostname";
+          labelSelector.matchLabels.app = "database";
+        }
+      ];
+      affinityOf =
+        kind: name: cluster:
+        (byName name (ofKind kind (manifests cluster))).spec.template.spec.affinity or null;
+      one = vclusterCluster { config = { inherit affinity; }; };
+      three = atLevel "zone" {
+        store = "etcd";
+        inherit affinity;
+      };
+    in
+    affinityOf "StatefulSet" "env-a" one == affinity
+    && affinityOf "Deployment" "env-a" three == affinity
+    && affinityOf "StatefulSet" "env-a-etcd" three == null
+    && affinityOf "StatefulSet" "env-a" (vclusterCluster { }) == null;
+
   # With a key, an init container writes the API server's encryption
   # configuration and only it mounts the key. The first provider encrypts:
   # the key of `encryptionKey`, or none when there is only a `decryptionKey`.
