@@ -30,6 +30,7 @@
   kix,
   availability,
   storageClasses ? null,
+  priorityClass ? null,
   ...
 }:
 
@@ -180,7 +181,8 @@ in
       template.spec = {
         serviceAccount = self.etcdServiceAccount;
         automountServiceAccountToken = false;
-        priorityClassName = "system-cluster-critical";
+        priorityClassName =
+          if priorityClass == null then "system-cluster-critical" else priorityClass.out.name;
         terminationGracePeriodSeconds = 30;
         securityContext = {
           fsGroup = 1001;

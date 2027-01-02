@@ -23,6 +23,11 @@
 # Snapshots: when the optional `snapshotController` dependency resolves, the
 # controller runs `csi-snapshotter` and renders `volumeSnapshotClasses`.
 #
+# Priority: the pods use Kubernetes' two `system-` classes, which evict pods
+# of lower priority from a full node. For another class, connect a
+# `priority-class` instance with deps.priorityClass = ref.<ns>.<name>. One with
+# `preemptionPolicy = "Never"` evicts none: the pod then waits for room.
+#
 # `out.storageClassName`: the class annotated
 # `storageclass.kubernetes.io/is-default-class`, or the sole class; reading it
 # throws otherwise. `out.version`: the driver version `image.tag` names.
@@ -119,6 +124,7 @@ in
       config,
       clusterConfig,
       snapshotController ? null,
+      priorityClass ? null,
       ...
     }:
     let
@@ -317,7 +323,8 @@ in
           selector.matchLabels = component "controller";
           template.spec = {
             serviceAccount = self.controllerServiceAccount;
-            priorityClassName = "system-cluster-critical";
+            priorityClassName =
+              if priorityClass == null then "system-cluster-critical" else priorityClass.out.name;
             terminationGracePeriodSeconds = 30;
             securityContext = {
               runAsNonRoot = true;
@@ -437,7 +444,8 @@ in
             metadata.annotations."checksum/zfs-wrapper" = self.zfsWrapper.out.contentHash;
             spec = {
               serviceAccount = self.nodeServiceAccount;
-              priorityClassName = "system-node-critical";
+              priorityClassName =
+                if priorityClass == null then "system-node-critical" else priorityClass.out.name;
               terminationGracePeriodSeconds = 30;
               containers = [
                 {

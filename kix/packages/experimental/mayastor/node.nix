@@ -9,6 +9,7 @@
   scope,
   lib,
   kix,
+  priorityClass ? null,
   ...
 }:
 
@@ -36,7 +37,8 @@ let
   hostNetworkPod = {
     hostNetwork = true;
     dnsPolicy = "ClusterFirstWithHostNet";
-    priorityClassName = "system-node-critical";
+    priorityClassName =
+      if priorityClass == null then "system-node-critical" else priorityClass.out.name;
     terminationGracePeriodSeconds = 30;
   };
 

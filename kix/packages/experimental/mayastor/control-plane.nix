@@ -9,6 +9,7 @@
   kix,
   availability,
   snapshotController ? null,
+  priorityClass ? null,
   ...
 }:
 
@@ -20,7 +21,8 @@ let
   placement = {
     nodeSelector = c.amd64;
     tolerations = c.controlPlaneTolerations;
-    priorityClassName = "system-cluster-critical";
+    priorityClassName =
+      if priorityClass == null then "system-cluster-critical" else priorityClass.out.name;
     terminationGracePeriodSeconds = 30;
   };
 

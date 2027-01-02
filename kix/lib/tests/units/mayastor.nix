@@ -165,6 +165,45 @@ in
     )
     || throw "service: ${builtins.toJSON service}";
 
+  # Every pod takes the class of deps.priorityClass. Without it they keep
+  # Kubernetes' two system classes.
+  mayastor-priority-class =
+    let
+      classesOf =
+        cluster:
+        lib.unique (
+          map (w: w.spec.template.spec.priorityClassName or null) (
+            lib.concatMap (kind: ofKind kind (ms cluster)) [
+              "DaemonSet"
+              "Deployment"
+              "StatefulSet"
+            ]
+          )
+        );
+      plain = classesOf (clusterWith { });
+      wired = classesOf (clusterWith {
+        deps = ref: {
+          storageClasses = ref.mayastor.local-path;
+          priorityClass = ref.mayastor.evicts-nothing;
+        };
+        extra.instances.mayastor.evicts-nothing = {
+          package = import ../../../packages/stable/priority-class;
+          config = {
+            value = 1000000000;
+            preemptionPolicy = "Never";
+          };
+        };
+      });
+    in
+    (
+      builtins.sort builtins.lessThan plain == [
+        "system-cluster-critical"
+        "system-node-critical"
+      ]
+      && wired == [ "evicts-nothing" ]
+    )
+    || throw "priority classes: ${builtins.toJSON { inherit plain wired; }}";
+
   # The plain instance: etcd on the imported class, the headless Service
   # named by the StatefulSet, io-engine
   # on the engine label, and the control plane on a read-only root.

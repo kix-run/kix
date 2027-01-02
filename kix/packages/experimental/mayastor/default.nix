@@ -50,6 +50,14 @@
 #                                 encrypted pools.
 #   prometheus (optional)         io-engine metrics Service, ServiceMonitor,
 #                                 and DiskPool alerts.
+#   priorityClass (optional)      the PriorityClass of every pod. Without it
+#                                 they use Kubernetes' two `system-` classes,
+#                                 which evict pods of lower priority from a
+#                                 full node. A `priority-class` instance with
+#                                 `preemptionPolicy = "Never"` evicts none:
+#                                 the storage pod then waits for room.
+#                                 Connect it with
+#                                 deps.priorityClass = ref.<ns>.<name>.
 #
 # Exposes (`root.out`, `root` = `csi-controller`):
 #   out.provisioner, out.storageClasses, out.storageClassName,
