@@ -50,13 +50,20 @@
 #                   `<name>-audit-metrics`.
 #   out.version     the Vector version `image.tag` names
 #
+# Labels from pods: Vector attaches the labels and annotations of the pod, its
+# namespace, or its node to each line only when `settings` names the field, such
+# as `sinks.loki.labels.app = "{{ kubernetes.pod_labels.app }}"`.
+# ../clickhouse-logs/vector-agent.nix says why.
+#
 # Escape hatches: `settings`, `hostAuth.settings`, and
 # `apiServerAudit.settings` (Vector's own config, merged over the
 # package's; a null removes an unlocked key), `extraArgs`, `env`, and the
 # instance's `partsOverlays` for tolerations, the audit agent's node
 # affinity, extra volumes and the rest.
 #
-# Limits: each host agent's file lists its own. The Vector agent itself
+# Limits: after a hard kill, a few pod log lines can be lost or arrive twice
+# (../clickhouse-logs/vector-agent.nix). Each host agent's file lists its own
+# limits. The Vector agent itself
 # (options, pod spec, RBAC, health check, supported Kubernetes versions,
 # and upgrade notes) comes from ../clickhouse-logs/vector-agent.nix, which
 # clickhouse-logs shares. With `healthCheck.enabled`, the deploy waits until
@@ -192,7 +199,7 @@ in
               inherit scope;
               sink = "loki";
             }
-            (lib.recursiveUpdate vectorAgent.baseConfig {
+            (lib.recursiveUpdate (vectorAgent.baseConfig { inherit (config) settings; }) {
               # A file not written for six days holds only lines Loki rejects,
               # so it is not read.
               sources.kubernetes_logs.ignore_older_secs = hostAgent.maxAgeSecs;
@@ -231,7 +238,7 @@ in
         daemonSet =
           {
             inherit name;
-            spec = {
+            spec = vectorAgent.rollout // {
               selector.matchLabels = scope.selectorLabels;
               template = {
                 metadata.annotations."checksum/config" = self.configMap.out.contentHash;

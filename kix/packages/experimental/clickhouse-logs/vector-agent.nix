@@ -11,6 +11,17 @@
 # `mergeConfig`, the DaemonSet from `podSpec` plus its own mounts, and the
 # metrics Service that `healthCheck` reads through `self.root.out.metricsUrl`.
 #
+# Memory: Vector holds up to 1,000 lines for each thread between reading and
+# sending, and it counts lines and not bytes. So the package limits both
+# factors. `VECTOR_THREADS` follows the container's CPU limit. Of the labels and
+# annotations of the pod, its namespace, and its node, Vector attaches to each
+# line only those that the package uses or that `settings` names. On a node with
+# 400 labels, as KubeVirt sets them, all of them made a line of 180 bytes weigh
+# 40 kB, and without them it weighs 0.8 kB. A sink that sends the whole event
+# (`encoding.codec = "json"`) gets one of these fields when `settings` names it,
+# such as with
+# `sources.kubernetes_logs.pod_annotation_fields.pod_labels = ".kubernetes.pod_labels"`.
+#
 # Upgrades: Vector keeps its read positions under the hostPath data
 # directory: `kubernetes_logs/checkpoints.json` for pod log files, and in
 # loki-logs a journal cursor and the audit log's position. Upstream says
@@ -19,6 +30,13 @@
 # had written and shipped every line once, with none lost or repeated, and
 # 0.63.0 did the same with the positions 0.64.0 wrote. To go back, deploy
 # the previous package version.
+#
+# Limits: Vector gives no guarantee that each pod log line arrives exactly
+# once. The `kubernetes_logs` source does not wait until the backend has
+# confirmed a line (`can_acknowledge` in src/sources/kubernetes_logs/mod.rs).
+# An agent killed with lines in memory, such as for memory or when its stop
+# takes longer than the grace period, can lose some lines and send others
+# twice.
 
 { lib, kix }:
 let
@@ -54,6 +72,39 @@ let
     };
   };
 
+  # What Vector attaches to every line besides fields of fixed size, by the
+  # option of `kubernetes_logs` that holds the field's path (FieldsSpec in
+  # src/sources/kubernetes_logs/*_metadata_annotator.rs). None of them has an
+  # upper bound: KubeVirt alone puts hundreds of labels on a node.
+  attachedMaps = {
+    pod_annotation_fields = [
+      "pod_labels"
+      "pod_annotations"
+    ];
+    namespace_annotation_fields = [
+      "namespace_labels"
+      "namespace_annotations"
+    ];
+    node_annotation_fields = [ "node_labels" ];
+  };
+
+  # What a DaemonSet's `spec` needs so that a deploy notices an agent that dies
+  # soon after its start.
+  rollout = {
+    # Vector answers its readiness probe before it reads the first line. On a
+    # node with 2 GB of logs waiting, an agent with too little memory was
+    # killed 13 to 36 seconds after its start.
+    minReadySeconds = 45;
+    # Half of the nodes at a time, so an update takes at most two rounds and
+    # stays within the 5 minutes that `kix deploy` waits. A round is the old
+    # agent's stop, the new one's start, and `minReadySeconds`. More nodes at a
+    # time do not make the gap on any one node longer.
+    updateStrategy = {
+      type = "RollingUpdate";
+      rollingUpdate.maxUnavailable = "50%";
+    };
+  };
+
   # Vector's config sources (`vector --help`). The package's merged
   # `settings` is the only one, so locked paths cannot be overridden from a
   # second file.
@@ -66,6 +117,15 @@ let
     "--config-json"
     "--config-toml"
   ];
+
+  # One thread for each processor the container may use.
+  threadsFor =
+    resources:
+    let
+      cpu = resources.limits.cpu or null;
+    in
+    if cpu == null then 2 else lib.max 1 ((kix.parseQuantity "cpu" cpu + 999) / 1000);
+
   configEnvVars = [
     "VECTOR_CONFIG"
     "VECTOR_CONFIG_DIR"
@@ -82,6 +142,7 @@ in
     configDir
     configFile
     agentConfig
+    rollout
     ;
 
   options = {
@@ -92,13 +153,21 @@ in
     };
 
     resources = kix.options.resources {
+      description = ''
+        CPU and memory of the vector container. Each field keeps its default
+        until set, and null removes a default. Vector counts the lines it holds
+        and not their bytes, so its memory follows the length of the lines. With
+        one thread and a backlog of ordinary lines it used about 60 MiB. With a
+        backlog of only 250 kB lines and a slow backend it used 490 MiB. Raise
+        `limits.memory` when pods write lines of several MB.
+      '';
       requests = {
         cpu = "50m";
         memory = "96Mi";
       };
       limits = {
         cpu = "500m";
-        memory = "256Mi";
+        memory = "512Mi";
       };
     };
 
@@ -106,7 +175,9 @@ in
       description = ''
         Extra environment variables for the vector container, such as
         `VECTOR_LOG = "debug"`. A value is a string, a `fieldRef` source, or a
-        `kix.untrackedRef` secretKeyRef. The package sets
+        `kix.untrackedRef` secretKeyRef. `VECTOR_THREADS` defaults to
+        `resources.limits.cpu`, rounded up, or to 2 without that limit. Each
+        thread can hold 1,000 more lines in memory. The package sets
         `VECTOR_SELF_NODE_NAME` and refuses `VECTOR_CONFIG`,
         `VECTOR_CONFIG_DIR`, `VECTOR_CONFIG_YAML`, `VECTOR_CONFIG_JSON`, and
         `VECTOR_CONFIG_TOML`: put configuration in `settings`.
@@ -129,10 +200,35 @@ in
   };
 
   # `agentConfig` plus every pod's log files: the config every backend
-  # shares.
-  baseConfig = lib.recursiveUpdate agentConfig {
-    sources.kubernetes_logs.type = "kubernetes_logs";
-  };
+  # shares. Of `attachedMaps`, Vector attaches only those in `uses`, which the
+  # package reads, and those that `settings` names. An empty path leaves a
+  # field out.
+  baseConfig =
+    {
+      uses ? [ ],
+      settings,
+    }:
+    let
+      named = builtins.toJSON settings;
+      # `lib.hasInfix` overflows the stack on a long text.
+      isNamed = field: builtins.replaceStrings [ field ] [ "" ] named != named;
+      attached = field: builtins.elem field uses || isNamed field;
+    in
+    lib.recursiveUpdate agentConfig {
+      sources.kubernetes_logs = {
+        type = "kubernetes_logs";
+        # How often Vector looks for new files and saves its read positions
+        # (run in lib/file-source/src/file_server.rs). Upstream's 60 seconds
+        # also delay the first line after a start, because Vector knows no pod
+        # yet when it looks for the first time. A shorter interval makes it
+        # more likely that an agent killed in a backlog loses lines: it saves
+        # the position of a line before the line has left its memory.
+        glob_minimum_cooldown_ms = 10000;
+      }
+      // lib.mapAttrs (
+        _: fields: lib.genAttrs (builtins.filter (field: !attached field) fields) (_: "")
+      ) attachedMaps;
+    };
 
   # `base` (the package's config, built on `baseConfig`) with the instance's
   # `settings` merged over it. `sink` is the component id of the package's
@@ -216,6 +312,11 @@ in
           env = kix.mkEnvVars (
             kix.mergeEnv {
               inherit scope;
+              # Without it, Vector starts a thread for each processor of the
+              # node, whatever the container's limit is, and it keeps up to
+              # 1,000 lines in memory for each thread (build_runtime in
+              # src/app.rs).
+              defaults.VECTOR_THREADS = toString (threadsFor config.resources);
               owned = [
                 {
                   vars.VECTOR_SELF_NODE_NAME.valueFrom.fieldRef.fieldPath = "spec.nodeName";
