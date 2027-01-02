@@ -18,6 +18,7 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
 use serde::Deserialize;
@@ -273,14 +274,18 @@ impl Placeholder {
     }
 }
 
-/// Return the placeholders that `stderr`, the error output of a failed
-/// evaluation, names and that have no output yet, fetches before renders.
-/// An empty list means the evaluation failed for another reason.
+/// Return the placeholders that `stderr`, the error output of an evaluation
+/// that began at `started`, names and that it found without an output,
+/// fetches before renders. An empty list means the evaluation failed for
+/// another reason.
+///
+/// A placeholder whose output another Kix process made since `started` is
+/// in the list, because this evaluation may have stopped at it.
 ///
 /// This reads no wording from the error. Every store path in it is a
 /// candidate, and only a derivation of system [`PLACEHOLDER_SYSTEM`]
 /// counts.
-pub fn pending(stderr: &str) -> Result<Vec<Placeholder>, HelmError> {
+pub fn pending(stderr: &str, started: SystemTime) -> Result<Vec<Placeholder>, HelmError> {
     let (mut queue, outputs): (Vec<PathBuf>, Vec<PathBuf>) = store_paths(stderr)
         .into_iter()
         .partition(|p| p.as_os_str().to_string_lossy().ends_with(".drv"));
@@ -300,10 +305,10 @@ pub fn pending(stderr: &str) -> Result<Vec<Placeholder>, HelmError> {
         queue.extend(drv.input_drvs.iter().cloned());
         found.push(placeholder(&drv_path, drv)?);
     }
-    let invalid = invalid_paths(found.iter().map(|p| p.out.as_path()))?;
+    let absent = absent_paths(found.iter().map(|p| p.out.as_path()))?;
     let mut pending: Vec<Placeholder> = found
         .into_iter()
-        .filter(|p| invalid.contains(&p.out))
+        .filter(|p| absent.contains(&p.out) || made_since(&real_path(&p.out), started))
         .collect();
     pending.sort_by_key(|p| (matches!(p.job, Job::Render(_)), p.out.clone()));
     Ok(pending)
@@ -404,8 +409,20 @@ fn placeholder(drv_path: &Path, drv: Derivation) -> Result<Placeholder, HelmErro
     })
 }
 
-/// Return the paths among `paths` that are not valid in the store.
-fn invalid_paths<'a>(
+/// Return whether the file `disk` came to its place at `started` or later.
+fn made_since(disk: &Path, started: SystemTime) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+
+    // Every store file has the same modification time.
+    std::fs::symlink_metadata(disk).is_ok_and(|m| {
+        let changed = Duration::new(m.ctime() as u64, m.ctime_nsec() as u32);
+        SystemTime::UNIX_EPOCH + changed >= started
+    })
+}
+
+/// Return the paths among `paths` that are not valid in the store, or are
+/// valid but have lost their file.
+fn absent_paths<'a>(
     paths: impl Iterator<Item = &'a Path>,
 ) -> Result<std::collections::HashSet<PathBuf>, HelmError> {
     let paths: Vec<&Path> = paths.collect();
@@ -420,6 +437,12 @@ fn invalid_paths<'a>(
     Ok(String::from_utf8_lossy(&out)
         .lines()
         .map(|l| PathBuf::from(l.trim()))
+        .chain(
+            paths
+                .into_iter()
+                .filter(|p| std::fs::symlink_metadata(real_path(p)).is_err())
+                .map(Path::to_path_buf),
+        )
         .collect())
 }
 
@@ -452,7 +475,7 @@ pub fn unshipped(pending: &[Placeholder]) -> Result<Option<(String, Vec<String>)
 /// Fetch or render `placeholder` and put its output into the store.
 pub fn realise(placeholder: &Placeholder) -> Result<(), HelmError> {
     let _lock = lock(&placeholder.out)?;
-    if invalid_paths(std::iter::once(placeholder.out.as_path()))?.is_empty() {
+    if absent_paths(std::iter::once(placeholder.out.as_path()))?.is_empty() {
         return Ok(());
     }
     match &placeholder.job {
@@ -639,26 +662,88 @@ fn fetch(spec: &FetchSpec, algo: &str, hash_hex: &str, out: &Path) -> Result<(),
 /// Write `contents` as the store path `out`, the output of `deriver`, and
 /// register it as valid with its NAR hash.
 fn register(out: &Path, deriver: &Path, contents: &[u8]) -> Result<(), HelmError> {
+    place(&real_path(out), contents, || {
+        load_db(out, deriver, contents)
+    })?;
+    tracing::info!(path = %out.display(), "rendered Helm chart");
+    Ok(())
+}
+
+/// Write `contents` to the store file `disk`, then run `register`, which
+/// makes the path valid. Nix leaves the file alone in between.
+fn place(
+    disk: &Path,
+    contents: &[u8],
+    register: impl FnOnce() -> Result<(), HelmError>,
+) -> Result<(), HelmError> {
     use std::os::unix::fs::PermissionsExt as _;
 
-    let disk = real_path(out);
     let io = |path: &Path| {
         let path = path.to_path_buf();
         move |source| HelmError::Io { path, source }
     };
+    let _lock = NixLock::take(disk).map_err(io(disk))?;
     // A file left by a run that stopped before registering it.
-    if std::fs::symlink_metadata(&disk).is_ok() {
-        std::fs::remove_file(&disk).map_err(io(&disk))?;
+    if std::fs::symlink_metadata(disk).is_ok() {
+        std::fs::remove_file(disk).map_err(io(disk))?;
     }
-    let tmp = disk.with_file_name(format!(".{}.kix-{}", store_name(out), std::process::id()));
+    let tmp = disk.with_file_name(format!(".{}.kix-{}", store_name(disk), std::process::id()));
     std::fs::write(&tmp, contents).map_err(io(&tmp))?;
     let file = std::fs::File::open(&tmp).map_err(io(&tmp))?;
     // The metadata Nix gives every store file.
-    file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1))
+    file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1))
         .map_err(io(&tmp))?;
     std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o444)).map_err(io(&tmp))?;
-    std::fs::rename(&tmp, &disk).map_err(io(&disk))?;
+    std::fs::rename(&tmp, disk).map_err(io(disk))?;
+    register()
+}
 
+/// The lock Nix takes on a store path before it builds it: the file
+/// `<path>.lock` beside the path.
+///
+/// Once Nix has the lock, it deletes an output that exists and is not
+/// registered. It does so for a placeholder too, and only then finds that it
+/// cannot build it. `nix-store --add-fixed` takes this lock itself, so a
+/// caller must not hold it then.
+struct NixLock {
+    file: std::fs::File,
+    path: PathBuf,
+}
+
+impl NixLock {
+    fn take(disk: &Path) -> std::io::Result<Self> {
+        let mut path = disk.as_os_str().to_owned();
+        path.push(".lock");
+        let path = PathBuf::from(path);
+        loop {
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&path)?;
+            file.lock()?;
+            // The last holder deletes the file and then writes to it. Whoever
+            // waited for that file has to take the lock on a new one.
+            if file.metadata()?.len() == 0 {
+                return Ok(Self { file, path });
+            }
+        }
+    }
+}
+
+impl Drop for NixLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+        let _ = self.file.write_all(b"d");
+    }
+}
+
+/// Register `out`, whose file holds `contents`, as a valid store path.
+fn load_db(out: &Path, deriver: &Path, contents: &[u8]) -> Result<(), HelmError> {
+    let io = |source| HelmError::Io {
+        path: out.to_path_buf(),
+        source,
+    };
     let nar = nar_of_file(contents);
     let registration = format!(
         "{}\nsha256:{}\n{}\n{}\n0\n",
@@ -684,8 +769,8 @@ fn register(out: &Path, deriver: &Path, contents: &[u8]) -> Result<(), HelmError
         .take()
         .expect("stdin is piped")
         .write_all(registration.as_bytes())
-        .map_err(io(out))?;
-    let result = child.wait_with_output().map_err(io(out))?;
+        .map_err(io)?;
+    let result = child.wait_with_output().map_err(io)?;
     if !result.status.success() {
         return Err(NixCommandError {
             command: "nix-store --load-db".into(),
@@ -696,7 +781,6 @@ fn register(out: &Path, deriver: &Path, contents: &[u8]) -> Result<(), HelmError
         }
         .into());
     }
-    tracing::info!(path = %out.display(), "rendered Helm chart");
     Ok(())
 }
 
@@ -838,6 +922,66 @@ mod tests {
                 "/nix/store/zpabqz317wmlqihflawkmbklavail6i3-x"
             )]
         );
+    }
+
+    /// Nix deletes an unregistered output once it has the path's lock.
+    #[test]
+    fn nix_cannot_lock_a_render_before_it_is_registered() {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = dir.path().join("aaaa-helm-render-x.json");
+        let lock = dir.path().join("aaaa-helm-render-x.json.lock");
+        let mut registered = false;
+        place(&disk, b"{}", || {
+            assert_eq!(std::fs::read(&disk).unwrap(), b"{}");
+            let nix = std::fs::File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&lock)
+                .unwrap();
+            assert!(matches!(
+                nix.try_lock(),
+                Err(std::fs::TryLockError::WouldBlock)
+            ));
+            registered = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(registered);
+        assert!(disk.exists());
+        assert!(!lock.exists());
+    }
+
+    /// An evaluation that stopped at a render must run again when another
+    /// process made the render in the meantime.
+    #[test]
+    fn a_render_counts_as_new_only_to_an_evaluation_that_began_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = dir.path().join("aaaa-helm-render-x.json");
+        let before = SystemTime::now() - Duration::from_secs(1);
+        assert!(!made_since(&disk, before));
+        place(&disk, b"{}", || Ok(())).unwrap();
+        assert!(made_since(&disk, before));
+        assert!(!made_since(
+            &disk,
+            SystemTime::now() + Duration::from_secs(1)
+        ));
+    }
+
+    #[test]
+    fn a_lock_file_that_nix_deleted_is_not_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = dir.path().join("aaaa-helm-render-x.json");
+        let nix = NixLock::take(&disk).unwrap();
+        std::thread::scope(|threads| {
+            let waiting = threads.spawn(|| NixLock::take(&disk).unwrap());
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!waiting.is_finished());
+            drop(nix);
+            let held = waiting.join().unwrap();
+            assert!(held.path.exists());
+            assert_eq!(held.file.metadata().unwrap().len(), 0);
+        });
     }
 
     /// `nix-store --dump` of a file holding "hello" is 120 bytes with this
