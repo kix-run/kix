@@ -208,6 +208,8 @@ in
           zone = 2;
         };
         selector.matchLabels = c.componentLabels "api-rest";
+        # `kubectl mayastor` finds the Service and its pod by this label.
+        template.metadata.labels.app = "api-rest";
         template.spec = placement // {
           serviceAccount = self.apiRestServiceAccount;
           automountServiceAccountToken = false;
@@ -270,7 +272,6 @@ in
     self.apiRest
     |> kix.service.fromWorkload {
       name = "${name}-api-rest";
-      # `kubectl mayastor` finds the REST API by the label `app=api-rest`.
       labels = c.componentLabels "api-rest" // {
         app = "api-rest";
       };
