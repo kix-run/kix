@@ -129,7 +129,7 @@
 }:
 
 let
-  release = "9.1.2";
+  release = "9.1.3";
   name = scope.instanceName;
   ns = scope.namespaceName;
 
@@ -199,6 +199,15 @@ in
     version = release;
     description = "Rocket.Chat, a team chat server, with its data in MongoDB";
     owner = "app-team";
+    # Rocket.Chat's guide "Deploy with Kubernetes" asks for a Kubernetes
+    # version that the Kubernetes project currently supports. These were 1.35
+    # to 1.38 in January 2027. Nothing is known to fail outside that range, so
+    # Kix only warns. Move `supported` with `release`.
+    k8s.supported = {
+      minVersion = "1.35";
+      maxVersion = "1.38";
+      source = "Rocket.Chat's guide \"Deploy with Kubernetes\", which asks for a currently supported Kubernetes version";
+    };
     warnings.usageReportsOff.description = "Usage reports are off and env sets no licence. Without one, Rocket.Chat stops people sending messages";
     availability = {
       max = "none";
@@ -278,7 +287,7 @@ in
     image = kix.options.image {
       repository = "docker.io/rocketchat/rocket.chat";
       tag = release;
-      digest = "sha256:1c6164e0587097b6942d4f4aae32150775cfa18d1b2508e24b195fca08a9cc4b";
+      digest = "sha256:3026b78567d4795a9f61e422b632e3b35e671813cd35aa6264b56f66590670cf";
     };
     # Node.js sizes its heap from the memory limit.
     resources = kix.options.resources {

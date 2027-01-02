@@ -154,6 +154,13 @@
 #
 # n8n 3.7.7 adds no migrations to 3.7.6. In our test, 3.7.6 started again on the
 # database that 3.7.7 had used, and ran a workflow that 3.7.7 had saved.
+#
+# n8n 3.7.8 adds no migrations to 3.7.7, and its task-runner sidecar moves from
+# Python 3.13 to 3.15. In our test, 3.7.7 started again on the
+# database that 3.7.8 had used, and ran a workflow with a Python Code node that
+# 3.7.8 had saved. Python 3.14 and 3.15 removed functions that a Python Code
+# node may use, and a runners image with extra Python packages must be built
+# again from `n8nio/runners:3.7.8`.
 
 {
   scope,
@@ -163,7 +170,7 @@
 }:
 
 let
-  release = "3.7.7";
+  release = "3.7.8";
 
   name = scope.instanceName;
 
@@ -281,7 +288,7 @@ in
     image = kix.options.image {
       repository = "docker.io/n8nio/n8n";
       tag = release;
-      digest = "sha256:c4fbd417238ab9a44c29ef191a1ff09334db120ab5c3315db6983f274a6427c9";
+      digest = "sha256:17c429f174cac6406a9a6167323bbe1e27716df09cab6e170cfba20384d2ebce";
       description = "The n8n image, for the main instance, the workers, and the init container that writes the task-runner token.";
     };
 
@@ -338,7 +345,7 @@ in
       image = kix.options.image {
         repository = "docker.io/n8nio/runners";
         tag = release;
-        digest = "sha256:ed06083936e777846b429940f9a4d4dbec0d403acac89f8089795c671f882848";
+        digest = "sha256:8e7d426c1de67674d91c4c27edd6e033c5f7fa4ad94ee654ef69c83654084093";
         tagText = "config.image.tag";
         description = "The task-runner sidecar image. Its version must match the n8n image's, so its tag follows `image.tag`.";
       };
