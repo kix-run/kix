@@ -133,7 +133,7 @@
 }:
 
 let
-  release = "0.66.3";
+  release = "0.66.4";
   name = scope.instanceName;
 
   # The first start creates Metabase's schema. A pod killed during a
@@ -163,7 +163,7 @@ in
     image = kix.options.image {
       repository = "docker.io/metabase/metabase";
       tag = "v${release}";
-      digest = "sha256:cc45c3508f7d15b4cddcb5e23350d696ab58241a43fcecd9f19beb32465fcb2a";
+      digest = "sha256:391b369d5deae3871893e5322dade8ec44d35e564beb0f7fd35ad11fa3590e65";
     };
     # A memory limit also sizes the heap (see JAVA_OPTS).
     resources = kix.options.resources {
@@ -293,7 +293,7 @@ in
             inherit name;
             # Metabase compares the major version of its database with its
             # own, which is the second number of the tag, such as 66 in
-            # v0.66.3.
+            # v0.66.4.
             dataVersion = kix.image.minorVersion config.image;
             spec = {
               replicas = kix.availability.pick availability {
