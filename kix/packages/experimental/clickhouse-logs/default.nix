@@ -142,7 +142,8 @@ in
         `sinks.clickhouse.table` (the table this package creates), and
         `secret.credentials` (the mounted password); setting one, or
         replacing a key above it, fails evaluation.
-      '';
+
+        ${vectorAgent.killNote}'';
     };
 
     metrics = kix.options.monitor;
