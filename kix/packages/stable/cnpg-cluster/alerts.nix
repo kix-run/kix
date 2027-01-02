@@ -36,6 +36,16 @@ let
       toString (walVolumeBytes / 2)
     else
       "on (namespace, job, pod) group_left () (${toString walVolumeBytes} - sum by (namespace, job, pod) (cnpg_pg_database_size_bytes{${sel}})) / 2";
+  walKeep =
+    (import ./wal-keep.nix {
+      inherit
+        config
+        scope
+        lib
+        kix
+        ;
+    }).bytes;
+  walSegment = (config.extraSpec.bootstrap.initdb.walSegmentSize or 16) * 1024 * 1024;
   backupAge =
     if config.metrics.maxBackupAge != null then
       config.metrics.maxBackupAge
@@ -165,6 +175,14 @@ kix.alerts {
       severity = "warning";
       summary = "A CloudNativePG primary has WAL waiting and archives none.";
       description = "{{ $value }} WAL segments of primary {{ $labels.pod }} in ${cluster} wait to be archived, and none has been archived for ${archiveAge} (metrics.maxArchiveAge). No attempt has failed, so the archiver may hang. A restore reaches only the last archived segment, and the waiting ones fill the volume. Check the plugin-barman-cloud container's log in that pod and the ObjectStore ${name}-backup.";
+    };
+    # Archiving that is only too slow is neither failing nor stalled.
+    CNPGWALArchiveBehind = {
+      expr = ''max by (namespace, job, pod) (cnpg_collector_pg_wal_archive_status{${sel},value="ready"}) * ${toString walSegment} > ${toString (walKeep / 2)} and on (namespace, job, pod) cnpg_pg_replication_in_recovery{${sel}} == 0'';
+      "for" = "5m";
+      severity = "warning";
+      summary = "A CloudNativePG primary writes WAL faster than it archives it.";
+      description = "{{ $value | humanize1024 }}B of WAL on primary {{ $labels.pod }} of ${cluster} waits to be archived, over half of the WAL that an instance keeps for a standby (walKeepSize). If the primary's node is lost now, a restore does not have that WAL, and a standby that is further behind may not find it either. Check how fast the object storage takes the plugin-barman-cloud container's uploads, and what writes so much.";
     };
     CNPGBackupMissing = {
       expr = "time() - max by (namespace, job) (${backupTs} > 0) > ${toString (kix.durations.toSeconds backupAge)}";

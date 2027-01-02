@@ -386,6 +386,13 @@
     '';
   };
 
+  walKeepSize = lib.mkOption {
+    type = lib.types.nullOr kix.types.quantity;
+    default = null;
+    example = "2Gi";
+    description = "WAL that each instance keeps for a standby (PostgreSQL's `wal_keep_size`). After a failover, a standby that is behind needs the WAL that the lost primary had not archived yet, and gets it from the new primary if that still has it. `null` derives it, with two or more `instances` and a `backup`: a tenth of the volume that holds the WAL, at least `512Mi` and at most `4Gi`. Otherwise the operator's default of `512MB` stays. Changing it restarts nothing. CloudNativePG refuses it together with a new PostgreSQL image (`Can't change image name and configuration at the same time`): set `512Mi` for the deploy that brings the image, and remove it for the next one.";
+  };
+
   extraSpec = lib.mkOption {
     type = lib.types.attrsOf lib.types.anything;
     default = { };
