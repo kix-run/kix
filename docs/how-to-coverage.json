@@ -139,7 +139,8 @@
       "status": "implemented",
       "snippets": [
         "fluxTakeover"
-      ]
+      ],
+      "unverifiedNixBlocks": 2
     },
     {
       "page": "adopt-existing-resources/take-ownership-of-helm-managed-resources",

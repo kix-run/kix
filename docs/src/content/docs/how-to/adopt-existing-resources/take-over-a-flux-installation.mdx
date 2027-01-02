@@ -158,7 +158,10 @@ rights and stop working. Delete them afterwards.
      ]}
    />
 
-5. Delete the chart's three network policies:
+5. If the cluster sets `networkPolicy.enable = true`, open the way to your
+   sources first. See [Open the way to your sources](#open-the-way-to-your-sources).
+
+6. Delete the chart's three network policies:
 
    <Command
      commands={[
@@ -169,13 +172,90 @@ rights and stop working. Delete them afterwards.
    `allow-egress` lets every pod in the namespace reach every address. While it
    exists, network policies that Kix writes for these pods restrict nothing.
 
-6. Delete what else the chart made and Kix does not use, if you had turned it on:
+7. Delete what else the chart made and Kix does not use, if you had turned it on:
    the PodMonitor (`prometheus.podMonitor.create`), the Ingress
    `webhook-receiver`, and the ClusterRoleBinding
    `cluster-reconciler-impersonator` (`multitenancy.privileged: false`). Keep
    the ClusterRole of that name, because Kix uses it.
 
 Leave out `--force-conflicts` from now on.
+
+## Open the way to your sources
+
+When Kix writes network policies, the package lets Flux reach addresses outside
+the cluster on ports 443 and 22. Kix also opens the way to a server in the
+cluster when the build contains the Flux object that names it. After a takeover,
+your Flux objects are in Git and not in the build. As soon as `allow-egress` is
+gone, Flux can no longer reach:
+
+- a Git server, registry, or chart repository inside the cluster
+- a server outside the cluster on another port
+- the API server of another cluster that a `spec.kubeConfig` names, often on port
+  6443
+
+List where your Flux objects lead:
+
+<Command
+  commands={[
+    "kubectl get gitrepositories,helmrepositories,ocirepositories,buckets,providers,kustomizations,helmreleases -A -o custom-columns='KIND:.kind,NAMESPACE:.metadata.namespace,NAME:.metadata.name,URL:.spec.url,ENDPOINT:.spec.endpoint,ADDRESS:.spec.address,KUBECONFIG:.spec.kubeConfig.secretRef.name'",
+  ]}
+/>
+
+If you use the image controllers, look at `spec.image` of your ImageRepository
+objects too. A Provider can also take its address from a Secret.
+
+Add a `networkPolicy.platformIntents` entry for each address that Kix does not
+open. This one lets source-controller reach a chart repository in the namespace
+`charts` and a Git server outside the cluster on port 8443:
+
+```nix
+networkPolicy.platformIntents.flux-sources = {
+  namespace = "flux-system";
+  podSelector.app = "source-controller";
+  egress = [
+    {
+      to = "pods";
+      namespace = "charts";
+      ports = [ { port = 8080; protocol = "TCP"; } ];
+    }
+    {
+      to = "world";
+      ports = [ { port = 8443; protocol = "TCP"; } ];
+    }
+  ];
+};
+```
+
+For a server in the cluster, use the port that its pods listen on, which can
+differ from the Service's port in the URL. If Kix writes network policies in the
+server's namespace too, let Flux in there:
+
+```nix
+networkPolicy.platformIntents.charts-from-flux = {
+  namespace = "charts";
+  podSelector.app = "charts";
+  ingress = [ { from = "all-pods"; ports = [ { port = 8080; protocol = "TCP"; } ]; } ];
+};
+```
+
+Choose `podSelector.app` by what connects:
+
+| Address | `podSelector.app` |
+| --- | --- |
+| Git repository, Helm repository, OCI repository, or bucket | `source-controller` |
+| Git repository that an ImageUpdateAutomation pushes to | `image-automation-controller` as well |
+| ImageRepository | `image-reflector-controller` |
+| Provider | `notification-controller` |
+| `kubeConfig` of a Kustomization or HelmRelease | `kustomize-controller` or `helm-controller` |
+
+Deploy the entries before you delete `allow-egress`. Afterwards, ask Flux to
+fetch each of these sources again, because it otherwise notices only at the next
+interval:
+
+<Command commands={["flux reconcile source helm <name> --namespace <namespace>"]} />
+
+A source that Flux cannot reach fails with `context deadline exceeded`. Then
+compare its address, and the port of the server's pods, with the entry.
 
 ## Go back
 
