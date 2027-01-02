@@ -129,7 +129,7 @@
 }:
 
 let
-  release = "9.1.2";
+  release = "9.1.3";
   name = scope.instanceName;
   ns = scope.namespaceName;
 
@@ -278,7 +278,7 @@ in
     image = kix.options.image {
       repository = "docker.io/rocketchat/rocket.chat";
       tag = release;
-      digest = "sha256:1c6164e0587097b6942d4f4aae32150775cfa18d1b2508e24b195fca08a9cc4b";
+      digest = "sha256:3026b78567d4795a9f61e422b632e3b35e671813cd35aa6264b56f66590670cf";
     };
     # Node.js sizes its heap from the memory limit.
     resources = kix.options.resources {
