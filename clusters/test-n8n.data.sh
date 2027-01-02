@@ -7,11 +7,13 @@
 #
 # `write` creates the owner account, a header credential, and a published
 # workflow that carry the label, and runs the workflow once. The workflow is a
-# webhook that asks for the header, followed by a Code node.
+# webhook that asks for the header, followed by a JavaScript and a Python Code
+# node.
 #
 # `read` logs in, compares the stored workflow, and looks for the result of
 # that first run. It then calls the webhook again. n8n answers only when it can
-# decrypt the credential, and when a worker and its task runner run the code.
+# decrypt the credential, and when a worker and both its task runners run the
+# code.
 set -euo pipefail
 
 case "${1:-} ${2:+label}" in
@@ -32,6 +34,7 @@ const name = `upgrade-${label}`;
 const secret = `header-value-${label}`;
 const code =
   `return [{ json: { label: '${label}', echo: $input.first().json.body.text, sum: [1, 2, 3].reduce((a, b) => a + b) } }];`;
+const pythonCode = 'return [{"json": {**_items[0]["json"], "squares": sum(n * n for n in range(4))}}]';
 
 let cookie = '';
 async function call(method, path, body) {
@@ -63,8 +66,8 @@ async function runWorkflow(text) {
   const res = await hook(secret, text);
   const answer = await res.text();
   check(
-    res.ok && answer.includes(`"label":"${label}"`) && answer.includes(`"echo":"${text}"`) && answer.includes('"sum":6'),
-    `the webhook ran the Code node: ${res.status} ${answer.slice(0, 200)}`,
+    res.ok && answer.includes(`"label":"${label}"`) && answer.includes(`"echo":"${text}"`) && answer.includes('"sum":6') && answer.includes('"squares":14'),
+    `the webhook ran the JavaScript and Python Code nodes: ${res.status} ${answer.slice(0, 200)}`,
   );
 }
 
@@ -109,8 +112,19 @@ async function write() {
           position: [220, 0],
           parameters: { jsCode: code },
         },
+        {
+          id: `${name}-python`,
+          name: 'Python',
+          type: 'n8n-nodes-base.code',
+          typeVersion: 2,
+          position: [440, 0],
+          parameters: { language: 'pythonNative', pythonCode },
+        },
       ],
-      connections: { Webhook: { main: [[{ node: 'Code', type: 'main', index: 0 }]] } },
+      connections: {
+        Webhook: { main: [[{ node: 'Code', type: 'main', index: 0 }]] },
+        Code: { main: [[{ node: 'Python', type: 'main', index: 0 }]] },
+      },
       settings: { saveDataSuccessExecution: 'all' },
     });
     await call('POST', `/rest/workflows/${workflow.id}/activate`, { versionId: workflow.versionId });
@@ -130,7 +144,11 @@ async function read() {
   const found = await findWorkflow();
   check(found, 'the workflow exists');
   const workflow = await call('GET', `/rest/workflows/${found.id}`);
-  check(workflow.nodes.find((n) => n.name === 'Code')?.parameters.jsCode === code, 'the workflow is unchanged');
+  const parameters = (node) => workflow.nodes.find((n) => n.name === node)?.parameters;
+  check(
+    parameters('Code')?.jsCode === code && parameters('Python')?.pythonCode === pythonCode,
+    'the workflow is unchanged',
+  );
   const filter = encodeURIComponent(JSON.stringify({ workflowId: found.id }));
   const list = await call('GET', `/rest/executions?limit=100&filter=${filter}`);
   const first = list.results.reduce((a, b) => (Number(a.id) < Number(b.id) ? a : b));
