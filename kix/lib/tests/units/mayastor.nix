@@ -155,7 +155,14 @@ in
     let
       service = byName "mayastor-api-rest" (ofKind "Service" (ms (clusterWith { })));
     in
-    (service.metadata.labels.app == "api-rest" && (builtins.head service.spec.ports).name == "http")
+    (
+      service.metadata.labels.app == "api-rest"
+      &&
+        map (p: p.name) service.spec.ports == [
+          "http"
+          "https"
+        ]
+    )
     || throw "service: ${builtins.toJSON service}";
 
   # The plain instance: etcd on the imported class, the headless Service

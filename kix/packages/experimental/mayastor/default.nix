@@ -142,6 +142,7 @@ in
             entities = [ "cluster" ];
             ports = tcp [
               2379
+              8080
               8081
               50051
               50052

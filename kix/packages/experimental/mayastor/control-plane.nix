@@ -215,8 +215,8 @@ in
               name = "api-rest";
               image = kix.image.ref config.apiRest.image;
               imagePullPolicy = config.apiRest.image.pullPolicy;
-              # --dummy-certificates serves the HTTPS listener (8080), which
-              # the package does not expose, with built-in certificates.
+              # --dummy-certificates gives the HTTPS listener (8080) the
+              # certificates that are built into api-rest.
               args = c.args {
                 option = "apiRest.extraArgs";
                 args = [
@@ -231,7 +231,7 @@ in
                   {
                     flags = [ "--dummy-certificates" ];
                     names = [ "-d" ];
-                    reason = "api-rest serves HTTP on port 8081 only, so its unused HTTPS listener on port 8080 uses built-in dummy certificates.";
+                    reason = "the HTTPS listener on port 8080, which `kubectl mayastor` connects to, uses api-rest's built-in certificates.";
                   }
                   {
                     flags = [ "--core-grpc=${ep.coreGrpc}" ];
@@ -248,7 +248,12 @@ in
                 option = "apiRest.env";
                 defaults.RUST_LOG = "info";
               } config.apiRest.env;
-              ports = [ (kix.port "http" 8081) ];
+              # Programs in the cluster use `http`. `kubectl mayastor` 2.12 looks
+              # for a Service port named `https` and stops without one.
+              ports = [
+                (kix.port "http" 8081)
+                (kix.port "https" 8080)
+              ];
               readinessProbe = probe "/ready" 20;
               livenessProbe = probe "/live" 30;
               resources = config.apiRest.resources;
