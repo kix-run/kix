@@ -12,6 +12,8 @@ change, so a second run changes nothing:
 4. On an instance whose key may write, replace the bucket's lifecycle rules
    with the ones asked for, none included, when they differ, and read them
    back. A read-only instance gets null and leaves them alone.
+5. Set the largest total size of the bucket's objects, when one is asked
+   for. With null, whatever quota the bucket has stays.
 """
 
 import json
@@ -30,6 +32,7 @@ KEY_SECRET = os.environ["SECRET_ACCESS_KEY"]
 KEY_NAME = os.environ["KEY_NAME"]
 PERMISSIONS = json.loads(os.environ["PERMISSIONS"])
 LIFECYCLE = json.loads(os.environ["LIFECYCLE_RULES"])
+MAX_SIZE = json.loads(os.environ["MAX_SIZE"])
 
 
 def call(method, path, body=None, query=None):
@@ -168,6 +171,31 @@ def ensure_lifecycle(bucket_id):
         )
 
 
+def quotas_of(bucket_id):
+    info = call("GET", "/v2/GetBucketInfo", query={"id": bucket_id})
+    return info.get("quotas") or {}
+
+
+def ensure_max_size(bucket_id):
+    if MAX_SIZE is None:
+        return
+    quotas = quotas_of(bucket_id)
+    if quotas.get("maxSize") == MAX_SIZE:
+        print(f"the quota of {BUCKET} already matches", flush=True)
+        return
+    print(f"limiting {BUCKET} to {MAX_SIZE} bytes", flush=True)
+    # Garage replaces both quotas, so send the object count it has.
+    call(
+        "POST",
+        "/v2/UpdateBucket",
+        {"quotas": {"maxSize": MAX_SIZE, "maxObjects": quotas.get("maxObjects")}},
+        query={"id": bucket_id},
+    )
+    stored = quotas_of(bucket_id).get("maxSize")
+    if stored != MAX_SIZE:
+        fail(f"Garage stored a quota of {stored} bytes, not {MAX_SIZE}")
+
+
 def main():
     try:
         wait_for_admin_api()
@@ -175,6 +203,7 @@ def main():
         ensure_key()
         ensure_permissions(bucket["id"])
         ensure_lifecycle(bucket["id"])
+        ensure_max_size(bucket["id"])
     except urllib.error.HTTPError as e:
         fail(f"{e.url} answered {e.code}: {e.read().decode(errors='replace')}")
     print(f"bucket {BUCKET} is ready for key {KEY_ID}", flush=True)

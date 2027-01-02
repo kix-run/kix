@@ -567,4 +567,25 @@ in
       })
     )
     || throw "garage-bucket shared: ${builtins.toJSON readerJob}";
+
+  # `maxSize` reaches the Job in bytes, and null by default. An instance that
+  # only reads may not set it.
+  garage-bucket-max-size =
+    let
+      maxSizeOf =
+        config:
+        (jobEnv "media-apps-bucket" (
+          manifests (withBuckets {
+            inherit config;
+          })
+        )).MAX_SIZE.value;
+    in
+    maxSizeOf { maxSize = "1Gi"; } == "1073741824"
+    && maxSizeOf { } == "null"
+    && evalFails (withBuckets {
+      config = {
+        maxSize = "1Gi";
+        permissions.write = false;
+      };
+    });
 }
