@@ -91,7 +91,17 @@
 # table, saved questions, a dashboard, the SMTP settings, and a metric's
 # edited dimensions. A plain deploy of 0.66.1 then went back to it and ran
 # the questions saved on both versions, but the metric whose dimensions were
-# edited on 0.66.3 showed its default dimensions. Metabase 0.63.19 refuses a
+# edited on 0.66.3 showed its default dimensions. Metabase 0.66.4 rewrites
+# three of the migrations of 0.66. It started on the database 0.66.3 left and
+# kept a PostgreSQL data source, questions, a model, a metric, a dashboard,
+# and an uploaded table. A plain deploy of 0.66.3 then went back to it and
+# ran the questions saved on both versions. When 0.66.4 is the first 0.66
+# release to migrate a database, 0.66.3 refuses that database ("3 changesets
+# check sum"). To go back to 0.66.3 then, scale the Deployment to zero and
+# clear the checksums in the application database, as the rollback of
+# upstream's changeset rk5w2n does: `UPDATE databasechangelog SET md5sum =
+# NULL WHERE id IN ('ge00l6', 'l3sz1n', 'ks9hno')`. Metabase 0.66.3 then
+# started on such a database. Metabase 0.63.19 refuses a
 # database that 0.65 migrated ("Downgrade detected") and never becomes
 # ready. To go back to an older major version, scale the Deployment to
 # zero, run the newer image once with the single argument `migrate down`
