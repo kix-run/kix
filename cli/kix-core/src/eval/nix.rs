@@ -401,11 +401,12 @@ pub fn eval_with_helm(
     }
     let mut realised = std::collections::HashSet::new();
     for _ in 0..MAX_EVALUATIONS {
+        let started = std::time::SystemTime::now();
         let error = match eval_raw(flake_path, args, input_overrides, status_fn)? {
             Ok(stdout) => return Ok(stdout),
             Err(error) => error,
         };
-        let pending = super::helm::pending(&error.stderr)?;
+        let pending = super::helm::pending(&error.stderr, started)?;
         if pending.is_empty() {
             return Err(failed_evaluation(error, flake_path));
         }
