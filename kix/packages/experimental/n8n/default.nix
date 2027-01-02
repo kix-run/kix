@@ -156,7 +156,11 @@
 # database that 3.7.7 had used, and ran a workflow that 3.7.7 had saved.
 #
 # n8n 3.7.8 adds no migrations to 3.7.7, and its task-runner sidecar moves from
-# Python 3.13 to 3.15. PLACEHOLDER
+# Python 3.13 to 3.15. In our test, 3.7.7 started again on the
+# database that 3.7.8 had used, and ran a workflow with a Python Code node that
+# 3.7.8 had saved. Python 3.14 and 3.15 removed functions that a Python Code
+# node may use, and a runners image with extra Python packages must be built
+# again from `n8nio/runners:3.7.8`.
 
 {
   scope,
