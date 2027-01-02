@@ -927,6 +927,23 @@ in
       };
     };
 
+    affinity = lib.mkOption {
+      type = lib.types.attrsOf lib.types.anything;
+      default = { };
+      example = {
+        podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution = [
+          {
+            topologyKey = "kubernetes.io/hostname";
+            labelSelector.matchLabels = {
+              "vcluster.loft.sh/managed-by" = "env-a";
+              app = "database";
+            };
+          }
+        ];
+      };
+      description = "Kubernetes `affinity` for the control-plane pods, on the host cluster. The pods of the virtual cluster run on the host with the labels they have inside, and with `vcluster.loft.sh/managed-by`. With the example, the control plane and the database of the virtual cluster never share a node, so losing one node stops only one of them: Kubernetes applies a required anti-affinity to the other pods too.";
+    };
+
     apiServer.extraArgs = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -1146,7 +1163,7 @@ in
               labels = controlPlaneLabels;
               annotations."checksum/config" = self.config.out.contentHash;
             };
-            spec = {
+            spec = lib.optionalAttrs (config.affinity != { }) { inherit (config) affinity; } // {
               serviceAccount = self.serviceAccount;
               # The chart's value.
               terminationGracePeriodSeconds = 15;

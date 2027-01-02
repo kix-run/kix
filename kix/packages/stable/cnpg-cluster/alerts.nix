@@ -137,7 +137,10 @@ kix.alerts {
       "for" = "10m";
       severity = "warning";
       summary = "A CloudNativePG standby is not streaming from the primary.";
-      description = "{{ $value }} of the ${toString standbys} standbys of ${cluster} receive WAL. A standby that does not stream falls behind, and a failover to it loses data. Check ${status} and the standby pods' logs.";
+      description = "{{ $value }} of the ${toString standbys} standbys of ${cluster} receive WAL. A standby that does not stream falls behind, and a failover to it loses data. Check ${status} and the standby pods' logs.${
+        lib.optionalString (config.backup != null)
+          " If the plugin-barman-cloud container's log of a standby shows the same WAL file restored again and again, that standby is stuck and does not recover by itself. Deleting only its pod does not help. Check that another instance is the primary and that a recent backup exists, then delete the PersistentVolumeClaim of the standby and its pod: the operator makes a new one from the primary."
+      }";
       runbook_url = runbook "CNPGClusterHAWarning";
     };
     CNPGReplicationLagHigh = {

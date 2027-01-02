@@ -2545,6 +2545,12 @@ in
       backedUp = rulesOf (backups {
         modules = [ withPrometheus ];
       });
+      backedUpTwo = rulesOf (backups {
+        modules = [
+          withPrometheus
+          { instances.data.postgres.config.instances = 2; }
+        ];
+      });
       replication = [
         "CNPGClusterMultiplePrimaries"
         "CNPGStandbysNotStreaming"
@@ -2569,6 +2575,9 @@ in
       && hasAll replication two
       && hasNone backupRules two
       && hasAll backupRules backedUp
+      # Only a standby with an archive can restore one WAL file for ever.
+      && lib.hasInfix "restored again and again" backedUpTwo.CNPGStandbysNotStreaming.annotations.description
+      && !lib.hasInfix "restored again and again" two.CNPGStandbysNotStreaming.annotations.description
       # The databases take room from WAL only where they share its volume.
       && lib.hasInfix "cnpg_pg_database_size_bytes" two.CNPGReplicationSlotFillingVolume.expr
       && lib.hasSuffix " > 5368709120" ownWalVolume.CNPGReplicationSlotFillingVolume.expr
