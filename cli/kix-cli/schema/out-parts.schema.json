@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The `raw` package parts of one instance, printed by `kix out <cluster> <instance> --parts`.",
+  "items": {
+    "type": "string"
+  },
+  "title": "OutPartsResponse",
+  "type": "array"
+}

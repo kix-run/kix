@@ -17,6 +17,7 @@ pub(crate) mod lock;
 pub mod logs;
 pub mod migrate;
 pub mod operator;
+pub mod out;
 pub(crate) mod out_dir;
 pub mod pin;
 pub mod plan;

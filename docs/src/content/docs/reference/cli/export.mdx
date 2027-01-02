@@ -1,12 +1,13 @@
 ---
 title: "`export`"
-description: "Build a cluster and write every manifest as plain Kubernetes YAML, one file per resource, without Kix annotations or with them kept for audit."
+description: "Build a cluster and write every manifest as plain Kubernetes YAML, or export a consumer interface file with `--interface`."
 ---
 
 import Command from '/src/components/Command.astro';
 
 `kix export` builds the cluster's activation and writes each resource to its
-own YAML file. It does not contact a cluster. By default it writes plain
+own YAML file, or prints a platform consumer's interface JSON with
+`--interface`. It does not contact a cluster. By default it writes plain
 Kubernetes YAML with no Kix annotations or Kix-internal resources, which
 `kubectl`, Flux, or Argo CD can apply. With `--with-kix-metadata` it keeps
 everything as evidence of what Kix would deploy.
@@ -19,14 +20,17 @@ This page is hand-maintained. Check `cli/kix-cli/src/cli.rs` and
 ```text
 kix export <CLUSTER> [--out <DIR>] [--with-kix-metadata] [--force]
            [--flake <FLAKE>]
+kix export <CLUSTER> --interface <CONSUMER> [--out <FILE>] [--force]
+           [--flake <FLAKE>]
 ```
 
 | Argument or flag | Default | Meaning |
 | --- | --- | --- |
 | `<CLUSTER>` | | Cluster name to build. |
-| `--out <DIR>` | `./kix-export` | Directory to write. |
-| `--with-kix-metadata` | Off | Keep the `kix.run/*` annotations and Kix's own records. See [What is kept](#what-is-kept). |
-| `--force` | Off | Replace an existing output directory. See [Overwriting](#overwriting). |
+| `--out <PATH>` | `./kix-export` (manifests); stdout (`--interface`) | Directory to write manifests to, or file path to write the interface JSON to when `--interface` is set. |
+| `--with-kix-metadata` | Off | Keep the `kix.run/*` annotations and Kix's own records. See [What is kept](#what-is-kept). Cannot be combined with `--interface`. |
+| `--interface <CONSUMER>` | Off | Export the generated interface JSON file for a consumer declared under `consumers.<CONSUMER>`. Prints exact bytes to stdout unless `--out` names a file. |
+| `--force` | Off | Replace an existing output directory or file. See [Overwriting](#overwriting). |
 | `--flake <FLAKE>` | `.` | Flake to build. |
 
 `-o` has no effect. Progress and the summary line go to stderr; `-q` hides
@@ -62,12 +66,21 @@ Kix deletes the directory and writes it again, so files from an earlier export
 do not linger. It refuses when the directory holds anything other than
 subdirectories and `.yaml` files, or a symlink, and names the first such entry.
 
+## Consumer interface files
+
+With `--interface <CONSUMER>`, `kix export` writes the exact interface JSON
+bytes that the platform cluster generated for `consumers.<CONSUMER>`, matching
+the SHA-256 recorded on the platform's `Activation` record. Omit `--out` to
+print to stdout, or pass `--out <FILE>` to write directly to a file (creating
+parent directories as needed; pass `--force` to overwrite an existing file).
+
 ## Examples
 
 <Command commands={[
   "kix export demo --out handoff/",
   "kubectl diff --server-side -R -f handoff/",
   "kix export demo --with-kix-metadata --out evidence/ --force",
+  "kix export prod --interface acme --out kix-interface/prod.json",
 ]} />
 
 ## Exit status

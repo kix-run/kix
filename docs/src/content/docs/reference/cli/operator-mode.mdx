@@ -291,16 +291,9 @@ instructions for built-in Kubernetes protection finalizers, or run the
 finalizer and skip its external cleanup.
 
 To abandon cleanup instead and let Kubernetes delete the Activation record,
-remove `kix.run/operator-gc` from the record:
+open the record and delete `kix.run/operator-gc` from `metadata.finalizers`:
 
-```sh
-kubectl patch activation <name> --type=json -p '[{"op":"test","path":"/metadata/finalizers/0","value":"kix.run/operator-gc"},{"op":"remove","path":"/metadata/finalizers/0"}]'
-```
-
-The `test` operation checks that `kix.run/operator-gc` is at index `0`, so the
-patch fails safely if another finalizer comes first. If it fails, run
-`kubectl get activation <name> -o jsonpath='{.metadata.finalizers}'` and replace
-`0` in both paths with the 0-based index of `kix.run/operator-gc`.
+<Command commands={["kubectl edit activation <name>"]} />
 
 Kubernetes deletes the Activation record once no finalizers remain on it. If a
 cleanup attempt is already running, it finishes first and may delete a few more

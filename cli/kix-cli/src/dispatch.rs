@@ -60,6 +60,7 @@ impl Command {
             | Command::Rollback(_)
             | Command::History(_)
             | Command::Export(_)
+            | Command::Out(_)
             | Command::Logs(_)
             | Command::PortForward(_)
             | Command::Snapshot(_)
@@ -133,6 +134,7 @@ format_modes! {
     Gc,
     Migrate,
     Export,
+    Out,
     Logs,
     PortForward,
     Snapshot,
@@ -153,7 +155,7 @@ impl FormatMode {
             M::Deploy => TEXT,
             M::DeployDryRun => &[Text, Markdown],
             M::DeploySavedPlanDryRun => DATA,
-            M::History | M::Status | M::List | M::Pin | M::Inspect | M::Upgrade => DATA,
+            M::History | M::Status | M::List | M::Pin | M::Inspect | M::Upgrade | M::Out => DATA,
             M::InspectPart => &[Json, Yaml],
             M::ComplianceSbom | M::ComplianceAttest => &[Json, Yaml],
             M::Rollback
@@ -201,6 +203,7 @@ impl FormatMode {
             M::Gc => "gc",
             M::Migrate => "migrate",
             M::Export => "export",
+            M::Out => "out",
             M::Logs => "logs",
             M::PortForward => "port-forward",
             M::Snapshot => "snapshot",
@@ -319,6 +322,7 @@ impl Command {
             Command::Gc(_) => M::Gc,
             Command::Migrate(_) => M::Migrate,
             Command::Export(_) => M::Export,
+            Command::Out(_) => M::Out,
             Command::Logs(_) => M::Logs,
             Command::PortForward(_) => M::PortForward,
             Command::Snapshot(_) => M::Snapshot,
@@ -409,6 +413,7 @@ pub fn run(cli: &Cli) -> Result<Exit> {
         Command::Rollback(args) => commands::rollback::run(args, ctx),
         Command::History(args) => commands::rollback::history(args, ctx).map(Exit::from),
         Command::Export(args) => commands::export::run(args, ctx).map(Exit::from),
+        Command::Out(args) => commands::out::run(args, ctx).map(Exit::from),
         Command::Logs(args) => commands::logs::run(args, ctx).map(Exit::from),
         Command::PortForward(args) => commands::port_forward::run(args, ctx).map(Exit::from),
         Command::Snapshot(args) => commands::snapshot::run(args, ctx).map(Exit::from),

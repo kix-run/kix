@@ -193,11 +193,13 @@ gone, Flux can no longer reach:
 - the API server of another cluster that a `spec.kubeConfig` names, often on port
   6443
 
-List where your Flux objects lead:
+List your Flux sources, kustomizations, and releases, and check their URLs,
+endpoints, addresses, and any `spec.kubeConfig` references:
 
 <Command
   commands={[
-    "kubectl get gitrepositories,helmrepositories,ocirepositories,buckets,providers,kustomizations,helmreleases -A -o custom-columns='KIND:.kind,NAMESPACE:.metadata.namespace,NAME:.metadata.name,URL:.spec.url,ENDPOINT:.spec.endpoint,ADDRESS:.spec.address,KUBECONFIG:.spec.kubeConfig.secretRef.name'",
+    "flux get all -A",
+    "kubectl get providers -A",
   ]}
 />
 

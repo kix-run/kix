@@ -123,9 +123,9 @@ Do that before you give the lost pod a new, empty volume: it would start as the
 primary without data, and the other pods would copy that. Look at the data of
 the pods, and allow Sentinel to promote the one to keep:
 
-```sh
-kubectl -n cache exec valkey-1 -c valkey -- valkey-cli CONFIG SET replica-priority 100
-```
+<Command commands={[
+  "kubectl -n cache exec valkey-1 -c valkey -- valkey-cli CONFIG SET replica-priority 100",
+]} />
 
 Sentinel tries again about every 20 seconds. Writes that this pod did not have
 are lost.
@@ -137,10 +137,9 @@ when Sentinel itself restarts after the primary failed. The alert
 `-failover-abort-no-good-slave`. If the old primary comes back, nothing has to be
 done. If it does not, allow 10 minutes, on every pod that runs:
 
-```sh
-kubectl -n cache exec valkey-0 -c valkey -- \
-  valkey-cli -p 26379 --user sentinel-admin SENTINEL SET primary down-after-milliseconds 60000
-```
+<Command commands={[
+  "kubectl -n cache exec valkey-0 -c valkey -- valkey-cli -p 26379 --user sentinel-admin SENTINEL SET primary down-after-milliseconds 60000",
+]} />
 
 The limit is ten times this value. After the failover, run the command again with
 `3000`, the package's default, because Sentinel now also waits a minute before it

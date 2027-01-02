@@ -746,10 +746,10 @@ changes first; see [`kix upgrade`](/docs/reference/cli/upgrade/).
 Save the plan a reviewer approves as a
 [plan file](/docs/reference/cli/plan/#plan-file), then deploy with it:
 
-```bash
-kix plan prod --out plan.kixplan   # reviewed and approved
-kix deploy prod --plan plan.kixplan --yes
-```
+<Command commands={[
+  "kix plan prod --out plan.kixplan",
+  "kix deploy prod --plan plan.kixplan --yes",
+]} />
 
 The deploy reads only plan files. It refuses a file that is not one, and a
 plan file whose manifests do not match their names, before it builds
@@ -812,12 +812,12 @@ When an upgrade changes many package instances, pass `--only` to deploy one or
 more instances and their dependencies first so you can verify each step before
 deploying the rest:
 
-```bash
-kix plan prod --only data/postgres          # preview this step
-kix deploy prod --only data/postgres
-kix deploy prod --only web/shop --only web/api
-kix deploy prod                             # deploy the rest of the build
-```
+<Command commands={[
+  "kix plan prod --only data/postgres",
+  "kix deploy prod --only data/postgres",
+  "kix deploy prod --only web/shop --only web/api",
+  "kix deploy prod",
+]} />
 
 Pass each instance as `<namespace>/<instance>`, matching the package names in
 `kix plan`. If a name does not match any instance in the build, Kix stops
