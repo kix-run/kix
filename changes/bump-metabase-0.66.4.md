@@ -1,0 +1,5 @@
++++
+kind = "security"
+packages = ["experimental/metabase"]
++++
+`metabase` runs Metabase 0.66.4 instead of 0.66.3. When a user saves a question, Metabase now checks the user's permissions for everything its query reads, also when the query starts from another saved question or model. Before, if Metabase could not fully resolve such a query, it asked only for access to the collection of that other question or model, even when the query also read other tables or contained SQL. A user without the data permissions can no longer save such a question and gets the error `You cannot save this Question because you do not have permissions to run its query.` If the user should be able to save it, give one of their groups the "Create queries" permission that the query needs, which is "Query builder and native" when it contains SQL. Questions that are already saved run with the same permissions as before. Keyword search is also faster for users who are not administrators, and Metabot offers more models. The first deploy after the upgrade stops the running pods and then starts new ones, so Metabase is unavailable until they are ready.

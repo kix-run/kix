@@ -91,7 +91,17 @@
 # table, saved questions, a dashboard, the SMTP settings, and a metric's
 # edited dimensions. A plain deploy of 0.66.1 then went back to it and ran
 # the questions saved on both versions, but the metric whose dimensions were
-# edited on 0.66.3 showed its default dimensions. Metabase 0.63.19 refuses a
+# edited on 0.66.3 showed its default dimensions. Metabase 0.66.4 rewrites
+# three of the migrations of 0.66. It started on the database 0.66.3 left and
+# kept a PostgreSQL data source, questions, a model, a metric, a dashboard,
+# and an uploaded table. A plain deploy of 0.66.3 then went back to it and
+# ran the questions saved on both versions. When 0.66.4 is the first 0.66
+# release to migrate a database, 0.66.3 refuses that database ("3 changesets
+# check sum"). To go back to 0.66.3 then, scale the Deployment to zero and
+# clear the checksums in the application database, as the rollback of
+# upstream's changeset rk5w2n does: `UPDATE databasechangelog SET md5sum =
+# NULL WHERE id IN ('ge00l6', 'l3sz1n', 'ks9hno')`. Metabase 0.66.3 then
+# started on such a database. Metabase 0.63.19 refuses a
 # database that 0.65 migrated ("Downgrade detected") and never becomes
 # ready. To go back to an older major version, scale the Deployment to
 # zero, run the newer image once with the single argument `migrate down`
@@ -99,7 +109,8 @@
 # database variables, then deploy the older package version with
 # `kix deploy --accept-migrations`. Metabase 0.63.19 then started and kept a question created on 0.65.5. After a
 # `migrate down` with 0.66.1 or 0.66.3, 0.65.9 started, kept the hidden
-# table hidden, and ran the questions saved on both versions. Upstream
+# table hidden, and ran the questions saved on both versions. After a
+# `migrate down` with 0.66.4, 0.65.9 started. Upstream
 # recommends a backup of the application database before every upgrade,
 # and restoring it is the other way back.
 #
@@ -133,7 +144,7 @@
 }:
 
 let
-  release = "0.66.3";
+  release = "0.66.4";
   name = scope.instanceName;
 
   # The first start creates Metabase's schema. A pod killed during a
@@ -163,7 +174,7 @@ in
     image = kix.options.image {
       repository = "docker.io/metabase/metabase";
       tag = "v${release}";
-      digest = "sha256:cc45c3508f7d15b4cddcb5e23350d696ab58241a43fcecd9f19beb32465fcb2a";
+      digest = "sha256:391b369d5deae3871893e5322dade8ec44d35e564beb0f7fd35ad11fa3590e65";
     };
     # A memory limit also sizes the heap (see JAVA_OPTS).
     resources = kix.options.resources {
@@ -293,7 +304,7 @@ in
             inherit name;
             # Metabase compares the major version of its database with its
             # own, which is the second number of the tag, such as 66 in
-            # v0.66.3.
+            # v0.66.4.
             dataVersion = kix.image.minorVersion config.image;
             spec = {
               replicas = kix.availability.pick availability {
