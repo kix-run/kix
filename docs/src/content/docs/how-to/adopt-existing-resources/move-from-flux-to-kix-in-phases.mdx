@@ -5,7 +5,7 @@ description: "Migrate a Flux cluster to Kix one layer at a time without deleting
 
 import Command from '/src/components/Command.astro';
 
-You can move a Flux-managed cluster to Kix one layer at a time while your workloads stay up. Build a matching Kix definition beside your Flux repository, move each leaf layer on its own, and move shared infrastructure and uninstall Flux last. This guide covers Flux only.
+You can move a Flux-managed cluster to Kix one layer at a time while your workloads stay up. Build a matching Kix definition beside your Flux repository, move each leaf layer on its own, and move shared infrastructure and uninstall Flux last. This guide covers Flux only. To keep Flux and have Kix install it, see [Take over a Flux installation](/docs/how-to/adopt-existing-resources/take-over-a-flux-installation/).
 
 The examples below migrate a Flux repository into a Kix cluster named `test`. The Flux setup has three leaf layers (`web`, `podinfo`, and `api`) and one shared layer (`infra`). It uses `Kustomization` objects with `prune: true` and `dependsOn`, `HelmRelease` charts, `age`-encrypted SOPS secrets, and cluster variables from `postBuild.substitute` and `postBuild.substituteFrom`.
 

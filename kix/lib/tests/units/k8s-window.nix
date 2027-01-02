@@ -153,6 +153,16 @@ let
       ];
       accepts = [ "1.37" ];
     };
+    "experimental/flux" = {
+      warns = [
+        "1.34"
+        "1.35.1"
+      ];
+      accepts = [
+        "1.35.2"
+        "1.38"
+      ];
+    };
     "experimental/gateway-api" = {
       refuses = [ "1.31" ];
       warns = [

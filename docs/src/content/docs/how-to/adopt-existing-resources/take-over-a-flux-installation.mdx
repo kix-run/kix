@@ -1,0 +1,186 @@
+---
+title: "Take over a Flux installation"
+description: "Move Flux from the flux2 Helm chart to the Kix flux package without deleting Flux objects or restarting what Flux deployed."
+---
+
+import Command from '/src/components/Command.astro';
+import Snippet from '/src/components/Snippet.astro';
+import fluxTakeover from '/src/snippets/clusters/test-flux-takeover/fluxTakeover.json';
+
+Use this guide when a cluster runs Flux from the Helm chart `flux2`
+(`fluxcd-community/helm-charts`) and you want Kix to install and upgrade the
+Flux controllers. Flux keeps deploying your applications from Git. To stop
+using Flux, follow [Move from Flux to Kix in phases](/docs/how-to/adopt-existing-resources/move-from-flux-to-kix-in-phases/).
+
+The takeover updates the controllers, their roles, and Flux's
+CustomResourceDefinitions in place. It deletes none of them, and your
+GitRepository, Kustomization, HelmRelease, and other Flux objects stay as they
+are. The controller pods restart once. The pods that Flux deployed keep
+running.
+
+:::danger
+Never run `helm uninstall` on the Flux release. The chart contains Flux's
+CustomResourceDefinitions. Kubernetes deletes every Flux object with them, and
+Flux then deletes what those objects deployed.
+:::
+
+## Check the Flux version
+
+The package installs Flux 2.10.2. Flux 2.7 or later must run before the
+takeover, and its stored objects must be converted. Each of these releases
+dropped old API versions:
+
+| Flux | No longer accepts |
+| --- | --- |
+| 2.7 | `v1beta1` of sources, Kustomization, image, and notification objects, and HelmRelease `v2beta1` |
+| 2.8 | `v1beta2` of sources and Kustomization, and HelmRelease `v2beta2` |
+| 2.9 | `v1beta2` of image and notification objects |
+
+See which versions Kubernetes has stored:
+
+<Command
+  commands={[
+    "kubectl get crd -l app.kubernetes.io/part-of=flux -o custom-columns=NAME:.metadata.name,STORED:.status.storedVersions",
+  ]}
+/>
+
+Continue when the list shows only these versions:
+
+- `v2` for `helmreleases`
+- `v1` or `v1beta3` for `alerts` and `providers`
+- `v1beta1` for `artifactgenerators`
+- `v1` for every other kind
+
+If it shows an older one, or Flux is older than 2.7, convert the stored objects
+with the [Flux command line](https://fluxcd.io/flux/cmd/flux_migrate/) 2.9 or
+later:
+
+1. Convert what the running Flux knows:
+
+   <Command commands={["flux migrate"]} />
+
+2. If Flux is older than 2.7, upgrade the chart to a Flux 2.8 release, such as
+   chart 2.18.4. Flux 2.8 reads both the old and the new version of the image
+   objects. Then convert again:
+
+   <Command commands={["flux migrate"]} />
+
+3. Check the list of stored versions again.
+4. Change the old versions in your Git repositories too. `flux migrate -f .`
+   rewrites the files in the current folder. An object that Git still holds in
+   a dropped version makes its Kustomization fail after the upgrade.
+
+If you skip this, `kix deploy` stops before it changes anything:
+
+```text
+The deploy would stop on 3 writes:
+  ✗ CustomResourceDefinition.apiextensions.k8s.io/imagepolicies.image.toolkit.fluxcd.io invalid
+      CustomResourceDefinition.apiextensions.k8s.io "imagepolicies.image.toolkit.fluxcd.io" is invalid: status.storedVersions[0]: Invalid value: "v1beta2": missing from spec.versions; …
+```
+
+## Check how the chart is managed
+
+If Flux upgrades its own chart through a HelmRelease, suspend that HelmRelease
+first (`flux suspend helmrelease <name> -n <namespace>`), and remove it from Git
+after the takeover. While it is suspended, deleting it does not uninstall the
+chart. Otherwise Flux installs the chart again over what Kix deployed.
+
+## Add Flux to the cluster definition
+
+Use the namespace that the chart runs in, usually `flux-system`:
+
+<Snippet {...fluxTakeover} />
+
+`approve.clusterAdmin` confirms that kustomize-controller and helm-controller
+may change everything in the cluster, as they can with the chart's defaults.
+
+Carry over what you changed in the chart. Print the values you set:
+
+<Command
+  commands={["helm get values flux --namespace flux-system"]}
+/>
+
+| Chart value | In the instance |
+| --- | --- |
+| `imageReflectionController.create`, `imageAutomationController.create` (on by default) | `config.imageReflectorController.enabled` and `config.imageAutomationController.enabled` (off by default) |
+| `sourceWatcher.create` | `config.sourceWatcher.enabled` |
+| `<controller>.container.additionalArgs`, `logLevel`, `watchAllNamespaces` | `config.<controller>.extraArgs`, such as `[ "--log-level=debug" ]` |
+| `<controller>.extraEnv` | `config.<controller>.env` |
+| `<controller>.resources` | `config.<controller>.resources` |
+| `<controller>.serviceAccount.annotations` with a cloud role | `deps.<controller>Identity`, such as `deps.sourceControllerIdentity = kix.cloudIdentity.aws { … };` |
+| `multitenancy.enabled` | `config.multiTenancy.enabled` and `config.multiTenancy.clusterAdmin`, both `true` |
+| `multitenancy.enabled` with `multitenancy.privileged: false` | `config.multiTenancy.enabled = true`, without `approve.clusterAdmin` |
+| `multitenancy.defaultServiceAccount` | `config.multiTenancy.defaultServiceAccount` |
+| `prometheus.podMonitor.create` | the `prometheus` dependency, which Kix connects by itself |
+| `notificationController.webhookReceiver.ingress` | `config.ingress.host` |
+| `<controller>.priorityClassName` | the `priorityClass` dependency |
+| `imagePullSecrets`, `envFrom`, `extraSecretMounts`, volumes, node selectors, tolerations | [`partsOverlays`](/docs/how-to/adopt-existing-resources/patch-package-output-with-overlays/) |
+
+:::caution
+Do not leave out `multitenancy.enabled`. Without it, a Kustomization that names
+no ServiceAccount runs with cluster-admin rights.
+:::
+
+If you use image automation, turn on both image controllers before the takeover.
+If you leave them off, the chart's two Deployments stay, but they lose their
+rights and stop working. Delete them afterwards.
+
+## Take over
+
+1. Look at the plan:
+
+   <Command commands={["kix plan test --force-conflicts"]} />
+
+   Under **Adopts**, it lists each object it takes from Helm and each field it
+   removes. Expect labels and annotations of Helm and the chart. If it removes
+   a flag, a volume, or a variable that you need, add that to the instance
+   first.
+
+2. Deploy once with `--force-conflicts`, because Helm still owns the fields:
+
+   <Command commands={["kix deploy test --force-conflicts"]} />
+
+3. Check that Flux works and that its objects are ready:
+
+   <Command
+     commands={[
+       "flux check",
+       "flux get all --all-namespaces",
+     ]}
+   />
+
+4. Delete Helm's record of the release, so that nobody can upgrade or uninstall
+   it. Use your release's name in place of `flux`:
+
+   <Command
+     commands={[
+       "kubectl -n flux-system delete secret -l owner=helm,name=flux",
+     ]}
+   />
+
+5. Delete the chart's three network policies:
+
+   <Command
+     commands={[
+       "kubectl -n flux-system delete networkpolicy allow-egress allow-scraping allow-webhooks",
+     ]}
+   />
+
+   `allow-egress` lets every pod in the namespace reach every address. While it
+   exists, network policies that Kix writes for these pods restrict nothing.
+
+6. Delete what else the chart made and Kix does not use, if you had turned it on:
+   the PodMonitor (`prometheus.podMonitor.create`), the Ingress
+   `webhook-receiver`, and the ClusterRoleBinding
+   `cluster-reconciler-impersonator` (`multitenancy.privileged: false`). Keep
+   the ClusterRole of that name, because Kix uses it.
+
+Leave out `--force-conflicts` from now on.
+
+## Go back
+
+Do not plan to return to an older Flux release. Flux 2.10 stores Alert and
+Provider objects as `v1`, which older releases do not know, and Kubernetes then
+refuses their older CustomResourceDefinitions. If a controller of the new
+release fails, run another image of the same minor release with
+`config.<controller>.image`.

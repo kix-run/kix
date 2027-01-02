@@ -278,4 +278,7 @@ in
       root =
         if nodeAgent then "node-agent reads volume files that any user on the node may own." else null;
     } { inherit namespace name; };
+
+  # kustomize-controller and helm-controller apply whatever the sources hold.
+  flux = approval { approve.clusterAdmin = true; };
 }

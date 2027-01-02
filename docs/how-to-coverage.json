@@ -134,6 +134,14 @@
       ]
     },
     {
+      "page": "adopt-existing-resources/take-over-a-flux-installation",
+      "scenario": "adoption",
+      "status": "implemented",
+      "snippets": [
+        "fluxTakeover"
+      ]
+    },
+    {
       "page": "adopt-existing-resources/take-ownership-of-helm-managed-resources",
       "scenario": "adoption",
       "status": "implemented",
