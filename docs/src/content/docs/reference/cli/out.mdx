@@ -1,0 +1,71 @@
+---
+title: "`out`"
+description: "Print an instance's exported `out` attributes, a specific field such as `iamPolicies`, or its package parts (`raw`)."
+---
+
+import Command from '/src/components/Command.astro';
+
+`kix out` evaluates a cluster locally and prints what one package instance
+exports on `out`, or the part names in `raw`. It does not contact a Kubernetes
+cluster.
+
+This page is hand-maintained. Check `cli/kix-cli/src/cli/build.rs` and
+`cli/kix-cli/src/commands/out.rs` when in doubt.
+
+## Synopsis
+
+```text
+kix out <CLUSTER> <INSTANCE> [<FIELD>] [--parts] [-o text|json|yaml]
+        [--flake <FLAKE>]
+```
+
+| Argument or flag | Default | Meaning |
+| --- | --- | --- |
+| `<CLUSTER>` | | Cluster name to evaluate. |
+| `<INSTANCE>` | | Package instance name (such as `karpenter`), or `<namespace>/<name>` when more than one namespace has an instance with that name. |
+| `<FIELD>` | | Dotted attribute path under `out`, such as `name`, `iamPolicies`, or `credentials.secretName`. Omit to list every top-level attribute on `out`. |
+| `--parts` | Off | List the names of the instance's package parts (`raw`) instead of `out`. Cannot be combined with `<FIELD>`. |
+| `-o`, `--output` | `text` | `text`, `json`, or `yaml`. |
+| `--flake <FLAKE>` | `.` | Flake to evaluate. |
+
+See [Global flags](/docs/reference/cli/global-flags/) for `--override-input`,
+`-q`, and `-v`.
+
+## Output
+
+- **No `<FIELD>`** (`kix out demo web`): prints a table of every attribute on
+  `out` with its value or shape (`{ key1, key2 }` for attribute sets,
+  `[N items]` for lists, `<function>` for Nix functions). `-o json` and
+  `-o yaml` print the structured summary (`cli/kix-cli/schema/out.schema.json`).
+- **With `<FIELD>`** (`kix out demo web name`, `kix out demo karpenter iamPolicies`):
+  in `text` mode, a string prints raw without quotes and any object, list,
+  number, or boolean prints as pretty-printed JSON so redirecting to a `.json`
+  file works without extra flags. `-o json` always prints valid JSON (quoting
+  strings), and `-o yaml` prints YAML.
+- **With `--parts`** (`kix out demo web --parts`): prints one part name per
+  line in `text` mode, or a list of strings in `json` and `yaml`
+  (`cli/kix-cli/schema/out-parts.schema.json`).
+
+If `<FIELD>` points to a Nix function or an attribute set containing functions,
+Kix refuses to print it as data and lists any keys under it so you can select a
+data attribute instead.
+
+## Examples
+
+<Command commands={[
+  "kix out demo web",
+  "kix out demo web name",
+  "kix out demo web --parts",
+  "kix out prod kube-system/karpenter iamPolicies > karpenter-iam.json",
+]} />
+
+## Exit status
+
+`0` on success, `1` when the cluster, instance, or field is not found, the
+instance name is ambiguous across namespaces, the selected attribute is a
+function, or evaluation fails.
+
+:::tip[Use it in a task]
+See [Inspect an instance's deps, parts, and `out`](/docs/how-to/debug-dependency-wiring/inspect-an-instance-s-deps-parts-and-out/)
+for inspecting package wiring and exported values.
+:::

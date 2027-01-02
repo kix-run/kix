@@ -45,6 +45,7 @@ const SCOPED_GLOBALS: &[(&str, &[&str])] = &[
             "rollback",
             "history",
             "export",
+            "out",
             "logs",
             "port-forward",
             "compliance",
@@ -76,6 +77,7 @@ const SCOPED_GLOBALS: &[(&str, &[&str])] = &[
             "rollback",
             "history",
             "export",
+            "out",
             "logs",
             "port-forward",
             "compliance",
@@ -118,7 +120,7 @@ const COMMAND_GROUPS: &[(&str, &[&str])] = &[
     (
         "Build and check (no cluster access)",
         &[
-            "check", "build", "graph", "list", "diff", "bundle", "inspect", "export",
+            "check", "build", "graph", "list", "out", "diff", "bundle", "inspect", "export",
         ],
     ),
     (

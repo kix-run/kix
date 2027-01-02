@@ -326,6 +326,258 @@ pub fn eval_activation_index(
     index_path(cluster_name, &index)
 }
 
+/// Escape `s` as a Nix double-quoted string literal so arbitrary user input
+/// cannot inject Nix syntax or `${...}` interpolation.
+fn nix_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '$' => out.push_str("\\$"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Summary of one attribute on an instance's `out` set.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum OutEntry {
+    String { value: String },
+    Int { value: i64 },
+    Float { value: f64 },
+    Bool { value: bool },
+    Null,
+    List { length: usize },
+    Set { keys: Vec<String> },
+    Function,
+}
+
+/// Result of inspecting an instance's `out` attributes or `raw` parts via
+/// [`eval_instance_out`].
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum InstanceOut {
+    Summary {
+        namespace: String,
+        instance: String,
+        attributes: BTreeMap<String, OutEntry>,
+    },
+    Parts {
+        namespace: String,
+        instance: String,
+        parts: Vec<String>,
+    },
+    Value {
+        namespace: String,
+        instance: String,
+        value: serde_json::Value,
+    },
+    InstanceNotFound {
+        available: Vec<String>,
+    },
+    InstanceAmbiguous {
+        matches: Vec<String>,
+    },
+    FieldNotFound {
+        namespace: String,
+        instance: String,
+        segment: String,
+        available: Vec<String>,
+    },
+    FieldIsFunction {
+        namespace: String,
+        instance: String,
+    },
+    FieldContainsFunctions {
+        namespace: String,
+        instance: String,
+        keys: Vec<String>,
+    },
+}
+
+/// Build the Nix body for [`outputs_fn`] that inspects an instance's `out`
+/// attributes, a single dotted field under `out`, or its `raw` part names.
+fn instance_out_body(
+    cluster_name: &str,
+    instance: &str,
+    field: Option<&[&str]>,
+    parts: bool,
+) -> String {
+    let clusters = clusters_attr();
+    let (ns_expr, name_expr) = match instance.split_once('/') {
+        Some((ns, name)) => (nix_string(ns), nix_string(name)),
+        None => ("null".to_string(), nix_string(instance)),
+    };
+    let field_expr = match field {
+        Some(segs) => format!(
+            "[ {} ]",
+            segs.iter()
+                .map(|s| nix_string(s))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+        None => "null".to_string(),
+    };
+    let parts_expr = if parts { "true" } else { "false" };
+
+    format!(
+        r#"if !(here ? {clusters}) then {{ missing = "output"; }}
+else if !(here.{clusters} ? "{cluster_name}") then {{ missing = "cluster"; }}
+else let
+  cluster = here.{clusters}."{cluster_name}";
+in if !(cluster ? instances) then {{ missing = "field"; }}
+else let
+  instances = cluster.instances;
+  wantNs = {ns_expr};
+  wantName = {name_expr};
+  wantField = {field_expr};
+  wantParts = {parts_expr};
+  allKeys = builtins.concatLists (map (ns:
+    map (n: "${{ns}}/${{n}}") (builtins.attrNames instances.${{ns}})
+  ) (builtins.attrNames instances));
+  resolved =
+    if wantNs != null then
+      if (instances ? ${{wantNs}}) && (instances.${{wantNs}} ? ${{wantName}})
+      then {{ ok = true; ns = wantNs; name = wantName; inst = instances.${{wantNs}}.${{wantName}}; }}
+      else {{ ok = false; result = {{ status = "instance_not_found"; available = allKeys; }}; }}
+    else let
+      matching = builtins.filter (ns: instances.${{ns}} ? ${{wantName}}) (builtins.attrNames instances);
+      count = builtins.length matching;
+    in
+      if count == 0 then {{ ok = false; result = {{ status = "instance_not_found"; available = allKeys; }}; }}
+      else if count > 1 then {{ ok = false; result = {{ status = "instance_ambiguous"; matches = map (ns: "${{ns}}/${{wantName}}") matching; }}; }}
+      else let ns = builtins.head matching; in {{ ok = true; inherit ns; name = wantName; inst = instances.${{ns}}.${{wantName}}; }};
+  describe = v:
+    let t = builtins.typeOf v; in
+    if t == "lambda" then {{ kind = "function"; }}
+    else if t == "string" then {{ kind = "string"; value = builtins.unsafeDiscardStringContext v; }}
+    else if t == "path" then {{ kind = "string"; value = builtins.unsafeDiscardStringContext (toString v); }}
+    else if t == "int" || t == "float" || t == "bool" then {{ kind = t; value = v; }}
+    else if t == "null" then {{ kind = "null"; }}
+    else if t == "list" then {{ kind = "list"; length = builtins.length v; }}
+    else if t == "set" then
+      if v ? outPath then {{ kind = "string"; value = builtins.unsafeDiscardStringContext (toString v); }}
+      else {{ kind = "set"; keys = builtins.attrNames v; }}
+    else {{ kind = "string"; value = "<${{t}}>"; }};
+  hasFn = v:
+    let t = builtins.typeOf v; in
+    if t == "lambda" then true
+    else if t == "list" then builtins.any hasFn v
+    else if t == "set" && !(v ? outPath) then builtins.any hasFn (builtins.attrValues v)
+    else false;
+  discard = v:
+    let t = builtins.typeOf v; in
+    if t == "string" then builtins.unsafeDiscardStringContext v
+    else if t == "path" then builtins.unsafeDiscardStringContext (toString v)
+    else if t == "list" then map discard v
+    else if t == "set" then
+      if v ? outPath then builtins.unsafeDiscardStringContext (toString v)
+      else builtins.mapAttrs (_: discard) v
+    else v;
+  walk = cur: segs:
+    if segs == [] then {{ found = true; value = cur; }}
+    else let
+      head = builtins.head segs;
+      tail = builtins.tail segs;
+    in
+      if builtins.typeOf cur == "set" && !(cur ? outPath) && (cur ? ${{head}})
+      then walk cur.${{head}} tail
+      else {{
+        found = false;
+        segment = head;
+        available = if builtins.typeOf cur == "set" && !(cur ? outPath) then builtins.attrNames cur else [];
+      }};
+in {{
+  value =
+    if !resolved.ok then resolved.result
+    else if wantParts then {{
+      status = "parts";
+      namespace = resolved.ns;
+      instance = resolved.name;
+      parts = builtins.attrNames (resolved.inst.raw or {{}});
+    }}
+    else if wantField == null then {{
+      status = "summary";
+      namespace = resolved.ns;
+      instance = resolved.name;
+      attributes = builtins.mapAttrs (_: describe) (resolved.inst.out or {{}});
+    }}
+    else let
+      step = walk (resolved.inst.out or {{}}) wantField;
+    in
+      if !step.found then {{
+        status = "field_not_found";
+        namespace = resolved.ns;
+        instance = resolved.name;
+        inherit (step) segment available;
+      }}
+      else if builtins.typeOf step.value == "lambda" then {{
+        status = "field_is_function";
+        namespace = resolved.ns;
+        instance = resolved.name;
+      }}
+      else if hasFn step.value then {{
+        status = "field_contains_functions";
+        namespace = resolved.ns;
+        instance = resolved.name;
+        keys = if builtins.typeOf step.value == "set" then builtins.attrNames step.value else [];
+      }}
+      else {{
+        status = "value";
+        namespace = resolved.ns;
+        instance = resolved.name;
+        value = discard step.value;
+      }};
+}}"#
+    )
+}
+
+/// Evaluate an instance's `out` attributes, a dotted field under `out`, or
+/// its `raw` part names using Kix's configured Nix runner.
+pub fn eval_instance_out(
+    flake_path: &Path,
+    cluster_name: &str,
+    instance: &str,
+    field: Option<&[&str]>,
+    parts: bool,
+    input_overrides: &[(String, String)],
+    status_fn: &dyn Fn(&str),
+) -> Result<InstanceOut, KixEvalError> {
+    if !is_valid_cluster_name(cluster_name) {
+        return Err(KixEvalError::not_found(cluster_name));
+    }
+
+    let library = check_library(flake_path, input_overrides)?;
+    let body = instance_out_body(cluster_name, instance, field, parts);
+    let flake_ref = all_outputs(".");
+    let apply = format!("outputs: builtins.toJSON (({}) outputs)", outputs_fn(&body));
+
+    status_fn(&format!("Evaluating cluster '{cluster_name}'..."));
+
+    let answer = eval_with_helm(
+        flake_path,
+        &[&flake_ref, "--apply", &apply],
+        input_overrides,
+        &library,
+        status_fn,
+    )?;
+    parse_answer::<InstanceOut>(answer.as_bytes())
+        .map_err(|e| KixEvalError::Internal {
+            summary: "could not read instance output from the cluster",
+            library: false,
+            detail: e,
+        })?
+        .map_err(|missing| missing.into_cluster_error(cluster_name, "instances"))
+}
+
 /// Evaluate `field` of the cluster `cluster_name`.
 ///
 /// When evaluation stops at a Helm chart that is not in Kix's local store yet,
@@ -1011,6 +1263,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn nix_string_escapes_quotes_backslashes_and_interpolation() {
+        assert_eq!(nix_string("simple"), "\"simple\"");
+        assert_eq!(
+            nix_string("a\"b\\c${builtins.exec}\n\t"),
+            "\"a\\\"b\\\\c\\${builtins.exec}\\n\\t\""
+        );
+    }
+
     fn roots() -> Vec<String> {
         vec!["/p".to_string()]
     }
@@ -1381,5 +1642,178 @@ mod tests {
                 vec![("/nix/store/a".to_string(), refs.clone())]
             );
         }
+    }
+
+    #[test]
+    fn eval_instance_out_reads_summary_fields_parts_and_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let system = current_system();
+        std::fs::write(
+            dir.path().join("flake.nix"),
+            format!(
+                r#"{{
+  outputs = _: {{
+    legacyPackages.{system}.kixClusters.demo.instances = {{
+      "kube-system".karpenter = {{
+        raw = {{ deployment = {{}}; service = {{}}; root = {{}}; }};
+        out = {{
+          name = "karpenter";
+          port = 8080;
+          iamPolicies = {{
+            controller = {{ Version = "2012-10-17"; }};
+          }};
+          mkRule = x: x;
+          helpers = {{ build = x: x; }};
+        }};
+      }};
+      apps.web = {{ raw = {{}}; out = {{ name = "apps-web"; }}; }};
+      staging.web = {{ raw = {{}}; out = {{ name = "staging-web"; }}; }};
+    }};
+  }};
+}}"#
+            ),
+        )
+        .unwrap();
+
+        // Summary by unqualified name.
+        let summary =
+            eval_instance_out(dir.path(), "demo", "karpenter", None, false, &[], &|_| {}).unwrap();
+        match summary {
+            InstanceOut::Summary {
+                namespace,
+                instance,
+                attributes,
+            } => {
+                assert_eq!(namespace, "kube-system");
+                assert_eq!(instance, "karpenter");
+                assert_eq!(
+                    attributes.get("name"),
+                    Some(&OutEntry::String {
+                        value: "karpenter".into()
+                    })
+                );
+                assert_eq!(attributes.get("port"), Some(&OutEntry::Int { value: 8080 }));
+                assert_eq!(attributes.get("mkRule"), Some(&OutEntry::Function));
+                assert_eq!(
+                    attributes.get("iamPolicies"),
+                    Some(&OutEntry::Set {
+                        keys: vec!["controller".into()]
+                    })
+                );
+            }
+            other => panic!("unexpected summary: {other:?}"),
+        }
+
+        // Nested field value.
+        let iam = eval_instance_out(
+            dir.path(),
+            "demo",
+            "kube-system/karpenter",
+            Some(&["iamPolicies", "controller"]),
+            false,
+            &[],
+            &|_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            iam,
+            InstanceOut::Value {
+                namespace: "kube-system".into(),
+                instance: "karpenter".into(),
+                value: json!({ "Version": "2012-10-17" }),
+            }
+        );
+
+        // Parts list.
+        let parts =
+            eval_instance_out(dir.path(), "demo", "karpenter", None, true, &[], &|_| {}).unwrap();
+        assert_eq!(
+            parts,
+            InstanceOut::Parts {
+                namespace: "kube-system".into(),
+                instance: "karpenter".into(),
+                parts: vec!["deployment".into(), "root".into(), "service".into()],
+            }
+        );
+
+        // Ambiguous unqualified name vs qualified name.
+        let ambig =
+            eval_instance_out(dir.path(), "demo", "web", None, false, &[], &|_| {}).unwrap();
+        assert_eq!(
+            ambig,
+            InstanceOut::InstanceAmbiguous {
+                matches: vec!["apps/web".into(), "staging/web".into()],
+            }
+        );
+        let qual = eval_instance_out(
+            dir.path(),
+            "demo",
+            "apps/web",
+            Some(&["name"]),
+            false,
+            &[],
+            &|_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            qual,
+            InstanceOut::Value {
+                namespace: "apps".into(),
+                instance: "web".into(),
+                value: json!("apps-web"),
+            }
+        );
+
+        // Function and set-containing-functions errors.
+        let fn_err = eval_instance_out(
+            dir.path(),
+            "demo",
+            "karpenter",
+            Some(&["mkRule"]),
+            false,
+            &[],
+            &|_| {},
+        )
+        .unwrap();
+        assert!(matches!(fn_err, InstanceOut::FieldIsFunction { .. }));
+
+        let set_fn_err = eval_instance_out(
+            dir.path(),
+            "demo",
+            "karpenter",
+            Some(&["helpers"]),
+            false,
+            &[],
+            &|_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            set_fn_err,
+            InstanceOut::FieldContainsFunctions {
+                namespace: "kube-system".into(),
+                instance: "karpenter".into(),
+                keys: vec!["build".into()],
+            }
+        );
+
+        // Missing field and missing instance.
+        let missing_field = eval_instance_out(
+            dir.path(),
+            "demo",
+            "karpenter",
+            Some(&["nope"]),
+            false,
+            &[],
+            &|_| {},
+        )
+        .unwrap();
+        assert!(matches!(
+            missing_field,
+            InstanceOut::FieldNotFound { segment, .. } if segment == "nope"
+        ));
+
+        let missing_inst =
+            eval_instance_out(dir.path(), "demo", "ghost", None, false, &[], &|_| {}).unwrap();
+        assert!(matches!(missing_inst, InstanceOut::InstanceNotFound { .. }));
     }
 }

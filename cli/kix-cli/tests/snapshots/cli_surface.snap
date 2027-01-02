@@ -248,12 +248,24 @@ kix export
 kix export <cluster> required
 kix export --out <value>
 kix export --with-kix-metadata
+kix export --interface <value>
 kix export --force
 kix export --verbose -v
 kix export --quiet -q
 kix export --no-color
 kix export --flake <value>
 kix export --override-input <value>
+kix out
+kix out <cluster> required
+kix out <instance> required
+kix out <field>
+kix out --parts
+kix out --output -o <value> [text|json|yaml]
+kix out --verbose -v
+kix out --quiet -q
+kix out --no-color
+kix out --flake <value>
+kix out --override-input <value>
 kix logs
 kix logs <cluster> required
 kix logs <package> required

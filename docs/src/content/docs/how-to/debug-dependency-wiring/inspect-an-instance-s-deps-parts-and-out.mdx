@@ -7,9 +7,9 @@ import Command from '/src/components/Command.astro';
 import inspect from '/src/command-output/how-to/application-basics/inspect.json';
 import graphTree from '/src/command-output/how-to/dependency-graph/graph-tree.json';
 
-Use the CLI for the rendered resource inventory and dependency graph. Use
-`nix eval` when you need the package author's `raw` parts or exported `out`
-attributes.
+Use `kix list resources` for the rendered resource inventory, `kix graph` for
+dependency edges, and [`kix out`](/docs/reference/cli/out/) for a package's
+`raw` parts and exported `out` attributes.
 
 ## Inspect rendered resources
 
@@ -43,25 +43,19 @@ Use `-o json` when you need the machine-readable list of `nodes` and
 
 ## Inspect package parts
 
-`kix.mkFlake` exposes evaluated clusters under
-`legacyPackages.<system>.kixClusters` (flakes that call `buildCluster`
-directly without `mkFlake` do not define this output unless they export the
-evaluated cluster themselves). The instance's `raw` attribute is the
-parts attrset returned by its package build function.
-
-List the parts without forcing every resource into JSON:
+An instance's `raw` attribute is the parts attrset returned by its package build
+function. List its part names with `kix out --parts`:
 
 <Command
   commands={[
-    "system=$(nix eval --impure --raw --expr builtins.currentSystem)",
-    "nix eval --json \".#legacyPackages.${system}.kixClusters.how-to-application\" --apply 'cluster: builtins.attrNames cluster.instances.\"how-to-app\".production.raw'",
+    "kix out how-to-application how-to-app/production --parts",
   ]}
   cwd="kix-examples/"
 />
 
 For the example instance, the result includes `content`, `deployment`,
-`service`, `healthCheck`, and `root`. Use a quoted attribute name whenever a
-namespace or instance name contains a hyphen.
+`service`, `healthCheck`, and `root`. If `production` appears in only one
+namespace, you can pass `production` without the namespace prefix.
 
 ## Inspect exported values
 
@@ -69,25 +63,24 @@ List the public values on the package root:
 
 <Command
   commands={[
-    "system=$(nix eval --impure --raw --expr builtins.currentSystem)",
-    "nix eval --json \".#legacyPackages.${system}.kixClusters.how-to-application\" --apply 'cluster: builtins.attrNames cluster.instances.\"how-to-app\".production.out'",
+    "kix out how-to-application how-to-app/production",
   ]}
   cwd="kix-examples/"
 />
 
-Then evaluate one serializable value directly:
+Then print one field directly (use dot notation for nested attributes, such as
+`credentials.secretName`):
 
 <Command
   commands={[
-    "system=$(nix eval --impure --raw --expr builtins.currentSystem)",
-    "nix eval --raw \".#legacyPackages.${system}.kixClusters.how-to-application\" --apply 'cluster: cluster.instances.\"how-to-app\".production.out.name'",
+    "kix out how-to-application how-to-app/production name",
   ]}
   cwd="kix-examples/"
 />
 
-Some `out` attributes are functions or carry Nix string context, so the whole
-attrset may not serialize. List its keys first, then evaluate the scalar value
-you need.
+Some `out` attributes are Nix functions, so `kix out` shows them as
+`<function>` in the summary table and refuses to print them as data. Pass
+`-o json` or `-o yaml` when you need machine-readable output.
 
 :::note[What “deps” means here]
 The evaluated instance view does not expose a separate resolved-dependencies

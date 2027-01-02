@@ -54,8 +54,7 @@ Identity.
 
 <Command
   commands={[
-    "system=$(nix eval --impure --raw --expr builtins.currentSystem)",
-    "nix eval --json \".#legacyPackages.${system}.kixClusters.my-cluster\" --apply 'cluster: cluster.instances.kube-system.aws-load-balancer-controller.out.iamPolicies' > load-balancer-iam.json",
+    "kix out my-cluster kube-system/aws-load-balancer-controller iamPolicies > load-balancer-iam.json",
   ]}
 />
 

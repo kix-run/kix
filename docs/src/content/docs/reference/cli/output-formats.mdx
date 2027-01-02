@@ -30,7 +30,8 @@ The first format listed is the default.
 | `diff`, `plan --read-only` | `text`, `json`, `yaml` (the `Plan` document), `markdown` (for pull request comments) |
 | `plan`, `deploy --dry-run` | `text`, `markdown`. For JSON or YAML, save a [plan file](/docs/reference/cli/plan/#plan-file) with `kix plan --out FILE` and run [`kix inspect FILE --plan`](/docs/reference/cli/inspect/) (add `-o yaml` for YAML). |
 | `deploy --plan FILE --dry-run` | `text`, `json`, `yaml` (the comparison with the saved plan) |
-| `list clusters`, `list packages`, `list resources`, `list images` | `text`, `json`, `yaml` |
+| `list clusters`, `list packages`, `list resources`, `list images`, `list image-options` | `text`, `json`, `yaml` |
+| `out` | `text`, `json`, `yaml` |
 | `status` | `text`, `json`, `yaml` |
 | `history` | `text`, `json`, `yaml` |
 | `pin set`, `pin rm`, `pin check`, `pin list` | `text`, `json`, `yaml` |

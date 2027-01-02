@@ -80,8 +80,7 @@ roles, and queue. Write them to a file:
 
 <Command
   commands={[
-    "system=$(nix eval --impure --raw --expr builtins.currentSystem)",
-    "nix eval --json \".#legacyPackages.${system}.kixClusters.my-cluster\" --apply 'cluster: cluster.instances.kube-system.karpenter.out.iamPolicies' > karpenter-iam.json",
+    "kix out my-cluster kube-system/karpenter iamPolicies > karpenter-iam.json",
   ]}
 />
 

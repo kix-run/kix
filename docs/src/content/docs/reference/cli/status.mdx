@@ -349,15 +349,19 @@ want checked in full.
 | Why a Deployment, StatefulSet, or DaemonSet is not ready | Its Pods, ReplicaSets, and ControllerRevisions, listed without a label selector. Without them, `not_ready_reason` gives the counts on the workload's status. |
 | `kubernetes.uid` | The `kube-system` Namespace. |
 
-For example, to save what every answer needs and read it back:
+For example, to save Kix's records, the resource kinds your cluster deploys,
+workload objects, and `kube-system`, then read them back:
 
 <Command commands={[
   "kubectl get activations.kix.run,activationheads.kix.run,packageinstancerevisions.kix.run,packageinstances.kix.run -A --show-managed-fields -o json > kix.json",
-  "kubectl get $(kubectl api-resources --verbs=list -o name | paste -sd, -) -A -l app.kubernetes.io/managed-by=kix --show-managed-fields -o json > labelled.json",
+  "kubectl get deployments,statefulsets,daemonsets,services,configmaps,secrets -A -l app.kubernetes.io/managed-by=kix --show-managed-fields -o json > labelled.json",
   "kubectl get pods,replicasets,controllerrevisions -A --show-managed-fields -o json > workloads.json",
   "kubectl get namespace kube-system -o json > kube-system.json",
   "kix status --from-objects kix.json --from-objects labelled.json --from-objects workloads.json --from-objects kube-system.json",
 ]} />
+
+Add any other kinds your build manages (such as `ingresses` or custom
+resources) to the second command so Kix checks them too.
 
 A program that lists the cluster's objects itself can pass what it already
 listed, in one `List`, and read the answer with `-o json`. Each object in

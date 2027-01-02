@@ -3,6 +3,8 @@ title: "Cluster configuration"
 description: "Cluster-wide settings passed to kix.buildCluster for availability, namespaces, networking, and policy."
 ---
 
+import Command from '/src/components/Command.astro';
+
 A cluster module is where you describe your Kubernetes environment as a whole: which cloud provider or distribution it runs on, what availability target your workloads should meet, which namespaces exist, and whether Kix should generate network policies and enforce scorecard rules. You pass one or more of these modules to `kix.buildCluster` whenever you set up a new cluster or adjust cluster-wide defaults.
 
 :::note[Helpful background]
@@ -457,12 +459,13 @@ consumers.acme = {
 
 If consumers share nodes, set `podSecurity`, `quota`, and `limitRange` for each of them. Kix warns when a consumer has no Pod Security level, and when a pod could get around its quota.
 
-Building the platform writes an interface file for each consumer. Print the one for `acme` in the platform's project (here the platform is the cluster `prod`):
+Building the platform writes an interface file for each consumer. Export the one for `acme` from the platform's project (here the platform is the cluster `prod`):
 
-```bash
-index=$(nix eval --raw .#legacyPackages.x86_64-linux.kixClusters.prod.activationIndex)
-cat "$(jq -r .interfaces.acme "$index")"
-```
+<Command commands={[
+  "kix export prod --interface acme --out kix-interface/prod.json",
+]} />
+
+Omit `--out` to print the JSON to stdout instead. See [`kix export`](/docs/reference/cli/export/#consumer-interface-files).
 
 The consumer commits that file and loads it. The services it may use become imports in `importNamespace`:
 

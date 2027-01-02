@@ -106,4 +106,6 @@ fn the_command_output_schemas_match_their_types() {
         "inspect-object.schema.json",
         output::<inspect::ObjectResponse>(),
     );
+    check("out.schema.json", output::<out::OutSummaryResponse>());
+    check("out-parts.schema.json", output::<out::OutPartsResponse>());
 }

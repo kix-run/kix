@@ -21,8 +21,12 @@ little or no Nix experience:
 - Teach the small subset of Nix expression syntax that users write in `.nix`
   files, and slow down at Kix dependency wiring and package/instance boundaries.
 - Treat `kix` as the only CLI the reader runs. Do not contrast `kix` commands
-  with `nix build`, `nix flake check`, or `nix eval` in normal guides, and do
-  not assume the reader has Nix installed separately.
+  with `nix build`, `nix flake check`, or `nix eval` in normal guides, do not
+  write `nix eval` commands against `legacyPackages.<system>.kixClusters.*`,
+  and do not assume the reader has Nix installed separately. Use
+  `kix export <cluster> --interface <consumer>` for consumer interface files
+  and `kix out <cluster> <instance> [<field>] [--parts]` for exported `out`
+  values (such as `iamPolicies`) or package parts (`raw`).
 - Explain Kix behavior in Kix terms ("Kix's local store", "content-addressed
   manifest", "resource") rather than Nix implementation terms ("the local Nix
   store", `/nix/store`, "Nix store derivation", "the Nix sandbox"). Keep Nix
@@ -406,10 +410,12 @@ scenario that can exercise a group of related guides.
   Kubernetes behavior such as deployment, readiness, drift, rollback, or
   ownership transitions.
 - Reader-facing commands must be commands a developer would reasonably run
-  to complete the task. **Never put `jq` commands (`| jq ...`, `jq -e ...`) or
-  `grep` test-assertion commands in documentation pages.** Instead, show the
-  `kix` or `kubectl` command directly and state in a sentence which fields to
-  check in the output.
+  to complete the task. Prefer plain `kix` or `kubectl` commands over brittle
+  `jsonpath`, `custom-columns`, or shell pipelines, and state in a sentence
+  which fields to check in the output. Do not pipe `kix` output through `jq`
+  or put `grep`/`jq` test assertions on documentation pages (`jq` is fine for
+  third-party cluster operations such as backing up or restoring Rook/Ceph
+  objects where a real operator needs it).
 - Use `stdoutJq` only as capture-time plumbing in `docs/nix/captures.nix` when
   a command's full JSON output would obscure the object being discussed. The
   generated sidecar keeps the original `kix` command (without `| jq`) and

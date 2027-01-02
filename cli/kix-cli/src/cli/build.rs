@@ -102,9 +102,10 @@ pub struct ExportArgs {
     /// Cluster name
     pub cluster: String,
 
-    /// Output directory (nested: `<out>/<namespace>/<Kind>-<name>.yaml`)
-    #[arg(long, default_value = "./kix-export")]
-    pub out: String,
+    /// Output directory for manifests [default: ./kix-export], or output file
+    /// with `--interface` (omit with `--interface` to print to stdout)
+    #[arg(long)]
+    pub out: Option<String>,
 
     /// Keep Kix's `kix.run/*` annotations and its own records (`Activation`,
     /// `PackageInstance`), for audit evidence. Without it, the export is plain
@@ -112,9 +113,31 @@ pub struct ExportArgs {
     #[arg(long)]
     pub with_kix_metadata: bool,
 
-    /// Overwrite an existing output directory
+    /// Export the generated interface JSON for this consumer instead of cluster
+    /// manifests. Prints to stdout unless `--out` names a file.
+    #[arg(long, value_name = "CONSUMER", conflicts_with = "with_kix_metadata")]
+    pub interface: Option<String>,
+
+    /// Overwrite an existing output directory or file
     #[arg(long)]
     pub force: bool,
+}
+
+#[derive(clap::Args)]
+pub struct OutArgs {
+    /// Cluster name
+    pub cluster: String,
+
+    /// Package instance name (e.g. `karpenter`) or `<namespace>/<name>`
+    pub instance: String,
+
+    /// Dotted path under `out` to print (e.g. `iamPolicies` or
+    /// `credentials.secretName`). Omit to list the instance's `out` attributes.
+    pub field: Option<String>,
+
+    /// List the instance's package parts (`raw`) instead of `out`
+    #[arg(long, conflicts_with = "field")]
+    pub parts: bool,
 }
 
 #[derive(clap::Args)]

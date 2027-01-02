@@ -11,11 +11,16 @@
 //! `kix diff --from <dir>` can compare against an exported tree.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use miette::{IntoDiagnostic, Result, miette};
 use serde_json::Value;
 
+use kix::eval::build_files::BuildFiles;
+use kix::eval::library_record::read_warnings;
+use kix::eval::nix::eval_activation_index;
+use kix::eval::store;
 use kix::manifest::hash::strip_kix_annotations;
 use kix::manifest::serialize::strip_nulls;
 use kix::manifest::types::{CLUSTER_SCOPED, ResourceId};
@@ -25,7 +30,13 @@ use crate::output;
 
 use super::CommandContext;
 
+const DEFAULT_OUT_DIR: &str = "./kix-export";
+
 pub fn run(args: &ExportArgs, ctx: &mut CommandContext) -> Result<()> {
+    if let Some(consumer) = &args.interface {
+        return export_interface(args, consumer, ctx);
+    }
+
     crate::esay!("Building cluster '{}'...", args.cluster);
     // Build the full stamped graph. Without `--with-kix-metadata`, Kix
     // annotations are stripped below.
@@ -40,12 +51,13 @@ pub fn run(args: &ExportArgs, ctx: &mut CommandContext) -> Result<()> {
     )?;
     let graph = build.graph();
 
-    let out_dir = PathBuf::from(&args.out);
+    let out_arg = args.out.as_deref().unwrap_or(DEFAULT_OUT_DIR);
+    let out_dir = PathBuf::from(out_arg);
     if out_dir.exists() {
         if !args.force {
             return Err(miette!(
                 "output directory '{}' already exists; pass --force to overwrite",
-                args.out
+                out_arg
             ));
         }
         // Remove the previous export directory before writing so stale YAML
@@ -56,7 +68,7 @@ pub fn run(args: &ExportArgs, ctx: &mut CommandContext) -> Result<()> {
             return Err(miette!(
                 "cannot overwrite '{}': it contains '{}', which Kix does not recognize as an exported file. \
                  Remove the directory yourself, or export somewhere else.",
-                args.out,
+                out_arg,
                 intruder.display()
             ));
         }
@@ -112,6 +124,114 @@ pub fn run(args: &ExportArgs, ctx: &mut CommandContext) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Evaluate the cluster's activation index and emit the exact interface file
+/// bytes for `consumer`, preserving the SHA-256 recorded on the platform's
+/// Activation record.
+fn export_interface(args: &ExportArgs, consumer: &str, ctx: &mut CommandContext) -> Result<()> {
+    let flake_path = super::project_to_evaluate(&ctx.global.flake)?;
+    let spinner = output::spinner(format!("Evaluating cluster '{}'...", args.cluster));
+    let status = |msg: &str| {
+        if let Some(sp) = &spinner {
+            sp.set_message(msg.to_string());
+        }
+    };
+    let index = match eval_activation_index(
+        &flake_path,
+        &args.cluster,
+        &ctx.global.input_overrides(),
+        &status,
+    ) {
+        Ok(path) => path,
+        Err(kix::eval::error::KixEvalError::ClusterNotFound { name }) => {
+            if let Some(sp) = &spinner {
+                sp.finish_and_clear();
+            }
+            return Err(miette!("{}", ctx.cluster_not_found(name)));
+        }
+        Err(e) => {
+            if let Some(sp) = &spinner {
+                sp.finish_and_clear();
+            }
+            return Err(miette!("{}: {e}", super::ACTIVATION_BUILD_FAILED));
+        }
+    };
+    if let Some(sp) = &spinner {
+        sp.finish_and_clear();
+    }
+
+    let files = BuildFiles::read(&index).into_diagnostic()?;
+    let warnings = read_warnings(files.warnings.as_ref());
+    output::library_warnings(&warnings);
+
+    let Some(interface_path) = files.interfaces.get(consumer) else {
+        return Err(missing_consumer_error(
+            &args.cluster,
+            consumer,
+            &files.interfaces,
+        ));
+    };
+
+    let on_disk = store::disk_path(interface_path).into_diagnostic()?;
+    let bytes = fs::read(&on_disk).into_diagnostic()?;
+
+    if let Some(out_arg) = &args.out {
+        let out_path = PathBuf::from(out_arg);
+        if out_path.exists() {
+            if out_path.is_dir() {
+                return Err(miette!(
+                    "'{}' is a directory; pass a file path to --out with --interface",
+                    out_arg
+                ));
+            }
+            if !args.force {
+                return Err(miette!(
+                    "output file '{}' already exists; pass --force to overwrite",
+                    out_arg
+                ));
+            }
+        }
+        if let Some(parent) = out_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).into_diagnostic()?;
+        }
+        fs::write(&out_path, &bytes).into_diagnostic()?;
+        crate::esay!(
+            "  {} interface for '{}' to {}",
+            output::green("Exported"),
+            consumer,
+            out_path.display()
+        );
+    } else {
+        let mut stdout = std::io::stdout().lock();
+        stdout.write_all(&bytes).into_diagnostic()?;
+        stdout.flush().into_diagnostic()?;
+    }
+
+    Ok(())
+}
+
+fn missing_consumer_error(
+    cluster: &str,
+    consumer: &str,
+    interfaces: &std::collections::BTreeMap<String, PathBuf>,
+) -> miette::Report {
+    if interfaces.is_empty() {
+        miette!(
+            "cluster '{cluster}' declares no consumers.\n\
+             Next: add `consumers.{consumer}` to '{cluster}' and run the command again."
+        )
+    } else {
+        let names: Vec<&str> = interfaces.keys().map(String::as_str).collect();
+        miette!(
+            "cluster '{cluster}' has no consumer '{consumer}'.\n\
+             Declared consumers: {}\n\
+             Next: run the command again with one of the consumer names above.",
+            names.join(", ")
+        )
+    }
 }
 
 /// Strip nulls from `manifest`, and unless `with_kix_metadata` also strip

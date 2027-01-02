@@ -3,6 +3,8 @@ title: "Bind a cluster definition to its Kubernetes cluster"
 description: "Name the one Kubernetes cluster a definition may deploy to, so a wrong --context or default context cannot apply it anywhere else."
 ---
 
+import Command from '/src/components/Command.astro';
+
 `kix deploy <cluster> --context <ctx>` applies the build to whatever API
 server the context points at. Two commands run one after the other, or a
 default context that still points at the last cluster you worked on, are
@@ -183,9 +185,9 @@ bound Kix cluster is removed and its records stay behind, an unbound
 definition is still refused. To let unbound definitions deploy again, remove
 the label from every record that carries it:
 
-```
-kubectl label activations.kix.run -l kix.run/kubernetes-uid kix.run/kubernetes-uid-
-```
+<Command commands={[
+  "kubectl label activations.kix.run -l kix.run/kubernetes-uid kix.run/kubernetes-uid-",
+]} />
 
 Deleting the dead Kix cluster's records also lifts the lock. Do not delete an
 `Active` or `Degraded` record while the operator runs: its finalizer tears

@@ -346,6 +346,103 @@ fn bundle_reads_back_a_platform_and_its_consumer() {
 }
 
 #[test]
+fn export_interface_prints_and_writes_consumer_json() {
+    let printed = kix()
+        .args(["export", "consumers-platform", "--interface", "acme"])
+        .output()
+        .unwrap();
+    assert!(
+        printed.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&printed.stderr)
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&printed.stdout).unwrap();
+    assert_eq!(parsed["consumer"], "acme");
+
+    let dir = tempfile::tempdir().unwrap();
+    let out_file = dir.path().join("nested/acme.json");
+    kix()
+        .args([
+            "export",
+            "consumers-platform",
+            "--interface",
+            "acme",
+            "--out",
+        ])
+        .arg(&out_file)
+        .assert()
+        .success();
+    assert_eq!(std::fs::read(&out_file).unwrap(), printed.stdout);
+
+    // Refuses to overwrite without --force, overwrites with --force.
+    kix()
+        .args([
+            "export",
+            "consumers-platform",
+            "--interface",
+            "acme",
+            "--out",
+        ])
+        .arg(&out_file)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("--force"));
+    kix()
+        .args([
+            "export",
+            "consumers-platform",
+            "--interface",
+            "acme",
+            "--out",
+        ])
+        .arg(&out_file)
+        .arg("--force")
+        .assert()
+        .success();
+
+    // Unknown consumer lists declared consumers.
+    kix()
+        .args(["export", "consumers-platform", "--interface", "unknown"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("Declared consumers: acme"));
+}
+
+#[test]
+fn out_prints_instance_summary_field_and_parts() {
+    let summary = kix()
+        .args(["out", "cli-fixture", "store", "-o", "json"])
+        .output()
+        .unwrap();
+    assert!(
+        summary.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&summary.stderr)
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&summary.stdout).unwrap();
+    assert_eq!(parsed["instance"], "store");
+    assert!(parsed["attributes"].is_object());
+
+    kix()
+        .args(["out", "cli-fixture", "store", "name"])
+        .assert()
+        .success()
+        .stdout("store\n");
+
+    let parts = kix()
+        .args(["out", "cli-fixture", "store", "--parts", "-o", "json"])
+        .output()
+        .unwrap();
+    assert!(
+        parts.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&parts.stderr)
+    );
+    let parts_json: Vec<String> = serde_json::from_slice(&parts.stdout).unwrap();
+    assert!(parts_json.contains(&"root".to_string()), "{parts_json:?}");
+}
+
+#[test]
 fn nonexistent_cluster_fails() {
     kix()
         .args(["build", "nonexistent"])

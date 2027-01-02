@@ -15,11 +15,11 @@ instance to retain that selector.
 
 ## Read the current selector
 
-Get the selector from the live workload:
+Read the live workload and check `spec.selector.matchLabels`:
 
 <Command
   commands={[
-    "kubectl get deployment legacy-web -n apps -o jsonpath='{.spec.selector.matchLabels}'",
+    "kubectl get deployment legacy-web -n apps -o yaml",
   ]}
 />
 

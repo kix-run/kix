@@ -294,8 +294,12 @@ pub enum Command {
     /// deploy it replaced, so the chain of deploys is easy to follow.
     History(HistoryArgs),
 
-    /// Export cluster manifests as plain Kubernetes YAML
+    /// Export cluster manifests as plain Kubernetes YAML, or a consumer
+    /// interface file with `--interface`
     Export(ExportArgs),
+
+    /// Print an instance's exported `out` values or package parts
+    Out(OutArgs),
 
     /// Tail logs for a package's primary workload
     Logs(LogsArgs),
@@ -382,6 +386,7 @@ impl Command {
             Command::Rollback(a) => Some(&a.cluster),
             Command::History(a) => Some(&a.cluster),
             Command::Export(a) => Some(&a.cluster),
+            Command::Out(a) => Some(&a.cluster),
             Command::Logs(a) => Some(&a.cluster),
             Command::PortForward(a) => Some(&a.cluster),
             Command::List(a) => match &a.command {
