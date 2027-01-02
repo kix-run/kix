@@ -158,7 +158,8 @@ in
           `data_dir` so the probes, metrics Service, and health check keep
           working. Overriding a locked key or replacing one of its parent
           keys fails the build.
-        ''
+
+          ${vectorAgent.killNote}''
         {
           sinks.loki.tenant_id = "team-a";
           sources.kubernetes_logs.extra_namespace_label_selector = "logs!=off";
